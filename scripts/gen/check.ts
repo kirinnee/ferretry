@@ -45,8 +45,10 @@ import { check as registriesFresh } from '../validate/registries-fresh.ts';
 import { check as securityIndex } from '../validate/security-index.ts';
 import { check as screenPaths } from '../validate/screen-paths.ts';
 import { check as startsOffClosed } from '../validate/starts-off-closed.ts';
+import { check as browserKeys } from '../validate/browser-keys.ts';
 import { check as settingsFiles } from '../validate/settings-files.ts';
 import { check as storeSchemas } from '../validate/store-schemas.ts';
+import { check as storedFiles } from '../validate/stored-files.ts';
 import { check as surface } from '../validate/surface-check.ts';
 import { check as shellPluginRatchet } from '../validate/shell-plugin-ratchet.ts';
 import { check as shellProvides } from '../validate/shell-provides.ts';
@@ -87,6 +89,8 @@ export const CHECKS: readonly Check[] = [
   upgradeFixture,
   storeSchemas,
   settingsFiles,
+  browserKeys,
+  storedFiles,
   surface,
   noCompat,
   noMacros,

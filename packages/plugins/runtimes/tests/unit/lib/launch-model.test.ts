@@ -27,6 +27,7 @@ describe('launchModelEnvironment', () => {
     expect(launchModelEnvironment(DEEPSEEK)).toEqual({
       ANTHROPIC_MODEL: 'deepseek-flash[1m]',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'deepseek-flash[1m]',
+      ANTHROPIC_DEFAULT_FABLE_MODEL: 'deepseek-flash[1m]',
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'deepseek-flash',
       CLAUDE_CODE_SUBAGENT_MODEL: 'deepseek-flash',
     });
@@ -64,6 +65,7 @@ describe('launchModelEnvironment', () => {
     const pinned = {
       ANTHROPIC_MODEL: 'glm-5.3',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.3',
+      ANTHROPIC_DEFAULT_FABLE_MODEL: 'glm-5.3',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3',
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-5.3-flash',
     };
@@ -109,6 +111,84 @@ describe('launchModelEnvironment', () => {
     ).toBeUndefined();
     expect(launchModelEnvironment({ ...DEEPSEEK, kind: 'codex', launchEnv: { DEEPSEEK_HOME: 'x' } })).toBeUndefined();
     expect(launchModelEnvironment({ ...DEEPSEEK, modelCatalog: undefined })).toBeUndefined();
+  });
+});
+
+describe('launchModelEnvironment: the fable slot', () => {
+  test('a row an older version published (opus, no fable) gets fable = opus at the first start', () => {
+    expect(launchModelEnvironment(DEEPSEEK)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('deepseek-flash[1m]');
+  });
+  test('a fable of the owner or the list is kept to the letter, in the file and in the secret store', () => {
+    const own = { ...DEEPSEEK, launchEnv: { ...DEEPSEEK.launchEnv, ANTHROPIC_DEFAULT_FABLE_MODEL: 'my-fable' } };
+    expect(launchModelEnvironment(own)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('my-fable');
+    const secret = { ...DEEPSEEK, secretEnv: { ...DEEPSEEK.secretEnv, ANTHROPIC_DEFAULT_FABLE_MODEL: '${secret:F}' } };
+    expect(launchModelEnvironment(secret)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+  });
+  test('no opus value, no fable value: a gateway that serves Claude\u2019s own Fable is left as today', () => {
+    const { ANTHROPIC_DEFAULT_OPUS_MODEL: _opus, ...rest } = DEEPSEEK.launchEnv;
+    expect(launchModelEnvironment({ ...DEEPSEEK, launchEnv: rest })).not.toHaveProperty(
+      'ANTHROPIC_DEFAULT_FABLE_MODEL',
+    );
+  });
+  test('a slot the runtime does not serve names the runtime\u2019s default, fable too', () => {
+    const glm = {
+      ...DEEPSEEK,
+      defaultModel: 'glm-5.3',
+      models: [{ id: 'glm-5.3', available: true as const }],
+      modelCatalog: { id: 'zai', label: 'GLM', customIds: false },
+      launchEnv: { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic', ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4' },
+    };
+    expect(launchModelEnvironment(glm)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('glm-5.3');
+  });
+  test('a gateway whose opus value is itself a Claude name writes no fable; the same gateway with a maker\u2019s model does', () => {
+    const gateway = {
+      ...DEEPSEEK,
+      defaultModel: 'glm-5.4',
+      models: [],
+      modelCatalog: { id: 'gateway', label: 'Gateway', customIds: true },
+      launchEnv: {
+        ANTHROPIC_BASE_URL: 'https://litellm.example.test',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6',
+      },
+    };
+    expect(launchModelEnvironment(gateway)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    expect(launchModelEnvironment(gateway)?.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-opus-5-6');
+    const prefixed = {
+      ...gateway,
+      launchEnv: { ...gateway.launchEnv, ANTHROPIC_DEFAULT_OPUS_MODEL: 'anthropic/claude-opus-5-6' },
+    };
+    expect(launchModelEnvironment(prefixed)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    const maker = { ...gateway, launchEnv: { ...gateway.launchEnv, ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4' } };
+    expect(launchModelEnvironment(maker)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('glm-5.4');
+  });
+  test('OpenRouter\u2019s row that has its fable already keeps it, Claude-named opus and all', () => {
+    const openrouter = {
+      ...DEEPSEEK,
+      defaultModel: '~anthropic/claude-opus-latest[1m]',
+      models: [],
+      modelCatalog: { id: 'openrouter', label: 'OpenRouter', customIds: false },
+      launchEnv: {
+        ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: '~anthropic/claude-opus-latest[1m]',
+        ANTHROPIC_DEFAULT_FABLE_MODEL: '~anthropic/claude-opus-latest[1m]',
+      },
+    };
+    expect(launchModelEnvironment(openrouter)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('~anthropic/claude-opus-latest[1m]');
+  });
+  test('a cloud switched on, in the file or in the secret store, writes no fable slot even with an address', () => {
+    const foundry = { ...DEEPSEEK, launchEnv: { ...DEEPSEEK.launchEnv, CLAUDE_CODE_USE_FOUNDRY: '1' } };
+    expect(launchModelEnvironment(foundry)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    const kept = { ...DEEPSEEK, secretEnv: { ...DEEPSEEK.secretEnv, CLAUDE_CODE_USE_FOUNDRY: '${secret:C}' } };
+    expect(launchModelEnvironment(kept)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    // Switched off, it is no cloud.
+    const off = { ...DEEPSEEK, launchEnv: { ...DEEPSEEK.launchEnv, CLAUDE_CODE_USE_FOUNDRY: '0' } };
+    expect(launchModelEnvironment(off)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('deepseek-flash[1m]');
+  });
+  test('Claude\u2019s own key and the clouds that serve it write no fable slot', () => {
+    for (const id of ['anthropic', 'amazon-bedrock', 'bedrock-mantle', 'google-vertex']) {
+      const own = { ...DEEPSEEK, modelCatalog: { id, label: id, customIds: false } };
+      expect(launchModelEnvironment(own)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    }
   });
 });
 

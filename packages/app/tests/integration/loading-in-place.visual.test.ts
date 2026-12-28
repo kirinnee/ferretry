@@ -1,7 +1,7 @@
 /**
  * A LOADER SITS IN THE MIDDLE OF THE PART IT LOADS, in a real browser over fake data (`fixtures/loading-in-place-scene.tsx`): the
  * owner's "when loading context etc, can you center the loader so it makes sense that each component is properly loading?".
- * ONE test (the browser-test brake allows no more): it walks three boxes at 390 and at 1280, because only a browser can measure a middle.
+ * ONE test line (the browser-test brake counts lines that open a test): it walks three boxes at 390 and at 1280, one row per look, because only a browser can measure a middle.
  *
  *   side    the shown panel of the side column: the loader's middle is the middle of the box, both ways, within 4px; it starts under the
  *           panel's header and fills down to the box's end; the box does not scroll; when the content comes the header stays put
@@ -68,8 +68,9 @@ const middleOf = (orb: Box, words: Box) => ({
   y: (orb.y + Math.max(orb.y + orb.h, words.y + words.h)) / 2,
 });
 
-it('a first read is a loader in the middle of its part, at 390 and 1280', async () => {
-  for (const look of LOOKS) {
+// One row per look, each on its own page (`scene.open`): the two looks read nothing from each other, so they run beside each other.
+for (const look of LOOKS) {
+  it.concurrent(`a first read is a loader in the middle of its part, at ${look.name}`, async () => {
     const url = (name: string, extra = '') => `/?theme=studio-${look.scheme}&case=${name}${extra}`;
     await scene.open(look, async (page, run) => {
       // side: the panel of the side column, with a header above the loader.
@@ -157,5 +158,5 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
       await page.waitForSelector('[data-long-wait] button');
       expect(await still()).toEqual(alone);
     });
-  }
-});
+  });
+}

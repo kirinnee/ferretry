@@ -56,6 +56,8 @@ describe('splitJobLog', () => {
       'bun test\nFAIL math.test.ts\n    expected 2 got 3\n##[error]Process completed with exit code 1.',
     );
     expect(steps[2]?.text).toBe('Cleaning up');
+    // A part of one step says one number.
+    expect(steps.some(step => 'numbers' in step)).toBe(false);
   });
 
   test('without step times it falls back to the ##[group] sections and marks the one with an error', () => {
@@ -85,7 +87,8 @@ describe('splitJobLog', () => {
     ].join('\n');
     const split = splitJobLog(grouped, both, true);
     expect(split).toHaveLength(1);
-    expect(split[0]).toMatchObject({ number: 1, name: 'Lint + Cleanup', failed: true });
+    expect(split[0]).toMatchObject({ number: 1, numbers: [1, 2], name: 'Lint + Cleanup', failed: true });
+    expect(CiJobLogSchema.shape.steps.safeParse(split).success).toBe(true);
     expect(split[0]?.text).toContain('lint broke');
     expect(split[0]?.text).toContain('cleaned');
     // One group per step in order gives no more evidence: still one part.
@@ -117,6 +120,8 @@ describe('splitJobLog', () => {
       true,
     );
     expect(three[0]?.name).toBe('B + A + C + 1 more');
+    // Every step it belongs to is told by its number, in the order they ran, also the ones the name leaves out.
+    expect([three[0]?.number, three[0]?.numbers]).toEqual([2, [1, 2, 3, 4]]);
     expect(three[0]?.failed).toBe(true);
   });
 
