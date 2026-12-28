@@ -25,7 +25,17 @@ import {
 import { Dialog, scrollerOf } from '@ferretry/app/ui';
 import { everySignSeen } from '@ferretry/std';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
-import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { formatTaskRef, letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
@@ -103,6 +113,14 @@ export interface WorkDocumentProps {
   readonly actions?: ReactNode | ((open: (page: string) => void, next: WorkDocumentPage | undefined) => ReactNode);
   /** Where the view is narrow, the host's buttons stay in sight at the foot while the page is read. */
   readonly foot?: boolean;
+  /** They stay in sight where the view is wide too: the host has no other place where its reader would find them. */
+  readonly footAlways?: boolean;
+  /** Drawn at the head of the open page. */
+  readonly tools?: ReactNode;
+  /** Drawn in the box of the page's text, placed by itself (numbers at the words). */
+  readonly over?: ((text: RefObject<HTMLElement | null>) => ReactNode) | undefined;
+  /** Drawn at the right of the page where the view is wide, not at all where it is narrow. */
+  readonly beside?: ReactNode;
   /** The version line, for a host that moves the focus to it. */
   readonly headRef?: Ref<HTMLParagraphElement>;
   /** Drawn between the head and the text. */
@@ -141,6 +159,10 @@ export function WorkDocument({
   terms,
   actions,
   foot = false,
+  footAlways = false,
+  tools,
+  over,
+  beside,
   headRef,
   note,
   first,
@@ -300,7 +322,7 @@ export function WorkDocument({
       data-doc-page={shown?.id}
       data-doc-task={task}
       data-doc-version={version ?? undefined}
-      data-foot={foot ? '' : undefined}
+      data-foot={foot ? (footAlways ? 'always' : '') : undefined}
       data-pages={several ? '' : undefined}
       ref={frame}
     >
@@ -360,11 +382,16 @@ export function WorkDocument({
           </>
         ) : null}
         <div className="fy-work-doc__main">
-          {before === undefined ? null : (
-            <button className="fy-work-doc__back" onClick={goBack} type="button">
-              <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
-              {(pages.find(each => each.id === before.page) ?? start)?.title}
-            </button>
+          {before === undefined && (tools === undefined || tools === null) ? null : (
+            <div className="fy-work-doc__line">
+              {before === undefined ? null : (
+                <button className="fy-work-doc__back" onClick={goBack} type="button">
+                  <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
+                  {(pages.find(each => each.id === before.page) ?? start)?.title}
+                </button>
+              )}
+              {tools}
+            </div>
           )}
           <div className="fy-work-doc__text" key={open} ref={text} tabIndex={several ? -1 : undefined}>
             {shown === undefined
@@ -412,8 +439,10 @@ export function WorkDocument({
             {shown?.was === undefined || shown.markdown === undefined ? null : (
               <ChangedLines before={shown.was} end={end} now={shown.markdown} text={text} />
             )}
+            {over?.(text)}
             {children}
           </div>
+          {beside === undefined || beside === null ? null : <aside className="fy-work-doc__beside">{beside}</aside>}
           {several ? (
             <div className="fy-work-doc__steps">
               {step(ordered[at - 1], 'Previous', ArrowLeft)}

@@ -31,7 +31,27 @@
 .fy-work-doc .fy-work-doc__next {
   display: none;
 }
-/* The foot of a narrow view: how much was read, the next page and the yes stay in sight while the page is read. */
+/* The foot: how much was read, the next page and the yes stay in sight while the page is read. In a narrow view, and at every width where they are
+   the item's own answers, which stand nowhere else. */
+.fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+  position: sticky;
+  z-index: 2;
+  bottom: calc(var(--fy-doc-under, 0px) * -1);
+  padding-block: var(--gap-sm);
+  border-top: var(--divider-width) solid var(--divider-color);
+  background: var(--bg);
+}
+.fy-work-doc[data-foot='always'] .fy-work-doc__yes {
+  flex: 1 1 100%;
+}
+/* A link the keyboard goes to is not left behind the foot. */
+.fy-work-doc[data-foot='always'] .fy-work-doc__text :is(a, button) {
+  scroll-margin-block: 4rem 9rem;
+}
+.fy-work-doc__host {
+  min-width: 0;
+  flex: 1 1 100%;
+}
 @container (max-width: 639.98px) {
   .fy-work-doc[data-foot] .fy-work-doc__actions {
     position: sticky;
@@ -59,7 +79,9 @@
   .fy-work-doc[data-foot] .fy-work-doc__next {
     display: inline-flex;
   }
-  .fy-work-doc[data-foot] .fy-work-doc__yes .kt-btn {
+  /* Not the host's own buttons: they keep the look they have in the item. */
+  .fy-work-doc[data-foot] .fy-work-doc__yes > .kt-btn,
+  .fy-work-doc[data-foot] .fy-work-doc__yes > :not(.fy-work-doc__host) .kt-btn {
     justify-content: center;
     white-space: nowrap;
   }
@@ -228,7 +250,7 @@
   height: 1px;
   margin-block-start: calc(var(--space-unit) * -4 - 1px);
 }
-.fy-work-doc[data-pages] .fy-work-doc__text {
+.fy-work-doc__text {
   position: relative;
 }
 .fy-work-doc__changed {
@@ -365,6 +387,17 @@
   .fy-work-doc[data-pages] .fy-work-doc__main {
     grid-column: 2 / -1;
   }
+  /* A foot that stays in sight stands under the text, not beside the version: nothing else may slip into that place. */
+  .fy-work-doc[data-foot='always'] .fy-work-doc__head {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-pages][data-foot='always'] .fy-work-doc__actions {
+    grid-column: 2 / -1;
+  }
   .fy-work-doc__bar {
     display: none;
   }
@@ -376,6 +409,134 @@
     align-self: start;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+}
+
+/* THE COMMENTS of a design: numbers over the page's right edge at their words; the threads beside the page where there is room for both. */
+.fy-work-doc__line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-work-doc__line > .kt-btn {
+  margin-inline-start: auto;
+}
+/* The text leaves a strip free at its end for the numbers: they never stand on a word. */
+.fy-work-doc__text:has(> .fy-doc-mark) {
+  padding-inline-end: 12px;
+}
+/* The button is as large as a finger needs (the floor for touch makes it so) and is not seen; the circle in it stays small. */
+.fy-doc-mark {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  inset-inline-end: -14px;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+.fy-doc-mark__number {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--text-xs);
+}
+.fy-work-doc__beside {
+  display: none;
+}
+.fy-doc-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-comment {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  overflow-wrap: anywhere;
+}
+.fy-doc-comments > .fy-doc-comment {
+  padding: var(--gap-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel-bg);
+}
+.fy-doc-comment[data-state='settled'] {
+  color: var(--muted);
+}
+.fy-doc-comment__head {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  gap: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-comment__number {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.fy-doc-comment__quote {
+  margin: 0;
+  padding-inline-start: var(--gap-sm);
+  border-inline-start: 2px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* Opened by itself, the dialog's title says the number already. */
+[role='dialog'] .fy-doc-comment__number {
+  display: none;
+}
+.fy-doc-comment__lost {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-comment__who {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-doc-comment__box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-comment__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+@container (min-width: 900px) {
+  .fy-work-doc__main:has(> .fy-work-doc__beside) {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    column-gap: calc(var(--space-unit) * 8);
+  }
+  .fy-work-doc__main:has(> .fy-work-doc__beside) > * {
+    grid-column: 1;
+  }
+  .fy-work-doc__main > .fy-work-doc__beside {
+    display: block;
+    grid-row: 1 / span 4;
+    grid-column: 2;
   }
 }
 

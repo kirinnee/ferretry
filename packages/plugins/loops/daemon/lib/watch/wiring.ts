@@ -2,6 +2,7 @@
  * Builds the watch half of the loops daemon from kernel ports (E12). One place that knows which port answers which question,
  * so `index.ts` adds a few lines and the timer, runner and service stay free of kernel types.
  */
+import type { AskRef, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
@@ -52,6 +53,18 @@ export const taskEndOf = async (board: () => BoardApi | undefined, task: string)
   return view.history.some(event => event.type === 'spec-approved' && event.via === 'owner') ? 'rests' : undefined;
 };
 
+/** Whether the topic the task is on is closed (Asks archives it; a watch that runs keeps the machine from doing so by itself). */
+export const topicClosedOf = async (
+  board: () => BoardApi | undefined,
+  asks: () => Pick<AsksApiV2, 'readTopic'> | undefined,
+  task: string,
+): Promise<boolean> => {
+  const view = await board()?.card(task as TaskId);
+  const topic = view?.effectiveTopic ?? view?.topic;
+  if (topic == null) return false;
+  return (await asks()?.readTopic?.(topic.id as AskRef))?.state === 'archived';
+};
+
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
@@ -65,6 +78,8 @@ export function buildWatches(input: {
   readonly decisions: () => WatchDecisionApi | undefined;
   /** The Board (E14): told how a window ended, it finishes the watch task and may prove its parent. */
   readonly board: () => BoardApi | undefined;
+  /** Whether a topic is closed; Asks off: none is. */
+  readonly asks: () => Pick<AsksApiV2, 'readTopic'> | undefined;
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
@@ -110,6 +125,11 @@ export function buildWatches(input: {
     ends,
     folderOf,
     leadStanding: lead => leadStandingOf(ferrets, lead),
+    topicClosed: async task =>
+      await topicClosedOf(input.board, input.asks, task).catch((error: unknown) => {
+        kernel.log.warn('loops: the topic of a watch could not be read', { task, error: String(error) });
+        return false;
+      }),
     settings,
     filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),

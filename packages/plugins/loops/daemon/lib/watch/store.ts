@@ -363,6 +363,12 @@ export class WatchStore {
     );
   }
 
+  /** Whether a wake of this watch still waits to be sent. */
+  async owes(task: string): Promise<boolean> {
+    const rows = await this.db.page<{ task: string }>('SELECT task FROM unsent_wakes WHERE task = ? LIMIT 1', [task]);
+    return unwrap(rows).length > 0;
+  }
+
   /** The wake was sent: it is not kept. */
   async sent(task: string, tickAt: number): Promise<void> {
     await this.stamped(

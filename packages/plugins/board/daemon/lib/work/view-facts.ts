@@ -10,6 +10,7 @@ import {
   workBadges,
   workLaneOfTask,
   isOwnerBlock,
+  isTerminalStage,
   openNonCardBlocks,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
@@ -27,6 +28,17 @@ export const effectiveTopicOf = (task: Task, index: BoardIndex): AskRef | null =
     current = index.get(current.parent);
   }
   return null;
+};
+
+/** Of the tasks that came out of a Discovery, how many are still open: one that ended in any way is not. Nothing for a task with none. */
+export const goesOnOf = (task: Task, index: BoardIndex): Pick<TaskView, 'goesOn'> => {
+  const next = task.work.next ?? [];
+  if (next.length === 0) return {};
+  const open = next.filter(id => {
+    const each = index.get({ id });
+    return each !== undefined && each.dropped === null && !isTerminalStage(each.work.stage);
+  });
+  return { goesOn: { open: open.length, total: next.length } };
 };
 
 export interface WorkViewInputs {
@@ -47,7 +59,7 @@ export interface WorkViewInputs {
 export const workViewFacts = (
   task: Task,
   inputs: WorkViewInputs,
-): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic'> => {
+): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic' | 'goesOn'> => {
   const dropped = task.dropped !== null;
   const world = openNonCardBlocks(task);
   // A task that only waits for the owner reads "needs you" and never "blocked": what holds it back is him, not something that is stuck.
@@ -70,5 +82,6 @@ export const workViewFacts = (
       }),
     ],
     effectiveTopic: effectiveTopicOf(task, inputs.index),
+    ...goesOnOf(task, inputs.index),
   };
 };

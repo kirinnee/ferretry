@@ -82,6 +82,8 @@ export interface TaskContext {
   readonly index: BoardIndex;
   /** Whether Loops is on (absent: on): a sentence names a loop only then. */
   readonly loops?: boolean;
+  /** Whether the ferret that acts has a lead: a sentence never tells it to triage. */
+  readonly helper?: boolean;
 }
 
 /** What a rule decided. `task: null` changes nothing on the task. */
@@ -104,19 +106,19 @@ export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext
 
 /**
  * THE dependency admission of a task a ferret starts on (every path that hands a task to a ferret asks it, inside its write): a task
- * nobody triaged and that waits on a dependency is refused with the stage rules' own `blocked-by` sentence and nothing is written;
- * otherwise the quick start it takes (`null` when it is not untriaged). It reads the same index every stage rule reads.
+ * nobody triaged and that waits on a dependency is refused with the stage rules' own `blocked-by` sentence and nothing is written; one
+ * that is no part of a triaged task is held for its triage; a part takes its quick start (`null` when it is not untriaged). It reads the same index every stage rule reads.
  */
 export const admitQuickStart = (
   task: Task,
-  context: Pick<TaskContext, 'now' | 'index' | 'actor' | 'loops'>,
+  context: Pick<TaskContext, 'now' | 'index' | 'actor' | 'loops' | 'helper'>,
 ): QuickChange | null => {
   const waiting = blockedBy(task, context.index).map(ref => ({ ref }));
   const refused = quickStartRefusal(task, context.now, waiting);
   if (refused !== null) throw new BoardError(refused.code, refused.message);
-  // The dependency first, then the hold: his own untriaged ask is triaged first (a ferret is refused, the owner's start waits).
-  if (triageFirstHold(task, context)) return null;
-  return quickStart(task, context.now, waiting);
+  // The dependency first, then the hold: a task nobody triaged is triaged first (a ferret is refused, the owner's start goes on and the task waits).
+  const { held, part } = triageFirstHold(task, context);
+  return held ? null : quickStart(task, context.now, waiting, part);
 };
 
 export const requireStanding = (
@@ -759,7 +761,7 @@ const applyOne = (
         ),
         assignee: claimer,
       };
-      // A claim is work starting: a task nobody triaged takes the quick path (the smallest true triage, then work).
+      // A claim is work starting: a part of a triaged task goes to work, a task nobody triaged is refused.
       // The same dependency rule as an explicit move to work: a task that waits on something is not claimed (nothing is written).
       const quick = admitQuickStart(claimed, context);
       return {

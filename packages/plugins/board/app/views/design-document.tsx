@@ -22,7 +22,9 @@ import {
   letterForLetter,
   type TaskView,
 } from '../../contract/index.ts';
+import { useDesignComments } from '../hooks/use-design-comments.ts';
 import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
+import { useHostPlace } from '../hooks/use-host-place.ts';
 import { useStill } from '../hooks/use-still.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
 import { usePagePictures } from '../hooks/use-page-pictures.ts';
@@ -34,6 +36,7 @@ import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
 import { OlderDesign } from './detail/older-design.tsx';
 import { PagesComing, PagesMissing, PicturesBroken, ReadCount } from './detail/read-count.tsx';
+import { useCommentLayer } from './detail/use-comment-layer.tsx';
 import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
@@ -79,6 +82,11 @@ export interface DesignDocumentProps {
   readonly approve?: 'here' | 'host';
   /** Told what is on screen whenever it moves; `null`: there is no design to say yes to (none, or it cannot be read). */
   readonly onDesign?: ((seen: SpecSeen | null) => void) | undefined;
+  /**
+   * The host stands its own buttons at the foot of the pages: it is given the empty place for them while the version waits for a yes, and `null`
+   * when the place goes. Nothing of this view is put in it.
+   */
+  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
   /** The document has the screen to itself: the open page stands in the address. */
   readonly inAddress?: boolean;
   /** The host has the task's title right above: it is not said twice. */
@@ -95,6 +103,7 @@ export function DesignDocument({
   stamp = '',
   approve = 'here',
   onDesign,
+  onActions,
   inAddress = false,
   titled = false,
   none,
@@ -143,6 +152,7 @@ export function DesignDocument({
       machine={machine}
       other={otherVersion(shown, now)}
       now={now}
+      onActions={onActions}
       onDesign={onDesign}
       onRead={setHeld}
       unsure={read.kind === 'failed' ? { why: read.why, onRetry: askAgain } : null}
@@ -171,6 +181,7 @@ function DesignReading({
   inAddress,
   title,
   onDesign,
+  onActions,
   onRead,
   onRefused,
   unsure,
@@ -187,6 +198,7 @@ function DesignReading({
   readonly inAddress: boolean;
   readonly title: string | null;
   readonly onDesign: ((seen: SpecSeen | null) => void) | undefined;
+  readonly onActions: ((place: HTMLElement | null) => void) | undefined;
   readonly onRead: (design: DesignView) => void;
   readonly onRefused: () => void;
   /** The design could not be read again: what stands here is the last one, so nobody knows whether it still waits. */
@@ -268,19 +280,25 @@ function DesignReading({
   // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
   // design itself could be read just now.
   const known = unsure === null;
+  const comments = useDesignComments(store, machine, task);
+  const layer = useCommentLayer(
+    comments,
+    design.pages.find(page => page.id === open),
+  );
   // A second tap meant for "Next page" or "Try again" never says the yes, here or in an item, whose buttons move when a short page follows a long
   // one or the last picture makes the page longer: it takes a press only once this view has stood still for a moment.
   const still = useStill(
-    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)} ${String(stands)}`,
+    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)} ${String(stands)} ${String(layer.foot === null)}`,
     APPROVE_SETTLE_MS,
   );
   const whole = known && stands && still && missing.length === 0 && coming === 0;
+  const asks = now.agenda;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
     // After a read that failed the host is told anew once one works: `known` moves with it, though the version is the same.
-    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole } : null);
-  }, [task.id, version, now.version, canApprove, whole, known]);
+    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole, asks } : null);
+  }, [task.id, version, now.version, canApprove, whole, known, asks]);
   const readOther = (next: DesignView): void => {
     setFailed(null);
     setSettled(false);
@@ -330,13 +348,18 @@ function DesignReading({
         {coming === 0 && stands ? null : <PagesComing here={coming === 0} key={coming === 0 ? open : ''} />}
       </>
     );
+  // The host's own buttons, held or not, stand here for as long as the version waits.
+  const hosts = !mine && onActions !== undefined && design.state === 'waits';
+  const hostPlace = useHostPlace(onActions);
   // The yes, or what holds it, stays in sight while this view's reader reads. Where a later version counts, the line that says so stays there instead.
-  const foot = mine && now.version === version && (button !== null || counted || unsure !== null);
+  const foot =
+    hosts ||
+    (mine && now.version === version && (button !== null || counted || unsure !== null || layer.foot !== null));
   return (
     <div className="fy-item-work" data-design={design.state} data-foot={foot ? '' : undefined} data-task={task.id}>
       <WorkDocument
         actions={
-          button === null && !counted && unsure === null
+          button === null && !counted && unsure === null && !hosts && layer.foot === null
             ? undefined
             : (go, next) => (
                 <div className="fy-work-doc__yes">
@@ -350,6 +373,7 @@ function DesignReading({
                       </button>
                     </p>
                   )}
+                  {layer.foot}
                   {!foot || all.length < 2 ? null : (
                     // Its place stays on the last page: the yes never moves to where this was just pressed.
                     <button
@@ -369,15 +393,19 @@ function DesignReading({
                     </button>
                   )}
                   {button}
+                  {hosts ? <div className="fy-work-doc__host" ref={hostPlace} /> : null}
                 </div>
               )
         }
         before={place.before}
+        beside={layer.beside}
         foot={foot}
+        footAlways={hosts}
         headRef={line}
         note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}
         first={first}
+        over={layer.over}
         page={place.page}
         onEnd={onEnd}
         onShown={setLooked}
@@ -389,6 +417,7 @@ function DesignReading({
         task={task.id}
         terms={task.terms}
         title={title}
+        tools={layer.tools}
         version={version}
       >
         {changes === null || open === undefined ? null : (

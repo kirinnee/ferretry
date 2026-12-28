@@ -23,12 +23,13 @@ import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
 import { insertMessage } from '../store/statements.ts';
-import { existingPatch, projectionOfTopic } from './existing.ts';
+import { existingPatch, keepingGoal, projectionOfTopic } from './existing.ts';
 import {
   type ObjectDb,
   type ObjectWrite,
   insertObject,
   planObject,
+  projectionOf,
   rewriteObject,
   sizeProblem,
   wakeTopic,
@@ -299,5 +300,12 @@ export async function replacedExistingOf(
   if (current === undefined) throw new AskNotFoundError(ref);
   const made = existingPatch(current.document, parsed.topic, parsed.etag);
   if ('problem' in made) throw new AskRefusedError(made.problem, 'invalid');
-  return await ctx.deps.asks.patch(caller, ref, made.document, meta, projectionOfTopic(parsed.topic));
+  const stored = projectionOf(await ctx.deps.store.one<ObjectDb>(planObject(numberOf(ref))));
+  return await ctx.deps.asks.patch(
+    caller,
+    ref,
+    made.document,
+    meta,
+    projectionOfTopic(keepingGoal(parsed.topic, stored)),
+  );
 }

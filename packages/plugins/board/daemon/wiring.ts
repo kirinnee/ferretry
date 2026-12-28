@@ -76,6 +76,9 @@ import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
   BoardService,
+  effectiveAssignee,
+  HeldReady,
+  withDefaultVisibility,
   type BoardCaller,
   BoardSweep,
   requireValidTask,
@@ -98,6 +101,7 @@ import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
+import { AnswerService } from './lib/work/answer-service.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
@@ -170,6 +174,7 @@ export interface BoardWorld {
   readonly ferretTaskIds: (ferret: string) => Promise<readonly string[]>;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  readonly answers: AnswerService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
   /** What a Discovery can put out: a task's design, its versions and its yes. */
@@ -234,6 +239,8 @@ export interface BoardWorld {
   readonly focusCard: (ferret: string) => Promise<FocusTask | undefined>;
   /** `turn.ended` (Conversation): the turn-end check, its failure said, never thrown. */
   readonly turnEnded: (ferret: string) => Promise<void>;
+  /** A ferret stopped: a question it broke off on comes back into sight. */
+  readonly ferretStopped: (ferret: string) => Promise<void>;
   /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
   readonly asksChanged: () => void;
   /** `start.decide` (Ferrets), awaited BEFORE any launch: a start naming a task is refused here when it cannot be handed over. */
@@ -364,7 +371,21 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
   const loops = new KernelLoopDecisions(kernel.state, defs.loops, loopsOn, diagnostics);
   // One of the four and nobody to look: every way to the end asks this one question.
-  const unseen = unseenRead({ loopsOn, kept: async id => await loops.kept(id), get: async id => await store.get(id) });
+  const nobodyLooked = unseenRead({
+    loopsOn,
+    kept: async id => await loops.kept(id),
+    get: async id => await store.get(id),
+  });
+  // A Discovery with a design before the owner is not ended by a "done" either: their yes ends it.
+  const unseen = async (task: Task): Promise<boolean> =>
+    (await nobodyLooked(task)) ||
+    (await answers.isNotTiny(task)) ||
+    (task.work.kind === 'find-out' &&
+      task.work.stage === 'work' &&
+      (await designs.service.requireGo(task, 'done', false).then(
+        () => false,
+        () => true,
+      )));
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
@@ -387,6 +408,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks: askLinks,
     reviews,
     unseen,
+    answered: async task => await answers.judgeAgain(task),
     loopsOn,
     rounds,
     changes: {
@@ -434,6 +456,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     note: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     warn: (message: string) => diagnostics.warn(message),
     beside: async (task: Task, since?: string) => await builtFirst.beside(task, since),
+    laterWords: async (task: Task) => (task.work.triage === undefined ? await builtFirst.laterWords(task) : []),
     designGo: async (task: Task, to: Task['work']['stage'], said: boolean) =>
       await designs.service.requireGo(task, to, said),
   };
@@ -483,6 +506,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       arrived: async (id, caller) => await specs.service.arrived(id, caller),
     },
   );
+  const answers = new AnswerService(workPorts, service, work, async (task, sentence) => {
+    await messages.send(effectiveAssignee(task), sentence, `board-not-tiny-${task.id}`, {
+      task: task.id,
+      start: false,
+    });
+  });
   const designs = designWiring({
     designs: designStoreOf(kernel, serial),
     ports: workPorts,
@@ -707,7 +736,31 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       return here.kind === 'none' ? here.why : undefined;
     },
   });
+  // The task of a plain question goes out of sight, or comes back; asked first, so the checks after it read the task as it stands then.
+  const heldReady = new HeldReady({
+    focusOf: async ferret => await focus.focusOf(ferret),
+    get: async id => await store.get(id),
+    tail: tailEvents,
+    write: async (id, next) => {
+      const written = await service.write<Task | null>(
+        id,
+        async current => {
+          const stored = current === undefined ? null : next(current);
+          if (stored === null) return { task: null, result: null };
+          const valid = requireValidTask(stored === current ? withDefaultVisibility(stored) : stored);
+          return { task: valid, result: valid };
+        },
+        undefined,
+        { archived: 'maintain', keepsSight: true },
+      );
+      if (written !== null) await service.afterWrite({ kind: 'daemon' }, written, [written.projectId]);
+    },
+    note,
+    later: async task => await builtFirst.laterWords(task),
+    warn: diagnostics.warn,
+  });
   const turnEnded = async (ferret: string): Promise<void> => {
+    await heldReady.turnEnded(ferret);
     await builtFirst
       .turnEnded(ferret)
       .then(async judged => judged || (await turnCheck.check(ferret)))
@@ -736,6 +789,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     reviews,
     course,
     loopsOn,
+    plainAnswer: async ferret => await heldReady.isPlainAnswer(ferret),
     unreviewed: unreviewed.afterDone,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
@@ -840,6 +894,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     service,
     store,
     work,
+    answers,
     spec: specs.service,
     designs: designs.service,
     designComments: designs.comments,
@@ -919,6 +974,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       }
     },
     turnEnded,
+    ferretStopped: async (ferret: string) => await heldReady.turnEnded(ferret),
     asksChanged: () => {
       askLinks.invalidate();
     },

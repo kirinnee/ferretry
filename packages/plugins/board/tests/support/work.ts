@@ -20,6 +20,7 @@ import {
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
+import { AnswerService } from '../../daemon/lib/work/answer-service.ts';
 import { type WorkPorts, WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
 import type { MemoryLoopDecisions } from './loop-decisions.ts';
@@ -43,6 +44,8 @@ export const TOPIC = { ferret: 'lead', id: 'A7' } as const;
 export const workWorld = (
   tasks: readonly Task[] = [],
   options: {
+    /** The untriaged tasks of ferrets are parts of a triaged one (`asParts`), so they may begin. */
+    readonly parts?: true;
     readonly helpers?: HelperDirectory;
     readonly moving?: BoardServiceDependencies['moving'];
     /** The archived boards (name of an archived project's board, else `undefined`): the board and Work both ask it. */
@@ -92,7 +95,7 @@ export const workWorld = (
     readonly designUnsettled?: SpecEffects['designUnsettled'];
   } = {},
 ) => {
-  const store = new MemoryBoardStore(tasks);
+  const store = options.parts === true ? MemoryBoardStore.ofParts(tasks) : new MemoryBoardStore(tasks);
   const ports = world({ store });
   const board = new BoardService({
     ...ports,
@@ -256,12 +259,17 @@ export const workWorld = (
       arrived: (id, caller) => spec.arrived(id, caller),
     },
   );
+  /** What a ferret was told when its tiny task turned out not to be tiny. */
+  const notTiny: string[] = [];
+  const answers = new AnswerService(workPorts, board, work, async (_task, sentence) => void notTiny.push(sentence));
   return {
     store,
     ports,
     workPorts,
     board,
     work,
+    answers,
+    notTiny,
     prove,
     rounds,
     spec,

@@ -323,6 +323,8 @@ export class SqliteTaskStore implements BoardStore {
       }
       level = next;
     }
+    // The tasks that came out of a Discovery: its view says how many are open.
+    for (const task of await this.many((card.work.next ?? []).filter(each => !seen.has(each)))) seen.set(task.id, task);
     // One hop of dependencies (what it waits on) and dependents (what waits on it).
     const dependencies = card.dependsOn
       .filter(dependency => this.local(dependency.task.machineId))
