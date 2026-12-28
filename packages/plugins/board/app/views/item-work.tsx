@@ -32,6 +32,8 @@ export interface ItemWorkProps {
   readonly stamp: string;
   readonly approve?: 'here' | 'host';
   readonly onSpec?: (seen: SpecSeen | null) => void;
+  /** Given the empty place at the foot of a design where the item stands its own answers, and `null` when it goes. */
+  readonly onActions?: (place: HTMLElement | null) => void;
 }
 
 const KINDS: readonly unknown[] = ['design', ...TASK_DOCUMENTS, 'cards'];
@@ -47,7 +49,8 @@ export const isItemWorkProps = (props: unknown): props is ItemWorkProps => {
     KINDS.includes(candidate.kind) &&
     typeof candidate.stamp === 'string' &&
     (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
-    (candidate.onSpec === undefined || typeof candidate.onSpec === 'function')
+    (candidate.onSpec === undefined || typeof candidate.onSpec === 'function') &&
+    (candidate.onActions === undefined || typeof candidate.onActions === 'function')
   );
 };
 
@@ -138,6 +141,7 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
           key={state.task.id}
           machine={THIS_MACHINE}
           none={sentence(id, missing(id, 'design'))}
+          onActions={slot.onActions}
           onDesign={slot.onSpec}
           stamp={stamp}
           store={runtime.store}
