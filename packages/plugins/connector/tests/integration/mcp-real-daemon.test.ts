@@ -105,7 +105,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     recommended: 'Red',
     why: 'It is the warm one.',
     after: 'I put it up.',
-  }) as const;
+  });
 
   const raise = async (name: string, item: Readonly<Record<string, unknown>>) => {
     const file = join(project, name);
