@@ -12,6 +12,7 @@ import {
   type LoginFile,
   LoginFileSchema,
   namedAfterMaker,
+  newKeyName,
   restingHalves,
   restingParts,
 } from '../../contract/index.ts';
@@ -210,6 +211,14 @@ describe('setting up one tool', () => {
   });
 });
 
+test('a new key gets the first free number behind the name of the shared one, never a number behind a number', () => {
+  expect(newKeyName('DEEPSEEK_API_KEY', new Set())).toBe('DEEPSEEK_API_KEY_2');
+  expect(newKeyName('DEEPSEEK_API_KEY', new Set(['DEEPSEEK_API_KEY_2']))).toBe('DEEPSEEK_API_KEY_3');
+  expect(newKeyName('DEEPSEEK_API_KEY_2', new Set(['DEEPSEEK_API_KEY', 'DEEPSEEK_API_KEY_2']))).toBe(
+    'DEEPSEEK_API_KEY_3',
+  );
+});
+
 test('a saved key is offered for a maker by its first word, a maker without a word of its own by its name', () => {
   const named = (preset: string | undefined, ...names: string[]) => names.filter(name => namedAfterMaker(name, preset));
   const all = [
@@ -221,6 +230,11 @@ test('a saved key is offered for a maker by its first word, a maker without a wo
     'MY_DEEPSEEK_KEY',
   ];
   expect(named('deepseek', ...all)).toEqual(['DEEPSEEK_API_KEY_2']);
+  // Behind a tool's word stands the maker's: never the key of the tool's own maker, nor of another one.
+  expect(named('microsoft-foundry-api-key', 'ANTHROPIC_FOUNDRY_API_KEY', 'AZURE_KEY', ...all)).toEqual([
+    'ANTHROPIC_FOUNDRY_API_KEY',
+    'AZURE_KEY',
+  ]);
   expect(named('kimi', ...all)).toEqual(['MOONSHOT_API_KEY']);
   expect(named('openai-api-key', ...all)).toEqual(['OPENAI_API_KEY']);
   expect(named('anthropic-api-key', ...all)).toEqual(['ANTHROPIC_API_KEY']);

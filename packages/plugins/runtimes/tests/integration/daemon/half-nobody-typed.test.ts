@@ -13,6 +13,7 @@ setDefaultTimeout(240_000);
 const KEY = 'DEEPSEEK_API_KEY';
 const OWN_KEY = 'DEEPSEEK_API_KEY_2';
 const TAKEN_KEY = 'DEEPSEEK_API_KEY_3';
+const WORK_KEY = 'DEEPSEEK_API_KEY_WORK';
 const SENTENCE =
   "Claude Code uses DeepSeek's own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own.";
 const FILE = 'logins/ds.yaml';
@@ -150,4 +151,15 @@ it('set up with a key of its own in one write, the waiting ferret starts again b
   expect(after.environment.resting).toBeUndefined();
   expect(after.environment.restingParts).toBeUndefined();
   expect(after.environment.missingSecrets).toEqual([]);
+
+  // The same choice with a key that was saved before: no login uses it yet, and it is taken. One nobody saved is not.
+  await t.put(FILE, before);
+  const chosen = { ...change, choice: { secret: WORK_KEY } };
+  const nobody = await daemon.call('POST', '/v1/logins/changes', chosen);
+  expect(nobody.status).toBe(409);
+  expect(nobody.text).toContain(`No key is saved as ${WORK_KEY} on this machine`);
+  await ok('POST', '/v1/secrets', { name: WORK_KEY, value: 'made-up-key-saved-before', onlyNew: true });
+  const picked = await ok('POST', '/v1/logins/changes', chosen);
+  expect(await ok('POST', `/v1/logins/changes/${picked.id as string}/apply`, {})).toEqual({ outcome: 'applied' });
+  expect(await text()).toContain(WORK_KEY);
 });

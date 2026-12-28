@@ -361,7 +361,7 @@ function PresetForm({
       return;
     }
     for (const value of keys.values()) {
-      const issue = keyTextIssue(value, held);
+      const issue = keyTextIssue(value, held, preset.origin !== 'built-in');
       if (issue !== undefined) {
         changes.refuse(issue);
         return;
