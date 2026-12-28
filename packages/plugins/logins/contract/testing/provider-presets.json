@@ -1168,308 +1168,6 @@
       ]
     },
     {
-      "id": "openai-api-key",
-      "label": "OpenAI API key",
-      "harness": "codex",
-      "summary": "An OpenAI platform API key, billed per token, through the Responses API.",
-      "group": "popular",
-      "docs": "https://developers.openai.com/codex/config-advanced",
-      "origin": "built-in",
-      "variables": [
-        {
-          "name": "OPENAI_API_KEY",
-          "kind": "secret",
-          "secret": "OPENAI_API_KEY",
-          "required": true,
-          "allowEmpty": false,
-          "harnesses": ["codex"]
-        }
-      ],
-      "models": [],
-      "test": {
-        "available": true,
-        "spends": "nothing",
-        "note": "Lists the models the key can use. Spends nothing."
-      },
-      "quota": {
-        "source": "transcript-pricing",
-        "note": "OpenAI reports usage only to an admin key, so cost is counted from the transcript at OpenAI's prices."
-      },
-      "unverified": [],
-      "verified": "2026-10-16",
-      "offered": {
-        "available": true
-      },
-      "halves": [
-        {
-          "harness": "codex",
-          "offered": {
-            "available": true
-          },
-          "models": []
-        }
-      ],
-      "detect": {
-        "hosts": ["api.openai.com"],
-        "variables": ["OPENAI_API_KEY"],
-        "keyPrefixes": ["sk-proj-", "sk-svcacct-"]
-      }
-    },
-    {
-      "id": "azure-openai",
-      "label": "Azure OpenAI",
-      "harness": "codex",
-      "summary": "Your Azure OpenAI resource with its API key. The model is your deployment name. Entra ID sign-in is not supported.",
-      "group": "cloud",
-      "docs": "https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/codex",
-      "origin": "built-in",
-      "variables": [
-        {
-          "name": "AZURE_OPENAI_RESOURCE",
-          "kind": "plain",
-          "value": "",
-          "required": true,
-          "allowEmpty": false,
-          "description": "the resource name, as in <name>.openai.azure.com",
-          "harnesses": ["codex"]
-        },
-        {
-          "name": "AZURE_OPENAI_API_KEY",
-          "kind": "secret",
-          "secret": "AZURE_OPENAI_API_KEY",
-          "required": true,
-          "allowEmpty": false,
-          "harnesses": ["codex"]
-        }
-      ],
-      "models": [],
-      "test": {
-        "available": true,
-        "spends": "nothing",
-        "note": "Lists the models on your resource. Spends nothing."
-      },
-      "quota": {
-        "source": "transcript-pricing",
-        "note": "Azure reports quota in the portal only, so cost is counted from the transcript."
-      },
-      "unverified": [
-        "The Test lists models on the v1 endpoint with the api-key header; Microsoft's Codex guide does not describe a test."
-      ],
-      "verified": "2026-10-16",
-      "offered": {
-        "available": true
-      },
-      "halves": [
-        {
-          "harness": "codex",
-          "offered": {
-            "available": true
-          },
-          "models": []
-        }
-      ],
-      "detect": {
-        "hosts": ["openai.azure.com"],
-        "variables": ["AZURE_OPENAI_*"],
-        "keyPrefixes": []
-      }
-    },
-    {
-      "id": "mistral",
-      "label": "Mistral",
-      "harness": "codex",
-      "summary": "Your Mistral API key, through Mistral's Responses API.",
-      "docs": "https://docs.mistral.ai/studio/conversations/responses",
-      "origin": "built-in",
-      "variables": [
-        {
-          "name": "MISTRAL_API_KEY",
-          "kind": "secret",
-          "secret": "MISTRAL_API_KEY",
-          "required": true,
-          "allowEmpty": false,
-          "harnesses": ["codex"]
-        }
-      ],
-      "models": [],
-      "test": {
-        "available": true,
-        "spends": "nothing",
-        "note": "Lists the models the key can use. Spends nothing."
-      },
-      "quota": {
-        "source": "transcript-pricing",
-        "note": "Mistral reports no balance to an API key, so cost is counted from the transcript where the model has a price."
-      },
-      "unverified": [
-        "Mistral's Responses API is stateless, so Codex features that resume a response on the server do not work.",
-        "Mistral's docs show the Responses endpoint on https://api.mistral.ai/v1 and also describe an OpenAI-compatible route under /openai/v1; this preset uses the first, as the Responses reference does.",
-        "The default model is Mistral Large 4 (`mistral-large-4`, the id its Responses API page uses); no Codex run against Mistral was made when this preset was written."
-      ],
-      "verified": "2026-11-27",
-      "offered": {
-        "available": true
-      },
-      "halves": [
-        {
-          "harness": "codex",
-          "offered": {
-            "available": true
-          },
-          "models": []
-        }
-      ],
-      "detect": {
-        "hosts": ["api.mistral.ai"],
-        "variables": ["MISTRAL_*"],
-        "keyPrefixes": []
-      }
-    },
-    {
-      "id": "ollama-codex",
-      "label": "Ollama (local)",
-      "harness": "codex",
-      "summary": "A model Ollama serves on this machine. Nothing leaves the machine.",
-      "group": "self-hosted",
-      "docs": "https://docs.ollama.com/integrations/codex",
-      "origin": "built-in",
-      "variables": [],
-      "models": [],
-      "test": {
-        "available": true,
-        "spends": "nothing",
-        "note": "Asks Ollama on this machine which models it has. Nothing leaves the machine."
-      },
-      "quota": {
-        "source": "none",
-        "note": "A local model has no quota and no bill."
-      },
-      "unverified": [
-        "Ollama's Responses API is stateless, so Codex features that resume a response on the server do not work."
-      ],
-      "verified": "2026-10-16",
-      "offered": {
-        "available": true
-      },
-      "halves": [
-        {
-          "harness": "codex",
-          "offered": {
-            "available": true
-          },
-          "models": []
-        }
-      ],
-      "detect": {
-        "hosts": [],
-        "variables": ["OLLAMA_*"],
-        "keyPrefixes": []
-      }
-    },
-    {
-      "id": "github-copilot-api-key",
-      "label": "GitHub Copilot token",
-      "harness": "codex",
-      "summary": "A fine-grained GitHub token, on the Claude, GPT and Gemini models your Copilot plan includes.",
-      "group": "popular",
-      "docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli",
-      "origin": "built-in",
-      "variables": [
-        {
-          "name": "COPILOT_GITHUB_TOKEN",
-          "kind": "secret",
-          "secret": "COPILOT_GITHUB_TOKEN",
-          "required": true,
-          "allowEmpty": false,
-          "description": "the fine-grained GitHub token, sent as a bearer token",
-          "harnesses": ["copilot"]
-        }
-      ],
-      "models": [],
-      "test": {
-        "available": true,
-        "spends": "nothing",
-        "note": "Reads who the token belongs to. Spends nothing."
-      },
-      "quota": {
-        "source": "none",
-        "note": "Copilot bills AI credits against the plan; this build shows no remaining allowance."
-      },
-      "unverified": [
-        "A classic ghp_ token is refused by Copilot; use a fine-grained token with the Copilot Requests permission.",
-        "Which models the token can use depends on the Copilot plan and the organization policy."
-      ],
-      "verified": "2026-11-28",
-      "offered": {
-        "available": true
-      },
-      "halves": [
-        {
-          "harness": "copilot",
-          "offered": {
-            "available": true
-          },
-          "models": []
-        }
-      ],
-      "detect": {
-        "hosts": ["api.github.com", "api.githubcopilot.com"],
-        "variables": ["COPILOT_GITHUB_TOKEN"],
-        "keyPrefixes": ["github_pat_"]
-      }
-    },
-    {
-      "id": "kiro-api-key",
-      "label": "Kiro API key",
-      "harness": "codex",
-      "summary": "A Kiro API key, on the models your Kiro plan includes.",
-      "group": "popular",
-      "docs": "https://kiro.dev/docs/getting-started/authentication/",
-      "origin": "built-in",
-      "variables": [
-        {
-          "name": "KIRO_API_KEY",
-          "kind": "secret",
-          "secret": "KIRO_API_KEY",
-          "required": true,
-          "allowEmpty": false,
-          "description": "the Kiro API key, handed to the Kiro CLI as KIRO_API_KEY",
-          "harnesses": ["kiro"]
-        }
-      ],
-      "models": [],
-      "test": {
-        "available": false,
-        "reason": "Kiro has no read-only call Ferretry can use to check a key without a sign-in, so the key is tried when a ferret starts."
-      },
-      "quota": {
-        "source": "none",
-        "note": "Kiro bills against your plan's credits; this build shows no remaining allowance."
-      },
-      "unverified": [
-        "Which Kiro plans can create an API key, and which models a key can use, depends on the plan; Ferretry could not check a real key.",
-        "Kiro tries its own browser sign-in first and the key second; Ferretry never drives the browser sign-in."
-      ],
-      "verified": "2026-12-02",
-      "offered": {
-        "available": true
-      },
-      "halves": [
-        {
-          "harness": "kiro",
-          "offered": {
-            "available": true
-          },
-          "models": []
-        }
-      ],
-      "detect": {
-        "hosts": [],
-        "variables": ["KIRO_API_KEY"],
-        "keyPrefixes": []
-      }
-    },
-    {
       "id": "baseten",
       "label": "Baseten",
       "harness": "claude-code",
@@ -2042,6 +1740,308 @@
       "detect": {
         "hosts": ["api.together.ai", "api.together.xyz"],
         "variables": ["TOGETHER_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "openai-api-key",
+      "label": "OpenAI API key",
+      "harness": "codex",
+      "summary": "An OpenAI platform API key, billed per token, through the Responses API.",
+      "group": "popular",
+      "docs": "https://developers.openai.com/codex/config-advanced",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "OPENAI_API_KEY",
+          "kind": "secret",
+          "secret": "OPENAI_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["codex"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Lists the models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "OpenAI reports usage only to an admin key, so cost is counted from the transcript at OpenAI's prices."
+      },
+      "unverified": [],
+      "verified": "2026-10-16",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.openai.com"],
+        "variables": ["OPENAI_API_KEY"],
+        "keyPrefixes": ["sk-proj-", "sk-svcacct-"]
+      }
+    },
+    {
+      "id": "azure-openai",
+      "label": "Azure OpenAI",
+      "harness": "codex",
+      "summary": "Your Azure OpenAI resource with its API key. The model is your deployment name. Entra ID sign-in is not supported.",
+      "group": "cloud",
+      "docs": "https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/codex",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "AZURE_OPENAI_RESOURCE",
+          "kind": "plain",
+          "value": "",
+          "required": true,
+          "allowEmpty": false,
+          "description": "the resource name, as in <name>.openai.azure.com",
+          "harnesses": ["codex"]
+        },
+        {
+          "name": "AZURE_OPENAI_API_KEY",
+          "kind": "secret",
+          "secret": "AZURE_OPENAI_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["codex"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Lists the models on your resource. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Azure reports quota in the portal only, so cost is counted from the transcript."
+      },
+      "unverified": [
+        "The Test lists models on the v1 endpoint with the api-key header; Microsoft's Codex guide does not describe a test."
+      ],
+      "verified": "2026-10-16",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["openai.azure.com"],
+        "variables": ["AZURE_OPENAI_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "mistral",
+      "label": "Mistral",
+      "harness": "codex",
+      "summary": "Your Mistral API key, through Mistral's Responses API.",
+      "docs": "https://docs.mistral.ai/studio/conversations/responses",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "MISTRAL_API_KEY",
+          "kind": "secret",
+          "secret": "MISTRAL_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["codex"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Lists the models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Mistral reports no balance to an API key, so cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "Mistral's Responses API is stateless, so Codex features that resume a response on the server do not work.",
+        "Mistral's docs show the Responses endpoint on https://api.mistral.ai/v1 and also describe an OpenAI-compatible route under /openai/v1; this preset uses the first, as the Responses reference does.",
+        "The default model is Mistral Large 4 (`mistral-large-4`, the id its Responses API page uses); no Codex run against Mistral was made when this preset was written."
+      ],
+      "verified": "2026-11-27",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.mistral.ai"],
+        "variables": ["MISTRAL_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "ollama-codex",
+      "label": "Ollama (local)",
+      "harness": "codex",
+      "summary": "A model Ollama serves on this machine. Nothing leaves the machine.",
+      "group": "self-hosted",
+      "docs": "https://docs.ollama.com/integrations/codex",
+      "origin": "built-in",
+      "variables": [],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Asks Ollama on this machine which models it has. Nothing leaves the machine."
+      },
+      "quota": {
+        "source": "none",
+        "note": "A local model has no quota and no bill."
+      },
+      "unverified": [
+        "Ollama's Responses API is stateless, so Codex features that resume a response on the server do not work."
+      ],
+      "verified": "2026-10-16",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": [],
+        "variables": ["OLLAMA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "github-copilot-api-key",
+      "label": "GitHub Copilot token",
+      "harness": "codex",
+      "summary": "A fine-grained GitHub token, on the Claude, GPT and Gemini models your Copilot plan includes.",
+      "group": "popular",
+      "docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "COPILOT_GITHUB_TOKEN",
+          "kind": "secret",
+          "secret": "COPILOT_GITHUB_TOKEN",
+          "required": true,
+          "allowEmpty": false,
+          "description": "the fine-grained GitHub token, sent as a bearer token",
+          "harnesses": ["copilot"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Reads who the token belongs to. Spends nothing."
+      },
+      "quota": {
+        "source": "none",
+        "note": "Copilot bills AI credits against the plan; this build shows no remaining allowance."
+      },
+      "unverified": [
+        "A classic ghp_ token is refused by Copilot; use a fine-grained token with the Copilot Requests permission.",
+        "Which models the token can use depends on the Copilot plan and the organization policy."
+      ],
+      "verified": "2026-11-28",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "copilot",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.github.com", "api.githubcopilot.com"],
+        "variables": ["COPILOT_GITHUB_TOKEN"],
+        "keyPrefixes": ["github_pat_"]
+      }
+    },
+    {
+      "id": "kiro-api-key",
+      "label": "Kiro API key",
+      "harness": "codex",
+      "summary": "A Kiro API key, on the models your Kiro plan includes.",
+      "group": "popular",
+      "docs": "https://kiro.dev/docs/getting-started/authentication/",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "KIRO_API_KEY",
+          "kind": "secret",
+          "secret": "KIRO_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "description": "the Kiro API key, handed to the Kiro CLI as KIRO_API_KEY",
+          "harnesses": ["kiro"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": false,
+        "reason": "Kiro has no read-only call Ferretry can use to check a key without a sign-in, so the key is tried when a ferret starts."
+      },
+      "quota": {
+        "source": "none",
+        "note": "Kiro bills against your plan's credits; this build shows no remaining allowance."
+      },
+      "unverified": [
+        "Which Kiro plans can create an API key, and which models a key can use, depends on the plan; Ferretry could not check a real key.",
+        "Kiro tries its own browser sign-in first and the key second; Ferretry never drives the browser sign-in."
+      ],
+      "verified": "2026-12-02",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "kiro",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": [],
+        "variables": ["KIRO_API_KEY"],
         "keyPrefixes": []
       }
     }
