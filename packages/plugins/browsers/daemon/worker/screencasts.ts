@@ -64,7 +64,7 @@ export class Screencasts {
 
   /** The time between pictures the cast of this page wants: Chrome is held to it, so what it renders, encodes and hands over follows the quickest viewer. */
   setPace(id: string, castMs: number): void {
-    this.paces.set(id, castMs);
+    this.paces.set(id, process.env.FY_PM_NOACK === '1' ? 0 : castMs);
     const cast = this.casts.get(id);
     cast?.acks.changed();
   }
