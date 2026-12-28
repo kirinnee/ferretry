@@ -15,7 +15,7 @@ export async function isNewCommit(spawn: Pick<SpawnPort, 'run'>, folder: string)
   const says = async (args: readonly string[]): Promise<number | null> =>
     (
       await spawn.run('git', [...HARDENED_GIT_ARGUMENTS, '-C', folder, 'rev-parse', '--quiet', ...args], {
-        env: gitEnvironment(),
+        env: gitEnvironment({}, true),
         timeout: GIT_WAIT,
       })
     ).exitCode;

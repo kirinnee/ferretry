@@ -55,7 +55,7 @@ describe('is a commit here new work', () => {
     'a %s that waits for its commit is no new work',
     async what => {
       await git('checkout', '-q', 'right');
-      expect(await git(what, what === 'revert' ? 'left' : 'left')).not.toBe(0);
+      expect(await git(what, 'left')).not.toBe(0);
       expect(await isNewCommit(real, join(home, 'repo'))).toBe(false);
       await git(what, '--abort');
       expect(await isNewCommit(real, join(home, 'repo'))).toBe(true);
