@@ -598,7 +598,7 @@ describe('the agent browser’s clipboard, by where its window is drawn', () => 
 describe('the picture that stopped, through the launched browser', () => {
   test('hands the word that the picture stopped on to the one who asked for the picture', async () => {
     // Arrange: a launched browser, and a worker that answers the start of a cast
-    const w = world({ modes: { mode: async () => 'headless', display: DISPLAY } });
+    const w = world();
     const browser = await w.launcher.launch(VIEWPORT);
     const worker = w.workers[0];
     const stopped: string[] = [];
