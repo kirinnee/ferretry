@@ -52,3 +52,18 @@ claude:
       label: Qwen3.6 Flash (pay-as-you-go)
       tier: fast
       context: 1000000
+opencode:
+  models:
+    - id: qwen3.7-plus
+      price:
+        provider: alibaba
+        input: 0.4
+        output: 1.6
+        cacheRead: 0.04
+        cacheWrite: 0.5
+        source: https://www.alibabacloud.com/help/en/model-studio/model-pricing
+        verified: '2026-10-20'
+      label: Qwen3.7 Plus
+      tier: balanced
+      context: 1000000
+      default: true
