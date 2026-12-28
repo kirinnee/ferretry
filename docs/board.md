@@ -882,9 +882,25 @@ never the owner on the strength of arriving at loopback: it is governed like any
   the tasks instead of the feature: if it asked for public tasks and none of them declares a visibility, it prints
   that the daemon predates public and private tasks, shows everything, and names `daemon update`.
 
-**A task's own page** says what it is (Discovery, Make, Act or Watch) beside its number.
+**A task's own page** says what it is (Discovery, Make, Act or Watch) beside its number. On top stands the ask it is from ("From your ask" when a person
+asked), and on a task that came out of a Discovery the way to what it found.
 
-**On the Board** (Board, List, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
+**Three ways to read the Board**, remembered per device: **Board** (lanes), **List** (groups by lane, a few facts a line) and **Table**. Tree, Dependencies
+and Archive are visits under More views.
+
+**The Table** (`app/lib/task-table.ts`; the owner, 28 Dec 2026: "<task name> <status> THATS ALL and open the card for more info", and later that all the
+tasks an ask converts into "should all be of its own line"). One line for each task that goes on: its name, its type and its status. There is no line for the
+ask and no record of it; each next task of a Discovery is a line of its own.
+
+- **What stands there:** the open tasks. "Needs you" comes first, then Doing, Discovery, Spec, Ready, Triage, Proving, Built, Parked, the newest touched first. A
+  Discovery that ended has left; the status Done shows it, with where the work goes on. A Discovery that is looked at says Doing.
+- **"Needs you":** an open question on the task waits for the owner, or the task is theirs and is built to be tried.
+- **Asked by me** (how it opens): tasks a person asked for (`askedBy: person`, else `origin: human`) that are no step under another one, private ones too. Whatever
+  needs the owner stands there as well, a ferret's own step included. **All** adds the ferrets' own. It changes what is shown and no right.
+- Whose, type and status are kept per device (`fy-board-table-v1`). They narrow what was read: 50 tasks of a lane at a time, "Show more tasks" reads on, and until
+  all are read a question on a task that is not read yet is not on top.
+
+**On the Board** (Board, List, Table, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
 toggle brings the rest back, each private task under its `humanParent` where it has one. Both on a desktop and on a phone the toggle
 is inside the opened Filters (a panel under the toolbar line, a sheet on a phone), first among the fields; while Show private
 is switched on the number on the closed Filters button counts it (one more), so tasks that stand on the board are never

@@ -1,5 +1,5 @@
 /**
- * ONE TASK, DRAWN: a short top that is always there (title, stage, who, then the premise, the context and the ask as small cards, each only
+ * ONE TASK, DRAWN: a short top that is always there (title, stage, who, then the ask, the premise and the context as small cards, each only
  * when there is one, and a question that waits for the reader), and under it one tab for each thing the task has (`lib/task-tabs.ts` says which
  * and which is open first). Spec, plans, discovery and result are documents, drawn whole (`work-document.tsx`).
  *
@@ -23,6 +23,7 @@ import { useDesignAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
+import { taskAsker } from '../../lib/board-human.ts';
 import { runningOn } from '../../lib/board-model.ts';
 import { WORK_KIND_HINT } from '../../lib/board-work-lanes.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
@@ -209,6 +210,9 @@ export function TaskPage({
     [task, children],
   );
   const from = discoveriesOf(task.work);
+  // The Discovery it came OUT of; the ones made on its way are not where the wish began.
+  const foundBy = task.work.origin?.kind === 'discovery' ? task.work.origin.of : undefined;
+  const mine = taskAsker(task) === 'person';
   const next = task.work.next ?? NO_ORDER;
   const nextTasks = (
     <NextTasks ids={next} machine={machine.connection} now={now} onNavigate={onNavigate} store={store} />
@@ -394,6 +398,36 @@ export function TaskPage({
             </SegmentCard>
           </div>
         )}
+        <div data-section="ask">
+          <SegmentCard
+            label={mine ? 'From your ask' : 'Ask'}
+            note={
+              <AskOrigin
+                names={names}
+                now={now}
+                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
+                task={task}
+              />
+            }
+            short
+            segment="wanted"
+          >
+            <AskSection names={names} renderProse={draw} task={task} />
+            {foundBy === undefined ? null : (
+              <p className="fy-board-detail__found">
+                <button
+                  className="fy-board-detail__link"
+                  data-found-by={foundBy}
+                  onClick={() => pick('from-discovery')}
+                  type="button"
+                >
+                  What the Discovery found
+                </button>{' '}
+                <span className="fy-board-detail__quiet">{formatTaskRef({ id: foundBy })}</span>
+              </p>
+            )}
+          </SegmentCard>
+        </div>
         {written(task.premise) ? (
           <div data-section="premise">
             <SegmentCard label="Premise" short segment="based">
@@ -408,23 +442,6 @@ export function TaskPage({
             </SegmentCard>
           </div>
         ) : null}
-        <div data-section="ask">
-          <SegmentCard
-            label="Ask"
-            note={
-              <AskOrigin
-                names={names}
-                now={now}
-                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
-                task={task}
-              />
-            }
-            short
-            segment="wanted"
-          >
-            <AskSection names={names} renderProse={draw} task={task} />
-          </SegmentCard>
-        </div>
       </div>
       <PageTabs
         base={base}

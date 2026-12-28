@@ -1,7 +1,7 @@
 /** THE PAGE OF A TASK: a short top that is always there, and a tab for each thing the task has. Every word is invented. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ReactElement } from 'react';
-import { ensureDom, interact, type Mounted, mount, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -83,17 +83,26 @@ const sections = (root: ParentNode): (string | null)[] =>
   [...root.querySelectorAll('[data-section]')].map(node => node.getAttribute('data-section'));
 
 describe('the top of a task', () => {
-  it('has the title, the stage and who, then the premise, the context and the ask as cards, whichever tab is open', async () => {
+  it('has the title, the stage and who, then the ask, the premise and the context as cards, whichever tab is open', async () => {
     const { root } = await open(specTask({ premise: 'The kettle is cold.', context: 'It is winter.' }));
-    const top = ['header', 'premise', 'context', 'ask'];
+    const top = ['header', 'ask', 'premise', 'context'];
     expect(sections(root).slice(0, 4)).toEqual(top);
     expect([...root.querySelectorAll('.kt-seg-card__label')].map(label => label.textContent)).toEqual([
+      'Ask',
       'Premise',
       'Context',
-      'Ask',
     ]);
     await openTab(root, 'history');
     expect(sections(root)).toEqual([...top, 'history']);
+  });
+
+  it('says "From your ask" of what a person asked for, with the way to what the Discovery found', async () => {
+    const origin = { kind: 'discovery', of: 'F7', change: 'the water starts at six' };
+    const { root } = await open(boardTask('F1', { askedBy: 'person', work: { kind: 'make', stage: 'work', origin } }));
+    expect(root.querySelector('.kt-seg-card__label')?.textContent).toBe('From your ask');
+    const found = must(root.querySelector<HTMLElement>('[data-found-by="F7"]'), 'what the Discovery found');
+    await interact(() => found.click());
+    expect(tabsOf(root).open).toBe('from-discovery');
   });
 
   it('leaves out the cards of what was never written', async () => {
