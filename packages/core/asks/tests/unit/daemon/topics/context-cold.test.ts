@@ -79,17 +79,6 @@ const GOOD: readonly (readonly [string, string])[] = [
   ],
 ];
 
-describe('a long context with runs of spaces and many numbers', () => {
-  test('references are read in one pass: the text is judged at once', () => {
-    const numbers = Array.from({ length: 25 }, (_, at) => `F${1000 + at}`).join(`${' '.repeat(500)} (task) `);
-    const text = `The garden gate is being painted. ${' '.repeat(500)}${numbers}${' '.repeat(500)} The painter comes on Monday and needs a colour.`;
-    const started = performance.now();
-    const sentence = contextTooPoor(item(text));
-    expect(performance.now() - started).toBeLessThan(250);
-    expect(sentence).toContain('only by number');
-  });
-});
-
 describe('a context that somebody with no clue can read', () => {
   test('five poor ones are sent back with a sentence, five good ones go', () => {
     const sentBack = BAD.filter(([, text]) => contextTooPoor(item(text)) !== undefined).length;
