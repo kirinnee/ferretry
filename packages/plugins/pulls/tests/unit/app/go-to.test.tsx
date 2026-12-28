@@ -3,7 +3,7 @@ import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useState } from 'react';
 import { findPlace, commentName, placeKey } from '../../../app/features/pr-page/place.ts';
-import { HERE, MISSING_MS, useGoTo } from '../../../app/lib/go-to.ts';
+import { HERE, MISSING_MS, STAY_MS, useGoTo } from '../../../app/lib/go-to.ts';
 import type { ThingPlace } from '../../../app/lib/thing.ts';
 
 // The rows touch the window and the clock before the first page is mounted: alone, no other file has made a window yet.
@@ -98,6 +98,28 @@ describe('finding a place', () => {
     expect(findPlace(diff, { path: 'a.ts' }).map(each => each.dataset.diffFile)).toEqual(['a.ts']);
   });
 
+  it('finds an unchanged line of the old side in one column, and once where both halves show it', () => {
+    const one = document.createElement('div');
+    const row = (side: string, number: number, was: number) =>
+      `<i data-diff-path="a.ts" data-diff-side="${side}" data-diff-number="${number}" data-diff-was="${was}"></i>`;
+    one.innerHTML = row('right', 20, 10);
+    const at = { path: 'a.ts', line: 10, side: 'left' } as const;
+    expect(findPlace(one, at).map(each => each.dataset.diffNumber)).toEqual(['20']);
+    one.innerHTML = row('right', 20, 10) + row('left', 10, 10);
+    expect(findPlace(one, at).map(each => each.dataset.diffSide)).toEqual(['left']);
+    expect(findPlace(one, { path: 'a.ts', line: 10 })).toEqual([]);
+  });
+
+  it('leads to the sentence that says the place is gone', () => {
+    const page = document.createElement('div');
+    page.innerHTML =
+      '<section data-diff-file="a.ts"><p data-diff-gone="a.ts">gone</p></section><p data-diff-gone="b.ts">no file</p>';
+    const said = (at: ThingPlace) => findPlace(page, at).map(each => each.textContent);
+    expect(said({ path: 'a.ts', line: 9 })).toEqual(['gone']);
+    expect(said({ path: 'b.ts' })).toEqual(['no file']);
+    expect(said({ path: 'c.ts', line: 1 })).toEqual([]);
+  });
+
   it('knows a comment by the name in its own address', () => {
     expect(commentName('https://github.com/octo/demo/pull/7#discussion_r5')).toBe('discussion_r5');
     expect(commentName('https://github.com/octo/demo/pull/7')).toBeUndefined();
@@ -107,5 +129,83 @@ describe('finding a place', () => {
   it('asked for again is another going', () => {
     expect(placeKey(comment, 1)).not.toBe(placeKey(comment, 2));
     expect(placeKey(undefined, 1)).toBe('');
+  });
+});
+
+describe('keeping the place while the page fills', () => {
+  /** What a browser would say of the place: it moves down when something comes in above it. */
+  const laidOut = () => {
+    const put = [
+      rememberOwn(Element.prototype, 'scrollIntoView'),
+      rememberOwn(Element.prototype, 'getBoundingClientRect'),
+    ];
+    const seen = { top: 100, brought: 0 };
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      return { top: this.hasAttribute('data-gh-at') ? seen.top : 0, height: 10 } as DOMRect;
+    };
+    Element.prototype.scrollIntoView = () => {
+      seen.brought += 1;
+      seen.top = 100;
+    };
+    const putBack = (): void => {
+      for (const back of put) back();
+    };
+    return { seen, putBack };
+  };
+  function Filling({ stay }: { readonly stay: 'marked' | 'moment' }) {
+    const [parts, setParts] = useState(0);
+    const [root, setRoot] = useState<HTMLElement | null>(null);
+    useGoTo(root, within => findPlace(within, comment), placeKey(comment, 1), true, stay);
+    return (
+      <div data-filling="" ref={setRoot}>
+        <button onClick={() => setParts(count => count + 1)} type="button">
+          more
+        </button>
+        {Array.from({ length: parts }, (_, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: parts are only added
+          <p key={index}>a part</p>
+        ))}
+        <p data-gh-at="issuecomment-2" key={parts > 1 ? 'anew' : 'first'}>
+          two
+        </p>
+      </div>
+    );
+  }
+  const more = async (container: Element): Promise<void> => {
+    await interact(() => must(container.querySelector('button'), 'more').click());
+    await interact(async () => await Promise.resolve());
+  };
+
+  it('brings it back when a part comes in above it, also when it was drawn anew, until the person scrolls', async () => {
+    const { seen, putBack } = laidOut();
+    const mounted = await mount(<Filling stay="marked" />);
+    expect(seen.brought).toBe(1);
+    await more(mounted.container);
+    expect(seen.brought).toBe(1);
+    seen.top = 400;
+    await more(mounted.container);
+    expect(seen.brought).toBe(2);
+    expect(mounted.container.querySelectorAll(`[${HERE}]`)).toHaveLength(1);
+    await interact(() =>
+      must(mounted.container.querySelector('[data-filling]'), 'the page').dispatchEvent(
+        new Event('wheel', { bubbles: true }),
+      ),
+    );
+    seen.top = 700;
+    await more(mounted.container);
+    expect(seen.brought).toBe(2);
+    await mounted.unmount();
+    putBack();
+  });
+
+  it('marks lines for a moment only', async () => {
+    jest.useFakeTimers();
+    const mounted = await mount(<Filling stay="moment" />);
+    expect(mounted.container.querySelectorAll(`[${HERE}]`)).toHaveLength(1);
+    await interact(() => {
+      jest.advanceTimersByTime(STAY_MS + 1);
+    });
+    expect(mounted.container.querySelectorAll(`[${HERE}]`)).toHaveLength(0);
+    await mounted.unmount();
   });
 });

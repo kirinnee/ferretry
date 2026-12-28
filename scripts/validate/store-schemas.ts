@@ -811,6 +811,30 @@ const EXTRA: readonly { readonly id: string; readonly file: string; readonly nam
   },
 ];
 
+/**
+ * Documents the KERNEL keeps under `state/kernel/` that no plugin declares with `defineState`: the file, the schema its reader
+ * takes the file by (an export next to the reader), and the `format` inside. Each is hashed like a declared document.
+ */
+const KERNEL_DOCUMENTS: readonly {
+  readonly id: string;
+  readonly file: string;
+  readonly name: string;
+  readonly format: number;
+}[] = [
+  {
+    id: 'kernel:plugins-accepted.json',
+    file: 'packages/core/kernel/host/accepted-plugins.ts',
+    name: 'PluginsAcceptedSchema',
+    format: 1,
+  },
+  {
+    id: 'kernel:fence-departed.json',
+    file: 'packages/core/kernel/host/fence-departed.ts',
+    name: 'DepartedCheckpointSchema',
+    format: 1,
+  },
+];
+
 export interface Loaded {
   readonly stores: Computed[];
   readonly uncovered: Uncovered[];
@@ -1002,6 +1026,29 @@ export async function load(root: string): Promise<Loaded> {
         id: extra.id,
         where: extra.file,
         why: `not importable here (${(error as Error).message})`,
+      });
+    }
+  }
+  for (const document of KERNEL_DOCUMENTS) {
+    try {
+      const schema = ((await import(join(root, document.file))) as Record<string, z.ZodType | undefined>)[
+        document.name
+      ];
+      if (schema === undefined) throw new Error(`${document.name} is not exported`);
+      computed.stores.push({
+        id: document.id,
+        kind: 'json',
+        format: document.format,
+        statements: 0,
+        hash: documentHash(schema),
+        step: '-',
+        where: document.file,
+      });
+    } catch (error) {
+      computed.uncovered.push({
+        id: document.id,
+        where: document.file,
+        why: `its schema cannot be taken here (${(error as Error).message})`,
       });
     }
   }

@@ -71,7 +71,7 @@ import {
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { openNumberFacts } from '../../lib/number-facts.ts';
-import { answerEnd, answerTone, askReference, topicReference } from '@ferretry/core-asks/contract/v2';
+import { answerEnd, answerTone, askReference, saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { yesWords } from '../../lib/yes-end.ts';
@@ -1183,6 +1183,16 @@ export function AskPage({
    */
   const lookedUp = readyRound !== undefined && !program && match === undefined;
   const afterHere = lookedUp ? undefined : after;
+  /**
+   * WHAT A YES DOES, ABOVE THE BUTTONS where it matters (owner, 2026-12-28): an item whose answers delete, cost money or go public says it in one line on
+   * the first tab, whole, and not under "More". The same rule (`saysHeavy`) that keeps such a question out of the chat decides; every other item keeps
+   * what happens after under "More".
+   */
+  // Only what happens after decides: the small print of an answer already stands on its button, and a heavy word there (a price, "everybody") is no reason for a second line.
+  const yesSaid =
+    lookedUp && open && !heldChange && after !== undefined && saysHeavy([after])
+      ? `On a yes: ${after.replace(/^Then: /u, '')}`
+      : undefined;
   const basisInMore = lookedUp && !basisFirst && once.basis !== undefined;
   const moreTab =
     basisInMore || (lookedUp && after !== undefined) ? (
@@ -1446,6 +1456,7 @@ export function AskPage({
         answersId={answersId}
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
         after={itemAnswers ? undefined : afterHere}
+        yes={itemAnswers ? undefined : yesSaid}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={asksNothingNow}
         // A Got it's own words (the need that says more than the title) stand once, over its button.

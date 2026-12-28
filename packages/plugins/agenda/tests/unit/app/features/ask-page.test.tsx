@@ -1176,6 +1176,64 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-after]')?.textContent).toBe('I start the work.');
   });
 
+  describe('what a yes does', () => {
+    const asking = (options: readonly object[], after: string) => ({
+      ...SPEC_ROUND,
+      agenda: {
+        ...SPEC_ROUND.agenda,
+        rounds: [{ action: { type: 'choice', options }, after }],
+      },
+      action: { type: 'choice', options },
+    });
+    const DELETE = [
+      { id: 'yes', label: 'Delete it' },
+      { id: 'no', label: 'Keep it' },
+    ];
+
+    it('is one line above the buttons on the first tab where a yes deletes, and what happens after stays under More', async () => {
+      const root = await open(
+        setup(asking(DELETE, 'I delete the old branch for good. Keep it leaves it as it is.')),
+        'A9',
+      );
+      const yes = root.querySelector('[data-ask-yes]') as HTMLElement;
+      expect(yes.textContent).toBe('On a yes: I delete the old branch for good. Keep it leaves it as it is.');
+      expect(yes.closest('[data-item-pane]')?.getAttribute('data-item-pane')).not.toBe('item:more');
+      expect(
+        yes.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const then = root.querySelector('[data-agenda-after]') as HTMLElement;
+      expect(then.closest('[data-item-pane]')?.getAttribute('data-item-pane')).toBe('item:more');
+    });
+
+    it('is not added by a heavy word in an answer’s own small print: that stands on its button, and what happens after is no heavier', async () => {
+      const root = await open(
+        setup(
+          asking(
+            [
+              { id: 'yes', label: 'Pay it', detail: 'It costs 40 dollars.' },
+              { id: 'no', label: 'Not now' },
+            ],
+            'I draw it on the plan.',
+          ),
+        ),
+        'A9',
+      );
+      expect(root.querySelector('[data-ask-yes]')).toBeNull();
+      expect(root.textContent).toContain('It costs 40 dollars.');
+    });
+
+    it('is not drawn for an item that deletes, costs and publishes nothing: its after-line stays under More', async () => {
+      const root = await open(setup(), 'A9');
+      expect(root.querySelector('[data-ask-yes]')).toBeNull();
+      expect(
+        (root.querySelector('[data-agenda-after]') as HTMLElement)
+          .closest('[data-item-pane]')
+          ?.getAttribute('data-item-pane'),
+      ).toBe('item:more');
+    });
+  });
+
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
     const root = await open(setup(), 'A9');
 

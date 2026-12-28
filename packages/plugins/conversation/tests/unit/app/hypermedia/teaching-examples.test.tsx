@@ -72,6 +72,14 @@ const EXAMPLES = FENCES.filter(
 const isHeld = (example: Example): boolean =>
   firstWord(example.info) === 'animation' ||
   (firstWord(example.info) === 'md' && (example.body.includes(':::tabs') || example.body.includes(':::accordion')));
+/** The parts an example really draws: its own, or, for a whole text (`md`), those of the fences in it. */
+const drawnParts = (example: Example): readonly string[] =>
+  (firstWord(example.info) === 'md'
+    ? fencesOf(example.body).map(each => firstWord(each.info))
+    : [firstWord(example.info)]
+  )
+    .map(word => DRAWN_FENCES[word])
+    .filter(part => part !== undefined);
 /** The message an example stands for. */
 const messageOf = (example: Example): string => (firstWord(example.info) === 'md' ? example.body : example.text);
 
@@ -125,6 +133,14 @@ describe('the guide teaches the parts the app draws', () => {
   });
 });
 
+describe('the parts in a file', () => {
+  it('shows one whole file, which `fy render check` passes as a file', () => {
+    const file = EXAMPLES.filter(each => firstWord(each.info) === 'md' && !isHeld(each));
+    expect(file).toHaveLength(1);
+    expect(checkMessage((file[0] as Example).body, 'file')).toEqual([]);
+  });
+});
+
 describe('every example of the guide passes `fy render check` and draws', () => {
   it('finds examples to test (the extraction itself is not empty)', () => {
     expect(EXAMPLES.length).toBeGreaterThanOrEqual(9);
@@ -144,10 +160,12 @@ describe('every example of the guide passes `fy render check` and draws', () => 
       expect(doc.problems).toEqual([]);
       const types = doc.blocks.map(block => block.type);
       expect(types).not.toContain('error');
-      const word = firstWord(example.info);
       // A held example is a host block that keeps its source: no container part, no animation part.
       if (isHeld(example)) expect(types).toEqual(['host']);
-      else expect(types).toContain(DRAWN_FENCES[word] as never);
+      else {
+        expect(drawnParts(example)).not.toEqual([]);
+        for (const part of drawnParts(example)) expect(types).toContain(part as never);
+      }
     });
 
     it(`${label}: draws in the app, not as source and not as an error`, async () => {
@@ -161,7 +179,9 @@ describe('every example of the guide passes `fy render check` and draws', () => 
         expect(container.querySelector('.dh-doc .tabs, .dh-doc .accordion, [data-fy-animation], .scn')).toBeNull();
       } else if (word === 'mermaid')
         expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();
-      else expect(container.querySelector(`.dh-doc [data-dh-part="${DRAWN_FENCES[word]}"]`)).not.toBeNull();
+      else
+        for (const part of drawnParts(example))
+          expect(container.querySelector(`.dh-doc [data-dh-part="${part}"]`)).not.toBeNull();
       await unmount();
     });
   }
