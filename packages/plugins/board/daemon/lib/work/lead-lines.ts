@@ -6,7 +6,7 @@
  * Closing it needs a kind of caller of the board's own in Mailbox, which never starts a stopped ferret.
  */
 import type { Instant } from '@ferretry/std';
-import type { HeldLine, Task, TaskId } from '../../../contract/index.ts';
+import { type HeldLine, MAX_HELD_LINE, type Task, type TaskId } from '../../../contract/index.ts';
 import type { SerialRun } from '../projects/serial.ts';
 import type { LeadStop } from './lead-stop.ts';
 import { type LineFacts, lineRule } from './line-rule.ts';
@@ -15,6 +15,8 @@ export interface SaidLine
   extends Pick<HeldLine, 'version' | 'line' | 'sendId'>,
     Pick<LineFacts, 'boardStarts' | 'verb'> {
   readonly task: Pick<Task, 'id' | 'owner'>;
+  /** Said beside a line that waits already, never in its place: that one holds an answer of the owner's. */
+  readonly joins?: string;
 }
 
 export interface LeadLinesPorts {
@@ -42,7 +44,8 @@ const wordsOf = (error: unknown): string => String(error instanceof Error ? erro
 const stillMeant = (task: Task | undefined, held: HeldLine): task is Task =>
   task !== undefined &&
   task.dropped === null &&
-  task.work?.spec?.version === held.version &&
+  // A line about a design names the design's version, not the spec's.
+  (held.sendId.startsWith('design-') || task.work?.spec?.version === held.version) &&
   task.work.stage !== 'done' &&
   task.work.stage !== 'parked';
 
@@ -56,6 +59,12 @@ export class LeadLines {
       const known = await this.heldOf(id);
       // The same answer once more.
       if (known?.sendId === said.sendId) return 'done';
+      if (known !== undefined && said.joins !== undefined) {
+        const line = known.line.includes(said.joins) ? known.line : `${known.line}\n${said.joins}`;
+        if (line.length > MAX_HELD_LINE || !(await this.ports.held.keep(id, { ...known, line })))
+          await this.note(said, 'it could not be kept for its ferret: tell it yourself');
+        return 'done';
+      }
       const rule = lineRule({ ...said, lead: await this.leadOf(said.task.owner) });
       if (known !== undefined) await this.drop(known);
       if (rule.do === 'tell') return 'tell';
