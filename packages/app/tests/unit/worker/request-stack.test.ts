@@ -9,6 +9,7 @@ import {
   applyClear,
   type ClearRegistration,
   closeShownTags,
+  RecentlyCleared,
   type ShownNotification,
 } from '../../../src/worker/push-clear.ts';
 import { REQUEST_STACK_TAG, showRequest, STACK_BODY, stackAfterTap } from '../../../src/worker/request-stack.ts';
@@ -60,7 +61,7 @@ class Browser implements ClearRegistration {
 
 const request = (tag: string, over: Partial<PushShow> = {}) =>
   machineShow(
-    { ...WORDS, tag, kind: 'request', url: `/ferrets/f1/chat?ask=${tag}`, ...over } as PushShow,
+    { ...WORDS, tag, kind: 'request', url: `/ferrets/f1/chat?ask=A${tag.slice(1)}`, ...over } as PushShow,
     WORK,
     ORIGIN,
   );
@@ -127,7 +128,7 @@ describe("a machine's open Requests as one stack", () => {
     await showRequest(browser, request('r3'), WORK, 7_000);
     const stack = stackOf(browser);
     expect(stack.tag).toBe('r1');
-    expect(stack.url).toBe(`${ORIGIN}/d/sha256%3Awork%2Fone/ferrets/f1/chat?ask=r1`);
+    expect(stack.url).toBe(`${ORIGIN}/d/sha256%3Awork%2Fone/ferrets/f1/chat?ask=A1`);
   });
 
   it("another machine's Requests never join this machine's stack", async () => {
@@ -262,6 +263,19 @@ describe('a tap on the stack takes the others away (the one must of the first re
     expect(browser.tags).toEqual([shownTag('r3', WORK)]);
     expect(browser.lines[0]?.title).toBe('Work laptop · A ferret needs your approval');
     expect(browser.log.at(-1)?.options.silent).toBe(true);
+  });
+
+  it('a Request answered elsewhere in the moment between the tap and the new stack is not put up again', async () => {
+    const browser = await three();
+    const recent = new RecentlyCleared(() => 10_000);
+    const place = recent.arrived();
+    const line = stackLine(browser);
+    const data = line?.data;
+    line?.close();
+    // the clear arrives after the tap, before the stack is put back
+    recent.remember([shownTag('r2', WORK)], recent.arrived());
+    await stackAfterTap(browser, WORK, data, tag => recent.verdict(shownTag(tag, WORK), place) === 'cleared');
+    expect(browser.tags).toEqual([shownTag('r3', WORK)]);
   });
 
   it('a tap on a plain line, or on any other kind of line, puts nothing up', async () => {

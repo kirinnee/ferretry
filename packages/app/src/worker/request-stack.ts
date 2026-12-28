@@ -232,11 +232,14 @@ export const stackAfterTap = async (
   registration: Registration,
   machine: PushMachine | null,
   tapped: unknown,
+  /** A Request a clear took down since the tap (`RecentlyCleared`): it is not put up again. */
+  gone: (daemonTag: string) => boolean = () => false,
 ): Promise<void> => {
   if (!isRecord(tapped) || tapped.stack !== true || !Array.isArray(tapped.members)) return;
   const members = tapped.members.map(asMember).filter((member): member is StackMember => member !== undefined);
   members.sort((a, b) => a.at - b.at);
-  const [, ...rest] = members;
+  const [, ...later] = members;
+  const rest = later.filter(member => !gone(member.tag));
   if (rest.length === 0) return;
   // The tapped line is closed already; the dummy keeps `restack` from closing anything twice.
   await restack(registration, machine, {

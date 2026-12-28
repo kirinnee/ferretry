@@ -41,7 +41,13 @@ import { isLoopbackHost } from '../release/loopback.ts';
 import type { ReleaseRewrite } from '../release/manifest.ts';
 import { CacheStorageReleaseCaches, FetchReleaseNetwork, IndexedDbReleaseState } from '../release/storage.ts';
 import { readFilterDocument } from './filter-document.ts';
-import { filteredPushNotification, isRequestKind, machineShow, showGroupedNotification } from './notify-group.ts';
+import {
+  filteredPushNotification,
+  isRequestKind,
+  machineShow,
+  shownTag,
+  showGroupedNotification,
+} from './notify-group.ts';
 import { showRequest, stackAfterTap } from './request-stack.ts';
 import {
   notificationBrand,
@@ -266,9 +272,19 @@ worker.addEventListener('notificationclick', event => {
   const openWindow = (target: string): Promise<unknown> => worker.clients.openWindow(target);
   // A tap on a stack of Requests closes its one line: the Requests the tap did not open are put up again, silently.
   const tapped: unknown = event.notification.data;
+  // Its place in arrival order, taken before anything is awaited: a clear that comes after it took a Request out of the stack.
+  const tappedAt = recentlyCleared.arrived();
   event.waitUntil(
     recentlyCleared
-      .serial(async () => await stackAfterTap(worker.registration, machine, tapped))
+      .serial(
+        async () =>
+          await stackAfterTap(
+            worker.registration,
+            machine,
+            tapped,
+            daemonTag => recentlyCleared.verdict(shownTag(daemonTag, machine), tappedAt) === 'cleared',
+          ),
+      )
       .catch(() => undefined),
   );
   event.waitUntil(
