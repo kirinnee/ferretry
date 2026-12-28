@@ -251,6 +251,15 @@ export const COLUMNS: readonly ColumnSpec[] = [
     read: 'parse',
     build: async load => await pick<z.ZodType>(load, 'packages/plugins/board/contract/wire.ts', 'CardEventSchema'),
   },
+  // designs.sqlite
+  {
+    store: 'board:designs.sqlite',
+    table: 'designs',
+    column: 'body',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/board/contract/designs-db.ts', 'StoredDesignSchema'),
+  },
   // loops.sqlite
   {
     store: 'loops:loops.sqlite',

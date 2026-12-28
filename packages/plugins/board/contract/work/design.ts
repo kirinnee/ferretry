@@ -72,7 +72,8 @@ const unique = (names: readonly string[]): boolean => new Set(names).size === na
 /** Every group stands in one piece: a group that comes a second time would show two headings of one name. */
 const groupsStandTogether = (pages: readonly DesignPage[]): boolean => {
   const seen = new Set<string>();
-  let last: string | undefined;
+  // `null` before the first page: a page without a group is a heading's place of its own too.
+  let last: string | undefined | null = null;
   for (const { group } of pages) {
     if (group === last) continue;
     if (seen.has(group ?? '')) return false;
@@ -123,7 +124,7 @@ const ReasonsSchema = z.array(z.strictObject({ code: z.string().min(1), text: z.
 export const DesignWordsSchema = z.string().max(20_000);
 const VersionSchema = z.number().int().positive();
 
-/** A page the owner read to its end, as it was then. */
+/** What the owner read last of one page: which text it was, and when. */
 export const DesignReadSchema = z.strictObject({
   page: DesignPageIdSchema,
   sha: DesignShaSchema,
@@ -148,12 +149,12 @@ export const DesignViewSchema = z.strictObject({
   canApprove: z.boolean(),
   /** Why it is asked. */
   reasons: ReasonsSchema,
+  /** What the owner read last of each page of this version: no entry is new, another sha is changed since. Empty for a ferret. */
+  reads: z.array(DesignReadSchema),
   /** The open item on the owner's agenda for this version. */
   agenda: AskIdTextSchema.optional(),
   /** `changes`: what the owner wrote. `withdrawn`: why. */
   words: DesignWordsSchema.optional(),
-  /** Which text of each page the owner last read to its end, and when. Empty when nothing was read, and always for a ferret. */
-  reads: z.array(DesignReadSchema),
   /** The task's spec was written on an older design: the version it stands on, and the pages it names that are not the same any more. */
   specOnOlder: z.strictObject({ version: VersionSchema, pages: z.array(DesignPageIdSchema).min(1) }).optional(),
 });
@@ -177,10 +178,6 @@ export type DesignWriteRequest = z.infer<typeof DesignWriteRequestSchema>;
 export const DesignApproveRequestSchema = z.strictObject({ version: VersionSchema });
 export type DesignApproveRequest = z.infer<typeof DesignApproveRequestSchema>;
 
-/** `POST …/design/read`: the owner had the end of this text of this page on the screen. */
-export const DesignReadRequestSchema = z.strictObject({ page: DesignPageIdSchema, sha: DesignShaSchema });
-export type DesignReadRequest = z.infer<typeof DesignReadRequestSchema>;
-
 /** `POST …/design/withdraw`: its ferret takes back the version that waits, and says why. */
 export const DesignWithdrawRequestSchema = z.strictObject({ reason: WorkReasonSchema });
 export type DesignWithdrawRequest = z.infer<typeof DesignWithdrawRequestSchema>;
@@ -195,6 +192,12 @@ export const DesignMissingRequestSchema = z.strictObject({
 export type DesignMissingRequest = z.infer<typeof DesignMissingRequestSchema>;
 export const DesignMissingAnswerSchema = z.strictObject({ missing: z.array(DesignShaSchema) });
 export type DesignMissingAnswer = z.infer<typeof DesignMissingAnswerSchema>;
+
+/** `POST …/design/read`: the owner read this page to its end, as it was then. */
+export const DesignReadRequestSchema = z.strictObject({ page: DesignPageIdSchema, sha: DesignShaSchema });
+export type DesignReadRequest = z.infer<typeof DesignReadRequestSchema>;
+export const DesignReadAnswerSchema = z.strictObject({ ok: z.literal(true) });
+export type DesignReadAnswer = z.infer<typeof DesignReadAnswerSchema>;
 
 /** base64 is four characters for three bytes. */
 const MAX_BASE64 = Math.ceil(DESIGN_LIMITS.pictureBytes / 3) * 4;
@@ -219,7 +222,7 @@ export type DesignPartAnswer = z.infer<typeof DesignPartAnswerSchema>;
 /** The way to a task's design, for every caller of these routes. */
 export const designPath = (
   task: string,
-  rest: '' | '/approve' | '/withdraw' | '/missing' | `/parts/${string}` = '',
+  rest: '' | '/approve' | '/withdraw' | '/missing' | '/read' | `/parts/${string}` = '',
 ): string => `/v1/board/tasks/${encodeURIComponent(task)}/design${rest}`;
 
 /** The largest body the part route takes: a picture in base64 with the few words around it. */

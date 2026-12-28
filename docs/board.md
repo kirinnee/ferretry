@@ -1384,6 +1384,51 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   ferret made in another worktree and never merged or linked; parts that committed into the lead's own folder without a link leave its part "not empty"; once left open, a task whose reason goes
   away is not said again until its ferret tries.
 
+### A design: what a Discovery can end with
+
+A Discovery **can** end with a design, never must. It is written when the owner asks for one, or when the lead judges that the matter needs it.
+Nothing demands it: no size, no rule and no check. Without one a Discovery ends as it always did, whatever the size of the task, with no Design
+tab and no extra yes.
+
+A **design** says how something shall be and why, on up to 100 pages in groups, with pictures (`contract/work/design.ts`). A **spec** is one precise page. The design
+comes first, the spec is written from it and names the pages it stands on (`&C12/rain`).
+
+| Act                         | CLI                                                           | Route                                                  |
+| --------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
+| hand over a new version     | `fy task design C12 --from watering/` (`--draft` asks nobody) | `PUT /v1/board/tasks/:taskId/design`                   |
+| look a folder over          | `fy task design --check watering/`                            | none                                                   |
+| read it, or get it as files | `fy task design C12`, `--get new-folder/`, `--version n`      | `GET /v1/board/tasks/:taskId/design`                   |
+| say yes                     | the owner, in the app                                         | `POST /v1/board/tasks/:taskId/design/approve`          |
+| take it back                | `fy task design C12 --withdraw "why"`                         | `POST /v1/board/tasks/:taskId/design/withdraw`         |
+| one page or picture         | none                                                          | `GET`, `PUT /v1/board/tasks/:taskId/design/parts/:sha` |
+| the owner read a page       | none, the app                                                 | `POST /v1/board/tasks/:taskId/design/read`             |
+| which parts to send         | none                                                          | `POST /v1/board/tasks/:taskId/design/missing`          |
+
+The folder holds one `<name>.md` for each page (its first line is `# Its title`), `pages.yaml` (order and groups, may be left out) and `pictures/`:
+
+```yaml
+pages:
+  - overview
+  - group: Water
+    pages: [rain, tank]
+```
+
+- **Where it can be handed over.** While a task stands in Discovery, or a find-out stands at work. Later only as the next version of an approved design.
+- **Who says yes.** The rules of a spec (`whoApproves`, subject `design`): whose idea, the topic's word, what is hard to undo, and a new decision in the `Decisions` part of
+  **any** page. A topic the owner lets run by itself is not asked. A find-out's bound and a tiny plan's loop let a spec run on, not a design.
+- **The yes names its version.** A version is written once and never changed. A new version closes the item of the one before, and a yes to an older one is refused.
+- **Approve** ends the Discovery `clear` and moves the task to its spec; a find-out is done, and the design is its result. The yes is written first: when the move is refused (a blocking
+  question was opened meanwhile) the yes stays and the task waits.
+- **Change it** leaves the task in Discovery, and its ferret gets the words. The next version always comes back to the owner, whatever the topic says.
+- **A design that waits, or was sent back, holds its task**: no ferret moves it past Discovery (a find-out: to done), by no jump either. The owner's own hand does.
+- **Taking it back** frees the Discovery, but not from the owner: the spec then always asks them, and its item says that the design was taken back and why. A find-out is not done without them.
+- **A later version of an approved design** is a proposal: the approved one counts until the yes, the task keeps its stage and nobody stops. A spec written before it that names a page which changed
+  since (`&C12/rain`) is said to stand on an older design, on its page and in `fy task show`. That holds nothing up.
+- **Where it is kept.** `state/board/designs.sqlite` and one file for each page and picture under `state/board/designs/`, named by its sha-256 (`contract/designs-db.ts`). Not in
+  `board.sqlite`: an older Ferretry refuses a database with a table it does not know. Stepping back to one leaves the designs where they are, unseen. A page or a picture is given
+  only to a reader of a task whose version names it, always as JSON.
+- **GAP.** On a step back to an older Ferretry a task whose design waits is not held by it, and shows an open block "the owner's yes to design version n" until it is freed by hand.
+
 ### The spec and its yes
 
 Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-service.ts`). Each calls part A's rules
