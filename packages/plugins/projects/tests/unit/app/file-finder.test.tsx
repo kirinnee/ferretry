@@ -152,8 +152,9 @@ describe('FileFinder', () => {
     );
     await until(mounted, c => c.querySelector('[data-finder-count]') !== null, 'the count');
 
-    expect(mounted.container.querySelector('[data-finder-count]')?.textContent).toContain(
-      'Showing 7 of about 1,312 files.',
+    // The whole line, so that it says each thing once.
+    expect(mounted.container.querySelector('[data-finder-count]')?.textContent).toBe(
+      'Showing 7 of about 1,312 files. Type more to narrow them.',
     );
     await mounted.unmount();
   });

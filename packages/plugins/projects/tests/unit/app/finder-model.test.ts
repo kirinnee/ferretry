@@ -105,9 +105,7 @@ describe('small pieces', () => {
     const files = Array.from({ length: 50 }, (_, at) => ({ path: `f${String(at)}`, name: `f${String(at)}` }));
     expect(matchCountLine({ files, total: 50 }, true)).toBeNull();
     // Of a search nobody counted the rest; of the whole project the number is about right.
-    expect(matchCountLine({ files, total: 50, more: true }, true)).toBe(
-      'Showing the first 50 matches. Type more to narrow it down.',
-    );
+    expect(matchCountLine({ files, total: 50, more: true }, true)).toBe('Showing the first 50 matches.');
     expect(matchCountLine({ files, total: 1_312, more: true }, false)).toBe('Showing 50 of about 1,312 files.');
   });
 

@@ -120,9 +120,7 @@ export const matchCountLine = (
 ): string | null => {
   if (answer.more !== true) return null;
   const shown = number(answer.files.length);
-  return searched
-    ? `Showing the first ${shown} matches. Type more to narrow it down.`
-    : `Showing ${shown} of about ${number(answer.total)} files.`;
+  return searched ? `Showing the first ${shown} matches.` : `Showing ${shown} of about ${number(answer.total)} files.`;
 };
 
 /** One result's two halves: the folder it is in (empty at the top level) and its name. */
