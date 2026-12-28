@@ -72,6 +72,44 @@ describe('links', () => {
     should(await rule('ln -s src new-name')).equal('goes');
   });
 
+  it('follows a link that a pattern leads through', async () => {
+    for (const command of [
+      'rm */a.txt',
+      'rm -rf */a.txt',
+      'rm -rf l*/*',
+      'rm li[mn]k/a.txt',
+      'rm -rf l*/',
+      "find l* -name 'a.txt' -delete",
+    ])
+      should(await rule(command)).equal('delete-outside');
+    should(await rule('mv l*/a.txt .')).equal('write-outside');
+    for (const command of [
+      'echo x > l*/a.txt',
+      'cp src/a.ts l*/',
+      'sed -i s/x/y/ l*/a.txt',
+      'chmod 777 l*/*',
+      'chmod 777 **/li*',
+    ])
+      should(await rule(command)).equal('write-outside');
+    for (const command of ['cat no*.txt', 'cat **/no*.txt', 'cat no[[:lower:]]es.txt'])
+      should(await rule(command)).equal('keys');
+    for (const command of [
+      'cat src/**/*.ts',
+      'grep -rn foo src/**/*.ts',
+      'ls **/*',
+      'bun test src/**/*.test.ts',
+      'prettier --write "src/**/*.ts"',
+      'sed -i s/x/y/ src/*.ts',
+      'rm -rf dist/*',
+      'rm -f *.log',
+      'cp src/*.ts dist/',
+      'tar cf dist/s.tar src/*',
+    ])
+      should(await rule(command)).equal('goes');
+    should(await rule('cat */a.txt sr*/a.ts')).equal('goes');
+    should(await rule('rm sr*/a.ts')).equal('goes');
+  });
+
   it('takes `..` behind a link from where the link leads', async () => {
     symlinkSync(join(home, 'fy'), join(work, 'deep'));
     should(await rule('echo x > src/../b.txt')).equal('goes');
@@ -226,6 +264,11 @@ describe('the folder for things thrown away', () => {
     should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep')).equal('lose-work');
     should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep/*')).equal('lose-work');
     should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep/**/*.md')).equal('lose-work');
+    writeFileSync(join(place, '[id].ts'), 'x');
+    should(await bash('mkdir old')).equal('goes');
+    should(await bash("mv '[id].ts' old/")).equal('goes');
+    for (const command of ['rm -rf old', "rm 'old/[id].ts'", 'rm old/*'])
+      should(await bash(command)).equal('lose-work');
     should(await bash('mkdir d')).equal('goes');
     should(await bash('echo x > own.txt && mv own.txt d && mv a.ts d/')).equal('goes');
     should(await bash('rm -rf d')).equal('goes');
@@ -238,6 +281,27 @@ describe('the folder for things thrown away', () => {
     should(await bash('rm -rf e/*')).equal('lose-work');
     should(await bash('rm -rf e/?.ts')).equal('lose-work');
     should(await bash('echo x > e/own.txt && rm e/*.txt')).equal('goes');
+  });
+
+  it('takes a name with brackets for the very name too, and asks for a pattern it cannot read', async () => {
+    others('report[1].pdf', 'run-1.log', 'run-2.log');
+    mkdirSync(join(scratch, 'x[old]'));
+    for (const command of [
+      `rm '${scratch}/report[1].pdf'`,
+      `rm ${scratch}/report\\[1\\].pdf`,
+      `rm -rf "${scratch}/x[old]"`,
+      `rm ${scratch}/run-[[:digit:]]*.log`,
+      `rm ${scratch}/run-[!3].log`,
+    ])
+      should(await session()(command)).equal('delete-outside');
+    const bash = session();
+    should(await bash(`mkdir ${scratch}/mine1 ${scratch}/mine2`)).equal('goes');
+    should(await bash(`mv ${scratch}/run-[[:digit:]]*.log ${scratch}/mine1/`)).equal('goes');
+    should(await bash(`mv '${scratch}/report[1].pdf' ${scratch}/mine2/`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/mine1`)).equal('delete-outside');
+    should(await bash(`rm -rf ${scratch}/mine2`)).equal('delete-outside');
+    should(await bash(`echo a > '${scratch}/own[1].txt'`)).equal('goes');
+    should(await bash(`rm '${scratch}/own[1].txt'`)).equal('goes');
   });
 
   it('forgets what was moved in only when the disk says it is gone, for a move may fail', async () => {

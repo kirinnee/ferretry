@@ -6,7 +6,8 @@ import { homedir } from 'node:os';
 import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/index.ts';
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
 import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
-import { isThere, landsAt, Made, newPiece, touches } from './adapters/made.ts';
+import { isThere, landsAt, Made, newPiece } from './adapters/made.ts';
+import { isPattern, linksIn, names, touches } from './adapters/patterns.ts';
 import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
 import { type Call, judgeCall } from './lib/call.ts';
 import type { Relied, Verdict } from './lib/judge.ts';
@@ -130,6 +131,28 @@ export function createAuto(options: AutoOptions): AutoLook {
       ...new Map(verdict.relies.map(each => [`${each.act} ${each.path} ${each.from ?? ''}`, each])).values(),
     ];
     if (once.length > MAX_PATHS) return stops('unread');
+    // A pattern may lead through a link: what it finds there is judged by its real place.
+    for (const { path, act } of [...once]) {
+      if (!isPattern(path) || !/^(?:read|write|over|move|remove|remove-all)$/u.test(act)) continue;
+      const whole = await really(path);
+      if (whole === undefined) continue;
+      const known = await names(whole);
+      const found = known ?? (await linksIn(whole));
+      const takes = act.startsWith('remove') || act === 'move';
+      if (found === undefined && takes) return stops('unread');
+      for (const each of found ?? []) {
+        // A link on the way is gone through; one at the end is itself what is taken.
+        const isEnd = !path.endsWith('/') && each.split('/').length === whole.split('/').length;
+        const leads = await (takes && isEnd ? reallyNamed(each) : really(each));
+        // A link that only may be meant, and leads nowhere, holds nothing up.
+        if (leads === each || (leads === undefined && (act === 'read' || known === undefined))) continue;
+        if (leads === undefined) return stops('unread');
+        const rule = ruleAt(act, leads, place);
+        if (rule !== undefined) return stops(rule, leads);
+        if (act !== 'read') once.push({ path: leads, act });
+      }
+      if (once.length > MAX_PATHS) return stops('unread');
+    }
     const makes = new Set<string>();
     const takes = new Set<string>();
     const gone = new Set<string>();
@@ -194,8 +217,7 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (await loses(at, 'all', root, inside)) return stops('lose-work');
     }
     // Last, for a command may make a thing and remove it.
-    for (const at of takes)
-      if (!(await made.holds(at, sharedFolder(at, place) as string, makes))) return stops('delete-outside');
+    for (const at of takes) if (!(await made.holds(at, makes))) return stops('delete-outside');
     for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
     for (const at of [...gone, ...takes]) made.forget(at);
     made.add(

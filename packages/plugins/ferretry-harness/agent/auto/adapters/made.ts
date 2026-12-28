@@ -5,11 +5,11 @@
  */
 import { lstat, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { isPattern, names, touches } from './patterns.ts';
 import { isUnknown, UNKNOWN, within } from '../lib/places.ts';
 
-/** The most names remembered, and the most a pattern may stand for. */
+/** The most names remembered. */
 const MAX_MADE = 5_000;
-const MAX_MATCHES = 400;
 
 export const isThere = async (path: string): Promise<boolean> => {
   try {
@@ -35,36 +35,6 @@ export async function newPiece(path: string, folder: string): Promise<string | u
   return undefined;
 }
 
-/** Whether one piece of a path that may be a pattern can be that name. */
-const isPiece = (piece: string, name: string): boolean =>
-  piece === name || /\*\*|[{}]/u.test(piece) || isUnknown(piece) || isUnknown(name) || new Bun.Glob(piece).match(name);
-
-/** Whether the path, or what a pattern can mean, is one of those, lies in one, or holds one. */
-export const touches = (path: string, strays: Iterable<string>): boolean => {
-  const pieces = path.split('/');
-  return [...strays].some(stray => {
-    const names = stray.split('/').slice(0, pieces.length);
-    const deep = pieces.findIndex(piece => piece.includes('**'));
-    return names.every((name, at) => (deep !== -1 && at >= deep) || isPiece(pieces[at] as string, name));
-  });
-};
-
-/** What a pattern means on the disk now, or nothing when that is too much to say. */
-async function matches(pattern: string): Promise<readonly string[] | undefined> {
-  const pieces = pattern.split('/');
-  const at = pieces.findIndex(piece => /[*?[{]/u.test(piece));
-  if (pattern.includes(UNKNOWN) || pattern.includes('**')) return undefined;
-  const folder = pieces.slice(0, at).join('/') || '/';
-  const found: string[] = [];
-  try {
-    const names = new Bun.Glob(pieces.slice(at).join('/')).scan({ cwd: folder, dot: true, onlyFiles: false });
-    for await (const name of names) if (found.push(`${folder}/${name}`) > MAX_MATCHES) return undefined;
-  } catch {
-    // No such folder: nothing to move.
-  }
-  return found;
-}
-
 /**
  * Where a thing lands that is moved to `to`: in the folder of that name when one stands there or this command makes it, else at the name itself.
  * `strays`: what this very command moved before, for the disk does not know of it yet.
@@ -77,12 +47,15 @@ export async function landsAt(
 ): Promise<readonly string[]> {
   const isFolder = makes.has(to) || (await stat(to).catch(() => undefined))?.isDirectory() === true;
   if (!isFolder) return [to];
-  const isPattern = /[*?[{]/u.test(from) || from.includes(UNKNOWN);
-  const all = isPattern ? await matches(from) : [from];
+  const isOne = !isPattern(from) && !from.includes(UNKNOWN);
+  const all = isOne ? [from] : await names(from);
   // Nobody knows which: whatever lies there.
-  if (all === undefined) return [to];
-  const before = isPattern ? [...strays].filter(stray => touches(from, [stray])) : [];
-  return [...all, ...before].map(each => `${to}/${basename(each)}`);
+  if (all === undefined || all.length === 0) return [to];
+  const depth = from.split('/').length;
+  const before = isOne ? [] : [...strays].filter(stray => touches(from, [stray]));
+  return [...all, ...before.map(stray => stray.split('/').slice(0, depth).join('/'))].map(
+    each => `${to}/${basename(each)}`,
+  );
 }
 
 /** What it made, and what came to lie among it that is not its own. */
@@ -119,19 +92,13 @@ export class Made {
   }
 
   /** Whether removing the path takes only what this ferret made (`now`: with the very command that removes it), or nothing at all. */
-  async holds(path: string, folder: string, now: ReadonlySet<string>): Promise<boolean> {
+  async holds(path: string, now: ReadonlySet<string>): Promise<boolean> {
     const isMade = (at: string): boolean =>
       this.covers(at) || ([...now].some(made => within(at, made)) && !touches(at, this.#strays.keys()));
     if (isMade(path)) return true;
     if (path.includes(UNKNOWN)) return false;
-    if (!/[*?[{]/u.test(path)) return !(await isThere(path));
-    if (path.includes('**')) return false;
-    let seen = 0;
-    const pattern = new Bun.Glob(path.slice(folder.length + 1));
-    for await (const match of pattern.scan({ cwd: folder, dot: true, onlyFiles: false })) {
-      seen += 1;
-      if (seen > MAX_MATCHES || !isMade(`${folder}/${match}`)) return false;
-    }
-    return true;
+    if (!isPattern(path)) return !(await isThere(path));
+    const found = await names(path);
+    return found?.every(isMade) === true;
   }
 }
