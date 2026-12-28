@@ -185,12 +185,13 @@ describe('the Codex renewal path', () => {
     const path = await codexOnPath(`printf '%s\\n' "$@" > ${log}; cat >/dev/null; sleep 1`);
     const refresh = codexTokenRefresh(bunSpawn({ PATH: path }), clock);
 
-    // Act
+    // Act — the look says true only once the stand-in's text is IN the file: its `printf > file` makes the file empty first, and a look
+    // that only asked "can it be read" passed on that empty file and the assert below read nothing (red by chance, 1 in many).
     await refresh.refresh(
       target,
       async () =>
-        await readFile(log).then(
-          () => true,
+        await readFile(log, 'utf8').then(
+          text => text.includes('app-server'),
           () => false,
         ),
     );
