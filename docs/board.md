@@ -415,6 +415,11 @@ the tasks above it and of the wish it came out of.
 
 **Not covered:** a second task under a tiny one does not stop it; a ferret that changes the work without a new triage.
 
+**A tiny task that grows** (`daemon/lib/work/outgrown.ts`). Tiny is said before a file is changed. When it turns out larger, its ferret runs `fy task triage` again and says so (a larger size, a higher risk, a risk tag, or loop yes): the task
+goes from work back to **triage** in that one write, on its way to a plan, and what was changed stays in the folder. It is never a way to something smaller, or to the same: "tiny" once more is refused in words. A task whose plan has
+the owner's yes, a part and a Discovery are not on this way; they keep the rule they had. Where loop or no loop is asked, a ferret's own "no loop" was one for the tiny task, so it is asked again; the owner's "no loop" stays. A done that was kept for the
+tiny task (an open pull request held it) is dropped. Parts that helpers have of it stay as they are.
+
 The quick path, of a part and of a tiny task:
 
 1. When a ferret **starts** work on a part (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
@@ -1266,7 +1271,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the spec: <title>"). The daemon takes it only while the title is still
     the one it cut from the wish (`isBornTitle`), inside the triage's own write; a title somebody set stays and the answer says so in one line. No `--title` changes nothing.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
-    made counts wherever it sits now).
+    made counts wherever it sits now), or from `work` when it was tiny and grew ("A tiny task that grows"; the answer says `grew`).
   - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored
     list that holds one text twice (written before this rule) is read per text, so one blocking entry makes the text blocking
     and such a task still moves and can still be triaged again.
