@@ -82,8 +82,7 @@ function drawBlocks(blocks: readonly Block[], sourceUrl: string, key = ''): Reac
                 <VisibleRuns text={block.text} />
               </code>
             </pre>
-            {/* What is copied is what is seen, each letter nobody sees by its mark. */}
-            <CodeCopy text={writtenOut(block.text)} />
+            <CodeCopy text={block.text} />
           </div>
         );
       default:

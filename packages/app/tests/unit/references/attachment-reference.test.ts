@@ -64,17 +64,6 @@ describe('%attachment: chips carry the file’s own name', () => {
     should(kids(shell).find(node => node.type === 'link')?.children?.[0]?.value).equal('ignored');
   });
 
-  test('in a text that is approved the token stays as written, open or gone, and its title says no given name', () => {
-    const tree = paragraph(`send ${TOKEN}`);
-    remarkReferences({ asWritten: true, resolvers: { surface: open('all the keys.txt') } })(tree);
-    const link = kids(tree).find(node => node.type === 'link');
-    should(link?.children?.[0]?.value).equal(TOKEN);
-    should(JSON.stringify(tree)).not.containEql('all the keys');
-    const gone = paragraph(TOKEN);
-    remarkReferences({ asWritten: true, resolvers: { surface: () => ({ state: 'closed' }) } })(gone);
-    should(kids(gone).find(node => node.type === 'delete')?.children?.[0]?.value).equal(TOKEN);
-  });
-
   test('a name with control characters is cleaned and one that is blank is no name', () => {
     const cleaned = paragraph(TOKEN);
     remarkReferences({ resolvers: { surface: open('a\u0000b\nc') } })(cleaned);

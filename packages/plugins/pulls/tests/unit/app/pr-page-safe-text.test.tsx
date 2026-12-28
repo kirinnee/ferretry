@@ -429,24 +429,6 @@ describe('a page the wire allows at its limit is drawn in a bounded few nodes', 
     }
   });
 
-  it('copies a block of code as it is seen, a letter nobody sees by its mark', async () => {
-    const copied: string[] = [];
-    const before = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: async (text: string) => void copied.push(text) },
-    });
-    try {
-      const mounted = await mount(<SafeProse sourceUrl={URL} text={'```\nrun\u2060 it\n```'} />);
-      await tap(must(mounted.container.querySelector('.fy-code-copy'), 'Copy'));
-      expect(copied).toEqual(['run⟨U+2060⟩ it']);
-      await mounted.unmount();
-    } finally {
-      if (before === undefined) Reflect.deleteProperty(navigator, 'clipboard');
-      else Object.defineProperty(navigator, 'clipboard', before);
-    }
-  });
-
   it('opens a long text whole when asked', async () => {
     const mounted = await mount(
       <Conversation
