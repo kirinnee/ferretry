@@ -1,0 +1,55 @@
+{
+ "name": "With Nix, one try",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/with-nix"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "try": {
+   "name": "With Nix ${{ matrix.way }}",
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "include": [
+      {
+       "way": "there and back",
+       "x": ""
+      },
+      {
+       "way": "and one later",
+       "x": "4c4e6e8400caea21265d066a194ba4331c6e0dd4"
+      }
+     ]
+    }
+   },
+   "runs-on": "ubuntu-24.04",
+   "timeout-minutes": 60,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off",
+    "L": "7c1a73097a297527ef7312920a147ba5b3935635",
+    "W": "a30ef272356f1c77c53ad080298c69472b900f4d",
+    "X": "${{ matrix.x }}"
+   },
+   "steps": [
+    {
+     "name": "A user service manager, the relay off",
+     "run": "uname -m\nsudo loginctl enable-linger \"$USER\"\nsleep 3\necho \"XDG_RUNTIME_DIR=/run/user/$(id -u)\" >>\"$GITHUB_ENV\"\necho \"$HOME/.local/bin\" >>\"$GITHUB_PATH\"\nexport XDG_RUNTIME_DIR=/run/user/$(id -u)\nmkdir -p ~/.config/environment.d\necho 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf\nsystemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off\nsystemctl --user show-environment | grep FY_RELAY\n"
+    },
+    {
+     "name": "Tmux",
+     "run": "command -v tmux || { sudo apt-get update -qq; sudo apt-get install -y -qq tmux >/dev/null; }\n"
+    },
+    {
+     "name": "The walk",
+     "run": "base64 -d <<'B64' | gzip -d >/tmp/walk-nx.sh\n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\nB64\nbash /tmp/walk-nx.sh\n"
+    }
+   ]
+  }
+ }
+}
