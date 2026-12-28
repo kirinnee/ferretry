@@ -57,14 +57,12 @@ export const UNKNOWN_AUTHOR =
 export const NO_ALSO_TAKES_BACK = 'No also takes back everything else saved in this file since.';
 
 /**
- * Whether the card KNOWS that nothing else was saved in the file since: it knows who made the edit (a ferret, or the person's own save)
- * and the daemon named no later change of the person's or from outside. An author it does not know cannot be told; there No may take
- * more away than the card shows, so the line stands in sight then.
+ * Whether the card KNOWS that nothing else is in the waiting version: only the daemon can say so (`alone`: its claim of this write is
+ * known and nothing waited in the file when it began). Who made the edit is no proof: a ferret may have written over the person's own save
+ * or another ferret's edit, and the person's own save may sit over another of theirs. Without the word (an older daemon, a restart) the
+ * line stands in sight.
  */
-const knowsNoLaterChange = (pending: ConfigPending): boolean =>
-  (pending.ferretName !== undefined || pending.ownSave === true) &&
-  pending.alsoOwnSave !== true &&
-  pending.alsoOutside !== true;
+const knowsNoLaterChange = (pending: ConfigPending): boolean => pending.alone === true;
 
 /** What the card says when the change moved after it was first shown. */
 export const EDITED_WORDS =

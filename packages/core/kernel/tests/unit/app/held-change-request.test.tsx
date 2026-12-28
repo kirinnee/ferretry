@@ -272,17 +272,17 @@ describe('the line about what No also takes back', () => {
   const the = (container: HTMLElement): string | undefined =>
     container.querySelector('[data-held-change-refuse-drops]')?.textContent ?? undefined;
 
-  it('stays inside Details when the card knows nothing else was saved since (a ferret alone, or the own save alone)', async () => {
-    for (const known of [{ ferretName: 'wren' }, { ownSave: true }]) {
-      const view = await mount(card(() => ({}), { ...pending, ...known }).element);
-      expect(the(view.container)).toBeUndefined();
-      expect(view.container.querySelector('[data-held-change-details]')?.textContent).toContain(REFUSE_ALSO_DROPS);
-      await view.unmount();
-    }
+  it('stays inside Details only when the daemon says the edit is alone', async () => {
+    const view = await mount(card(() => ({}), { ...pending, ferretName: 'wren', alone: true }).element);
+    expect(the(view.container)).toBeUndefined();
+    expect(view.container.querySelector('[data-held-change-details]')?.textContent).toContain(REFUSE_ALSO_DROPS);
+    await view.unmount();
   });
 
-  it('stands in sight when a later change is known, and when the card cannot know who made the edit', async () => {
+  it('stands in sight in every other case: who made it is no proof that nothing else was saved', async () => {
     for (const extra of [
+      { ferretName: 'wren' },
+      { ownSave: true },
       { ferretName: 'wren', alsoOwnSave: true },
       { ferretName: 'wren', alsoOutside: true },
       { ownSave: true, alsoOutside: true },
