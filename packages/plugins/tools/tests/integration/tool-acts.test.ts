@@ -263,6 +263,28 @@ describe('a ferret runs kubectl on a real host', () => {
     expect(await readFile(ran, 'utf8')).toBe('get pods\nscale deploy/pump --replicas=2\n');
   }, 90_000);
 
+  test('two runs of one command wait on one question and one press of Allow once: exactly one of them runs', async () => {
+    const store = new StubAsksV2Store();
+    const host = await boot(store);
+    await call(host, 'POST', '/v1/tools/installs', 'owner', {
+      project: 'ferretry',
+      as: 'work',
+      package: {
+        manifest: manifest({ name: 'kubectl', bin: 'kubectl', secrets: [], setup: { kind: 'none' } }),
+        skill: skill(),
+      },
+      skipSignIn: true,
+    });
+    await whenBuilt(host, 'get', 'pods');
+    const one = kubectl(host, 'scale', 'deploy/pump', '--replicas=2');
+    const other = kubectl(host, 'scale', 'deploy/pump', '--replicas=2');
+    const question = await openQuestion(store);
+    await press(store, question.id, 'Allow once');
+    const answers = await Promise.all([one, other]);
+    expect(answers.filter(answer => answer.stdout === 'ran scale deploy/pump --replicas=2\n')).toHaveLength(1);
+    expect(await readFile(ran, 'utf8')).toBe('get pods\nscale deploy/pump --replicas=2\n');
+  }, 90_000);
+
   test('a yes for 3 times lets exactly three runs through without a question, the fourth is asked', async () => {
     const store = new StubAsksV2Store();
     const host = await boot(store);
