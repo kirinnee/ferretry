@@ -121,6 +121,16 @@ describe('the words of the question', () => {
     }
   });
 
+  test('a long ferret name is cut before the deed and the tool: both always stand in the title', () => {
+    for (const kind of ['look', 'change', 'keys', 'delete', 'unknown'] as const) {
+      const title = raiseOf(
+        facts({ kind, program: 'terraform', ferretName: 'Aurelia the second of the long names' }),
+      ).title;
+      expect(title.length, title).toBeLessThanOrEqual(50);
+      expect(title.endsWith('with terraform'), title).toBe(true);
+    }
+  });
+
   test('where it acts could not be read: the question says so', () => {
     expect(raiseOf(facts({ target: undefined, longer: undefined })).why).toContain('could not be read');
   });

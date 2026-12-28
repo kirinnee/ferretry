@@ -41,7 +41,7 @@ const DEED: Readonly<Record<ActKind, string>> = {
 const TITLE_DEED: Readonly<Record<ActKind, string>> = {
   look: 'look at something',
   change: 'change something',
-  keys: 'read a key or password',
+  keys: 'read a key',
   delete: 'delete something',
   unknown: 'run a new command',
 };
@@ -50,6 +50,13 @@ const TITLE_DEED: Readonly<Record<ActKind, string>> = {
 const FILE_TABS = 5;
 /** The files that get a line of their own in the question; the rest are counted. */
 const FILE_LINES = 5;
+
+/** "<ferret> wants to <deed> with <tool>": a long name is cut first, so the tool and the deed always stand in the title. */
+function titleOf(facts: Pick<QuestionFacts, 'ferretName' | 'kind' | 'program'>): string {
+  const rest = ` wants to ${TITLE_DEED[facts.kind]} with ${facts.program}`;
+  const who = clipAtWord(ferretInTitle(facts.ferretName), Math.max(8, NOTICE_TITLE_LENGTH - rest.length));
+  return clipAtWord(`${who}${rest}`, NOTICE_TITLE_LENGTH);
+}
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
@@ -125,10 +132,7 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
   const longer = facts.longer ?? [];
   return {
     kind: 'choice',
-    title: clipAtWord(
-      `${ferretInTitle(facts.ferretName)} wants to ${TITLE_DEED[facts.kind]} with ${facts.program}`,
-      NOTICE_TITLE_LENGTH,
-    ),
+    title: titleOf(facts),
     why: clip(lines.join('\n'), 2_000),
     tabs,
     options: [
