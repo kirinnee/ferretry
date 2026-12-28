@@ -90,7 +90,7 @@ printf '%s|%s|%s' "$3" "$5" "\${${tool.home}:-none}\${FY_LAUNCH_HOME:-}" > '${as
 while [ ! -e '${asks}'/answer-$5 ]; do sleep 0.02; done
 read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${asks}'/answer-$5; exit "$code"`,
   );
-  const state = { settings, kinds, address: undefined as string | undefined };
+  const state = { settings, kinds, address: undefined as string | undefined, starting: false, broken: '' };
   const fleetRoot = world.roots.root('fleet');
   const uid = process.getuid?.() ?? 0;
   const windows = openWindows(
@@ -127,6 +127,7 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
   const changes = fakeLoginChanges();
   const service = new FleetCatalogService({
     ...unavailableCatalogDeps(Date.now, logins, changes),
+    toolSilent: () => (state.starting ? 'unasked' : undefined),
     document: async () => ({
       format: 'present',
       model: parseAccountModel({
@@ -176,8 +177,17 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
     locate: (asked: string) => (asked === harness ? claude : undefined),
     claudeStatusline: () => "'fy' statusline",
     fyCommand: fy,
-    signInKinds: async () => state.kinds as never,
-    windows,
+    signInKinds: async () => {
+      if (state.broken === 'sign-ins') throw new Error('made up');
+      return state.kinds as never;
+    },
+    windows: {
+      ...windows,
+      settled: async (at: Parameters<typeof windows.settled>[0]) => {
+        if (state.broken === 'windows') throw new Error('made up');
+        return await windows.settled(at);
+      },
+    },
     provisioner,
   } as never);
   const publish = async () => await service.publishFromFiles();
@@ -425,6 +435,39 @@ describe.skipIf(!linux)('a runtime started by hand while its address changes', (
     expect((await one.window()).place).toBe(TWO);
     expect((await two.window()).place).toBe(TWO);
     expect(await there(at.mark)).toBe(false);
+  });
+
+  it('should start nothing while Ferretry does not know the tools yet, and start as soon as it does', async () => {
+    const at = await computer(pair(ONE));
+    at.state.settings = pair(TWO);
+    at.state.starting = true;
+    await writeFile(at.mark, '');
+    const { said, code } = await at.start().refused();
+    expect(code).toBe(1);
+    expect(said).toBe('Ferretry is still starting. Try again in a moment.');
+    expect(await at.opened()).toEqual([]);
+    expect(await at.place()).toBe(ONE);
+    at.state.starting = false;
+    expect((await at.start().window()).place).toBe(TWO);
+  });
+
+  it('should start nothing where the sign-ins cannot be read at all, and say why', async () => {
+    const at = await computer(pair(ONE));
+    at.state.settings = pair(TWO);
+    at.state.broken = 'sign-ins';
+    await writeFile(at.mark, '');
+    const { said, code } = await at.start().refused();
+    expect([said, code]).toEqual(['made up', 1]);
+    expect(await at.opened()).toEqual([]);
+    expect(await at.place()).toBe(ONE);
+  });
+
+  it('should pass an error nobody expected on to who asks, and change nothing', async () => {
+    const at = await computer(pair(ONE));
+    at.state.settings = pair(TWO);
+    at.state.broken = 'windows';
+    await expect(at.service.settle('work', process.pid)).rejects.toThrow('made up');
+    expect(await at.place()).toBe(ONE);
   });
 
   it('should start nothing when nobody answers, and say what to do', async () => {

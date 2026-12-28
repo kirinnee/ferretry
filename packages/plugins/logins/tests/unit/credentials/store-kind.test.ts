@@ -59,6 +59,7 @@ describe('Claude Code', () => {
     expect(keychainKind('none', '{"theme":"dark"}')).toBe('none');
     expect(keychainKind('none', '{"oauthAccount":null}')).toBe('none');
     expect(keychainKind('none', '{')).toBe('unclear');
+    expect(keychainKind('none', '[]')).toBe('unclear');
     expect(keychainKind('none', undefined)).toBe('none');
     expect(keychainKind('account', '{"theme":"dark"}')).toBe('account');
   });

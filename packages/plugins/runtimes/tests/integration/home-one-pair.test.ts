@@ -98,6 +98,9 @@ async function machine(harness: 'claude' | 'codex') {
       );
     },
     env: async () => ((await read()).env ?? {}) as Record<string, unknown>,
+    /** What a launch file is told about a home, by the plan of these settings. */
+    standing: async (setup: Setup, name = id) =>
+      await provisioner.homeStanding(plan(setup), path.join(layout.homesDirectory, name)),
     /** The home as it stands before this apply: with these settings, and no record of who wrote them. */
     before: async (text: string) => {
       await mkdir(path.dirname(file), { recursive: true });
@@ -120,6 +123,14 @@ async function machine(harness: 'claude' | 'codex') {
 
 describe('Claude Code: a runtime’s home', () => {
   const profile = { env: { ANTHROPIC_BASE_URL: GATE, GITHUB_TOKEN: 'word' }, theme: 'dark' };
+
+  it('should have nothing to settle in a home that no runtime of the plan has', async () => {
+    const host = await machine('claude');
+    const setup = { login: SIGNED_IN, settings: profile };
+    await host.apply(setup);
+    should(await host.standing(setup)).eql({ lines: 'stand', marked: false });
+    should(await host.standing(setup, 'other')).eql({ lines: 'stand', marked: false });
+  });
 
   it('should leave the profile’s address out beside a sign-in, keep the rest and never change the profile', async () => {
     const host = await machine('claude');
