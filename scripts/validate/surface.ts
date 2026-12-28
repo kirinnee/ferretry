@@ -159,6 +159,25 @@ export interface Proof {
 }
 
 /** The findings, each one sentence: what is wrong and what to do. Pure. */
+/** A verb that goes takes its flags along: the line of the verb stands for every flag row under its words. */
+export const carriedByVerb = (removed: readonly Removed[], row: Row): boolean =>
+  row.kind === 'flag' && removed.some(line => line.kind === 'verb' && row.id.startsWith(`${line.id} `));
+
+/** Whether what a refusal printed holds what its line says: a sentence whole, or every typed word of a command (the refusal builds the command from what was typed, so only the words are asked for, never a placeholder). */
+export const printsLine = (printed: string, now: string): boolean => {
+  if (NOTHING.test(now.trim())) return printed.includes(sentenceOf(now));
+  const seen = new Set(printed.split(/\s+/u).map(word => word.replace(/^['"`(]+|['"`),.;:]+$/gu, '')));
+  return now
+    .trim()
+    .replace(/^fy\s+/u, '')
+    .split(/\s+/u)
+    .filter(
+      word =>
+        word !== '' && !word.startsWith('<') && !word.startsWith('[') && !word.includes('<<') && !word.includes('|'),
+    )
+    .every(word => seen.has(word.replace(/^['"`(]+|['"`),.;:]+$/gu, '')));
+};
+
 export const judge = (
   listed: readonly Row[],
   current: readonly Row[],
@@ -174,7 +193,7 @@ export const judge = (
   const gone = new Map(removed.map(row => [key(row), row] as const));
   const found: string[] = [];
   for (const row of base)
-    if (!have.has(key(row)) && !gone.has(key(row)))
+    if (!have.has(key(row)) && !gone.has(key(row)) && !carriedByVerb(removed, row))
       found.push(
         `${row.kind} "${row.id}" is gone from the program and ${REMOVED_LIST} has no line for it: add one with what to type instead (the whole command, ready to type), or put the ${row.kind} back`,
       );
@@ -196,7 +215,7 @@ export const judge = (
         found.push(
           `${row.kind} "${row.id}" is removed with nothing in its place and no sentence: say why in one sentence`,
         );
-      else if (!proof.held(sentenceOf(row.now)))
+      else if (row.kind === 'route' && !proof.held(sentenceOf(row.now)))
         found.push(
           `${row.kind} "${row.id}": no source of the program holds the sentence "${sentenceOf(row.now)}": the refusal must say it`,
         );
@@ -222,7 +241,7 @@ export const judge = (
           );
       }
     }
-    if (!proof.held(row.now.trim()))
+    if (row.kind === 'route' && !proof.held(row.now.trim()))
       found.push(
         `${row.kind} "${row.id}": no source of the program holds the sentence "${row.now}": the refusal must say the whole new command`,
       );

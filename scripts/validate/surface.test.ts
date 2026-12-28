@@ -13,6 +13,8 @@ import {
   baseListOf,
   judge,
   originalList,
+  carriedByVerb,
+  printsLine,
   readBase,
   readRemoved,
   routesOfSnapshot,
@@ -94,9 +96,9 @@ describe('the breaking gate is red for a command, a flag or a route that goes wi
     expect(found[0]).toContain('is not a command of this program');
   });
 
-  test('a removed line whose sentence no source of the program holds is red: the ferret is told nothing', () => {
-    const removed: Removed[] = [{ kind: 'flag', id: 'task triage --loop', now: 'fy task show <id>' }];
-    const found = judge([flag('task triage --loop')], [], removed, table, holds());
+  test('a removed ROUTE whose sentence no source of the program holds is red: the ferret is told nothing', () => {
+    const removed: Removed[] = [{ kind: 'route', id: 'GET /v1/old', now: 'fy task show <id>' }];
+    const found = judge([route('GET /v1/old')], [], removed, table, holds());
     expect(found).toHaveLength(1);
     expect(found[0]).toContain('no source of the program holds the sentence');
   });
@@ -220,18 +222,43 @@ describe('something may go with nothing in its place, and says why in one senten
   });
 });
 
+describe('a verb that goes takes its flags along, and a refusal built from what was typed holds its line', () => {
+  test('the line of the verb stands for every flag row under its words, and for no other verb', () => {
+    const removed: Removed[] = [{ kind: 'verb', id: 'task loop', now: 'fy task move <id> work' }];
+    expect(carriedByVerb(removed, flag('task loop --why'))).toBe(true);
+    expect(carriedByVerb(removed, flag('task loopy --why'))).toBe(false);
+    expect(carriedByVerb(removed, verb('task loop show'))).toBe(false);
+    const found = judge(
+      [verb('task loop'), flag('task loop --why'), flag('task loop --said')],
+      [],
+      removed,
+      tableOf('task move'),
+      holds(),
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('a command is held when every word of it that is no placeholder was printed, in any order of the rest', () => {
+    expect(printsLine("Try: fy agenda add --file - <<'E'\nbody\nE", "fy agenda add --file - <<'E'")).toBe(true);
+    expect(printsLine('type fy task move 7 work now.', 'fy task move <id> work')).toBe(true);
+    expect(printsLine('type fy task show 7', 'fy task move <id> work')).toBe(false);
+    expect(printsLine('there is nothing to type: gone for good.', 'nothing: gone for good')).toBe(true);
+  });
+});
+
 describe('the refusal itself: every removed verb and flag, typed through the real parser of fy', () => {
   test('each ends not 0 and prints what its line says', async () => {
     const failures: string[] = [];
     for (const row of readRemoved(root)) {
-      if (row.kind === 'route') continue;
+      if (row.kind === 'route' || carriedByVerb(readRemoved(root), row)) continue;
       const words = row.id.split(' ');
       const argv = row.kind === 'verb' ? words : [...words.slice(0, -1), words.at(-1) ?? '', 'x'];
       const { world, io } = fakeWorld({ registry });
       const code = await runFy(argv, world);
       const said = `${io.stdout()}${io.stderr()}`;
-      if (code === 0) failures.push(`${row.kind} "${row.id}" still ends 0 when typed`);
-      else if (!said.includes(sentenceOf(row.now)))
+      if (code !== 2)
+        failures.push(`${row.kind} "${row.id}" ends ${code} when typed, not 2 (every refusal of an old word ends 2)`);
+      else if (!printsLine(said, row.now))
         failures.push(`${row.kind} "${row.id}" is refused but does not print "${sentenceOf(row.now)}"`);
     }
     expect(failures).toEqual([]);
