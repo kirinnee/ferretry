@@ -198,12 +198,6 @@ export const ToolsInstallRequestSchema = z.strictObject({
   way: ToolWaySchema.optional(),
   tools: z.array(ToolIdSchema).min(1).max(TOOL_IDS.length),
   /**
-   * `nix`: the first of the two presses: only what needs the computer's password (Nix itself and the programs the system's manager
-   * carries); the programs Nix carries come with the next press, which asks for no password. Absent: one press for all, as before.
-   * Meaningful only where Nix has to be installed; anywhere else it is as if absent.
-   */
-  step: z.enum(['nix']).optional(),
-  /**
    * The computer's password, only when `GET` said sudo asks. It goes into the stdin of ONE sudo and nowhere else: never trimmed
    * (no `.trim()`, no transform), never stored, logged, audited or answered back.
    */

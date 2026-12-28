@@ -22,6 +22,7 @@ import {
   thenWords,
 } from '../host-tools/nix-words.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
+import { NixValue } from '../host-tools/nix-value.tsx';
 import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
 import {
   byHandPlan,
@@ -131,7 +132,9 @@ export function AskPage({
             {nixFacts(nixLook, wantsField).map(fact => (
               <div key={fact.label} className="fy-ex-fact">
                 <dt className="text-muted">{fact.label}</dt>
-                <dd className="m-0">{fact.value}</dd>
+                <dd className="m-0">
+                  <NixValue value={fact.value} />
+                </dd>
               </div>
             ))}
           </dl>

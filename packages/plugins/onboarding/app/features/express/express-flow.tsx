@@ -102,12 +102,12 @@ const keptPlace = (daemon: string): Place => {
   }
 };
 /** What the person did about the programs, kept for this tab: a reload in the middle must know whether a press went out. */
-type Chosen = 'pressed' | 'declined' | 'nix-pressed';
+type Chosen = 'pressed' | 'declined';
 const toolsKey = (daemon: string): string => `${placeKey(daemon)}:tools`;
 const chosenOf = (daemon: string): Chosen | undefined => {
   try {
     const kept = tab()?.getItem(toolsKey(daemon));
-    return kept === 'pressed' || kept === 'declined' || kept === 'nix-pressed' ? kept : undefined;
+    return kept === 'pressed' || kept === 'declined' ? kept : undefined;
   } catch {
     return undefined;
   }
@@ -251,28 +251,6 @@ function Pages({
     });
   };
 
-  // THE SECOND PRESS: the Nix step was pressed; when its job is over the programs come by themselves, no second question and no password.
-  const [nixStep, setNixStep] = useState(() => chosenOf(daemon) === 'nix-pressed');
-  const secondPress = useRef(false);
-  useEffect(() => {
-    const view = tools.view;
-    if (!nixStep || view === undefined || view.job?.state !== 'finished' || secondPress.current) return;
-    const finish = (): void => {
-      choose(daemon, 'pressed');
-      setNixStep(false);
-    };
-    const next = view.nix?.there === true && view.job.nix?.state !== 'left-out' ? planOf(view) : undefined;
-    if (next === undefined || next.asks) {
-      // Nix did not come (the same run used the system's manager), or nothing is missing, or a program still needs the password: the page goes on.
-      finish();
-      return;
-    }
-    secondPress.current = true;
-    void tools.press(next.ids, undefined, next.via).then(() => {
-      secondPress.current = false;
-      finish();
-    });
-  }, [nixStep, tools, daemon]);
   const have = place.at === 'start' || place.at === 'have' || place.at === 'ask' ? undefined : haveOf(place.have);
   // The foot line "tmux and git are installing. You can go on." stands on the pages between the first question and the working page.
   const note = place.at === 'have' || place.at === 'plan' || place.at === 'key' ? footNote(tools.view) : undefined;
@@ -293,7 +271,6 @@ function Pages({
         <Ask
           daemon={daemon}
           tools={tools}
-          onNixPressed={() => setNixStep(true)}
           restarted={place.restarted === true}
           from={place.from}
           tidy={tidy}
@@ -355,7 +332,6 @@ function Pages({
 function Ask({
   daemon,
   tools,
-  onNixPressed,
   restarted,
   from,
   tidy,
@@ -365,8 +341,6 @@ function Ask({
 }: {
   readonly daemon: string;
   readonly tools: ExpressTools;
-  /** The press just sent was the Nix step: the flow presses the programs when it is over. */
-  readonly onNixPressed: () => void;
   readonly restarted: boolean;
   /** The page the person came from (the working page, after a late no or a restart); the way back and the way on. */
   readonly from: Place | undefined;
@@ -472,14 +446,12 @@ function Ask({
       }}
       onOver={() => markOver(viewNow.current?.job?.id)}
       onInstall={password => {
-        const nixStep = nixStepNeeded(plan, view);
-        choose(daemon, nixStep ? 'nix-pressed' : 'pressed');
+        choose(daemon, 'pressed');
         setPressed(undefined);
         setSaid(undefined);
         setAsking(true);
-        void tools.press(plan.ids, password, plan.via, nixStep ? 'nix' : undefined).then(result => {
+        void tools.press(plan.ids, password, plan.via).then(result => {
           if (result.ok) {
-            if (nixStep) onNixPressed();
             setPressed(result.job.id);
             return;
           }
@@ -914,8 +886,7 @@ function Ready({
         const read = await toolsNow.current.refresh();
         const state = tmuxOf(read);
         if (state === 'here' || state === 'unknown') break;
-        // Between the Nix step and the programs that follow it by themselves tmux is "missing" for a moment: that is not a failure.
-        if (state === 'installing' || (state === 'missing' && chosenOf(daemon) === 'nix-pressed')) {
+        if (state === 'installing') {
           await new Promise<void>(resolve => setTimeout(resolve, 1_000));
           continue;
         }

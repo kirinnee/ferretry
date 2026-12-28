@@ -123,7 +123,7 @@ export default implementDaemon(manifest, {
               : { ...view, password: { ...view.password, pausedUntil: until } };
           },
           current: () => installer.current(),
-          install: (tools, by, password, way, step) => installer.start(tools, by, password, way, step),
+          install: (tools, by, password, way) => installer.start(tools, by, password, way),
         },
       ),
       // Terminals owns the tmux row; the other host tools are read here from the same rows the setup card shows.

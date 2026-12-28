@@ -227,29 +227,17 @@ export class ToolsInstaller {
   }
 
   /** Starts the job for these tool ids by this way, or answers the one that is running. */
-  async start(
-    ids: readonly ToolId[],
-    by: ToolsActor,
-    password?: string,
-    way?: ToolWay,
-    step?: 'nix',
-  ): Promise<InstallJob> {
+  async start(ids: readonly ToolId[], by: ToolsActor, password?: string, way?: ToolWay): Promise<InstallJob> {
     if (this.job?.state === 'running') return this.snapshot(this.job);
     if (this.starting !== undefined) return await this.starting;
-    const begun = this.begin(ids, by, password, way, step).finally(() => {
+    const begun = this.begin(ids, by, password, way).finally(() => {
       this.starting = undefined;
     });
     this.starting = begun;
     return await begun;
   }
 
-  private async begin(
-    ids: readonly ToolId[],
-    by: ToolsActor,
-    password?: string,
-    asked?: ToolWay,
-    step?: 'nix',
-  ): Promise<InstallJob> {
+  private async begin(ids: readonly ToolId[], by: ToolsActor, password?: string, asked?: ToolWay): Promise<InstallJob> {
     const until = this.pausedUntil();
     if (password !== undefined && until !== undefined) throw new ToolsRefused(PAUSED(until, this.now()));
     const view = await this.deps.read();
@@ -363,9 +351,8 @@ export class ToolsInstaller {
     const rootRun = runnable.filter(id => !carried.includes(id) && !loads.includes(id));
     const runNix = runnable.filter(id => carried.includes(id));
     const manager = view.manager;
-    // THE FIRST OF TWO PRESSES (`step: 'nix'`): where Nix has to be installed, this press is the root run alone, with the one password;
-    // the programs Nix carries and the ones Ferretry loads itself are the next press, which needs no root. Anywhere else it is one press.
-    const rootOnly = step === 'nix' && needsInstall && canRoot;
+    // ONE press does it all, in the daemon, page open or closed: the root run (Nix and the system's programs) with the one password, then
+    // the programs as the person (no root, no second question), then what Ferretry loads itself.
     const plan = {
       manager,
       rootRun,
@@ -374,7 +361,6 @@ export class ToolsInstaller {
       needsInstall: needsInstall && canRoot,
       privilege,
       usePassword,
-      rootOnly,
     };
     void this.go(job, plan, by, password).catch(() => {
       // Whatever the press could not finish is said, never left "waiting" or "installing" behind a finished job.
@@ -404,8 +390,6 @@ export class ToolsInstaller {
       readonly needsInstall: boolean;
       readonly privilege: Privilege;
       readonly usePassword: boolean;
-      /** Stop after the root run: the rest is the next press. */
-      readonly rootOnly: boolean;
     },
     by: ToolsActor,
     password?: string,
@@ -472,11 +456,6 @@ export class ToolsInstaller {
         if (downloaded !== undefined && outcome.began) await gear?.cleanup().catch(() => undefined);
       }
     }
-    // The first press ends here when Nix is in: the programs it carries and the ones Ferretry loads are left for the next press (their
-    // rows leave this job). When Nix did not come, the same root run already took them by the system's manager, and they are read below.
-    if (plan.rootOnly && nixReady && !busy)
-      job.tools = job.tools.filter(tool => !plan.runNix.includes(tool.id) && !plan.loads.includes(tool.id));
-    else if (plan.rootOnly) job.tools = job.tools.filter(tool => !plan.loads.includes(tool.id));
     if (busy) {
       for (const tool of job.tools) {
         if (!plan.loads.includes(tool.id) && (tool.state === 'waiting' || tool.state === 'installing')) {
@@ -486,7 +465,7 @@ export class ToolsInstaller {
         }
       }
       delete job.nix;
-    } else if (nixReady && gear !== undefined && plan.runNix.length > 0 && !plan.rootOnly) {
+    } else if (nixReady && gear !== undefined && plan.runNix.length > 0) {
       await this.personStep(job, gear, plan.runNix, manager);
     }
     for (const tool of job.tools.filter(entry => plan.loads.includes(entry.id))) {

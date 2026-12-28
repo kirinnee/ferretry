@@ -39,13 +39,7 @@ const restate = (error: unknown): unknown =>
 export interface ToolsRoutes {
   read(): Promise<ToolsView>;
   current(): InstallJob | undefined;
-  install(
-    tools: readonly ToolId[],
-    by: ToolsActor,
-    password?: string,
-    way?: ToolWay,
-    step?: 'nix',
-  ): Promise<InstallJob>;
+  install(tools: readonly ToolId[], by: ToolsActor, password?: string, way?: ToolWay): Promise<InstallJob>;
 }
 
 /** Who the security log names for this caller, from the credential admission derived (the mapping Gate's own records use). */
@@ -113,8 +107,7 @@ export function onboardingRoutes(
         const job = tools.current();
         return job === undefined ? view : { ...view, job };
       },
-      toolsInstall: async ({ body, call }) =>
-        await tools.install(body.tools, actorOf(call), body.password, body.way, body.step),
+      toolsInstall: async ({ body, call }) => await tools.install(body.tools, actorOf(call), body.password, body.way),
       mcpScan: async () => await mcpScan(),
       answer: async ({ params, body }) => {
         const recorded = await api.answer(params.plugin, params.stepId, body);

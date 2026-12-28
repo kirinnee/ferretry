@@ -42,6 +42,16 @@ for (const cell of CELLS)
               skip: q('[data-express-nix-skip], [data-tools-nix-skip]'),
               there: q('[data-tools-nix-there]'),
               footer: box('[data-step-footer]'),
+              under: (() => {
+                const f = document.querySelector('[data-step-footer]')?.getBoundingClientRect();
+                const last = Math.max(
+                  0,
+                  ...[...document.querySelectorAll('[data-step-footer] button')].map(
+                    b => b.getBoundingClientRect().bottom,
+                  ),
+                );
+                return f === undefined ? -1 : Math.round(f.bottom - last);
+              })(),
               clipped: [...document.querySelectorAll('[data-express-nix-facts] dd, [data-tools-nix-facts] dd')]
                 .filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth)
                 .map(e => e.textContent),
@@ -63,6 +73,8 @@ for (const cell of CELLS)
             expect(m.skip).toBe('If you skip this, tmux stays missing and no ferret can start.');
             expect(m.facts).toContain('Programs folder');
             expect(m.buttons).toContain('Install Nix');
+            // the footer ends 16px under its last button (the headless window has no safe edge of its own)
+            expect(m.under, `${kase}: the footer ends 16px under the last button`).toBeLessThanOrEqual(17);
           }
           if (kase === 'custom-there') {
             expect(m.there).toContain('Nix 2.30.0 is already on this computer, in /nix.');

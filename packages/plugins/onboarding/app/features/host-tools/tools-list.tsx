@@ -43,6 +43,7 @@ import {
   skipWords,
   whereWords,
 } from './nix-words.ts';
+import { NixValue } from './nix-value.tsx';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
 import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
@@ -85,7 +86,7 @@ export interface ToolsListProps {
   /** Reads the machine's tools and the install job (one call of the daemon's route). Rejects when the machine did not answer. */
   readonly read: () => Promise<ToolsView>;
   /** Starts the one install job for these ids; answers the job (the running one when a job already runs). */
-  readonly install: (ids: readonly ToolId[], password?: string, way?: ToolWay, step?: 'nix') => Promise<InstallJob>;
+  readonly install: (ids: readonly ToolId[], password?: string, way?: ToolWay) => Promise<InstallJob>;
   /** How often the machine is read while a job runs. */
   readonly pollMs?: number;
   readonly write?: ClipboardWriter;
@@ -181,8 +182,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const [said, setSaid] = useState<string | undefined>();
   /** The press asked for the password: the page shows the password view in place of the list until it is sent or Back is pressed. */
   const [asking, setAsking] = useState(false);
-  /** The Nix step was pressed: when its job ends the programs come by themselves (no second question, no password). */
-  const [secondPending, setSecondPending] = useState(false);
   const [reader, setReader] = useState(() => read);
   /** Set at the first press or look: after it the page never skips itself, whatever the machine then has. */
   const pressed = useRef(false);
@@ -346,16 +345,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   }, [closeField]);
   const { take: takePassword } = field;
   const press = useCallback(
-    (ids: readonly ToolId[], nixFirst?: 'nix'): void => {
+    (ids: readonly ToolId[]): void => {
       if (ids.length === 0 || pressing) return;
       pressed.current = true;
       setAsking(false);
       setPressing(true);
       setSaid(undefined);
-      // The first of two presses (Nix alone): the programs follow it by themselves, so the page stays "installing" in between.
-      if (nixFirst !== undefined) setSecondPending(true);
       // The password leaves the field for the one request and the field is empty again at once.
-      install(ids, takePassword(), way, nixFirst).then(
+      install(ids, takePassword(), way).then(
         started => {
           setJob(started);
           setPressing(false);
@@ -376,7 +373,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
               : 'The machine did not start the install.',
           );
           setPressing(false);
-          setSecondPending(false);
         },
       );
     },
@@ -387,7 +383,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     view === undefined
       ? 'idle'
       : phaseOf(view, job, pressing, looked, job === undefined || job.state === 'running' || settledJob === job.id);
-  const phase: Phase = secondPending && phaseRead !== 'failed' ? 'running' : phaseRead;
+  const phase: Phase = phaseRead;
   /** The press is the Nix step: Nix has to be installed here, and something Nix carries is to be installed. */
   const nixStepNow =
     step !== undefined &&
@@ -396,15 +392,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     view.nix.half === undefined &&
     way === 'nix' &&
     pick.some(id => view.tools.find(row => row.id === id)?.nixGet !== undefined);
-  // The second press: Nix is in; what is still missing is pressed by itself, with no password (a program that still needs one waits for the person).
-  useEffect(() => {
-    if (!secondPending || job?.state !== 'finished' || view === undefined || settledJob !== job.id) return;
-    setSecondPending(false);
-    if (job.refused !== undefined || view.nix?.there !== true) return;
-    const rest = pressIds(view, ticked, way);
-    if (rest.length === 0 || needsPassword(view, rest, way)) return;
-    press(rest);
-  }, [secondPending, job, view, settledJob, ticked, way, press]);
   /** The computer's name as the frame shows it (only when this run is of exactly one computer). */
   const machine = step?.appliesTo.length === 1 ? step.appliesTo[0]?.name : undefined;
   const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
@@ -433,9 +420,9 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
         return;
       }
       setAsking(false);
-      press(ids, nixStepNow ? 'nix' : undefined);
+      press(ids);
     },
-    [askNeeded, askView, press, nixStepNow],
+    [askNeeded, askView, press],
   );
   // The words in the frame's heading (first run only).
   useEffect(() => {
@@ -477,7 +464,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     else if (askView)
       step.act({
         label: 'Install',
-        onClick: () => press(sendable, nixStepNow ? 'nix' : undefined),
+        onClick: () => press(sendable),
         disabled: !field.filled || paused,
         quiet: { label: 'Back', onClick: backToList },
       });
@@ -746,7 +733,9 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
             {nixFacts(nixLook, askNeeded).map(fact => (
               <div key={fact.label} className="flex min-w-0 flex-wrap gap-x-3">
                 <dt className="min-w-[72px] text-muted">{fact.label}</dt>
-                <dd className="m-0 min-w-0 break-words [overflow-wrap:anywhere]">{fact.value}</dd>
+                <dd className="m-0 min-w-0 break-words [overflow-wrap:anywhere]">
+                  <NixValue value={fact.value} />
+                </dd>
               </div>
             ))}
           </dl>
