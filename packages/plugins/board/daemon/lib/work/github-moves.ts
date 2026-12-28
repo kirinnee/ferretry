@@ -226,14 +226,15 @@ export const mayMoveByPr = (task: Task): boolean => mayBeBuiltByMerge(task) || q
 
 /**
  * Merged and green, and still at work: its ferret is told why and how it ends. ONCE for each version of the plan, whatever merges after it and
- * after any restart: what was said stands in the task's own history, in the same write.
+ * after any restart: what was said stands in the task's own history, in the same write. A merge of before this start is no news: nothing is written or told,
+ * else every old task would speak in the first minute after an update.
  */
 const stillAtWork = async (
   task: Task,
   applied: PrUpdateOutcome,
   context: Pick<TaskContext, 'now' | 'actor'>,
   other: string | undefined,
-  byRounds?: (held: Task) => Promise<boolean>,
+  tells?: (held: Task) => Promise<boolean>,
 ): Promise<PrUpdateOutcome> => {
   const declined = { ...applied, declinedBuild: true as const };
   const { spec } = task.work;
@@ -245,7 +246,7 @@ const stillAtWork = async (
       : `It went into ${other}, and that is not the branch this task is for`;
   const text = `Merged with green checks. ${why}, so it stays in Doing${spec === undefined ? '' : ` (plan ${String(spec.version)})`}.`;
   if (task.history.some(event => event.type === 'note' && event.text === text)) return declined;
-  if ((await byRounds?.(task)) === true) return declined;
+  if ((await tells?.(task)) !== true) return declined;
   const next =
     other === undefined
       ? `Run that check, then finish it with ${finishCommand(task)}.`
@@ -270,8 +271,8 @@ export const githubMoved = async (
   waiting: (held: Task) => Promise<readonly Waiting[]>,
   /** One of the four that nobody else has looked at (`unseen.ts`): a pull request closed unmerged does not finish it; a merge is a look. */
   unseen?: (held: Task) => Promise<boolean>,
-  /** Whether rounds build it: then they end it, and its ferret is told nothing. */
-  byRounds?: (held: Task) => Promise<boolean>,
+  /** Whether its ferret is told that it stays: only of a merge that is new, and not where rounds end the task. Absent: it is told nothing. */
+  tells?: (held: Task) => Promise<boolean>,
 ): Promise<PrUpdateOutcome> => {
   const current = applied.task ?? task;
   // A quick task whose helper already signalled done (while a PR was open) and that has no open PR left finishes in this write,
@@ -298,7 +299,7 @@ export const githubMoved = async (
   // A plan with no word of a check never said that a merge builds it: there the branch has to be known.
   const enough = quick || asksMergedGreen(plan) || (into === 'yes' && namesNoCheck(plan));
   if (typeof into === 'object' || !enough)
-    return await stillAtWork(current, applied, context, typeof into === 'object' ? into.other : undefined, byRounds);
+    return await stillAtWork(current, applied, context, typeof into === 'object' ? into.other : undefined, tells);
   const reason = quick
     ? 'every pull request is merged with green checks'
     : 'every pull request is merged with green checks, and the spec asks for no more';
@@ -314,6 +315,12 @@ export const githubMoved = async (
   );
   return { ...applied, task: built };
 };
+
+/** Whether a pull request is merged in `after` that was not in `before`. */
+export const hasNewMerge = (before: Pick<Task, 'links'>, after: Pick<Task, 'links'>): boolean =>
+  after.links.prs.some(
+    pr => pr.state === 'merged' && before.links.prs.find(each => each.url === pr.url)?.state !== 'merged',
+  );
 
 /** Whether rounds end the task: not with Loops off, and not where no loop was decided. A file that cannot be read says nothing of it, so nothing is told. */
 const byRounds =
@@ -342,5 +349,15 @@ export const githubUpdated = async (
   const applied = applyPrUpdate(task, update, context);
   return cacheOnly
     ? applied
-    : await githubMoved(task, applied, context, held => waitingOn(held, ports), ports.unseen, byRounds(ports));
+    : await githubMoved(
+        task,
+        applied,
+        context,
+        held => waitingOn(held, ports),
+        ports.unseen,
+        async held => {
+          const isNew = update.newMerge === true || hasNewMerge(task, applied.task ?? task);
+          return isNew && !(await byRounds(ports)(held));
+        },
+      );
 };

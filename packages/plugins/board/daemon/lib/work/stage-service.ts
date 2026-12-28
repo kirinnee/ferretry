@@ -85,6 +85,7 @@ import {
   readyForTriage,
   heldAbove,
   heldAboveSentence,
+  isPlanOwed,
   isTinyReady,
   tinyPromotion,
   waitsSentence,
@@ -110,6 +111,7 @@ import {
   triageChildOf,
   triagedWork,
   type TriageChild,
+  type TriagedWork,
   type WorkRefusal,
 } from './stage-rules.ts';
 
@@ -791,6 +793,7 @@ export class WorkService {
     const askAgain = ferret ? await this.planLeft(standing, request, caller) : undefined;
     let queued = false;
     let undone: Task | undefined;
+    let still: WorkMoveResponse | undefined;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
       this.host.write(
@@ -806,6 +809,19 @@ export class WorkService {
             tinyNow && isTinyReady(begun) && begun.work.triage !== undefined
               ? { ...begun, work: { ...begun.work, triage: { ...begun.work.triage, quick: true as const } } }
               : begun;
+          // Its triage put it there: a ferret that still says so by hand is right, and nothing is written.
+          if (
+            request.stage === 'spec' &&
+            request.discovery === undefined &&
+            held.dropped === null &&
+            isPlanOwed(held)
+          ) {
+            still = await this.responseOf(held, [], {
+              made: [],
+              next: `${formatTaskRef(held)} stands at its spec already: write its plan.`,
+            });
+            return { task: null, result: { task: held, response: still } };
+          }
           const now = this.ports.clock.now();
           const fannedInto = await this.fannedInto(held, request);
           const leave = onHisWord !== undefined && claimedGo(held, request.stage, request.reason) !== undefined;
@@ -864,6 +880,7 @@ export class WorkService {
       await askAgain?.();
       throw error;
     });
+    if (still !== undefined) return still;
     if ((fanning || (admitting && queued)) && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await onHisWord?.(next.task);

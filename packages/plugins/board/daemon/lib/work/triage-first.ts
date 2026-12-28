@@ -17,6 +17,7 @@ import {
   type Task,
   type TaskActor,
   type TaskId,
+  type TriageRecord,
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
@@ -146,7 +147,7 @@ export interface NewHold {
 }
 
 /** Triaged, moved to its spec, and nobody has written a word of the plan yet. */
-const isPlanOwed = ({ work }: Pick<Task, 'work'>): boolean =>
+export const isPlanOwed = ({ work }: Pick<Task, 'work'>): boolean =>
   work.stage === 'spec' && work.triage !== undefined && work.spec === undefined;
 
 /** Nothing was begun on it: it stands at Triage, or at its spec with no plan written. */
@@ -253,6 +254,16 @@ const toWork = (
   return { ...moved.value, lane: workLaneOfTask({ work: moved.value.work, assignee: held.assignee }) };
 };
 
+/** Tiny, low risk and clear, with nothing that asks the owner: it takes no plan. */
+const takesNoPlan = (record: TriageRecord): boolean =>
+  record.size === 'tiny' &&
+  record.risk.level === 'low' &&
+  record.risk.tags.length === 0 &&
+  !record.emergency &&
+  record.discovery === null &&
+  !record.assumptions.some(assumption => assumption.blocking) &&
+  clarityBucket(record.clarity) === 'clear';
+
 /**
  * The move the Board makes after a triage that says tiny, low risk and clear, with nothing that asks the owner (no risk tag, no emergency, no blocking
  * assumption): to work, whoever asked for it. `null` otherwise: the task then takes the normal spec.
@@ -266,22 +277,15 @@ export const tinyPromotion = (
   above: readonly Task[],
 ): QuickChange | null => {
   const record = decided.work.triage;
-  if (
-    heldAbove(above) !== undefined ||
-    record === undefined ||
-    decided.route !== 'spec' ||
-    clarityBucket(record.clarity) !== 'clear'
-  )
-    return null;
-  if (record.size !== 'tiny' || record.risk.level !== 'low' || record.risk.tags.length > 0) return null;
-  if (record.emergency || record.discovery !== null || record.assumptions.some(assumption => assumption.blocking))
+  if (heldAbove(above) !== undefined || record === undefined || decided.route !== 'spec' || !takesNoPlan(record))
     return null;
   return toWork(held, decided, TINY_REASON, now, waiting);
 };
 
 /**
  * A triage that calls for a plan is over: the task stands at its spec, with no command of its ferret's. `null`: its route is another one, something
- * holds it at Triage (an emergency's first step, a scoping), or it is a Watch, which makes nothing that a plan describes.
+ * holds it at Triage (an emergency's first step, a scoping), it is a Watch, which makes nothing that a plan describes, or it is so small that it takes no
+ * plan and only waits for something else.
  */
 export const planPromotion = (
   held: Task,
@@ -291,6 +295,7 @@ export const planPromotion = (
   holds: Holds,
 ): QuickChange | null => {
   if (decided.route !== 'spec' || decided.work.kind === 'watch' || decided.work.stage !== 'triage') return null;
+  if (decided.work.triage !== undefined && takesNoPlan(decided.work.triage)) return null;
   const moved = stagedWork(
     { ...held, work: decided.work },
     { stage: 'spec', reason: PLAN_REASON },

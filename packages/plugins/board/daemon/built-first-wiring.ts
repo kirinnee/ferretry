@@ -33,7 +33,7 @@ import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/wor
 import { besideWarning, type HisPress, hisPressFor, type SaidBeside, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
-import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
+import { asksOwnerAbout, type ResultNeeds, resultWiring } from './job-result-wiring.ts';
 import type { Outgrown } from './outgrown-wiring.ts';
 import { changeOf, inWords } from './unreviewed-wiring.ts';
 
@@ -154,6 +154,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   const ends = new WorkEnds({
     waiting: needs.moves.waiting,
     write: needs.moves.write,
+    asksOwner: asksOwnerAbout(needs.asks),
     now: () => String(needs.kernel.clock.now()),
     tasks: async () => (await needs.store.read('all')).cards,
     get: read,

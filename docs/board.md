@@ -1388,7 +1388,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **The status moves by itself**, by what happened and never by what a ferret says. Each step asks the task again inside its one write, so the same event
   twice, or late after a restart, moves nothing twice and nothing back, and a person who moved it has the last word. None of them says that a person agreed.
   - **Triage to Spec** (`work/triage-first.ts`): a triage whose route needs a plan leaves the task at its spec. Until a word of the plan is written it may be
-    triaged again. It stays in Triage while a design has to be agreed first. A task that stood at its spec with no plan before this version is held there when
+    triaged again, and a move there by hand is taken and writes nothing. A tiny task that takes no plan and waits for another one stays in Triage. It stays in Triage while a design has to be agreed first. A task that stood at its spec with no plan before this version is held there when
     a pull request of it merges, like one in Triage.
   - **Ready to Doing** (`work/work-begins.ts`): a task with its yes and nobody on it gets the ferret that owns it, once that ferret, with this task in focus,
     changed a file in its own folder or made a commit that went through, after the task last moved or changed hands. Seen at the end of a turn, and once a
@@ -1396,11 +1396,13 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     person or a claim puts somebody on it.
   - **Doing to Built** (`work/github-moves.ts`): the merge, below. A plan that says nothing at all of a check is built by it too. "Merged" means into the branch
     the task is for: the one its plan names under `Repos`, else the repository's default branch; into another pull request's branch does not count. Where the
-    plan names a check of its own the task stays at work, and its ferret is told once for each version of the plan (a note in the history remembers it); where
-    rounds end the task nothing is told.
+    plan names a check of its own the task stays at work, and its ferret is told once for each version of the plan (a note in the history remembers it). Only a
+    merge that is new is told, never one from before the program started, and a ferret that has ended is not started for it; where rounds end the task nothing is
+    told.
   - **Built to Done** (`work/work-ends.ts`): on the Board's clock, where every pull request is merged into that branch, the plan names no `Proven check`, and
-    its rounds passed or none were asked for. It stays at Built with nothing merged, for the four (sign-in, money, deleting, going live), while something
-    it waits on is open, and where a person put it there.
+    its rounds passed or none were asked for. It stays at Built with nothing merged, with checks that were red at the merge, for the four (sign-in,
+    money, deleting, going live), while something it waits on is open, while an item about it on the agenda wants an answer (a notice that asks nothing holds
+    nothing), where a person put it there, and after a step back from Done. The move closes and answers no item, and asks GitHub nothing.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
   (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` is "merged green" and two readers agree on it (the rule is `asksMergedGreen`
   in `github-moves.ts`; the automatic move is a convenience, the safe default is a human move). The first reader is the **CommonMark tree**

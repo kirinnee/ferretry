@@ -57,6 +57,14 @@ const built = ({ work = {}, prs = [pr()], by = { kind: 'daemon' }, task = {}, pl
   } as unknown as Task;
 };
 
+const steppedBack = (): Task => {
+  const task = built();
+  return {
+    ...task,
+    history: task.history.map(each => (each.type === 'staged' ? { ...each, from: 'done' } : each)),
+  } as Task;
+};
+
 const world = (
   task: Task,
   over: Partial<WorkEndsPorts> & { readonly standing?: never; readonly is?: ReviewStanding } = {},
@@ -70,6 +78,7 @@ const world = (
     get: async () => state.task,
     standing: async () => is,
     waiting: async () => [],
+    asksOwner: async () => false,
     write: async (_id, next) => {
       state.task = next(state.task) ?? state.task;
     },
@@ -111,6 +120,7 @@ describe('a built task goes on to done', () => {
 
 describe('it stays at built', () => {
   it.each<[string, Task]>([
+    ['with checks that were red at the merge', built({ prs: [pr({ checks: 'failing' })] })],
     ['with nothing merged: the change may not even be committed', built({ prs: [] })],
     [
       'with a pull request still open',
@@ -124,6 +134,7 @@ describe('it stays at built', () => {
     ['with a proof to come', built({ plan: `${PLAN}\n\n## Proven check\n\nWatch &F9 for a week` })],
     ['while a proof runs', built({ work: { proof: { since: NOW } as never } })],
     ['where a person put it there', built({ by: { kind: 'owner' } })],
+    ['stepped back from done, by whoever it was', steppedBack()],
     ['held for the owner', built({ work: { ownerHold: { by: 'rounds' } as never } })],
     ['a quick task: its ferret’s done ends it', built({ work: { triage: { ...triage(), quick: true } as never } })],
     ['another kind', built({ work: { kind: 'act' } })],
@@ -136,6 +147,48 @@ describe('it stays at built', () => {
     ],
   ])('%s', (_name, task) => {
     expect(ended(task, { now: NOW, actor: { kind: 'daemon' } }, [])).toBeNull();
+  });
+
+  it('or ends, with one of two pull requests closed without a merge: that one is let go', async () => {
+    const closed = pr({
+      number: 2,
+      url: 'https://github.com/o/r/pull/2',
+      state: 'closed',
+      mergedAt: null,
+      mergeSha: null,
+    });
+    const w = world(built({ prs: [pr(), closed] }));
+    await w.ends.tick();
+    expect(w.stage()).toBe('done');
+    const never = world(built({ prs: [closed] }));
+    await never.ends.tick();
+    expect(never.stage()).toBe('built');
+  });
+
+  it('and is read again only once it changed', async () => {
+    let reads = 0;
+    const w = world(built({ plan: `${PLAN}\n\n## Proven check\n\nWatch it` }), {
+      get: async () => {
+        reads += 1;
+        return w.state.task;
+      },
+    });
+    await w.ends.tick();
+    await w.ends.tick();
+    expect(reads).toBe(1);
+    w.state.task = built({ prs: [pr({ polledAt: '2026-11-07T09:00:00.000Z' })] });
+    await w.ends.tick();
+    expect(w.stage()).toBe('done');
+  });
+
+  it('while an item about it wants an answer, and goes on once it has one', async () => {
+    let open = true;
+    const w = world(built(), { asksOwner: async () => open });
+    await w.ends.tick();
+    expect(w.stage()).toBe('built');
+    open = false;
+    await w.ends.tick();
+    expect(w.stage()).toBe('done');
   });
 
   it('while it waits on another task', async () => {

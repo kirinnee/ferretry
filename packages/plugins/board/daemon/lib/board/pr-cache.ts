@@ -64,6 +64,8 @@ export interface PrObservation {
 
 /** One poll's worth of facts for one task. */
 export interface PrUpdate {
+  /** The task has a merge the watcher saw for the first time since it started: only such a one is worth a word to its ferret. */
+  readonly newMerge?: true;
   /** PRs to link because a rule matched them, each with the rule's words. Already linked ones are skipped. */
   readonly link: readonly { readonly url: string; readonly because: string }[];
   readonly observed: readonly PrObservation[];

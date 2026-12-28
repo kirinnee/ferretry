@@ -311,7 +311,7 @@ describe('a lead that builds before its task is at work', () => {
   test('a plan with its yes stands in Ready until its ferret changes a file: then it is on it, once', async () => {
     const w = await world({ stage: 'work', triage: triage(), spec: APPROVED_SPEC });
     const now = async () => await w.store.get(w.id as never);
-    expect((await now())?.lane ?? (await now())?.laneId).toBe('ready');
+    expect((await now())?.laneId).toBe('ready');
     await w.turn('look at it', [shell('rg card src')]);
     expect((await now())?.assignee).toBeNull();
     await w.turn('go on', [edit('src/card.ts')]);
