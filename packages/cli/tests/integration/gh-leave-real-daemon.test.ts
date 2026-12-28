@@ -8,7 +8,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 /**
  * "FOR 1 HOUR" ON A GITHUB QUESTION, on a real daemon with every real plugin: pressed as the app does it, by a paired device over its sealed session. Asks
  * keeps the answer, Access says which devices are paired, and the settings file is watched for real. GitHub and `gh` are stand-ins (the preload): a
- * command that is let through ends with code 0, or, where the machine has no `gh`, with the sentence of the send itself that there is none.
+ * command that is let through ends with code 0, or, where the machine has no `gh`, with the sentence of the send itself that Ferretry gets one.
  */
 
 setDefaultTimeout(180_000);
@@ -53,7 +53,7 @@ const write = async (title: string): Promise<{ refused?: string; exitCode?: numb
 };
 /** Whether it got as far as `gh`. */
 const sent = ({ refused, exitCode }: { refused?: string; exitCode?: number }): boolean =>
-  exitCode === 0 || refused?.startsWith("Ferretry's gh cannot run: no gh program") === true;
+  exitCode === 0 || refused?.startsWith('Ferretry gets gh by itself') === true;
 const open = async (): Promise<string[]> => {
   const { items } = await read<{ items: { id: string }[] }>(AGENDA);
   return items.filter(item => JSON.stringify(item).includes('wants to write an issue')).map(item => item.id);
