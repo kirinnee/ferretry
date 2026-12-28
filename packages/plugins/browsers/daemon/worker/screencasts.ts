@@ -161,7 +161,8 @@ export class Screencasts {
       now: this.ports.now,
       timers: this.ports.timers,
       send: sessionId => void session.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined),
-      castMs: () => (process.env.FY_PM_NOACK === '1' ? 0 : (this.paces.get(id) ?? 0)),
+      castMs: () =>
+        process.env.FY_PM_NOACK === '1' ? 0 : (this.paces.get(id) ?? 0) * Number(process.env.FY_PM_FACTOR ?? 1),
     });
     const listener = (event: CaptureFrameEvent) => {
       if (!alive()) return;
