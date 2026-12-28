@@ -19,7 +19,7 @@ import {
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
-import { useDesignAsked } from '../../hooks/use-doc-place.ts';
+import { useTabAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
@@ -176,6 +176,7 @@ export function TaskPage({
   projectName,
   onNavigate,
   tab: beside = false,
+  openOn,
 }: BoardDetailProps & { readonly task: TaskView }): ReactNode {
   const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const { daemonId } = machine.connection;
@@ -196,9 +197,12 @@ export function TaskPage({
 
   const design = useDesign(store, machine.connection, task);
   const read = designIn(design);
-  const { asked, leave } = useDesignAsked(!beside);
+  const { asked, leave } = useTabAsked(!beside);
   // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
-  const designed = design.kind === 'here' || design.kind === 'failed' || (asked && design.kind === 'reading');
+  const designed =
+    design.kind === 'here' ||
+    design.kind === 'failed' ||
+    ((asked ?? openOn?.tab) === 'design' && design.kind === 'reading');
 
   const triage = useMemo(() => triageView(task.work), [task.work]);
   const texts = useMemo(
@@ -247,12 +251,18 @@ export function TaskPage({
       task.work.kind === 'find-out',
     );
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
-  const [picked, setPicked] = useState<TaskTabKey>(first);
-  const wanted = asked || (picked === 'discovery' && designed) ? 'design' : picked;
-  const current = keys.includes(wanted) ? wanted : first();
+  // Beside a chat a press can ask for one tab of it (`openOn`), again and again: each press is taken once, and the reader's own pick after it stands.
+  const [picked, setPicked] = useState<string>(() => openOn?.tab ?? first());
+  const [taken, setTaken] = useState(openOn);
+  if (taken !== openOn) {
+    setTaken(openOn);
+    if (openOn !== undefined) setPicked(openOn.tab);
+  }
+  const wanted = asked ?? (picked === 'discovery' && designed ? 'design' : picked);
+  const current = keys.find(key => key === wanted) ?? first();
   const pick = (key: TaskTabKey): void => {
     setPicked(key);
-    if (key !== 'design') leave();
+    if (key !== asked) leave();
   };
   const base = useId();
 
