@@ -6,13 +6,16 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   ensureDom,
+  forgetPageLines,
   installManualClock,
   interact,
   type ManualClock,
   type Mounted,
   mount,
   must,
+  pageSays,
   QuoteSelection,
+  settleUntil,
   WithAppHooks,
 } from '@ferretry/app/testing';
 import {
@@ -112,11 +115,14 @@ const quotedFrom = async (root: HTMLElement): Promise<string> => {
     const quote = must(document.querySelector<HTMLButtonElement>('[data-quote-button="box"]'), 'the Quote button');
     await interact(() => quote.click());
     await settle();
+    // The page says where the quote went one frame later: waited for, and cleared, or the next test file reads it.
+    await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
     return draft;
   } finally {
     window.getSelection()?.removeAllRanges();
     clearForegroundPinScope(scope);
     dispose();
+    forgetPageLines();
   }
 };
 
