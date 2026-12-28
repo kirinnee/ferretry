@@ -83,14 +83,27 @@ export interface FileSystemPort {
   sweepTemporaryFiles(): Promise<void>;
 }
 
+/** A session's row as it should be, and the row the index file held when what it was made from was read. */
+export interface SessionRefresh {
+  readonly session: IndexedSession;
+  readonly seen: IndexedSession | undefined;
+}
+
 export interface SessionIndex {
   replaceAll(plan: RebuildPlan): void;
   replaceSession(session: IndexedSession, events: readonly EventPointer[]): void;
   refreshSession(session: IndexedSession): void;
+  /**
+   * Writes, in ONE commit, the rows that differ from what the file holds, and says which. Nothing differs: nothing is
+   * written. A row the file no longer holds as `seen` was changed by somebody else since, and is left as it is.
+   */
+  refreshChanged(rows: readonly SessionRefresh[]): readonly SessionId[];
   appendEvent(session: IndexedSession, event: EventPointer): void;
   appendEvents(session: IndexedSession, events: readonly EventPointer[]): void;
   findSession(id: SessionId): IndexedSession | undefined;
   listSessions(): readonly IndexedSession[];
+  /** Every row read from the file itself, past any copy in memory, which takes over what the file says. */
+  storedSessions(): readonly IndexedSession[];
   eventPointers(id: SessionId, afterSequence: number, limit: number): readonly EventPointer[];
   /** The newest pointers across this daemon's complete session index, bounded before bytes are read. */
   fleetEventPointers(limit: number): readonly EventPointer[];
