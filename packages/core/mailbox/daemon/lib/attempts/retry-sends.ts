@@ -26,7 +26,6 @@ export function retryChildView(child: RetryChild): SendRecord {
     path: 'direct',
     message: row.text,
     attachmentIds: [...row.attachmentIds],
-    ...(row.attachmentNames === undefined ? {} : { attachmentNames: [...row.attachmentNames] }),
     senderKind: row.sender,
     fate:
       row.state === 'cancelled'

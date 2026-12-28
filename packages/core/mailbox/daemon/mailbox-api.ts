@@ -88,7 +88,6 @@ export function sendApi({
               delivered,
             ),
             ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
-            ...(request.attachmentNames === undefined ? {} : { attachmentNames: request.attachmentNames }),
             ...(request.label === undefined ? {} : { label: request.label }),
             ...(request.now === undefined ? {} : { now: request.now }),
             ...(request.replyExpected === undefined ? {} : { replyExpected: request.replyExpected }),
@@ -239,8 +238,11 @@ export function sendRoutes(
           request.message,
           request.attachmentNames,
         );
+        // The names this message gave its files were used once, by the copies written just now and the paths in the text: nothing
+        // after the intake (the queue, the send log, a retry) carries them, so the stored lines keep their shape.
+        const { attachmentNames: _names, ...unnamed } = request;
         return await submit(parseSessionId(id), {
-          ...request,
+          ...unnamed,
           message: messageWithAttachments(await prepared(id, request.message), delivered),
         });
       },

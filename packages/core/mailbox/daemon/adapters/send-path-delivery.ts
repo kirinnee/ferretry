@@ -18,8 +18,6 @@ import { speakerFlagsOf } from '../lib/ferretry-author.ts';
 export interface QueuedSend {
   /** Already delivered files, retained as trusted metadata for the send ledger; never copied again here. */
   readonly attachmentIds?: readonly string[];
-  /** The name each attached file goes by in THIS message, in the order of `attachmentIds` (the number a person wrote: `picture-4-lamp.jpg`). Absent: each file's stored name. */
-  readonly attachmentNames?: readonly string[];
   readonly sendId: string;
   readonly retryOf?: string | undefined;
   readonly message: string;
@@ -179,7 +177,6 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
       ...(first.retryOf === undefined ? {} : { retryOf: first.retryOf }),
       message: first.text,
       ...(first.attachmentIds.length === 0 ? {} : { attachmentIds: first.attachmentIds }),
-      ...(first.attachmentNames === undefined ? {} : { attachmentNames: first.attachmentNames }),
       ...(first.replyExpected === true ? { replyExpected: true } : {}),
       // An interrupt is the send path's own stop-then-type, done when this message's turn has come.
       ...(first.interrupt === true ? { now: true } : {}),
@@ -202,17 +199,7 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
           },
         ],
   );
-  // A burst keeps every (file, name) PAIR once: the same picture under two numbers is two files for the ferret, the same pair twice is one.
-  const pairs = new Map<string, readonly [string, string]>();
-  for (const member of members)
-    member.attachmentIds.forEach((id, at) => {
-      // '' stands for "this file's stored name" (a member that named nothing).
-      const name = member.attachmentNames?.[at] ?? '';
-      pairs.set(`${id}\0${name}`, [id, name]);
-    });
-  const attachmentIds = [...pairs.values()].map(([id]) => id);
-  const attachmentNames = [...pairs.values()].map(([, name]) => name);
-  const named = attachmentNames.some(name => name !== '');
+  const attachmentIds = [...new Set(members.flatMap(member => member.attachmentIds))];
   return {
     sendId,
     message: members.map(member => member.text).join('\n\n'),
@@ -224,7 +211,6 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
     // parts say who said what. An all-ferret turn is its first ferret's.
     senderReference: members.some(member => member.sender === 'human') ? '' : (parts[0]?.senderReference ?? ''),
     ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
-    ...(!named ? {} : { attachmentNames }),
   };
 }
 

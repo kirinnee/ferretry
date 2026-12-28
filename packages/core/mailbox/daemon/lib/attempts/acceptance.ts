@@ -29,7 +29,6 @@ export function sendAcceptance(
     message: text,
     ...carriedFields(shape.carry),
     ...(request.attachmentIds === undefined ? {} : { attachmentIds: [...request.attachmentIds] }),
-    ...(request.attachmentNames === undefined ? {} : { attachmentNames: [...request.attachmentNames] }),
     ...(shape.matchText === undefined ? {} : { matchText: shape.matchText }),
     ...(shape.turn === undefined ? {} : { turn: shape.turn }),
     fate: 'accepted',
@@ -62,7 +61,6 @@ export function sendAcceptance(
     by: source.by,
     replyExpected: source.replyExpected,
     attachmentIds: source.attachmentIds === undefined ? undefined : [...source.attachmentIds],
-    attachmentNames: source.attachmentNames === undefined ? undefined : [...source.attachmentNames],
     batch: source.batch === undefined ? undefined : source.batch.map(member => ({ ...member })),
   };
 }

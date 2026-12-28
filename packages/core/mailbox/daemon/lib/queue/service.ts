@@ -67,7 +67,6 @@ export class SessionQueueService implements SessionQueue {
         ...(request.by === undefined ? {} : { by: request.by }),
         text: request.text,
         attachmentIds: [...(request.attachmentIds ?? [])],
-        ...(request.attachmentNames === undefined ? {} : { attachmentNames: [...request.attachmentNames] }),
         ...(request.replyExpected === true ? { replyExpected: true } : {}),
         ...(request.interrupt === true ? { interrupt: true } : {}),
         ...(label === undefined ? {} : { label }),

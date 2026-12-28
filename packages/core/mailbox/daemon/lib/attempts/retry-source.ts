@@ -14,7 +14,6 @@ export function retryRequest(source: LedgerRecord, sendId: string): TypedSend {
     ...(source.from === undefined ? {} : { senderSessionId: source.from }),
     ...(source.by === undefined ? {} : { by: source.by }),
     ...(source.attachmentIds === undefined ? {} : { attachmentIds: [...source.attachmentIds] }),
-    ...(source.attachmentNames === undefined ? {} : { attachmentNames: [...source.attachmentNames] }),
     ...(source.replyExpected === undefined ? {} : { replyExpected: source.replyExpected }),
     ...(sender === 'daemon' ? { notice: true as const } : {}),
     ...(source.by?.kind === 'ferretry' && source.by.feature === 'Warden' ? { warden: true as const } : {}),

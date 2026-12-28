@@ -80,7 +80,6 @@ export class QueueingSends {
       by,
       text: request.message,
       ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
-      ...(request.attachmentNames === undefined ? {} : { attachmentNames: request.attachmentNames }),
       ...(request.replyExpected === true ? { replyExpected: true } : {}),
       ...(request.label === undefined ? {} : { label: request.label }),
       // `now` keeps its place in the queue: the deliverer stops the turn when this message's turn comes.
