@@ -1,0 +1,68 @@
+/**
+ * THE ANSWER THAT IS A FILE, with the bearer taken out. GitHub sends a file as one long base64 string, and the Vault check of ONE string
+ * (`maskJson`) gives up on a long one, so a long file was never passed on. Here the same check reads the string in WINDOWS that overlap by
+ * many times the longest credential, as `log-mask.ts` does for a log, and it reads it twice:
+ *
+ *   - as GitHub sent it, so whatever the check finds in the whole string it finds in a window of it;
+ *   - as the file really is, decoded, which is what a person will read (a credential folded over two lines is whole here).
+ *
+ * A find in either, or a check that runs out of budget, replaces the WHOLE content: nothing is let through unchecked. Every other field of
+ * the answer, and every answer that is not such a file, is checked as before.
+ */
+import { type EchoMask, maskJson, maskText } from '@ferretry/core-vault/contract';
+
+export interface FileMaskLimits {
+  /** How much of the text one check reads. */
+  readonly window: number;
+  /** The most time one text may take, in milliseconds. */
+  readonly budgetMs: number;
+  /** The clock, in milliseconds. */
+  readonly now: () => number;
+}
+
+export const FILE_MASK_LIMITS: FileMaskLimits = { window: 12 * 1024, budgetMs: 5_000, now: () => performance.now() };
+
+/** The overlap: at least this much, and this many times the longest credential (`log-mask.ts` has the same, and says what is past it). */
+const MIN_OVERLAP = 4096;
+const OVERLAP_PER_CHAR = 16;
+const BASE64 = /^[A-Za-z0-9+/\s]*={0,2}\s*$/u;
+
+/** Whether `text` holds the credential, or may: a check that cannot finish answers yes. */
+export function mayHold(text: string, around: EchoMask, limits: FileMaskLimits = FILE_MASK_LIMITS): boolean {
+  // The check ignores whitespace, so a run of it is one space here: no amount of folding pushes a credential out of the overlap.
+  const scan = text.replaceAll(/\s+/gu, ' ');
+  const longest = Math.max(0, ...around.sent.map(sent => sent.literal.length));
+  if (longest === 0) return false;
+  const overlap = Math.max(MIN_OVERLAP, OVERLAP_PER_CHAR * longest);
+  const window = Math.max(limits.window, 2 * overlap);
+  const started = limits.now();
+  for (let at = 0; ; at += window - overlap) {
+    if (limits.now() - started > limits.budgetMs) return true;
+    const part = scan.slice(at, at + window);
+    if (maskText(part, around) !== part) return true;
+    if (at + window >= scan.length) return false;
+  }
+}
+
+/** The content of a file's answer, when the answer is one and its content is text; else undefined. */
+function fileText(answer: unknown): { readonly content: string; readonly text: string } | undefined {
+  if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) return undefined;
+  const { type, encoding, content } = answer as Record<string, unknown>;
+  if (type !== 'file' || encoding !== 'base64' || typeof content !== 'string' || !BASE64.test(content))
+    return undefined;
+  try {
+    return { content, text: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(content, 'base64')) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** One JSON answer, parsed and checked. Throws as `maskJson` does: not JSON, or too complex to check. */
+export function maskAnswer(text: string, around: EchoMask, limits: FileMaskLimits = FILE_MASK_LIMITS): unknown {
+  const answer: unknown = JSON.parse(text);
+  const file = fileText(answer);
+  if (file === undefined) return JSON.parse(maskJson(text, around));
+  const rest = JSON.parse(maskJson(JSON.stringify({ ...(answer as object), content: '' }), around)) as object;
+  const held = mayHold(file.content, around, limits) || mayHold(file.text, around, limits);
+  return { ...rest, content: held ? around.mask : file.content };
+}
