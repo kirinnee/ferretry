@@ -14,7 +14,7 @@ describe('the names a browser keeps a choice under are a list that only grows', 
       "const c = localKey('usage', 'pack-how', daemon);",
       "const d = 'fy:app:trail';",
       'const e = localKey(owner, name, key);',
-      'const f = localKey(who(), name);',
+      'const f = localKey(props.owner, name);',
     ].join('\n');
     expect(keysOf('x.ts', text).sort()).toEqual([
       'fy:?:? (x.ts)',
