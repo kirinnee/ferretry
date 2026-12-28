@@ -384,7 +384,7 @@ describe('the & menu of one ferret’s composer', () => {
     ]).entries(asking());
 
     expect(entries.map(entry => entry.token)).toEqual(['F2', 'F1', 'F3', 'F5']);
-    expect(entries[1]).toMatchObject({ detail: 'helper', aliases: ['New', 'green badge'] });
+    expect(entries[1]).toMatchObject({ detail: 'helper', aliases: ['Triage', 'green badge'] });
     expect(entries.filter(entry => entry.closed === true).map(entry => entry.token)).toEqual(['F3', 'F5']);
   });
 
