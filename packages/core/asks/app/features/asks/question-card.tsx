@@ -154,7 +154,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       {!held ? null : (
         <p className={LINE} data-question-no-yes="">
           {elsewhere
-            ? 'Its pages are read in the Design tab of the task, not here, so there is no yes here. Open the task and its Design tab to read them and say yes there.'
+            ? 'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. Open the task to read it and say yes there.'
             : 'This text is too long to read whole in this small view, so there is no yes here. Open the task to read it and say yes there.'}
         </p>
       )}

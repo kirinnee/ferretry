@@ -20,10 +20,12 @@ import { actorId } from './ask-routes.ts';
 /**
  * Whether the text a yes is for stands elsewhere: the Board's yes to a DESIGN (raise key `board.design:<task>:v<version>`) holds only the list of its pages; they are read
  * in the task's Design tab. Worked out from the raiser and the key, which are stored already: no new field.
+ * It fails CLOSED: a Board item whose key could not be read (a busy machine, no row) counts as one whose text is elsewhere, so no press is offered on a guess;
+ * the next read puts it right.
  */
 const DESIGN_KEY = /^board\.design:/u;
 export const isTextElsewhere = (raiser: string | undefined, raiseKey: string | undefined): boolean =>
-  raiser === 'board' && raiseKey !== undefined && DESIGN_KEY.test(raiseKey);
+  raiser === 'board' && (raiseKey === undefined || DESIGN_KEY.test(raiseKey));
 
 /** How many rows of the list are read at the same time: a hundred at once keeps every other read on the machine waiting. */
 const AT_ONCE = 6;
@@ -80,9 +82,12 @@ export function questionRoutes(reads: QuestionReads) {
     if (oneOff === 'drawn' || (strict && failed)) return undefined;
     const read = await reads.readAgenda(row.id, { existing: false });
     if (read?.state !== 'open') return undefined;
-    // Only where the owner DECIDES about a task (a choice about a task, from no ferret) is a yes held back for its text: a failed look says nothing of it.
+    // Only where the owner DECIDES about a task (a choice about a task, from no ferret) is a yes held back for its text; a look at the key that failed holds it too (closed).
     const decides =
-      !strict && read.lead === undefined && read.action.type === 'choice' && read.agenda.links.tasks.length > 0;
+      !strict &&
+      read.lead === undefined &&
+      read.action?.type === 'choice' &&
+      (read.agenda?.links.tasks.length ?? 0) > 0;
     const elsewhere =
       decides && isTextElsewhere(row.raiser, (await reads.show(row.id).catch(() => undefined))?.raiseKey);
     return { at: row.at, read, ...oneOff, ...(elsewhere ? { textElsewhere: true as const } : {}) };
