@@ -2,6 +2,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import type { LoopRow } from '../../contract/index.ts';
+import roundsDaemon from '../../../rounds/daemon/index.ts';
 import { loopsDaemon } from '../../daemon/index.ts';
 import { memoryDb } from './memory-db.ts';
 
@@ -33,6 +34,7 @@ const judge = (input: {
 export async function world(
   config: Record<string, unknown> = { loops: { rounds: ROUNDS } },
   optionalPorts: Readonly<Record<string, unknown>> = {},
+  loopsOn = true,
 ) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('fy-lead') });
@@ -44,20 +46,23 @@ export async function world(
   db.exec("INSERT INTO loops (slug, project, state, creator) VALUES ('by-hand', 'unfiled', 'off', 'owner')");
   let who = ownerStanding();
   const gate = Object.assign(new StandInAdmission(() => who), { judgeConfigWrite: judge });
-  // The half is captured as it is built, so a test can call what it contributes through a hook (`board.round-roles`).
-  const taken: { half?: { hooks?: Record<string, unknown> } } = {};
-  const daemon = loopsDaemon(async () => db);
-  const capturing = {
-    ...daemon,
-    build: (ctx: never) => {
-      const half = (daemon.build as (ctx: never) => unknown)(ctx);
-      taken.half = half as never;
-      return half;
-    },
-  } as typeof daemon;
-  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets }, uses: optionalPorts, config });
-  /** What one of the half's contribute hooks answers. */
-  const contribution = (hook: string): unknown => (taken.half?.hooks?.[hook] as (() => unknown) | undefined)?.();
+  // Both halves are captured as they are built, so a test can call what they contribute through a hook (`board.round-roles`).
+  const taken: Record<string, (() => readonly unknown[]) | undefined>[] = [];
+  const capturing = <Half extends { readonly build: unknown }>(daemon: Half): Half =>
+    ({
+      ...daemon,
+      build: (ctx: never) => {
+        const half = (daemon.build as (ctx: never) => { hooks?: (typeof taken)[number] })(ctx);
+        taken.push(half.hooks ?? {});
+        return half;
+      },
+    }) as Half;
+  const loops = capturing(loopsDaemon(async () => db));
+  // Loops switched on, unless the test asks for the watches alone.
+  const plugins = loopsOn ? [loops, capturing(roundsDaemon)] : [loops];
+  const host = await testHost({ plugins, gate, fakes: { ferrets }, uses: optionalPorts, config });
+  /** What the plugins contribute to a hook, `loops` first. */
+  const contribution = (hook: string): readonly unknown[] => taken.flatMap(hooks => hooks[hook]?.() ?? []);
   const as = (standing: typeof who) => {
     who = standing;
   };

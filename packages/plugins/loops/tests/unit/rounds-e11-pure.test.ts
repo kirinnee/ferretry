@@ -15,8 +15,8 @@ import type { Checkpoint } from '../../daemon/lib/rounds/checkpoint.ts';
 import type { StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { quickFixDue, quickFixPrompt, quickFixTools } from '../../daemon/lib/rounds/quick-fix.ts';
 import { isVerifySlot, pendingName, verifierPrompt, verifyQueue, verifySlot } from '../../daemon/lib/rounds/verify.ts';
-import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
-import { renderRound, renderRuling } from '../../cli/lib/round-render.ts';
+import { buildRoundVerbs } from '../../../rounds/cli/lib/round-commands.ts';
+import { renderRound, renderRuling } from '../../../rounds/cli/lib/round-render.ts';
 
 const finding = (id: string, over: Partial<Finding> = {}): Finding => ({
   id,

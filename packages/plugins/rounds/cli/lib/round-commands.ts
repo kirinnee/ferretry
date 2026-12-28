@@ -6,14 +6,14 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
-import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
+import { SHOWN_COMMANDS } from '@ferretry/plugin-loops/contract';
 import {
   EVIDENCE_KINDS,
   type EvidenceKind,
   type FindingsRequest,
   LoopsEndpoints,
   type RoundsAnswer,
-} from '../../contract/index.ts';
+} from '@ferretry/plugin-loops/contract';
 import { renderDesign, renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
 
 const OK = 0;

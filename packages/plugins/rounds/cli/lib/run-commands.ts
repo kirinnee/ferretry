@@ -5,7 +5,7 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
-import { LoopsEndpoints, type RoundRunRow } from '../../contract/index.ts';
+import { LoopsEndpoints, type RoundRunRow } from '@ferretry/plugin-loops/contract';
 
 const OK = 0;
 const USAGE = 2;

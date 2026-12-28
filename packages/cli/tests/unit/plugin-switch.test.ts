@@ -157,6 +157,42 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(io.stdout()).equal('Turned Agenda off.\nRestarting the daemon so Agenda stops.\nAgenda is now off.\n');
   });
 
+  it('"loops" is the watches: on says so and names the way to loops, off says that it ends both', async () => {
+    const typed = world({ 'GET /v1/config/file': [FILE('work: on\n')] }, ['rounds']);
+    should(await runFy(['plugin', 'on', 'loops'], typed.world)).equal(0);
+    should(typed.io.stdout()).equal('Watches are already on.\nFor loops: fy plugin on rounds\n');
+    should(puts(typed.transport)).have.length(0);
+    // With loops on there is no way to show.
+    const both = world({ 'GET /v1/config/file': [FILE('work: on\nplugins:\n  rounds: on\n')] });
+    should(await runFy(['plugin', 'on', 'loops'], both.world)).equal(0);
+    should(both.io.stdout()).equal('Watches are already on.\n');
+
+    const files = { 'GET /v1/config/file': [FILE('work: on\n')], 'PUT /v1/config/file': [APPLIED] };
+    const off = world(files, ['rounds'], { offAfter: ['loops', 'rounds'] });
+    should(await runFy(['plugin', 'off', 'loops'], off.world)).equal(0);
+    should(off.io.stdout()).equal(
+      'This ends the watches, and loops with them.\nTurned Watches off.\nRestarting the daemon so Watches stop.\nWatches are now off.\n',
+    );
+    // Off and on again: the line speaks of the watches alone, and no line turns loops on.
+    const again = world(
+      { 'GET /v1/config/file': [FILE('work: on\nplugins:\n  loops: off\n')], 'PUT /v1/config/file': [APPLIED] },
+      ['loops', 'rounds'],
+      { offAfter: ['rounds'] },
+    );
+    should(await runFy(['plugin', 'on', 'loops'], again.world)).equal(0);
+    should(putBody(again.transport).text).equal('work: on\nplugins:\n  loops: on\n');
+    should(again.io.stdout()).endWith('Watches are now on.\nFor loops: fy plugin on rounds\n');
+  });
+
+  it('loops need the watches: one switched on alone is refused with the words a person knows, and the other way round', async () => {
+    const on = world({}, ['loops', 'rounds']);
+    should(await runFy(['plugin', 'on', 'rounds'], on.world)).equal(1);
+    should(on.io.stderr()).containEql('Loops needs Watches (loops), which are off. Run `fy plugin on rounds --with-needs`');
+    const off = world({});
+    should(await runFy(['plugin', 'off', 'loops'], off.world)).equal(1);
+    should(off.io.stderr()).containEql('Watches is needed by Loops (rounds); turning it off stops them too.');
+  });
+
   it('writes a plugin and what it needs, or what needs it, in ONE document write', async () => {
     const on = world(
       { 'GET /v1/config/file': [FILE('plugins:\n  access: off\n  registry: off\n')], 'PUT /v1/config/file': [APPLIED] },

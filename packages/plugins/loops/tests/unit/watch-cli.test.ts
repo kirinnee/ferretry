@@ -239,6 +239,21 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(r.out.join('')).toContain('F2  active  approved');
   });
 
+  test('heard sends the heard route for the task and says what it did, in one line; --json prints the row', async () => {
+    const r = rig({ task: 'F1' });
+    expect(await r.run('watch heard', ['&F1'])).toBe(0);
+    expect(r.sent[0]?.route).toBe('POST /v1/watches/:task/heard');
+    expect(r.sent[0]?.init.params).toEqual({ task: 'F1' });
+    expect(r.sent[0]?.init.headers?.['x-fy-request-id']).toBeDefined();
+    expect(r.out.join('')).toBe(
+      "What F1's watch told is forgotten: you hear at once if a check finds something again.\n",
+    );
+    await r.run('watch heard', ['F1'], { json: true });
+    expect(r.out.at(-1)).toBe('{"task":"F1"}\n');
+    expect(await r.run('watch heard', [])).toBe(2);
+    expect(r.sent).toHaveLength(2);
+  });
+
   test('stop and show without a task are usage errors and send nothing', async () => {
     const r = rig(row);
     expect(await r.run('watch stop', [])).toBe(2);

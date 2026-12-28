@@ -26,7 +26,7 @@ beforeAll(async () => {
   app = await pairedDevice();
   daemon = await bootRealDaemon([LEAD, HELPER, OTHER], app.seed, {
     preload: join(import.meta.dir, 'support/stand-in-github-preload.ts'),
-    workOn: 'work: on\nplugins:\n  loops: on\n',
+    workOn: 'work: on\nplugins:\n  rounds: on\n',
   });
   // A device that opens without its passkey: what a passkey guards is Gate's own test.
   expect((await daemon.call('PATCH', '/v1/security', { unlockOnOpen: false })).status).toBe(200);

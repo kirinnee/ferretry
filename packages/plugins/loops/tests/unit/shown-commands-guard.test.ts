@@ -42,8 +42,8 @@ const expectShown = (text: string): string[] => {
 };
 
 describe('the instruction file shows only the table’s commands', () => {
-  test('every backticked fy command of instructions/loops.md is one of SHOWN_COMMANDS', () => {
-    const text = readFileSync(path.join(PACKAGE, 'instructions/loops.md'), 'utf8');
+  test.each(['instructions/watches.md', '../rounds/instructions/loops.md'])('every backticked fy command of %s is one of SHOWN_COMMANDS', file => {
+    const text = readFileSync(path.join(PACKAGE, file), 'utf8');
     const ticked = [...text.matchAll(/`(fy [^`]+)`/gu)].map(found => found[1] as string);
     expect(ticked.length).toBeGreaterThan(0);
     for (const command of ticked) expect(SHOWN.has(command), `"${command}" is not built by SHOWN_COMMANDS`).toBe(true);
@@ -145,6 +145,7 @@ describe('no source file that produces a shown text holds a command of its own',
     'daemon/lib/rounds/breaker.ts',
     'daemon/lib/rounds/runner.ts',
     'cli/lib/watch-commands.ts',
+    'daemon/lib/watch/step.ts',
     ...list('app/features/ask-cards', '.tsx'),
     ...list('app/lib', '.ts'),
     ...list('app/views', '.tsx'),
@@ -166,11 +167,11 @@ describe('no source file that produces a shown text holds a command of its own',
 
 describe('rounds and loop texts', () => {
   // Lines that show a command today (they must move to SHOWN_COMMANDS, and each command must be run by the real-daemon test):
-  //   cli/lib/round-commands.ts:227  (usage of `fy round rule`)       -> SHOWN_COMMANDS.roundRule
-  //   cli/lib/render.ts:29           (`fy loop halt --clear` banner)   -> SHOWN_COMMANDS.loopHalt
+  //   ../rounds/cli/lib/round-commands.ts:227  (usage of `fy round rule`)       -> SHOWN_COMMANDS.roundRule
+  //   ../rounds/cli/lib/render.ts:29 (`fy loop halt --clear` banner)   -> SHOWN_COMMANDS.loopHalt
   //   daemon/lib/reconcile.ts:127    (`fy loop halt --clear` reason)   -> SHOWN_COMMANDS.loopHalt
   //   (daemon/lib/rounds/prompts.ts, the helper role prompts, is out of this scan by ruling.)
-  const SOURCES = ['cli/lib/round-commands.ts', 'cli/lib/render.ts', 'daemon/lib/reconcile.ts'];
+  const SOURCES = ['../rounds/cli/lib/round-commands.ts', '../rounds/cli/lib/render.ts', 'daemon/lib/reconcile.ts'];
   test.each(SOURCES)('%s has no literal `fy <word> <word>` outside comments', source => {
     const code = readFileSync(path.join(PACKAGE, source), 'utf8')
       .split('\n')

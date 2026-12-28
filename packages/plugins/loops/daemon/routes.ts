@@ -1,12 +1,11 @@
 /**
- * The `/v1/loops`, `/v1/rounds`, `/v1/loop-settings` and `/v1/watches` routes: thin. The kernel reads each row of
+ * The `/v1/loops`, `/v1/rounds` and `/v1/loop-settings` routes, which the `rounds` plugin mounts: thin. The kernel reads each row of
  * `LoopsEndpoints` (a typo in a body is a 400, a path that does not decode is a 400), and each handler names the caller from the
  * credential (never the body) and hands both to the service, which owns who may do what. A write's request id comes from
  * `x-fy-request-id` (the CLI mints one per invocation and reuses it on a retry); a caller that sends none gets a fresh one, which is
  * "no retry protection". A reviewer's words arrive here and nowhere else.
  */
-import { CardIdSchema } from '@ferretry/plugin-board/contract';
-import { ApiError, type CallContext, headerValue, queryValue } from '@ferretry/kernel/contract';
+import { ApiError, type CallContext, queryValue } from '@ferretry/kernel/contract';
 import { serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   type LoopId,
@@ -24,11 +23,7 @@ import type { RoundDetailService } from './lib/rounds/detail-service.ts';
 import type { RunsService } from './lib/rounds/runs-service.ts';
 import type { LoopsService } from './lib/service.ts';
 import type { LoopSettings } from './lib/settings.ts';
-import { LoopsStoreError } from './lib/store.ts';
-import type { Asker } from './lib/watch/approval.ts';
-import type { WatchService } from './lib/watch/service.ts';
-
-const REQUEST_ID_HEADER = 'x-fy-request-id';
+import { requestId, restate } from './request.ts';
 
 export interface LoopRouteDeps {
   readonly service: LoopsService;
@@ -38,15 +33,7 @@ export interface LoopRouteDeps {
   readonly rounds: RoundsService;
   readonly roundRuns: RunsService;
   readonly detail: RoundDetailService;
-  readonly watches: WatchService;
 }
-
-const requestId = (call: Pick<CallContext, 'request'>): string =>
-  headerValue(call.request, REQUEST_ID_HEADER) ?? crypto.randomUUID();
-
-/** A database that cannot answer is a 503 the caller retries with the same request id; anything else is the defect it is. */
-const restate = (error: unknown): unknown =>
-  error instanceof LoopsStoreError ? new ApiError(503, error.message, 'unavailable') : error;
 
 /** What a query names, or `undefined` for an absent or empty one. */
 const queried = (call: Pick<CallContext, 'request'>, name: string): string | undefined => {
@@ -68,21 +55,8 @@ const listQuery = (call: Pick<CallContext, 'request'>) => {
   return parsed.data;
 };
 
-/** The task a watch is on, read from the path. */
-const cardOf = (raw: string): string => {
-  const parsed = CardIdSchema.safeParse(raw);
-  if (!parsed.success) throw new ApiError(400, 'the task id in the path is not usable', 'invalid');
-  return parsed.data;
-};
-
-/** The caller from the credential and the grants the owner gave them: what `mayApprove` reads. */
-const askerOf = (call: Pick<CallContext, 'actor' | 'credential' | 'governance'>): Asker => ({
-  caller: loopCaller(call),
-  governance: call.governance,
-});
-
 export function loopRoutes(deps: LoopRouteDeps) {
-  const { service, settings, brake, rounds, roundRuns, watches } = deps;
+  const { service, settings, brake, rounds, roundRuns } = deps;
   return serveEndpoints(
     LoopsEndpoints,
     {
@@ -149,14 +123,6 @@ export function loopRoutes(deps: LoopRouteDeps) {
       stopRounds: async ({ call, params, body }) => await roundRuns.stop(loopCaller(call), params.task, body),
       roundRun: async ({ params }) => await roundRuns.show(params.task),
       roundDetail: async ({ params }) => await deps.detail.show(params.task),
-
-      watch: async ({ params }) => await watches.show(cardOf(params.task)),
-      startWatch: async ({ call, params, body }) =>
-        await watches.start(askerOf(call), requestId(call), cardOf(params.task), body),
-      approveWatch: async ({ call, params, body }) =>
-        await watches.approve(askerOf(call), requestId(call), cardOf(params.task), body),
-      stopWatch: async ({ call, params, body }) =>
-        await watches.stop(loopCaller(call), cardOf(params.task), body.digest),
     },
     restate,
   );

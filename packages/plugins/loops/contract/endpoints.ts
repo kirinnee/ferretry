@@ -40,7 +40,7 @@ const wide = <Request extends z.ZodType>(request: Request) => ({ request, maxByt
 const loop = { loopId: 'loop id' };
 const task = { task: 'task id' };
 
-/** Every Loops route, once: the daemon half serves these rows, and the app and `fy` call them. */
+/** The routes of loops and rounds, once: this plugin's loops half serves these rows, the `rounds` plugin mounts them, and the app and `fy` call them. */
 export const LoopsEndpoints = endpoints({
   // ─── loops ────────────────────────────────────────────────────────────────────────────────────────────────────
   /** A page of loops (`?project=&cursor=&limit=`) and whether every loop is halted. */
@@ -105,8 +105,10 @@ export const LoopsEndpoints = endpoints({
   roundRun: endpoint('GET /v1/rounds/:task/run', { response: RoundRunRowSchema, names: task }),
   /** What the task's detail view draws: the run, the round, the judge and the watch. */
   roundDetail: endpoint('GET /v1/rounds/:task/detail', { response: RoundDetailSchema, names: task }),
+});
 
-  // ─── a task's watch ───────────────────────────────────────────────────────────────────────────────────────────
+/** A task's watch: the routes the loops plugin serves by itself. */
+export const WatchEndpoints = endpoints({
   watch: endpoint('GET /v1/watches/:task', { response: WatchRowSchema, names: task }),
   startWatch: endpoint('POST /v1/watches/:task', {
     ...text(WatchStartRequestSchema),
@@ -123,4 +125,6 @@ export const LoopsEndpoints = endpoints({
     response: WatchRowSchema,
     names: task,
   }),
+  /** "I cured it": what was told is forgotten, so the lead hears at once when a check finds something again. */
+  heardWatch: endpoint('POST /v1/watches/:task/heard', { response: WatchRowSchema, names: task }),
 });
