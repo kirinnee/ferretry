@@ -4,6 +4,9 @@ import { endedWhy } from '../../contract/index.ts';
 describe('endedWhy: the one sentence for an end nobody chose', () => {
   test('should say each unchosen end, and nothing for a stop, a finish or a launch that never ran', () => {
     expect(endedWhy({ kind: 'signal', signal: 15 })).toBe('the agent was killed by signal 15');
+    expect(endedWhy({ kind: 'signal', signal: 9 })).toBe(
+      'the agent was killed by signal 9; the computer may have run out of memory',
+    );
     expect(endedWhy({ kind: 'agent_crashed', exitCode: 2 })).toBe('the agent exited with code 2');
     expect(endedWhy({ kind: 'tmux_crashed' })).toBe('its terminal server crashed');
     expect(endedWhy({ kind: 'terminal_gone' })).toBe('its terminal ended and how it ended was not recorded');
