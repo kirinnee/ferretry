@@ -49,7 +49,7 @@ const ROW_SCHEMA = z.enum(ROW_SETTINGS);
 export const ToolActsSchema = z
   .partialRecord(z.enum(ACT_KINDS), ROW_SCHEMA)
   .superRefine((acts: RowSettings, context) => {
-    for (const kind of NEVER_ON_KINDS.concat('unknown')) {
+    for (const kind of NEVER_ON_KINDS) {
       const setting = acts[kind];
       if (setting !== undefined && isLooser(loosestOf(kind), setting))
         context.addIssue({ code: 'custom', path: [kind], message: `"${ROW_NAMES[kind]}" cannot be set to On.` });

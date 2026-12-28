@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { strictest } from '../../contract/tool-acts/kinds.ts';
+import { NEVER_ON_KINDS, strictest } from '../../contract/tool-acts/kinds.ts';
 import { kubectlVerdict, namesSecrets } from '../../contract/tool-acts/kubectl.ts';
 
 const kind = (...args: string[]): string => {
@@ -83,7 +83,7 @@ describe('kubectl table: what a command does', () => {
     expect(kind('get', 'pods', '--brand-new-flag')).toBe('unknown');
     expect(kind('get', 'pods', '--rubbish=1')).toBe('unknown');
     expect(kind('--brand-new', 'get', 'pods')).toBe('unknown');
-    expect(kind('get', '--raw', '/api/v1/secrets')).toBe('unknown');
+    expect(kind('get', '--raw', '/api/v1/secrets')).toBe('keys');
     expect(kind('get', '-f', 'pod.yaml')).toBe('unknown');
   });
 
@@ -100,6 +100,52 @@ describe('kubectl table: what a command does', () => {
       files: ['a.yaml', 'b.yaml'],
     });
     expect(kubectlVerdict(['apply', '-k', 'overlay'])).toMatchObject({ files: ['overlay'] });
+  });
+
+  test('holes the readers found: a flag that hides another, case, clusters, proxy, --raw', () => {
+    const refused = (...args: string[]): boolean => 'refused' in kubectlVerdict(args);
+    // a switch the parser mistook for a flag with a value
+    expect(refused('get', 'pods', '-w', '--output-watch-events', '--server=https://other')).toBe(true);
+    expect(refused('get', 'pods', '--output-watch-events', '--server', 'https://other')).toBe(true);
+    // a redirect name is found in every word, wherever the parser thinks a value stands
+    expect(refused('get', 'pods', '-l', '--server=https://other')).toBe(true);
+    // kubectl reads kinds in any case
+    expect(kind('get', 'Secret', 'db', '-o', 'yaml')).toBe('keys');
+    expect(kind('get', 'SECRETS')).toBe('keys');
+    expect(kind('get', 'Pods,Secrets')).toBe('keys');
+    // one word of short flags is read letter by letter; an underscore is a dash
+    expect(refused('get', 'pods', '-As', 'https://other')).toBe(true);
+    expect(refused('get', 'pods', '--tls_server_name', 'x')).toBe(true);
+    expect(refused('get', 'pods', '--tls_server_name=x')).toBe(true);
+    expect(refused('get', 'pods', '--as-user-extra', 'x=y')).toBe(true);
+    // proxy and every --raw are keys, never On
+    expect(kind('proxy')).toBe('keys');
+    expect(kind('get', '--raw', '/api/v1/namespaces/x/secrets/db')).toBe('keys');
+    expect(kind('create', '--raw', '/api/v1/namespaces/x/serviceaccounts/y/token')).toBe('keys');
+    // apply --force deletes and makes anew; exec -it is a change, not an unknown
+    expect(kind('apply', '-f', 'a.yaml', '--force')).toBe('delete');
+    expect(kind('exec', '-it', 'pod', '--', 'sh')).toBe('change');
+    expect(kind('exec', '--stdin', '--tty', 'pod', '--', 'ls')).toBe('change');
+    expect(kind('wait', 'pod/x', '--for', 'delete')).toBe('delete');
+  });
+
+  test('the namespace is read as kubectl reads it', () => {
+    const ns = (...args: string[]): string | undefined => {
+      const v = kubectlVerdict(args);
+      return 'refused' in v ? 'refused' : v.namespace;
+    };
+    expect(ns('get', 'pods', '-n=prod')).toBe('prod');
+    expect(ns('get', 'pods', '-nprod')).toBe('prod');
+    expect(ns('get', 'pods', '--output-watch-events', '-n', 'prod')).toBe('prod');
+    expect(ns('get', 'pods', '--namespace=prod')).toBe('prod');
+    expect(ns('get', 'pods', '-A')).toBe('*');
+    expect(ns('get', 'pods')).toBeUndefined();
+    // a value that begins with "-" where a value is wanted: not sure what was read, so it asks
+    expect(kind('get', 'pods', '-n', '-x')).toBe('unknown');
+  });
+
+  test('an unknown word is never On', () => {
+    expect(NEVER_ON_KINDS).toContain('unknown');
   });
 
   test('the stricter kind wins', () => {

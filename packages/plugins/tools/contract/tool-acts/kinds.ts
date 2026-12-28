@@ -6,8 +6,8 @@
 export const ACT_KINDS = ['look', 'change', 'unknown', 'keys', 'delete'] as const;
 export type ActKind = (typeof ACT_KINDS)[number];
 
-/** The kinds whose row can never be On: a yes is for ONCE only (lizzette, 2026-12-28). */
-export const NEVER_ON_KINDS: readonly ActKind[] = ['keys', 'delete'];
+/** The kinds whose row can never be On: a yes is for ONCE only (lizzette and cornelius, 2026-12-28: for an unknown word nobody knows what it did). */
+export const NEVER_ON_KINDS: readonly ActKind[] = ['keys', 'delete', 'unknown'];
 
 /** The stricter of two kinds (later in {@link ACT_KINDS} is stricter). */
 export const strictest = (a: ActKind, b: ActKind): ActKind => (ACT_KINDS.indexOf(a) >= ACT_KINDS.indexOf(b) ? a : b);
