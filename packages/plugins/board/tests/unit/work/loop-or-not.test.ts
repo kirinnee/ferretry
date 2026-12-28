@@ -25,7 +25,7 @@ const approvedMergedGreen = () =>
     approved: { via: 'owner', at: NOW, by: 'owner' },
   });
 
-/** F12, a make task in New, held by `lead`. */
+/** F12, a make task in Triage, held by `lead`. */
 const fresh = (work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
   boardTask({ id: 'F12', owner: 'lead', assignee: 'lead', work: { kind: 'make', stage: 'triage', ...work }, ...over });
 

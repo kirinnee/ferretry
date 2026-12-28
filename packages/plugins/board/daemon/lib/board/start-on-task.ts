@@ -89,7 +89,7 @@ export interface StartOnTaskPorts {
    * stacked on with where its PR goes once that one merged. Absent, or an unreadable section, tells the ferret nothing.
    */
   mergeTargetOf?(id: TaskId): Promise<{ readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] }>;
-  /** Why the task stays in New once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
+  /** Why the task stays in Triage once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
   heldIn?(id: TaskId): Promise<string | undefined>;
   /** The folder the task's project is registered at; `undefined` for a project with none (Unfiled). */
   folderOf(task: TaskView): Promise<string | undefined>;
@@ -210,7 +210,7 @@ export function startOnTaskBrief(
     ...mergeTargetBrief(target.repos, target.stacked),
     '',
     held !== undefined
-      ? `The daemon assigned ${ref} to you; it stays in New and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
+      ? `The daemon assigned ${ref} to you; it stays in Triage and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
       : `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
 }

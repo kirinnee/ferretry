@@ -40,7 +40,7 @@ export const startWiring = (needs: StartWiringNeeds) => {
     card: async id => await service.card(id),
     heldIn: async id => {
       const held = await service.heldInNew(id);
-      // A task only assigned waits on nothing: the first turn speaks of New only when his ask is not triaged yet or needs its spec.
+      // A task only assigned waits on nothing: the first turn speaks of Triage only when his ask is not triaged yet or needs its spec.
       return held?.kind === 'waits' ? undefined : held?.sentence;
     },
     mergeTargetOf: async id => await stack.mergeTarget(id),
@@ -83,7 +83,7 @@ export const startWiring = (needs: StartWiringNeeds) => {
         });
       await focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
       // His Start IS the work starting, as a start by a ferret is: a task nobody triaged takes the quick path (his own untriaged ask
-      // stays in New and the ferret is told). Best effort: the ferret is already running on the task.
+      // stays in Triage and the ferret is told). Best effort: the ferret is already running on the task.
       await work.quickStart(task.id, { kind: 'ferret', ferret }).catch(() => null);
       return { ferret, status: 'started' as const };
     },
