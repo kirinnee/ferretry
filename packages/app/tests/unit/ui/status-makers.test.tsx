@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  type StatusBurnView,
+  spentWords,
   type StatusKindView,
   StatusMakers,
   StatusMakersGlance,
@@ -137,5 +139,69 @@ describe('the small card on Home', () => {
     expect(markup).toContain('Waits until 1:20 PM');
     expect(markup).not.toContain('Kiro');
     expect(markup).toContain('Open Status');
+  });
+});
+
+describe('the spending bars of a maker', () => {
+  const hours = Array.from({ length: 24 }, (_, index) => (index === 20 ? 6 : 0));
+  const days = Array.from({ length: 14 }, (_, index) => (index === 13 ? 40 : index === 12 ? 20 : 0));
+  const burn = (over: Partial<StatusBurnView> = {}): StatusBurnView => ({
+    hours,
+    days,
+    unit: 'one Ultra week',
+    unknown: [],
+    hourFrom: 0,
+    dayFrom: 0,
+    ...over,
+  });
+  const drawBurn = (view: StatusBurnView | undefined, id = 'claude') =>
+    renderToStaticMarkup(
+      <StatusMakers
+        burn={view === undefined ? undefined : new Map([[id, view]])}
+        kinds={[kind()]}
+        rows={[row('ada')]}
+      />,
+    );
+  it('draws 24 hour bars and 14 day bars, each row with its total said in words', () => {
+    const markup = drawBurn(burn({ line: 'At this speed the week needs 0.6 Ultras; you have 3.' }));
+    expect(markup).toContain('data-status-spend');
+    expect((markup.match(/class="fy-status__bar"/gu) ?? []).length).toBe(38);
+    expect(markup).toContain('Last 24 hours: 6% of one Ultra week');
+    expect(markup).toContain('Last 14 days: 60% of one Ultra week');
+    expect(markup).toContain('At this speed the week needs 0.6 Ultras; you have 3.');
+    expect(markup).not.toContain('data-unread');
+    expect(markup).not.toContain('Double quota');
+  });
+  it('a maker with no spending view draws no bars', () => {
+    expect(drawBurn(undefined)).not.toContain('data-status-spend');
+    expect(drawBurn(burn(), 'codex')).not.toContain('data-status-spend');
+  });
+  it('says "Nothing" for an empty row, never a bar that looks full, and names the logins of unknown plan', () => {
+    const markup = drawBurn(burn({ hours: new Array(24).fill(0), unknown: ['one', 'two'] }));
+    expect(markup).toContain('Last 24 hours: nothing used');
+    expect(markup).toContain('Plan not known for one, two: not counted.');
+    expect(markup).toContain('height:0%');
+  });
+  it('bars before the first reading are drawn as not read, never as nothing used, and the total counts only what was read', () => {
+    const markup = drawBurn(burn({ dayFrom: 12, hourFrom: 20 }));
+    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(20 + 12);
+    // Day bar 12 (20) and 13 (40) are read; the 12 before are not.
+    expect(markup).toContain('Last 14 days: 60% of one Ultra week');
+    // The hour bar of 6 is bar 20, the first one read.
+    expect(markup).toContain('Last 24 hours: 6% of one Ultra week');
+  });
+  it('nothing read at all: every bar is drawn as not read and the row says nothing used', () => {
+    const markup = drawBurn(burn({ dayFrom: 14, hourFrom: 24 }));
+    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(38);
+    expect(markup).toContain('Last 24 hours: nothing used');
+  });
+  it('spentWords: a decimal below 10, whole above, and "<0.1%" for something that moved', () => {
+    expect([spentWords(0.04), spentWords(3.26), spentWords(9.99), spentWords(10.4), spentWords(106)]).toEqual([
+      '<0.1%',
+      '3.3%',
+      '10%',
+      '10%',
+      '106%',
+    ]);
   });
 });
