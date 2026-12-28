@@ -335,7 +335,7 @@ describe('the plan in its item', () => {
   });
 
   it('what to look at before the yes stands in the open page, whole, with no press: at the Board’s view, at the item’s own copy, for a design', async () => {
-    const warning = `It waits. **Before you say yes:** ${'It changes what is stored. '.repeat(12)}It is hard to undo.`;
+    const warning = `It waits.\n\n**Before you say yes:** ${'It changes what is stored. '.repeat(12)}It is hard to undo.`;
     /** What a person can see: nothing of a tab that is shut. */
     const seen = (root: HTMLElement): string => {
       const copy = root.cloneNode(true) as HTMLElement;
@@ -359,6 +359,52 @@ describe('the plan in its item', () => {
       await settle();
       expect(seen(root).split('Before you say yes:')).toHaveLength(2);
       await mounted?.unmount();
+    }
+  });
+
+  it('one line over the pinned answers leads back to the note before a yes, and only while its card is out of sight', async () => {
+    const round = roundOf(COPY);
+    const saying = (whereWeAre: string) => ({ round: { agenda: { ...round.agenda, whereWeAre } }, place: true });
+    const NOTE = 'It waits.\n\n**Before you say yes:** It is hard to undo.';
+    let tell: ((seen: boolean) => void) | undefined;
+    const Real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      constructor(hear: (seen: readonly { readonly isIntersecting: boolean }[]) => void) {
+        tell = seen => hear([{ isIntersecting: seen }]);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const { root } = await open(saying(NOTE));
+      const line = () => root.querySelector<HTMLElement>('[data-ask-at-foot] [data-note-line]');
+      expect(line()?.textContent).toBe('Before you say yes: read the note at the top');
+      expect(line()?.dataset.noteLine).toBe('');
+      await interact(() => tell?.(true));
+      expect(line()?.dataset.noteLine).toBe('in-sight');
+      await interact(() => tell?.(false));
+      expect(line()?.dataset.noteLine).toBe('');
+      const card = root.querySelector<HTMLElement>('[data-note-before-yes]');
+      let led = 0;
+      if (card !== null) card.scrollIntoView = () => void (led += 1);
+      await click(root, '[data-note-line]');
+      expect(document.activeElement).toBe(card);
+      expect(card?.textContent).toContain('It is hard to undo.');
+      expect(led).toBe(1);
+      // In "Overview" the words stand over the answers themselves.
+      await click(root, '[data-item-tab="item:overview"]');
+      await settle();
+      expect(line()).toBeNull();
+      await mounted?.unmount();
+      // Nothing to look at first, or only words of the ferret that sound like it: no line and no room for one.
+      for (const words of ['It waits.', '- a line\n- `**Before you say yes:** nothing.`']) {
+        const other = await open(saying(words));
+        expect(other.root.querySelector('[data-ask-at-foot]')).not.toBeNull();
+        expect(other.root.querySelector('[data-note-line]')).toBeNull();
+        await mounted?.unmount();
+      }
+    } finally {
+      globalThis.IntersectionObserver = Real;
     }
   });
 
