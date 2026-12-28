@@ -123,11 +123,7 @@ export const isOpenTask = (response: TaskResponse): boolean =>
 const HANDS_OVER: ReadonlySet<string> = new Set(['git commit', 'git push', 'gh pr create']);
 
 /** Whether the turn's work was that of its task, though the task is closed now: it ended while the turn ran, or the turn only handed over what it had made. */
-export const isWorkOfEnded = (
-  { card }: TaskResponse,
-  startedAt: string | undefined,
-  seen: readonly string[],
-): boolean => {
+const isWorkOfEnded = ({ card }: TaskResponse, startedAt: string | undefined, seen: readonly string[]): boolean => {
   if (card.dropped !== null) return false;
   if (seen.every(label => HANDS_OVER.has(label))) return true;
   const ended = card.history.findLast(event => event.type === 'staged')?.at;
