@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type RequestKind, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import { type InputRequest, InputRequestSchema } from '../../../contract/index.ts';
+import { type InputRequest, InputRequestSchema, InputsChanged } from '../../../contract/index.ts';
 import {
   InputRequestSource,
   inputCard,
@@ -40,7 +40,7 @@ function rig(open: readonly unknown[], ferrets: unknown = {}) {
       return route === 'GET /v1/input-requests' ? { requests: open } : {};
     },
     subscribe: (event: unknown, listener: () => void) => {
-      expect(event).toBe(AsksChangedV2);
+      if (event !== AsksChangedV2) return () => undefined;
       changed = listener;
       return () => {
         changed = undefined;
@@ -84,6 +84,25 @@ describe('Vault’s request kind', () => {
     expect(heard).toBe(1);
     stop?.();
     expect(world.listening()).toBe(false);
+  });
+
+  it('hears Vault’s own wake-up as well as the ask’s, since the ask is announced before the request is held, and stops with both', async () => {
+    const heard: unknown[] = [];
+    const listeners = new Map<unknown, () => void>();
+    const client = {
+      subscribe: (event: unknown, listener: () => void) => {
+        listeners.set(event, listener);
+        return () => listeners.delete(event);
+      },
+    } as never;
+    const kind = inputRequestKind(client);
+    const stop = kind.subscribe?.(() => heard.push('read'));
+    expect([...listeners.keys()]).toEqual([AsksChangedV2, InputsChanged]);
+    listeners.get(AsksChangedV2)?.();
+    listeners.get(InputsChanged)?.();
+    expect(heard).toHaveLength(2);
+    stop?.();
+    expect(listeners.size).toBe(0);
   });
 
   it('has the machine look at the target again when asked to observe', async () => {

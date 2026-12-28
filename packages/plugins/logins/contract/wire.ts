@@ -1647,3 +1647,48 @@ export const PassiveAssignmentsStateSchema = z.strictObject({
   ferrets: z.record(NonEmpty, z.strictObject({ login: NonEmpty, since: z.number().int().nonnegative() })),
 });
 export type PassiveAssignmentsState = z.infer<typeof PassiveAssignmentsStateSchema>;
+
+// ── State (state/logins/quota-history.json) and the answer of GET /v1/logins/burn ───────────────────────────────────
+
+/**
+ * What the daemon keeps of each login's WEEK so the Status page can say how fast it is spent: one row per change,
+ * `[when it was read, percent of the week used, when the week renews (0 = not said)]`, newest last. Login ids, instants and
+ * percentages only; bounded per login in time, in count and in spacing (`quota-history.ts`).
+ */
+export const QuotaHistoryStateSchema = z.strictObject({
+  format: z.literal(1),
+  logins: z.record(
+    NonEmpty,
+    z
+      .array(z.tuple([z.number().int().nonnegative(), z.number().min(0).max(100), z.number().int().nonnegative()]))
+      .max(2000),
+  ),
+});
+export type QuotaHistoryState = z.infer<typeof QuotaHistoryStateSchema>;
+
+/**
+ * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (Claude: points x
+ * plan size / 10) or to ONE week of its own (Codex), and the logins whose size is not known (named, never guessed). The viewer's
+ * hours and days are drawn from these by the viewer, in the viewer's own zone.
+ */
+export const LoginBurnSchema = z.strictObject({
+  format: z.literal(1),
+  makers: z
+    .array(
+      z.strictObject({
+        /** The page's own kind of block (claude, chatgpt), from the same rule the page counts by. */
+        kind: NonEmpty,
+        rises: z
+          .array(z.strictObject({ at: z.number().int().nonnegative(), points: z.number().positive() }))
+          .max(20_000)
+          .readonly(),
+        unknownSize: z.array(NonEmpty).readonly(),
+        /** When this computer first read any of this maker's logins (the earliest kept reading). Before it, nothing was read. */
+        since: z.number().int().nonnegative().optional(),
+        /** The weeks this maker's counted logins hold, as the unit of its bars (Claude: Ultra weeks; Codex: one each). */
+        held: z.number().nonnegative(),
+      }),
+    )
+    .readonly(),
+});
+export type LoginBurn = z.infer<typeof LoginBurnSchema>;

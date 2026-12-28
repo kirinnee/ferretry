@@ -17,6 +17,7 @@ export * from './command-bar.tsx';
 export * from './confirm-to-see.tsx';
 export * from './command-bar-model.ts';
 export * from './context-menu.tsx';
+export * from './page-group-list.tsx';
 export * from './fast-switch.tsx';
 export * from './segmented-choice.tsx';
 export * from './form-parts.tsx';
