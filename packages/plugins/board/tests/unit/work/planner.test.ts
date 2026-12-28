@@ -542,6 +542,16 @@ describe('a cost nobody knows under a spend limit', () => {
     expect(over).toMatchObject({ code: 'spend', why: expect.stringContaining('known only as "at least"') });
   });
 
+  test('says that prices are all that is missing only when it is so in every scope that lacks one', async () => {
+    const lacking = { ...doubt(1, 0, 'amber'), onlyPricesMissing: true as const };
+    const only = async (machine: typeof lacking | ReturnType<typeof doubt>, project: typeof machine) =>
+      (await plans(reads({ machine, projects: new Map([[PROJECT, project]]) }))).noPrice?.onlyPricesMissing;
+    expect(await only(lacking, lacking)).toBe(true);
+    // A scope where every ferret has a price has no say.
+    expect(await only(lacking, doubt(0, 1))).toBe(true);
+    expect(await only(doubt(2, 0, 'amber', 'birch'), lacking)).toBeUndefined();
+  });
+
   test('the owner is not asked for a word when every ferret has a price, nor while the board starts nothing by itself', async () => {
     let asked = 0;
     const goesOn = async (): Promise<boolean> => {

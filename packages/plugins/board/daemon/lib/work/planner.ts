@@ -201,7 +201,16 @@ const noPriceOf = ({ doubt }: SpentToday): { readonly noPrice?: NoPriceToday } =
   const named = new Map(scopes.flatMap(each => each.named).map(each => [each.ferret, each]));
   const count = Math.max(named.size, ...scopes.map(each => each.noPrice));
   const uncertain = Math.max(0, ...scopes.map(each => each.uncertain));
-  return count === 0 ? {} : { noPrice: { count, ferrets: [...named.values()], uncertain } };
+  if (count === 0) return {};
+  const onlyPrices = scopes.every(each => each.noPrice === 0 || each.onlyPricesMissing === true);
+  return {
+    noPrice: {
+      count,
+      ferrets: [...named.values()],
+      ...(onlyPrices ? { onlyPricesMissing: true as const } : {}),
+      uncertain,
+    },
+  };
 };
 
 /** What a plan says about ONE task. `keep` is a stalled task left as it is because its spend limit cannot be read ("spend unknown"). */
@@ -749,7 +758,7 @@ export class WorkPlanner {
     if (doubt === undefined || [doubt.machine, ...doubt.projects.values()].every(each => (each?.noPrice ?? 0) === 0))
       return spent;
     if (dispatching && (await this.ports.goesOn?.()) !== true) return spent;
-    const priced = (each: SpendDoubt): SpendDoubt => ({ ...each, noPrice: 0, named: [] });
+    const priced = (each: SpendDoubt): SpendDoubt => ({ noPrice: 0, named: [], uncertain: each.uncertain });
     return {
       ...spent,
       doubt: {

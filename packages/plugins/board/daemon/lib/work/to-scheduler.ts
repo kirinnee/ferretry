@@ -64,6 +64,8 @@ export interface SpendDoubt {
   readonly noPrice: number;
   /** The first of the ferrets with no known price. */
   readonly named: readonly { readonly ferret: string; readonly model?: string }[];
+  /** A price for its model is all that EVERY one of them lacks. */
+  readonly onlyPricesMissing?: true;
   readonly uncertain: number;
 }
 

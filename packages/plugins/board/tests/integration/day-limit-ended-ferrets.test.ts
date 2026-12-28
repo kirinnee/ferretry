@@ -159,7 +159,11 @@ describe('the day limit after a Claude ferret ended', () => {
 
   test('a model with no price is not free: Board hears which ferret nobody can price, on the machine and in the project', async () => {
     expect(await spentAfter(transcript(1, 0, 'invented-model'))).toEqual({ machine: 0, project: 0 });
-    const unknown = { noPrice: 1, named: [{ ferret: 'ended', model: 'invented-model' }], uncertain: 0 };
+    // A price is all it lacks: the owner then hears where to set one. The row below sets it, and it is so.
+    const unknown = {
+      ...{ noPrice: 1, named: [{ ferret: 'ended', model: 'invented-model' }], uncertain: 0 },
+      onlyPricesMissing: true as const,
+    };
     expect(doubt).toEqual({ machine: unknown, projects: new Map([['p', unknown]]) });
     await spentAfter(transcript(1, 0));
     expect(doubt).toBeUndefined();
