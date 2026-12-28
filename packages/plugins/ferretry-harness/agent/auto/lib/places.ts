@@ -95,6 +95,9 @@ export function namesKey(path: string): boolean {
   if (EXAMPLE.test(name)) return false;
   return KEY_FILE.test(name) || KEY_END.test(path) || (name.startsWith('.') && meets(name));
 }
+/** The names by which `fy` knows who speaks and which daemon it speaks to. */
+export const STEERS =
+  /^FY_(?:HOME|URL|APP_URL|PORT|TOKEN|CREDENTIAL|RUNTIME|SUB_FERRET|HELPER_SOCKET|DAEMON|RELAY|SESSION|AGENT)(?:_|$)/u;
 /** Whether no build makes this file again, though git does not keep it. */
 export const isPrecious = (path: string): boolean => namesKey(path) || DATABASE.test(path);
 

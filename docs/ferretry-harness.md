@@ -101,9 +101,12 @@ services of this computer. It asks before something leaves this computer or cann
 - showing or sending a key or a sign-in, sending data out;
 - a cloud or a cluster (`kubectl`, `helm`, `argocd`, `aws`, `gcloud`, `az`, `terraform` and their kind): looking goes, a change asks, and so
   does a word it does not know;
+- changing a database that stands on another computer. One of this computer asks only before it is emptied, also behind `docker exec`;
 - emptying a database or a disk, changing this computer, ending programs it did not start, and a script it has only just loaded.
 
 The question says why in one fixed sentence, never with a piece of the command. After a no the ferret reads the same sentence.
+
+**Tools of MCP servers run without a question** under Auto, whatever they do; under "Ask every time" they ask.
 
 **It is a help and no lock.** A script a ferret writes and runs may do anything, and the look is made in the ferret's own process.
 What has a gate of its own (a right a ferret asks for, the owner's own yes, a secret) keeps that gate in every mode.

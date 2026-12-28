@@ -1,7 +1,19 @@
 /** What git and gh would do. */
 import type { Arg, Judge } from './judge.ts';
 import { UNKNOWN } from './places.ts';
-import { isFlag, joined, leads, long, onlyHelp, operands, short, type Check, type Run, valuesOf } from './run.ts';
+import {
+  apart,
+  isFlag,
+  joined,
+  leads,
+  long,
+  onlyHelp,
+  operands,
+  short,
+  type Check,
+  type Run,
+  valuesOf,
+} from './run.ts';
 
 /** What prints what git holds: a file with a key stays one there. */
 const PRINTS = /^(?:show|diff|log|blame|annotate|cat-file|grep|difftool)$/u;
@@ -104,7 +116,11 @@ function gitVerb(verb: string, run: Run): void {
       takesBack(run, words);
       return;
     case 'clean':
-      if (!short(run, 'n') && !long(run, '--dry-run')) judge.losesNew(words[0]);
+      if (!short(run, 'n') && !long(run, '--dry-run')) {
+        const places = operands(apart(run.args, 'e'), ['-e', '--exclude']);
+        if (places.length === 0) judge.losesNew();
+        for (const place of places) judge.losesNew(place);
+      }
       return;
     case 'rm':
       if (!long(run, '--cached')) for (const path of words) judge.removes(path, short(run, 'r'));
@@ -129,7 +145,9 @@ function gitVerb(verb: string, run: Run): void {
       if (first === 'foreach' && words[1]?.known === true) judge.inner(joined(words.slice(1)));
       return;
     case 'config': {
-      const reads = gitLooks(verb, run) || words.length <= 1;
+      const takes =
+        long(run, '--unset', '--unset-all', '--remove-section', '--rename-section', '--edit') || short(run, 'e');
+      const reads = !takes && (gitLooks(verb, run) || words.length <= 1);
       if (!reads && long(run, '--global', '--system')) judge.stop('system');
       return;
     }
@@ -144,6 +162,12 @@ function gitVerb(verb: string, run: Run): void {
       if (to !== undefined) judge.writes(to);
       return;
     }
+    case 'send-email':
+      judge.stop('sends');
+      return;
+    case 'credential':
+      judge.stop('keys');
+      return;
     case 'lfs':
       if (first === 'push') judge.stop('publish');
       return;

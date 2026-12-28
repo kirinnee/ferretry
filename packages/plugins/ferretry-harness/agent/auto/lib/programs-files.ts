@@ -49,30 +49,64 @@ const standsFor = (arg: Arg, mark: RegExp | string, by = UNKNOWN): Arg => {
   return text === arg.text ? arg : { text, known: false };
 };
 
-export const find: Check = run => {
-  const from = run.args.findIndex(arg => !/^-[HLPO]/u.test(arg.text));
-  const args = from === -1 ? [] : run.args.slice(from);
+/** A pattern that says something: `*` and `./*` stand for everything. */
+const saysWhich = (arg: Arg | undefined): boolean => arg !== undefined && /[^*?./]/u.test(arg.text);
+
+/** Where a `find` looks, and the files it means: `whole` when nothing says which, or only which not. `each`: a file of them, by its name if it has one. */
+function found(all: readonly Arg[]): {
+  roots: readonly Arg[];
+  whole: boolean;
+  each: (root: Arg) => Arg;
+  args: readonly Arg[];
+} {
+  const from = all.findIndex(arg => !/^-[HLPO]/u.test(arg.text));
+  const args = from === -1 ? [] : all.slice(from);
   const end = args.findIndex(arg => /^[-(!]/u.test(arg.text));
   const named = end === -1 ? args : args.slice(0, end);
-  const roots = named.length === 0 ? [HERE] : named;
-  // Without a word of which files, it is the folder whole.
-  const some = args.some(arg =>
-    /^-(?:i?name|i?path|i?regex|newer|[acm](?:time|min)|size|empty|user|inum)/u.test(arg.text),
-  );
-  const removesAll = !some && args.some(arg => arg.text === '-delete');
+  // What stands before and behind an `-o`: each part must say which files it means.
+  const parts: Arg[][] = [[]];
+  const names: Arg[] = [];
+  args.forEach((arg, at) => {
+    if (/^-(?:o|or)$/u.test(arg.text)) parts.push([]);
+    if (/^(?:-not|!)$/u.test(args[at - 1]?.text ?? '')) return;
+    const value = args[at + 1];
+    const says = /^-(?:i?name|i?path|i?wholename|i?regex)$/u.test(arg.text) && saysWhich(value);
+    // An empty folder takes nothing with it.
+    if (says || arg.text === '-empty') parts.at(-1)?.push(arg);
+    if (!says) return;
+    if (/^-i?name$/u.test(arg.text)) names.push(value as Arg);
+  });
+  const [name] = names;
+  return {
+    args,
+    roots: named.length === 0 ? [HERE] : named,
+    whole: parts.some(part => part.length === 0),
+    each: root =>
+      name === undefined || parts.length > 1 ? under(root) : { text: `${under(root).text}/${name.text}`, known: false },
+  };
+}
+
+/** Whether these words remove what they are given (`rm`, `sh -c 'rm "$1"'`). */
+const removesIt = (command: readonly Arg[]): boolean =>
+  command.some(arg => /(?:^|[\s;/])(?:rm|unlink|shred|trash)(?:\s|$)/u.test(arg.text));
+
+export const find: Check = run => {
+  const { args, roots, whole, each: nameIn } = found(run.args);
   args.forEach((arg, at) => {
     if (arg.text === '-delete')
-      for (const root of roots) removesAll ? run.judge.removes(root, true) : run.judge.removes(under(root), false);
+      for (const root of roots) whole ? run.judge.removes(root, true) : run.judge.removes(nameIn(root), false);
     const next = args[at + 1];
     if (/^-f(?:print|ls|printf|print0)$/u.test(arg.text) && next !== undefined) run.judge.writes(next);
     if (/^-(?:exec|execdir|ok|okdir)$/u.test(arg.text)) {
       const stop = args.findIndex((each, index) => index > at && (each.text === ';' || each.text === '+'));
       const command = args.slice(at + 1, stop === -1 ? undefined : stop);
-      for (const root of roots)
+      for (const root of roots) {
+        if (whole && removesIt(command)) run.judge.removes(root, true);
         leads(
           run,
-          command.map(each => standsFor(each, '{}', under(root).text)),
+          command.map(each => standsFor(each, '{}', nameIn(root).text)),
         );
+      }
     }
   });
 };
@@ -85,7 +119,9 @@ export const fd: Check = run => {
   const named = operands(before, taking).slice(1);
   const command = run.args.slice(at + 1);
   const marked = command.some(arg => /\{[/.]*\}/u.test(arg.text));
+  const some = saysWhich(operands(before, taking)[0]) || valuesOf(before, '-e', '--extension').length > 0;
   for (const root of named.length === 0 ? [HERE] : named) {
+    if (!some && removesIt(command)) run.judge.removes(root, true);
     const path = under(root);
     const words = command.map(arg => standsFor(arg, /\{[/.]*\}/gu, path.text));
     leads(run, marked ? words : [...words, path]);
@@ -100,6 +136,21 @@ export const xargs: Check = run => {
   const mark =
     valuesOf(options, '-I', '--replace')[0]?.text ??
     (options.some(arg => /^(?:-i|--replace)$/u.test(arg.text)) ? '{}' : undefined);
+  // `git clean` by another name.
+  const from = run.judge.pipedFrom ?? '';
+  if (removesIt(rest)) {
+    if (/^git ls-files\b.* (?:-o|--others)\b/u.test(from)) run.judge.losesNew();
+    else if (/^(?:git ls-files|ls|rg --files)$/u.test(from)) run.judge.removes(HERE, true);
+    else if (from.startsWith('find ')) {
+      const { roots, whole } = found(
+        from
+          .split(' ')
+          .slice(1)
+          .map(text => ({ text, known: true })),
+      );
+      if (whole) for (const root of roots) run.judge.removes(root, true);
+    }
+  }
   // Names listed from here lie here.
   const each = run.judge.listsHere(run.judge.pipedFrom ?? '') ? `./${UNKNOWN}` : UNKNOWN;
   leads(
@@ -147,6 +198,9 @@ export const rsync: Check = run => {
   if (paths.some(path => /^[^/]*:/u.test(path.text))) run.judge.stop('sends');
   const to = paths.at(-1);
   if (paths.length > 1 && to !== undefined) run.judge.writes(to);
+  // What lies there and not at the source is removed.
+  if (to !== undefined && run.args.some(arg => /^--(?:del|delete)(?:-|$)/u.test(arg.text)) && !long(run, '--dry-run'))
+    run.judge.removes(to, true);
 };
 
 export const dd: Check = run => {

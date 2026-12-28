@@ -38,6 +38,26 @@ export const curl: Check = given => {
   if (run.args.some(arg => /^(?:-[uKn]|--(?:user|config|netrc.*))(?:=|$)/u.test(arg.text))) judge.stop('sends');
 };
 
+/** `http POST https://… name=value` (httpie, xh): with a value and no verb it is a POST too. `:3000/x` is this computer. */
+export const httpie: Check = run => {
+  const { judge } = run;
+  const taking =
+    '-a --auth -A --auth-type -o --output --session -s --style -p --print --timeout --proxy --verify'.split(' ');
+  for (const path of valuesOf(run.args, '-o', '--output')) judge.writes(path);
+  const words = operands(run.args, taking);
+  const verb = words.length > 1 && /^[A-Za-z]+$/u.test(words[0]?.text ?? '') ? words[0]?.text : undefined;
+  const [address, ...items] = verb === undefined ? words : words.slice(1);
+  if (address === undefined || /^:(?:\d|\/|$)/u.test(address.text)) return;
+  readsPage(address, rule => judge.stop(rule));
+  if (HERE.test(address.text)) return;
+  if (
+    (verb !== undefined && !/^(?:GET|HEAD|OPTIONS)$/iu.test(verb)) ||
+    items.some(item => /^(?:authorization|cookie|x-api-key|proxy-)|^[^=:@]*(?::=|=(?!=)|@)/iu.test(item.text)) ||
+    run.args.some(arg => /^(?:-a|--auth(?:=.*)?)$/u.test(arg.text))
+  )
+    judge.stop('sends');
+};
+
 export const wget: Check = given => {
   const run = { ...given, args: apart(given.args, 'OPoaetTUiBlQADRXIwn') };
   const { judge } = run;

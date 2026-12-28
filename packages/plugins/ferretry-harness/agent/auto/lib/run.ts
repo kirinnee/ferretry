@@ -7,6 +7,8 @@ export interface Run {
   readonly args: readonly Arg[];
   readonly heredoc?: string;
   readonly judge: Judge;
+  /** It runs in a container. */
+  readonly inside?: true;
 }
 
 export type Check = (run: Run) => void;
@@ -126,6 +128,20 @@ export const verbs =
     if (own !== undefined) return own({ ...run, args: run.args.slice(run.args.indexOf(words[0] as Arg) + 1) });
     if (!new RegExp(`^(?:${reads})$`, 'u').test(verb)) run.judge.stop(rule);
   };
+
+/** A program that does its work without a word behind it (`vercel` deploys). */
+export const evenBare =
+  (rule: Rule, check: Check): Check =>
+  run => {
+    if (operands(run.args).length === 0 && !onlyHelp(run)) run.judge.stop(rule);
+    check(run);
+  };
+
+/** What makes a release, unless it is told only to try. */
+export const releasesNow: Check = run => {
+  if (!onlyHelp(run) && !long(run, '--dry-run', '--noop', '--snapshot', '--preview', '--changelog', '--no-push'))
+    run.judge.stop('publish');
+};
 
 /** The other way round: only the listed verbs ask, each by its rule or its check. */
 export const but =

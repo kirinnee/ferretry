@@ -5,7 +5,7 @@
 import { homedir } from 'node:os';
 import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/index.ts';
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
-import { changesKept, Loss } from './adapters/kept.ts';
+import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
 import { isThere, Made, newPiece } from './adapters/made.ts';
 import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
 import { type Call, judgeCall } from './lib/call.ts';
@@ -19,6 +19,7 @@ import {
   removing,
   SCRATCH,
   sharedFolder,
+  UNKNOWN,
   within,
   writing,
 } from './lib/places.ts';
@@ -76,12 +77,16 @@ export function createAuto(options: AutoOptions): AutoLook {
     };
   };
 
-  /** Why a delete in the project asks: it would take what git has not kept. `inside` takes the worktrees that go with it. */
-  const loses = async (at: string, whole: boolean, folder: string, inside: Set<string>): Promise<boolean> => {
-    if (isBuilt(at, folder)) return false;
-    if (!whole) return isPrecious(at) && !made.covers(at) && (await isThere(at));
+  /**
+   * Why a delete in the project asks: it would take what git has not kept. `whole`: with everything beneath, or `new`: only what git does not know.
+   * `inside` takes the worktrees that go with it.
+   */
+  const loses = async (at: string, whole: boolean | 'new', folder: string, inside: Set<string>): Promise<boolean> => {
+    if (made.covers(at)) return false;
+    if (whole === true && isBuilt(at, folder)) return !(await onlyBuilt(at, folder));
+    if (!whole) return !isBuilt(at, folder) && isPrecious(at) && (at.includes(UNKNOWN) || (await isThere(at)));
     const loss = new Loss(path => made.covers(path));
-    if (!(await loss.none(at))) return true;
+    if (!(await (whole === 'new' ? loss.none(at, false) : loss.none(at)))) return true;
     for (const each of loss.inside) inside.add(each);
     return false;
   };
@@ -111,7 +116,7 @@ export function createAuto(options: AutoOptions): AutoLook {
       }
       if (act === 'changed' || act === 'new') {
         const at = (await really(path)) ?? path;
-        const isKept = act === 'changed' ? await changesKept(at) : !(await loses(at, true, place.folder, inside));
+        const isKept = act === 'changed' ? await changesKept(at) : !(await loses(at, 'new', place.folder, inside));
         if (!isKept) return stops('lose-work');
         continue;
       }
@@ -123,6 +128,7 @@ export function createAuto(options: AutoOptions): AutoLook {
       if (at === undefined && act === 'read') continue;
       const rule = at === undefined ? 'unread' : ruleAt(act, at, place);
       if (rule !== undefined) return stops(rule, at);
+      if (act === 'read') continue;
       const shared = at === undefined ? undefined : sharedFolder(at, place);
       const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
@@ -130,7 +136,7 @@ export function createAuto(options: AutoOptions): AutoLook {
         const first = await newPiece(at, root);
         if (first !== undefined) makes.add(first);
       } else if (shared !== undefined) takes.add(at);
-      else if (act !== 'read' && ![...makes].some(each => within(at, each)))
+      else if (![...makes].some(each => within(at, each)))
         if (await loses(at, act === 'remove-all', root, inside)) return stops('lose-work');
     }
     // Last, for a command may make a thing and remove it.

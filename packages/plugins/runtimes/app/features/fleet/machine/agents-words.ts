@@ -52,7 +52,7 @@ export const FERRETRY_ASK_WORDS: Readonly<Record<FerretryAsk, { readonly title: 
 };
 
 export const FERRETRY_ASK_EXPLANATION =
-  'Auto runs local work and code without a question, also scripts a ferret writes. It asks before something leaves this computer or cannot be got back: a release or a push to a main branch, a change in a cloud, keys and data sent out, deleting outside the project, work git has not kept. It is a help and no lock: a script a ferret writes and runs may do anything.';
+  'Auto runs local work and code without a question, also scripts a ferret writes. It asks before something leaves this computer or cannot be got back: a release or a push to a main branch, a change in a cloud, keys and data sent out, deleting outside the project, work git has not kept. Tools of MCP servers run without a question. It is a help and no lock: a script a ferret writes and runs may do anything.';
 
 export const FERRETRY_ASK_HINT = 'Applies at the next question.';
 

@@ -128,6 +128,8 @@ export const packages: Check = run => {
     return byName({ ...run, args: run.args.slice(run.args.indexOf(words[0] as Arg) + 1).filter(isNoDash) });
   if (verb === 'upgrade' && run.name === 'bun') run.judge.stop('system');
   if (verb === 'config' && ['set', 'delete', 'edit'].includes(words[1]?.text ?? '')) run.judge.stop('system');
+  if (['config', 'get'].includes(verb) && words.some(word => /_auth|token|password/iu.test(word.text)))
+    run.judge.stop('keys');
   if (
     ['install', 'i', 'add', 'remove', 'uninstall', 'update', 'link'].includes(verb) &&
     (short(run, 'g') || long(run, '--global'))
@@ -154,24 +156,4 @@ export const perl: Check = run => {
   if (at === -1) return interpreter(run);
   if (run.args.some(arg => /^-(?![MmI])[a-zA-Z0-9]*i/u.test(arg.text)))
     for (const path of operands(run.args.slice(at + 2))) run.judge.writes(path);
-};
-
-/** A `verb` of a tool that keeps a database: what empties one asks. */
-export const database: Check = (run: Run) => {
-  const words = operands(run.args).map(arg => arg.text);
-  if (words.some(word => /^(?:reset|drop)$/u.test(word)) || long(run, '--force-reset', '--accept-data-loss'))
-    run.judge.stop('empties');
-  tasks(run);
-};
-
-/** `psql -c 'drop …'`: a statement that takes something away. */
-export const statements: Check = run => {
-  const said = `${run.args.map(arg => arg.text).join(' ')} ${run.heredoc ?? ''}`;
-  // A `delete` without a `where` empties the table.
-  if (
-    /\b(?:drop\s+(?:database|schema|table)|truncate|flushall|flushdb|dropDatabase)\b|\bdelete\s+from\s+\S+\s*(?:;|$)|\bdelete\s+from\s+[^\s;]+;/iu.test(
-      said,
-    )
-  )
-    run.judge.stop('empties');
 };

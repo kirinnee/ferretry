@@ -18,6 +18,7 @@ import {
   type Place,
   removing,
   sharedFolder,
+  STEERS,
   UNKNOWN,
   within,
   writing,
@@ -123,6 +124,10 @@ export class Judge {
   fyChanged = false;
   /** The command that writes into the pipe the command now read reads from, its words side by side. */
   private upstream: string | undefined;
+  /** The values the command now read is given for itself alone (`PGHOST=x psql`). */
+  private given = new Map<string, readonly Arg[]>();
+  /** A file is handed to the command now read (`< a.sql`). */
+  private redirected = false;
   readonly relies: Relied[] = [];
   readonly pushes: Push[] = [];
 
@@ -208,6 +213,14 @@ export class Judge {
   get pipedFrom(): string | undefined {
     return this.upstream;
   }
+  /** Whether something comes in from a file or a pipe. */
+  get isFed(): boolean {
+    return this.redirected || this.upstream !== undefined;
+  }
+  /** What the text says this variable is, for the command now read. */
+  named(name: string): readonly Arg[] {
+    return this.given.get(name) ?? this.scope.vars.get(name) ?? [];
+  }
 
   /** A text that is a shell script of its own (`sh -c`, a heredoc for bash): the same rules, from where we stand. */
   script(text: string): void {
@@ -256,6 +269,8 @@ export class Judge {
   /** Judges one command; answers its words as one text. */
   private command(command: SimpleCommand): string {
     const written = this.relies.length;
+    this.given = new Map();
+    this.redirected = command.redirects.some(({ op }) => op.startsWith('<'));
     for (const { op, target } of command.redirects) {
       if (op === '<<<') {
         this.args([target]);
@@ -270,7 +285,8 @@ export class Judge {
     const before = this.fyChanged;
     for (const { name, value } of command.assigned) {
       const values = this.args([value], false);
-      if (name.startsWith('FY_')) this.fyChanged = true;
+      if (STEERS.test(name)) this.fyChanged = true;
+      this.given.set(name, values);
       if (alone) this.keep(name, values.length === 0 ? [known('')] : values);
     }
     if (alone) return '';
@@ -311,9 +327,10 @@ export class Judge {
 
   /** `export name=value`, or a value for one program only (`env`), which the commands behind it do not see. */
   assign(name: string, value: Arg, stays = true): void {
-    if (name.startsWith('FY_')) this.fyChanged = true;
+    if (STEERS.test(name)) this.fyChanged = true;
     // Behind the `=` of `export` a `~` is the home, as behind the one of a plain assignment.
     const text = value.text.replace(/^~(?=\/|$)/u, this.place.home);
+    this.given.set(name, [{ ...value, text }]);
     if (stays) this.keep(name, [{ ...value, text }]);
   }
 

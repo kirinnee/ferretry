@@ -20,7 +20,7 @@ export const AUTO_RULES = {
   ends: 'It ends a program.',
   keys: 'It may show a key or a sign-in.',
   sends: 'It sends something out.',
-  cloud: 'It may change something in a cloud or cost money.',
+  cloud: 'It may change something in a cloud or on another computer, or cost money.',
   empties: 'It empties a database or a disk.',
   loaded: 'It runs a program it has only just loaded.',
   unknown: 'Auto does not know this tool.',

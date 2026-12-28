@@ -354,6 +354,8 @@ describe('a strict ferret on Auto (SIT)', () => {
     readonly options: readonly { readonly number: number; readonly kind: string }[];
   }
   let at = '';
+  /** Questions answered before: the prompt may still show the last one for a moment. */
+  const met = new Set<string>();
   /** Has the model run one command; answers the question a person got for it, if any, and what the model read afterwards. */
   const runsIt = async (command: string, press: 'allow' | 'deny' = 'deny') => {
     const from = asked.length;
@@ -363,7 +365,8 @@ describe('a strict ferret on Auto (SIT)', () => {
     const until = Date.now() + 45_000;
     while (Date.now() < until) {
       const held = (await daemon.call('GET', `${at}/prompt`)).json?.permissionRequest as Question | undefined;
-      if (held != null && question === undefined) {
+      if (held != null && !met.has(held.id)) {
+        met.add(held.id);
         question = held;
         const option = held.options.find(each => each.kind === press);
         expect(option, JSON.stringify(held)).toBeDefined();

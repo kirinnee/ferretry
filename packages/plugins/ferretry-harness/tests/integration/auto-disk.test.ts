@@ -119,6 +119,7 @@ describe('the folder for things thrown away', () => {
     should(await bash(`echo a > ${scratch}/mine.log; mkdir -p ${scratch}/box/deep; touch ${scratch}/theirs.log`)).equal(
       'goes',
     );
+    should(await bash(`cat ${scratch}/theirs.log; cp ${scratch}/theirs.log ${scratch}/copy.log`)).equal('goes');
     should(await bash(`rm ${scratch}/theirs.log`)).equal('delete-outside');
     should(await bash(`rm ${scratch}/mine.log && rm -rf ${scratch}/box`)).equal('goes');
     should(await bash(`T=${scratch}/t; echo a > $T; rm $T`)).equal('goes');
@@ -228,7 +229,14 @@ describe('work that git has not kept', () => {
     write('src/new.ts');
     should(await says('rm -rf src')).equal('lose-work');
     should(await says('rm -rf src/*')).equal('lose-work');
-    should(await says('git clean -fd')).equal('lose-work');
+    for (const command of [
+      'git clean -fd',
+      'git clean -fdx -e node_modules',
+      'git clean -fd dist src',
+      'git ls-files -o --exclude-standard | xargs rm -f',
+      "find src -type f -not -name '*.md' -delete",
+    ])
+      should(await says(command)).equal('lose-work');
     should(await says('rm src/new.ts')).equal('goes');
     const look = lookIn(place);
     const bash = async (command: string): Promise<AutoMeta['auto']> => {
@@ -260,6 +268,41 @@ describe('work that git has not kept', () => {
     should(await says('rm -f lib/.env.example lib/never.db')).equal('goes');
     write('dist/.env');
     should(await says('rm -rf dist')).equal('goes');
+    should(await says('find . -name dist -type d -prune -exec rm -rf {} +')).equal('goes');
+    should(await says("find . -name '*.db' -delete")).equal('lose-work');
+  });
+
+  it('counts a changed file git knows, also in a folder by the name of a built one', async () => {
+    write('result/a.txt');
+    should(await says('rm -rf result')).equal('goes');
+    git(place, 'add', '-f', 'result/a.txt');
+    git(place, 'commit', '-q', '-m', 'result');
+    should(await says('rm -rf result')).equal('goes');
+    write('result/a.txt', 'changed');
+    for (const command of [
+      'rm -rf result',
+      'find . -name result -prune -exec rm -rf {} +',
+      'rsync -a --delete src/ result',
+    ])
+      should(await says(command)).equal('lose-work');
+    rmSync(join(place, 'result', 'a.txt'));
+    should(await says('rm -rf result')).equal('goes');
+    git(place, 'checkout', '-q', '--', 'result');
+  });
+
+  it('counts the commits and the stash of a repository of its own that would go with it', async () => {
+    const inner = join(place, 'local', 'inner');
+    git(home, 'clone', '-q', place, inner);
+    should(await says('rm -rf local/inner')).equal('goes');
+    writeFileSync(join(inner, 'src', 'a.ts'), 'changed');
+    git(inner, 'stash');
+    should(await says('rm -rf local/inner')).equal('lose-work');
+    git(inner, 'stash', 'drop');
+    writeFileSync(join(inner, 'src', 'a.ts'), 'changed');
+    git(inner, 'commit', '-q', '-a', '-m', 'two');
+    should(await says('rm -rf local/inner')).equal('lose-work');
+    should(await rule('git clean -fd', inner)).equal('goes');
+    rmSync(inner, { recursive: true });
   });
 
   it('counts the worktrees in a folder, and names those that would go with it', async () => {

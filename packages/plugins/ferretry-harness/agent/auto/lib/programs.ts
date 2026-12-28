@@ -2,12 +2,11 @@
  * THE ONE LIST: the programs that can reach outside the project, or take away what cannot be got back, each with the check of its words. A program
  * that is not here goes: builds, tests, scripts and every other local tool are the ferret's own work.
  */
-import { UNKNOWN } from './places.ts';
+import { STEERS, UNKNOWN } from './places.ts';
 import {
   behindDashes,
   bun,
   byName,
-  database,
   everyWord,
   file,
   interpreter,
@@ -15,10 +14,10 @@ import {
   perl,
   python,
   shell,
-  statements,
   tasks,
   withNames,
 } from './programs-code.ts';
+import { DATABASES, inside } from './programs-data.ts';
 import {
   cd,
   copies,
@@ -37,10 +36,11 @@ import {
   xargs,
 } from './programs-files.ts';
 import { gh, git } from './programs-git.ts';
-import { curl, wget } from './programs-web.ts';
+import { curl, httpie, wget } from './programs-web.ts';
 import {
   asks,
   but,
+  evenBare,
   goes,
   isFlag,
   joined,
@@ -50,6 +50,7 @@ import {
   operands,
   operandsFrom,
   outputs,
+  releasesNow,
   short,
   starter,
   type Check,
@@ -65,9 +66,9 @@ const env: Check = run => {
   let at = 0;
   for (; at < run.args.length; at += 1) {
     const arg = run.args[at] as (typeof run.args)[number];
-    if (/^(?:-i|-|--ignore-environment|-u.+|--unset=.*)$/u.test(arg.text)) run.judge.fyChanged = true;
+    if (/^(?:-i|-|--ignore-environment|-uFY_.+|--unset=FY_.*)$/u.test(arg.text)) run.judge.fyChanged = true;
     if (arg.text === '-u' || arg.text === '--unset') {
-      if (run.args[at + 1]?.text.startsWith('FY_') !== false) run.judge.fyChanged = true;
+      if (STEERS.test(run.args[at + 1]?.text ?? 'FY_HOME')) run.judge.fyChanged = true;
       at += 1;
       continue;
     }
@@ -112,6 +113,7 @@ const dockerRun: Check = run => {
       (readOnly ? run.judge.reads : run.judge.writes).call(run.judge, { ...mount, text: from });
   }
   if (long(run, '--privileged') || run.args.some(arg => /^--pid=host$/u.test(arg.text))) run.judge.stop('system');
+  inside(run);
 };
 /** A picture is built here; `--push` and an output to a registry are more than that. */
 const dockerBuild: Check = run => {
@@ -125,7 +127,7 @@ const dockerBuild: Check = run => {
 const emptiesDisks: Check = run => {
   if (short(run, 'v') || long(run, '--volumes')) run.judge.stop('empties');
 };
-const compose: Check = but({ down: emptiesDisks, rm: emptiesDisks, push: 'publish' }, [
+const compose: Check = but({ down: emptiesDisks, rm: emptiesDisks, push: 'publish', exec: inside, run: inside }, [
   '-f',
   '--file',
   '-p',
@@ -139,9 +141,20 @@ const docker: Check = but(
     create: dockerRun,
     build: dockerBuild,
     buildx: but({ build: dockerBuild, bake: dockerBuild }),
-    container: but({ run: dockerRun, create: dockerRun, rm: 'ends', stop: 'ends', kill: 'ends', prune: 'ends' }),
+    container: but({
+      run: dockerRun,
+      create: dockerRun,
+      exec: inside,
+      rm: 'ends',
+      stop: 'ends',
+      kill: 'ends',
+      prune: 'ends',
+    }),
     compose,
+    exec: inside,
     push: 'publish',
+    image: but({ push: 'publish' }),
+    manifest: but({ push: 'publish' }),
     login: 'keys',
     rm: 'ends',
     stop: 'ends',
@@ -156,20 +169,32 @@ const docker: Check = but(
 const CLOUD_READS =
   /^(?:describe|list|ls|get|show|help|version|head|search|batch-get|lookup|explain|validate|diff|logs?|tail|read|top|status|whoami|completion|filter|history|tree|view|cluster-info|api-resources|api-versions|wait|manifests|can-i|current-context|info|preview|plan)(?:-|$)/u;
 const CLOUD_KEYS = /secret|password|token|credential|access-key|decrypt|kubeconfig/iu;
+/** A cluster names a secret by its kind; `token-service` is only a name. */
+const CLUSTER_KEYS = /(?:^|[,/])secrets?(?:$|[,/])/u;
 
 /**
  * The program of a cloud or a cluster: its looking verbs go, a word it is not known by asks, and so does one that names a key. `verb`: where the
- * verb stands; `'any'`: behind the first word, at a place that varies. `also`: verbs with one of their own behind them.
+ * verb stands; `'any'`: behind the first word, at a place that varies. `also`: verbs with one of their own behind them. The word that names a key may
+ * stand behind the options (`get -n prod secret`); what follows an unknown option may be its value.
  */
 const cloud =
-  (verb: number | 'any', taking: readonly string[] = [], also: Readonly<Record<string, RegExp>> = {}): Check =>
+  (
+    verb: number | 'any',
+    taking: readonly string[] = [],
+    also: Readonly<Record<string, RegExp>> = {},
+    keys: RegExp = CLOUD_KEYS,
+  ): Check =>
   run => {
     const rest = operandsFrom(run.args, taking);
     const end = rest.findIndex(isFlag);
     const words = (end === -1 ? rest : rest.slice(0, end)).map(arg => arg.text);
     const [first] = words;
     if (onlyHelp(run) || first === undefined || first === 'help' || first === 'version') return;
-    if (words.some(word => CLOUD_KEYS.test(word))) run.judge.stop('keys');
+    const isValue = (at: number): boolean => /^--?[^=]+$/u.test(rest[at - 1]?.text ?? '');
+    const later = rest.filter((arg, at) => at >= words.length && !isFlag(arg) && !isValue(at));
+    if ([...words, ...later.map(arg => arg.text)].some(word => keys.test(word))) run.judge.stop('keys');
+    // Without it the value is hidden.
+    if (long(run, '--with-decryption')) run.judge.stop('keys');
     const own = also[first];
     const looks =
       own !== undefined
@@ -185,18 +210,36 @@ const ANY_VERB = new RegExp(
   'u',
 );
 
-const kubectl = cloud(0, ['-n', '--namespace', '--context', '--cluster', '--kubeconfig', '-l', '-o'], {
-  config: /^(?:view|get-.*|current-context)$/u,
-  rollout: /^(?:status|history)$/u,
-  auth: /^(?:can-i|whoami)$/u,
-  'port-forward': /./u,
-  kustomize: /./u,
-});
-const terraform: Check = verbs('validate|fmt|show|init|version|providers|graph|get|test|plan', 'cloud', [], {
-  // Plainly it hides what is marked as a secret; these two print it.
-  output: run => {
-    if (long(run, '-raw', '-json')) run.judge.stop('keys');
+const KUBE_TAKES = '-n --namespace --context --cluster --kubeconfig -l --selector -o --output -f --filename -c'.split(
+  ' ',
+);
+const cluster = cloud(
+  0,
+  KUBE_TAKES,
+  {
+    config: /^(?:view|get-.*|current-context)$/u,
+    rollout: /^(?:status|history)$/u,
+    auth: /^(?:can-i|whoami)$/u,
+    'port-forward': /./u,
+    kustomize: /./u,
   },
+  CLUSTER_KEYS,
+);
+const kubectl: Check = run => {
+  const words = operands(run.args, KUBE_TAKES);
+  // `config view` hides them, but for `--raw`; `get --raw` is told a path.
+  if (words.some(arg => CLUSTER_KEYS.test(arg.text)) || (words[0]?.text === 'config' && long(run, '--raw')))
+    run.judge.stop('keys');
+  cluster(run);
+};
+/** Plainly it hides what is marked as a secret; these two print it. */
+const uncovers: Check = run => {
+  if (long(run, '-raw', '-json')) run.judge.stop('keys');
+};
+// Not `test`: it builds in the cloud and takes it down again.
+const terraform: Check = verbs('validate|fmt|init|version|providers|graph|get|plan', 'cloud', [], {
+  output: uncovers,
+  show: uncovers,
   state: verbs('list|show', 'cloud'),
   workspace: verbs('list|show|select', 'cloud'),
 });
@@ -276,12 +319,29 @@ const secondIsWritten: Check = run => {
   if (to !== undefined && to.text !== '-') run.judge.writes(to);
 };
 
+/** `tmux new-session -d 'bun run dev'`: what stands behind the options is a command. */
+const opens: Check = run => {
+  const rest = operandsFrom(run.args, ['-s', '-n', '-c', '-t', '-x', '-y', '-F', '-e']);
+  if (rest.length > 0 && rest.every(arg => arg.known)) run.judge.inner(joined(rest));
+};
+const copiesPicture: Check = run => {
+  if (operands(run.args).at(-1)?.text.startsWith('docker://') === true) run.judge.stop('publish');
+};
+
+const NETLIFY = verbs('dev|build|ls|list|inspect|logs|status|whoami', 'cloud');
+/** `cargo +nightly publish`: the kind of Rust stands before the verb. */
+const cargo: Check = run =>
+  but({ publish: 'publish', yank: 'publish', login: 'keys', install: 'system', uninstall: 'system' })({
+    ...run,
+    args: run.args.filter(arg => !arg.text.startsWith('+')),
+  });
+
 const every = (names: string, check: Check): readonly (readonly [string, Check])[] =>
   names.split(' ').map(name => [name, check] as const);
 
 export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   // Clouds and clusters.
-  ['kubectl', kubectl],
+  ...every('kubectl oc', kubectl),
   [
     'helm',
     cloud(0, ['-n', '--namespace', '--kube-context'], {
@@ -298,46 +358,77 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ...every('terraform tofu terragrunt', terraform),
   ['pulumi', verbs('preview|version|about|logs|whoami', 'cloud')],
   ['wrangler', verbs('dev|types|check|whoami|version|docs|tail', 'cloud')],
-  ...every('netlify vercel', verbs('dev|build|ls|list|inspect|logs|status|whoami', 'cloud')),
+  ['netlify', NETLIFY],
+  ['vercel', evenBare('cloud', NETLIFY)],
   ...every(
     'fly flyctl heroku railway supabase firebase stripe sst serverless sls cdk sam eksctl flux nomad consul',
     cloud('any'),
   ),
   ...every('ansible ansible-playbook', verbs('--version', 'cloud')),
+  ['gsutil', verbs('ls|cat|du|stat|hash|version|help', 'cloud', ['-o', '-u', '-i'])],
+  ['bq', verbs('ls|show|head|version|help|wait', 'cloud')],
+  ['helmfile', verbs('list|diff|lint|template|status|build|deps|version|cache', 'cloud', ['-f', '--file', '-e', '-l'])],
+  ['argo', verbs('list|get|logs|lint|version|watch|wait', 'cloud', ['-n'])],
+  // What comes behind goes to the cluster they choose.
+  ...every('kubectx kubens', verbs('', 'cloud')),
+  ['skaffold', verbs('version|config|diagnose|render|schema|lint', 'cloud')],
+  ['eb', verbs('status|list|logs|events|health', 'cloud')],
+  ...every('kops istioctl velero firebase-tools neonctl neon', cloud('any')),
+  // MinIO's client; the file manager of the same name takes none of these words.
+  ['mc', but({ rm: 'cloud', rb: 'cloud', mb: 'cloud', cp: 'cloud', mv: 'cloud', mirror: 'cloud', admin: 'cloud' })],
   // Another agent spends a login of its own.
   ...every('claude codex gemini opencode amp cursor-agent copilot', verbs('--version|list|mcp', 'cloud')),
   // Databases.
-  ...every('psql mysql mongosh redis-cli sqlite3', statements),
-  ...every('dropdb', asks('empties')),
-  ...every('prisma drizzle-kit knex sequelize typeorm rails artisan', database),
+  ...DATABASES,
   // Publishing.
   ...every('npm pnpm yarn', packages),
   ['bun', bun],
   ...every('npx bunx pnpx uvx', byName),
-  ['cargo', but({ publish: 'publish', yank: 'publish', login: 'keys', install: 'system', uninstall: 'system' })],
+  ['cargo', cargo],
   ['gem', but({ push: 'publish', yank: 'publish', install: 'system', uninstall: 'system' })],
   ...every('poetry uv hatch flit', but({ publish: 'publish', run: starter(['--with', '--python', '--group']) })),
   ['dotnet', but({ nuget: but({ push: 'publish', delete: 'publish' }) })],
   ['twine', but({ upload: 'publish' })],
   ['buf', but({ push: 'publish' })],
   ['lerna', but({ publish: 'publish', version: 'publish', exec: behindDashes })],
-  ...every('semantic-release goreleaser release-it np changeset', but({ publish: 'publish', release: 'publish' })),
+  ...every('semantic-release release-it np bumpp surge', releasesNow),
+  ['goreleaser', but({ release: releasesNow, publish: 'publish', continue: 'publish' })],
+  ['changeset', but({ publish: 'publish' })],
   ...every('gh-pages fastlane', asks('publish')),
   ['git', git],
   ['gh', gh],
   ['glab', verbs('version|status', 'sends')],
   ['docker', docker],
   ['podman', docker],
+  ['skopeo', but({ copy: copiesPicture, sync: 'publish', delete: 'publish', login: 'keys' })],
+  [
+    'crane',
+    but({
+      push: 'publish',
+      copy: 'publish',
+      cp: 'publish',
+      delete: 'publish',
+      tag: 'publish',
+      append: 'publish',
+      mutate: 'publish',
+      auth: 'keys',
+    }),
+  ],
+  ['oras', but({ push: 'publish', attach: 'publish', copy: 'publish', cp: 'publish', tag: 'publish', login: 'keys' })],
   ['docker-compose', compose],
   // What sends.
   ['curl', curl],
   ['wget', wget],
+  ...every('http https xh xhs', httpie),
   ['rsync', rsync],
   ...every(
     'ssh scp sftp ftp telnet nc ncat netcat socat mail mailx sendmail mutt swaks rclone s3cmd ngrok cloudflared',
     asks('sends'),
   ),
   // Keys.
+  ['vault', verbs('status|version', 'keys')],
+  ['doppler', verbs('me|projects|configs|environments', 'keys', [], { run: behindDashes })],
+  ['aws-vault', verbs('list|ls', 'keys', [], { exec: behindDashes })],
   ...every('security pass op bw gopass sops ssh-add keyctl secret-tool lpass', asks('keys')),
   ...every('gpg gpg2', run => {
     if (run.args.some(arg => /^--(?:export-secret|decrypt)/u.test(arg.text)) || short(run, 'd')) run.judge.stop('keys');
@@ -406,7 +497,23 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
       if (short(run, 'k') || long(run, '--kill')) run.judge.stop('ends');
     },
   ],
-  ['tmux', but({ 'kill-server': 'ends', 'kill-session': 'ends', 'send-keys': 'unread' }, ['-L', '-S', '-f'])],
+  [
+    'tmux',
+    but(
+      {
+        'kill-server': 'ends',
+        'kill-session': 'ends',
+        'send-keys': 'unread',
+        'new-session': opens,
+        new: opens,
+        'new-window': opens,
+        neww: opens,
+        'split-window': opens,
+        splitw: opens,
+      },
+      ['-L', '-S', '-f'],
+    ),
+  ],
   // Files.
   ...every('tee touch mkdir truncate gzip gunzip xz zstd', writesAll),
   ...every('cp mv install', copies),
@@ -436,7 +543,7 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   [
     'unset',
     run => {
-      if (run.args.some(arg => !arg.known || arg.text.startsWith('FY_'))) run.judge.fyChanged = true;
+      if (run.args.some(arg => !arg.known || STEERS.test(arg.text))) run.judge.fyChanged = true;
     },
   ],
   ...every('export declare typeset local readonly', sets),
