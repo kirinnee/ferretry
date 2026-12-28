@@ -266,10 +266,12 @@ describe('fableFollowsOpus', () => {
     const none = { [CLAUDE_TIER_VARIABLES.opus]: 'maker-large' };
     expect(fableFollowsOpus(none, {}, { [CLAUDE_TIER_VARIABLES.opus]: 'mine' })).toEqual(none);
   });
-  test('falls to the sonnet slot with no opus value, and writes nothing with neither', () => {
+  test('falls to the sonnet slot with no opus value; a fable the list pinned with no slot beside it is its own and stays', () => {
     const sonnet = { [CLAUDE_TIER_VARIABLES.sonnet]: 'maker-mid', [FABLE_VARIABLE]: 'maker-mid' };
     expect(fableFollowsOpus(sonnet, {})[FABLE_VARIABLE]).toBe('maker-mid');
-    expect(fableFollowsOpus({ [FABLE_VARIABLE]: 'x' }, {})).toEqual({});
+    expect(fableFollowsOpus({ [FABLE_VARIABLE]: 'x' }, {})).toEqual({ [FABLE_VARIABLE]: 'x' });
+    // A catalog that pinned no fable gets none, whatever the person's opus is.
+    expect(fableFollowsOpus({}, {}, { [CLAUDE_TIER_VARIABLES.opus]: 'mine' })).toEqual({});
   });
 });
 

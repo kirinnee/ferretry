@@ -1458,7 +1458,9 @@ describe('materialiseFleet', () => {
       });
 
     // TWO PLACES THAT MUST AGREE: the launcher script and the launch that reads the published row. Each login kind, with a Claude opus
-    // and with a maker's: a Claude name writes no fable in either; a maker's model is written by at least one, and the same by both.
+    // and with a maker's: a Claude name writes no fable in either (unless the maker's list holds a Fable of its own, as OpenRouter's
+    // does); a maker's model is written by at least one, and the same by both.
+    const OPENROUTER_FABLE = '~anthropic/claude-fable-latest[1m]';
     describe.each([
       ['a login made by hand', undefined],
       ['a custom gateway', 'custom-gateway'],
@@ -1499,7 +1501,11 @@ describe('materialiseFleet', () => {
       };
       it('a Claude opus value writes no fable in either place, unless the maker’s own list pins it', () => {
         const { script, launch, opus } = run('claude-opus-5-6');
-        if (preset === 'openrouter' || preset === 'zai-glm') {
+        if (preset === 'openrouter') {
+          // OpenRouter's list holds a Fable of its own and pins `fable` to it, whatever opus the person wrote.
+          should(script).equal(OPENROUTER_FABLE);
+          if (launch !== undefined) should(launch).equal(script);
+        } else if (preset === 'zai-glm') {
           // The list pins the slots itself and lays them over the person's value: fable is the list's opus, in both places.
           should(script).equal(opus);
           if (launch !== undefined) should(launch).equal(script);
@@ -1513,7 +1519,7 @@ describe('materialiseFleet', () => {
         const effective = launch ?? script;
         should(effective).not.be.undefined();
         if (script !== undefined && launch !== undefined) should(launch).equal(script);
-        should(effective).equal(opus);
+        should(effective).equal(preset === 'openrouter' ? OPENROUTER_FABLE : opus);
       });
     });
 
