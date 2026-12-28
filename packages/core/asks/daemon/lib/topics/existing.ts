@@ -75,8 +75,8 @@ const goalOf = (stored: Pick<TopicProjection, 'premise'>): Pick<TopicBody, 'goal
 };
 
 /** The stored document of a topic (its row holds the title, the premise and the context) as the body it was written from. */
-export const storedTopic = (row: Pick<AskDb, 'title' | 'why' | 'context'>, body: string): TopicBody => {
-  const stored = JSON.parse(body) as TopicProjection;
+export const storedTopic = (row: Pick<AskDb, 'title' | 'why' | 'context'>, bodyJson: string): TopicBody => {
+  const stored = JSON.parse(bodyJson) as TopicProjection;
   return TopicBodySchema.parse({
     ...stored,
     ...goalOf(stored),
