@@ -1,0 +1,10 @@
+name: Voices of a browser, one try
+on: { push: { branches: ['measure/voice-names'] } }
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: |
+          npm i -g bun@1.4.4 >/dev/null 2>&1; mkdir w; cd w; echo '{}' > package.json; bun add playwright-core@1.56.1 >/dev/null 2>&1; echo aW1wb3J0IHsgY2hyb21pdW0gfSBmcm9tICdwbGF5d3JpZ2h0LWNvcmUnOwpjb25zdCBiID0gYXdhaXQgY2hyb21pdW0ubGF1bmNoKHsgY2hhbm5lbDogJ2Nocm9tZScsIGhlYWRsZXNzOiBmYWxzZSwgYXJnczogWyctLW5vLXNhbmRib3gnXSwgaWdub3JlRGVmYXVsdEFyZ3M6IFsnLS1kaXNhYmxlLWNvbXBvbmVudC1leHRlbnNpb25zLXdpdGgtYmFja2dyb3VuZC1wYWdlcycsICctLWRpc2FibGUtZXh0ZW5zaW9ucycsICctLWRpc2FibGUtYmFja2dyb3VuZC1uZXR3b3JraW5nJywgJy0tZGlzYWJsZS1kZWZhdWx0LWFwcHMnXSB9KTsgY29uc3QgdiA9IGIudmVyc2lvbigpOyBjb25zdCBwID0gYXdhaXQgYi5uZXdQYWdlKCk7IGF3YWl0IHAuZ290bygnaHR0cHM6Ly9leGFtcGxlLmNvbScpOwpjb25zdCByID0gYXdhaXQgcC5ldmFsdWF0ZShhc3luYyAoKSA9PiB7IGNvbnN0IGcgPSAoKSA9PiBzcGVlY2hTeW50aGVzaXMuZ2V0Vm9pY2VzKCk7IGZvciAobGV0IGkgPSAwOyBpIDwgNDAgJiYgIWcoKS5sZW5ndGg7IGkrKykgYXdhaXQgbmV3IFByb21pc2UociA9PiBzZXRUaW1lb3V0KHIsIDI1MCkpOyByZXR1cm4gZygpLm1hcCh4ID0+ICh7IG46IHgubmFtZSwgbDogeC5sYW5nLCBsb2NhbDogeC5sb2NhbFNlcnZpY2UsIGQ6IHguZGVmYXVsdCwgdTogeC52b2ljZVVSSSB9KSk7IH0pOwpjb25zb2xlLmxvZygnT1VUIGNocm9tZScsIHYsICd2b2ljZXMnLCByLmxlbmd0aCk7IGZvciAoY29uc3QgeCBvZiByKSBjb25zb2xlLmxvZygnT1VUJywgSlNPTi5zdHJpbmdpZnkoeCkpOyBhd2FpdCBiLmNsb3NlKCk7Cg== | base64 -d > v.ts| base64 -d > v.ts; google-chrome --version | sed 's/^/OUT /'; xvfb-run -a bun v.ts 2>&1 | cut -c1-300
