@@ -124,7 +124,6 @@ const world = () => {
       lastIngestedAt: null,
     }),
     drop: () => saved.clear(),
-    close: async () => undefined,
   };
   const state = {
     now: Date.parse('2026-12-23T00:00:00.000Z'),
