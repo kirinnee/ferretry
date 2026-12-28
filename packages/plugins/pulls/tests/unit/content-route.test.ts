@@ -169,6 +169,32 @@ describe('GET /v1/pulls/:project/:repo/:number/content', () => {
     expect(await read(host, 'head', 'bytes.md')).toEqual({ kind: 'unreadable' });
   });
 
+  test('a picture comes as bytes through its own door, at the commit of each side, under the old name on the old side', async () => {
+    const github = pullWith([{ filename: 'img/new.png', previous_filename: 'img/old.png' }]);
+    const bytes = Uint8Array.from([1, 2, 3, 4]).subarray(1);
+    github.pictures.set(`${HEAD}:img/new.png`, { kind: 'picture', type: 'image/webp', width: 1, height: 1, bytes });
+    github.pictures.set(`${BASE}:img/old.png`, { kind: 'too_large_to_draw' });
+    const host = await boot(github);
+    // The kind its bytes say, never the one of its name.
+    expect(await read(host, 'head', 'img/new.png')).toEqual({ kind: 'picture', type: 'image/webp', base64: 'AgME' });
+    expect(await read(host, 'base', 'img/old.png')).toEqual({ kind: 'too_large_to_draw' });
+    expect(github.picturesSeen).toEqual([
+      { account: FAKE_ACCOUNT, owner: 'octo', repo: 'widgets', path: 'img/new.png', commit: HEAD },
+      { account: FAKE_ACCOUNT, owner: 'octo', repo: 'widgets', path: 'img/old.png', commit: BASE },
+    ]);
+    expect(github.seen.some(each => each.path.includes('/contents/'))).toBe(false);
+    // The same rules as a Markdown file's: a file the PR does not change is not read on the old side.
+    expect((await get(host, { side: 'base', path: 'img/other.png' })).status).toBe(404);
+    expect((await get(host, { side: 'head', path: '../x.png' })).status).toBe(400);
+    expect((await get(host, { side: 'head', path: '.env' })).status).toBe(400);
+    expect(github.picturesSeen).toHaveLength(2);
+    github.pictures.set(`${HEAD}:a.gif`, { kind: 'unknown' });
+    github.pictures.set(`${HEAD}:b.gif`, { kind: 'too_large' });
+    expect(await read(host, 'head', 'a.gif')).toEqual({ kind: 'unreadable' });
+    expect(await read(host, 'head', 'b.gif')).toEqual({ kind: 'too_large' });
+    expect(await read(host, 'head', 'gone.gif')).toEqual({ kind: 'absent' });
+  });
+
   test('a second read of the same file is a 304 from the cache', async () => {
     const github = pullWith([]);
     github.set(`${ROOT}/contents/a.md?ref=${HEAD}`, blob('same'));

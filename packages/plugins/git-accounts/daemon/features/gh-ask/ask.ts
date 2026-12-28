@@ -37,13 +37,13 @@ import { commandFlags } from '../../lib/gh-flags.ts';
 import type { OwnerQuestions, QuestionBook, QuestionKind, QuestionWords } from '../owner-question/owner-question.ts';
 import { type AskBook, type Entry, hashOf } from './book.ts';
 import {
+  askedMark,
   endOf,
   FOR_HOUR,
   FOR_TODAY,
   leaveFor,
   leaveKey,
   leaveLines,
-  leaveMark,
   leaveScope,
   longButtons,
 } from './leave.ts';
@@ -153,7 +153,7 @@ export class GhAsk {
       identity,
       book: this.#bookOf(command, identity, leave),
       ...(leave !== undefined
-        ? { mark: leaveMark(command.ferret, leave) }
+        ? { mark: askedMark(command.ferret, leave, this.deps.midnight(this.deps.nowMs())) }
         : plan.final === true
           ? { mark: GH_FINAL_QUESTION_KEY.slice(GH_QUESTION_KEY.length) }
           : {}),
@@ -410,7 +410,7 @@ export class GhAsk {
   /** What stands under a long button: right whenever it is pressed, for a question can wait for hours. The page puts the end of the hour before it. */
   #opens(label: string, leave: GhLeave, repo: string): string | undefined {
     if (label === FOR_HOUR) return leaveScope(leave, repo);
-    // No clock here: this computer can stand in another zone than the device that reads it, and the question may stay open past midnight.
+    // No clock here: this computer can stand in another zone than the device that reads it, so the page tells the hour (`yes-end.ts` in Agenda).
     return label === FOR_TODAY ? 'The same, until midnight on its computer.' : undefined;
   }
 

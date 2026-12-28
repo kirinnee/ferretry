@@ -91,8 +91,29 @@ async function twoFerrets(extra: unknown[] = []) {
   return await world.host.restart();
 }
 
+/** Tiny, low risk and clear: at work at once. */
+const TINY = {
+  kind: 'make',
+  size: 'tiny',
+  clarity: {
+    answers: {
+      doneCheckable: true,
+      placeKnown: true,
+      approachKnown: true,
+      inputsReachable: true,
+      noBlockingUnknowns: true,
+      easyToUndo: true,
+    },
+    goalUnclear: false,
+  },
+  assumptions: [],
+  discovery: null,
+  risk: { level: 'low', tags: [] },
+  emergency: false,
+};
+
 /**
- * The owner's own ask, given to `lead`, that nobody triaged: its helper `helper` is refused its claim with the triage command
+ * The owner's own ask, given to `lead`, that nobody triaged: its helper `helper` is refused its claim and sent to its lead
  * (it would have been started on the quick path before), and nothing is written.
  */
 async function hisAskClaimed(extra: unknown[] = []) {
@@ -112,11 +133,26 @@ async function hisAskClaimed(extra: unknown[] = []) {
   return { host, id, claim, task };
 }
 
-/** A task nobody triaged whose ask is a ferret's own, not the owner's, given to `lead`; its helper `helper` claims it, which starts it on the quick path. */
+/** A part of a task of `lead` that is triaged and at work; its helper `helper` claims it, which starts it on the quick path. */
 async function claimed(extra: unknown[] = []) {
   const host = await twoFerrets(extra);
+  const above = await host.request('POST', '/v1/board/tasks', {
+    body: { ...NEW_TASK, title: 'All badges', assignee: 'lead' },
+    headers: as('owner'),
+  });
+  const over = above.json<{ task: { id: string } }>().task.id;
+  const begun = await host.request('POST', `/v1/board/tasks/${over}/triage`, {
+    body: { triage: TINY },
+    headers: as('owner'),
+  });
+  expect(begun.status === 200 ? 'ok' : begun.body).toBe('ok');
   const made = await host.request('POST', '/v1/board/tasks', {
-    body: { ...NEW_TASK, assignee: 'lead', ask: { text: 'Make the badge green.', source: 'session:lead' } },
+    body: {
+      ...NEW_TASK,
+      assignee: 'lead',
+      ask: { text: 'Make the badge green.', source: 'session:lead' },
+      parent: { id: over },
+    },
     headers: as('owner'),
   });
   expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
@@ -273,14 +309,11 @@ describe('a done while the task’s PR is still open', () => {
 });
 
 describe('the owner’s own ask is triaged before a helper claims it (real daemon)', () => {
-  test('a helper’s claim is refused with the one sentence that names the command, and the task is left as it was', async () => {
+  test('a helper’s claim is refused with the one sentence that sends it to its lead, and the task is left as it was', async () => {
     const { id, claim, task } = await hisAskClaimed();
 
     expect(claim.status).not.toBe(200);
-    expect(claim.body).toContain(
-      `fy task triage ${id} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high>`,
-    );
-    expect(claim.body).toContain('a `--no <question>` answer needs `--discovery <inquiry>`');
+    expect(claim.body).toContain(`&${id} is not triaged yet: ask your lead to triage it. Your own work goes on.`);
     expect(task.work.stage).toBe('triage');
     expect(task.work.triage).toBeUndefined();
     expect(task.assignee).toBe('lead');
@@ -289,27 +322,7 @@ describe('the owner’s own ask is triaged before a helper claims it (real daemo
   test('its triage as tiny, low risk and clear then puts it to work, marked quick', async () => {
     const { host, id } = await hisAskClaimed();
     const triaged = await host.request('POST', `/v1/board/tasks/${id}/triage`, {
-      body: {
-        triage: {
-          kind: 'make',
-          size: 'tiny',
-          clarity: {
-            answers: {
-              doneCheckable: true,
-              placeKnown: true,
-              approachKnown: true,
-              inputsReachable: true,
-              noBlockingUnknowns: true,
-              easyToUndo: true,
-            },
-            goalUnclear: false,
-          },
-          assumptions: [],
-          discovery: null,
-          risk: { level: 'low', tags: [] },
-          emergency: false,
-        },
-      },
+      body: { triage: TINY },
       headers: as('owner'),
     });
     expect(triaged.status === 200 ? 'ok' : triaged.body).toBe('ok');

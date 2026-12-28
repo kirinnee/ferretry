@@ -174,8 +174,8 @@ describe('a block whose target can no longer produce its event (3487 round 2, 6)
   test.each([
     ['act', 'build-after', undefined, 'is an act: it will never be built'],
     ['act', 'proven-after', undefined, 'is an act: it will never be proven'],
-    ['find-out', 'proven-after', undefined, 'is a find-out: it will never be proven'],
-    ['find-out', 'build-after', undefined, 'is a find-out: it will never be built'],
+    ['find-out', 'proven-after', undefined, 'is a Discovery: it will never be proven'],
+    ['find-out', 'build-after', undefined, 'is a Discovery: it will never be built'],
     ['act', 'legal-review', 'built', 'is an act: it will never be built'],
     ['act', 'shipped', 'built', 'is an act: it will never be built'],
   ] as const)('a block on %s with %s (freed by %s) is refused when written', (kind, until, freedBy, sentence) => {

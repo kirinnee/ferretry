@@ -46,7 +46,7 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   expect(made.code, made.err).toBe(0);
   const id = (made.json as { task: { id: string } }).task.id;
 
-  // Triage, as the text spells it: a no with its discovery, and all clear.
+  // Triage, as the text spells it: a no that blocks nothing (its spec answers it), and all clear.
   const triaged = await fy('owner', [
     'task',
     'triage',
@@ -63,8 +63,6 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
     'easy to see and to undo',
     '--no',
     'placeKnown',
-    '--discovery',
-    'investigation',
   ]);
   expect(triaged.code, triaged.err).toBe(0);
   const clear = await fy('owner', [

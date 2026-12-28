@@ -1,6 +1,6 @@
 /**
- * The unified-diff hunk parser (r9 E5). PURE: text in, lines out, no I/O and no clock. E6 (review threads) and E7 (quote
- * and comment) import it; only E5 edits it.
+ * The unified-diff hunk parser. PURE: text in, lines out, no I/O and no clock. Every diff of the app is drawn from what it
+ * makes (`diff-lines.tsx`): a pull request's files, a ferret's changes.
  *
  * Input is what GitHub sends as a file's `patch`: the hunks only, with no `diff --git` or `---`/`+++` header. Each hunk
  * opens with `@@ -oldStart[,oldCount] +newStart[,newCount] @@ [section]`, then lines starting with ` ` (context), `+`
@@ -164,7 +164,7 @@ export type DiffSide = 'left' | 'right';
 
 /** The line that sits at `line` on `side`, with the hunk it is in; `undefined` when no hunk shows that line. */
 export function findLine(
-  patch: ParsedPatch,
+  patch: Pick<ParsedPatch, 'hunks'>,
   side: DiffSide,
   line: number,
 ): { readonly hunk: number; readonly index: number; readonly line: DiffLine } | undefined {

@@ -252,7 +252,8 @@ describe('board command parity', () => {
   });
 
   test('V-0455 fy task has no verb that answers an ask: the agenda asks, the task shows (#1552)', () => {
-    expect([...declared].filter(verb => /\b(answer|ask)\b/u.test(verb))).toEqual([]);
+    // `task answer` ends a Discovery with what was found: no ask is answered by it.
+    expect([...declared].filter(verb => /\b(answer|ask)\b/u.test(verb))).toEqual(['task answer']);
   });
 
   test('V-0464 fy task progress writes the progress the status flags of fy task edit wrote, as one edit with a progress partial', async () => {

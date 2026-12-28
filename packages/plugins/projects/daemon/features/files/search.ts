@@ -11,7 +11,7 @@ export interface FileMatches {
  *
  * The match is the protocol's own: a case-folded substring over the name and the path (`matchesSessionSearchQuery`,
  * `normalizeSessionSearchQuery`), so what the daemon returns is what a client's own highlighting shows. The query is
- * validated ONCE by the route and folded once here — asking the protocol's whole predicate per file would parse it fifty
+ * validated ONCE by the route and folded once here — asking the protocol's whole predicate per file would parse it a hundred
  * thousand times. A name containing the text outranks a path that only does; within a rank the index's order stands
  * (shallow first), so the ranking is stable.
  *

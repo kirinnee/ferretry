@@ -7,7 +7,8 @@
  *  - the tick passed to `recordCheck` is always `dueTick`'s own value, never the check's finish time;
  *  - a tick the counter already holds is not run again (a retried step is a no-op);
  *  - a check counts for the tick it started on only if the probe finished within its own timeout (plus the kill grace);
- *  - "probe broken" wakes once per episode: the flag is set by the first, cleared by the next good check.
+ *  - "probe broken" wakes once per episode: the flag is set by the first, cleared by the next good check;
+ *  - one thing that happened wakes ONCE, however many checks still see it ({@link sameThing}).
  */
 import { epochMs, type Instant } from '@ferretry/std';
 import {
@@ -57,6 +58,38 @@ export interface Settled {
   readonly reason: string;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The lead must know that silence does not mean it is over. */
+const ONCE = 'As long as the checks see just this, you hear of it once a day.';
+const SEEN = ' (already reported)';
+const reasonOf = ({ reason }: Decision): string => `${reason.code}: ${reason.detail}`.slice(0, 300 - SEEN.length);
+
+/**
+ * Whether this check only sees again what the check before already told: that one woke the lead too (no quiet run stands between them) for the same rules,
+ * and a number is still past its limit, or the probe answered word for word the same. A probe that answers something else (another run that failed in another way,
+ * a new line in a log) is a new thing. What cannot be compared is new: a wake too many costs little. Nothing was told yet while a wake is still owed
+ * (the lead was away): each finding is kept, and the lead gets them as one message. A thing that goes on is told again once a day.
+ */
+const sameThing = (
+  {
+    spec,
+    stats,
+    observation,
+    tick,
+    owed,
+    last,
+  }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick' | 'owed' | 'last'>,
+  decision: Decision,
+): boolean => {
+  if (owed === true || last?.replace(SEEN, '') !== reasonOf(decision)) return false;
+  if (decision.reason.code !== 'rule-hit' || stats.checks === 0 || stats.quietRun > 0 || stats.failuresInARow > 0)
+    return false;
+  const day = (at: Instant): number => Math.floor((epochMs(at) - epochMs(stats.startedAt)) / DAY_MS);
+  if (stats.lastTickAt === undefined || day(tick) > day(stats.lastTickAt)) return false;
+  if (observation.fingerprint !== undefined && observation.fingerprint === stats.lastFingerprint) return true;
+  return spec.rules.every(rule => rule.kind === 'threshold');
+};
+
 export interface SettleInput {
   readonly spec: WatchSpec;
   readonly stats: WatchStats;
@@ -64,6 +97,10 @@ export interface SettleInput {
   readonly observation: Observation;
   readonly tick: Instant;
   readonly brokenAfter: number;
+  /** A wake of this watch still waits to be sent. */
+  readonly owed?: boolean;
+  /** What the Log says of the check before: the rules that hit then are read from it. */
+  readonly last?: string | undefined;
   readonly format: TimeFormatter;
   /** What the decision API and the cheap model said (E13); absent is doubt. Part D's chain decides how far each is believed. */
   readonly verdicts?: Verdicts;
@@ -76,10 +113,12 @@ export const settle = (input: SettleInput): Settled => {
   // A verdict the watch did not switch on, or a doubtful one, is ignored by Part D's chain: doubt wakes.
   const decision = decideWatch(spec, observation, stats, input.verdicts?.api, input.verdicts?.model, brokenAfter);
   const broken = decision.reason.code === 'probe-broken';
-  const repeat = broken && input.brokenReported;
+  const repeat = (broken && input.brokenReported) || sameThing(input, decision);
   const stillBroken = observation.status === 'ok' ? false : input.brokenReported || broken;
   const outcome = decision.outcome;
-  const line = outcome === 'wake' && !repeat ? wakeLine(stats, observation, decision, input.format) : undefined;
+  const told = wakeLine(stats, observation, decision, input.format);
+  const line =
+    outcome !== 'wake' || repeat ? undefined : decision.reason.code === 'rule-hit' ? `${told} ${ONCE}` : told;
   return {
     // D8: the tick passed is `dueTick`'s, so the grid never skips.
     stats: recordCheck(stats, observation, outcome, input.tick),
@@ -87,6 +126,6 @@ export const settle = (input: SettleInput): Settled => {
     outcome,
     wake: line,
     brokenReported: stillBroken,
-    reason: `${decision.reason.code}: ${decision.reason.detail}${repeat ? ' (already reported)' : ''}`.slice(0, 300),
+    reason: `${reasonOf(decision)}${repeat ? SEEN : ''}`,
   };
 };

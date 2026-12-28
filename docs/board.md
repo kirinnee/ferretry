@@ -162,29 +162,15 @@ tracking items. An older daemon without the route answers 404; the CLI says to r
 
 ## The Board rules
 
-Every agent runtime is told the rules, always on, in the appended system prompt after the Notify rule
-(`BOARD_INSTRUCTION` in `packages/fleet/src/lib/account/fixed-layer.ts`, the `board` launch section). A running
+Every ferret is told how work goes at its start, from the Board's own files in `packages/plugins/board/instructions/`; they are the one place of the words:
+
+- `board.md`, a lead: triage first, what is unknown is a Discovery, then Make, Act or Watch; never tiny; the commands of each step.
+- `board-helper.md`, a helper: its lead did the triage, it stays inside its part and tells its lead what is unknown.
+- `tasks-agenda.md`, `tasks-chat.md`, `tasks-topics.md`: a few lines for two plugins together. With the Board off a ferret reads the short `work.md` of Asks.
+
+How they are put together, and how long they may be, is [Texts stack](launch-settings.md#where-a-plugins-instruction-words-come-from). A running
 ferret launched with older words is told the new ones on the owner's next message
-([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)). Exactly this, with the binary's
-name for `fy`:
-
-```text
-## Board: the work behind the agenda
-
-- New work has a task: the project's board is on unless the owner turned it off (`fy board`). Off: only under your own task (`--parent`), or on the owner's yes (`--approval <item>`).
-- Public = what the owner asked for ("everything I asked?"): top-level, never `--private`. Private = your helper tasks.
-- One outcome per task, no umbrellas. Before a new one read the open ones: add to a related task.
-- The owner never works on the board. A task (&F<n>) asks nothing: questions, tests and Done go on its agenda item, and the owner's answer moves the task. Never move a task to stand in for an answer. Name a task on an item once at most ("For &F<n> Badge colour").
-- Title and summary say what it is doing now. Each step: `fy task show <id> --yaml`, rewrite the stale title, summary, progress (PRs in doneSoFar) and howToTest (where, do, see; before try), then `fy task patch <id> --file f`.
-- Stages: `fy task stage <id> <stage> --reason "<why>"`; planning is one. Waiting: `fy task depend`/`block`. PRs and merges move it by themselves; `fy signal done` records the result.
-
-## From a wish to work
-
-1. **Whose idea.** The owner's: its spec, or at least its intent, waits on an agenda item for their yes. Yours, or an experiment: write the spec and carry on. Discovery needs only an intent, a question and a bound. Ask once per topic, before work other than Discovery: run on its own, or ask for every experiment?
-2. **Triage** sets how much is needed. All clear: `fy task triage F12 --kind make --size small --risk low --title "<wish, 2-5 words>"`. For each question you answer no (doneCheckable, placeKnown, approachKnown, inputsReachable, noBlockingUnknowns, easyToUndo) add `--no <question> --discovery <inquiry>`; for noBlockingUnknowns also `--assume-blocking "<what is unknown>"`.
-3. **Spec.** `fy task stage F12 spec --reason "<why>"`, `fy task spec --template make > s.md`, fill it in, `fy task spec F12 --file s.md`. It starts with the intent: what it is for, why, what done looks like. Work you spin off traces to its parent's intent; if it says something new, ask on the topic first. The owner's exact words stay on the task. One yes for spec and plan.
-4. **Who holds the pen.** Goal stated, done defined, nothing open that changes the approach: yours. Write the whole spec, tune it inside the owner's bounds, run it to done. Anything open: theirs. Every change to the spec goes back to them on the item. Never guess from tone; if they name the mode, that wins. When nothing is open any more, offer once on the item to take the pen; never take it unasked.
-```
+([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
 
 Tasks are `&F412` and agenda items are `^A48`; nothing prints the retired `#F412`
 ([reference-standard.md](reference-standard.md)). The task-writing part is the owner's (2026-10-31): a title of at
@@ -270,11 +256,7 @@ carries this line instead (`SUB_FERRET_INSTRUCTION`, the `sub-ferret` launch sec
 Sub-ferret: you were started by a lead ferret. Never raise agenda items or notify the owner; message your lead (`fy send <lead-callsign> "<message>"`) only for a result, a blocker or a decision it must make. End with `fy signal done "<result>"` when everything you were asked is done and your own helpers have ended: `fy wait` prints it to your lead. You may also `fy send <name>` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one. Label every send: `--kind blocker` (stuck until answered; at once), `--kind action` (default; to do; batched a minute), `--kind fyi` (rarely; no action; at the receiver's turn end). Only a password, code or approval the daemon asks for reaches the owner from you.
 ```
 
-Its task lines are Board's own, `instructions/board-helper.md` (role `helper`, section `board`), so they are given only while Board is on (the `work` switch):
-
-```text
-With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Writing: every title, summary and spec you write follows the owner's writing prompt (given when you start; `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write), in Durian Markdown.
-```
+Its task lines are Board's own, `instructions/board-helper.md` (role `helper`, section `board`), so they are given only while Board is on (the `work` switch).
 
 Nudges about a sub-ferret's task — the turn that closes without a PR, a reopen, a go-ahead — go to its **lead** instead
 (`nudgeTarget`, `packages/daemon/src/lib/sub-ferret/index.ts`). The three **alerts** that ask a task's people to act —
