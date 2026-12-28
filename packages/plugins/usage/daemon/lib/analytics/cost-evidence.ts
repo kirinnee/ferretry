@@ -14,7 +14,7 @@ import {
   noListPriceGap,
   normalizeAnalyticsModelIdentity,
 } from '../../../contract/index.ts';
-import { type AnalyticsPricingRate, snapshotAnalyticsUsagePricing } from './pricing.ts';
+import { type AnalyticsPricingRate, catalogRatesOf, snapshotAnalyticsUsagePricing } from './pricing.ts';
 import {
   type AnalyticsStoredSession,
   isCurrentRulesSignature,
@@ -84,7 +84,7 @@ export function costFloorOf(
   const ended = instantOf(stored.finishedAt);
   if (started === null || ended === null) return null;
   const modelId = pricing.identity.modelId;
-  const entries = catalog.filter(entry => normalizeAnalyticsModelIdentity(entry.modelId)?.modelId === modelId);
+  const entries = catalogRatesOf(catalog, modelId);
   const startRate = entries.find(entry => entry.pricingKey === pricing.rate.pricingKey);
   // The prices that came into force while the session ran, each one priced at the instant it began.
   const later = entries.filter(entry => {

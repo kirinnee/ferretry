@@ -23,6 +23,8 @@ const countedTheOldWay = (marker: AnalyticsIngestedMarker | undefined): boolean 
 /** Wakes the ingestion loop: a pass follows in `delayMs`. The kernel's job runner is the only timer. */
 interface IngestTrigger {
   nudge(delayMs: number): void;
+  /** Runs `fire` once after `delayMs`: lets go of what was held for questions that come together. */
+  after?(delayMs: number, fire: () => void): void;
 }
 
 /**
@@ -290,7 +292,36 @@ const READ_REFUSALS: ReadonlySet<string> = new Set([
   'ambiguous_token_accounting',
 ]);
 
+/**
+ * How long the finished rows of one read are handed to the questions that follow it. An Insights page over a full month asks once per
+ * day, all together, and each question used to price every row anew: seconds of a daemon standing still. Short, because a row's cost
+ * at today's prices depends on the clock.
+ */
+export const SHARED_ROWS_MS = 5_000;
+
+/** A set that says when it really changed: the marks of kept rows are part of the finished rows. */
+class MarkedSet extends Set<string> {
+  constructor(private readonly changed: () => void) {
+    super();
+  }
+  override add(id: string): this {
+    if (!this.has(id)) this.changed();
+    return super.add(id);
+  }
+  override delete(id: string): boolean {
+    const held = super.delete(id);
+    if (held) this.changed();
+    return held;
+  }
+}
+
 export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
+  /** The finished rows of the last read, for the questions that come with it: see {@link SHARED_ROWS_MS}. Nobody may change them. */
+  private finished: { readonly rows: readonly AnalyticsRawSession[]; readonly atMs: number } | undefined;
+  /** Something the finished rows are made of moved (also in the middle of a pass): the next read makes them anew. */
+  private readonly outdated = (): void => {
+    this.finished = undefined;
+  };
   private pass: AnalyticsIngestSummary | undefined;
   /** How many stored rows are counted the old way; `undefined` until the first pass or read counts them. */
   private notCounted: number | undefined;
@@ -298,9 +329,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    * The sessions whose stored figures were kept the last time they were read again, because the read was refused (their conversation
    * is gone or cannot be read now). Memory only: a daemon that restarts finds them again on its first pass, which is refused again.
    */
-  private readonly keptOld = new Set<string>();
+  private readonly keptOld = new MarkedSet(this.outdated);
   /** Kept rows whose session ended LATER than the stored row says: what it spent after is not in it, so it says "at least". */
-  private readonly keptMoved = new Set<string>();
+  private readonly keptMoved = new MarkedSet(this.outdated);
   /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
@@ -378,6 +409,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   async rebuild(): Promise<AnalyticsIngestSummary> {
     return await this.enqueue(async () => {
       this.parts.store.drop();
+      this.outdated();
       return await this.sweep();
     });
   }
@@ -443,6 +475,26 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     return this.catalog === undefined ? null : highestCostOf(row, this.catalog, this.parts.clock.now());
   }
 
+  /** Every stored row as an answer shows it, made once for the questions that come together. */
+  private finishedRows(now: string): readonly AnalyticsRawSession[] {
+    const atMs = Date.parse(now);
+    const held = this.finished;
+    if (held !== undefined && atMs >= held.atMs && atMs - held.atMs < SHARED_ROWS_MS) return held.rows;
+    const rows = this.parts.store
+      .rows()
+      .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
+      // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
+      .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
+      .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true, lacksTokens: true } : row));
+    const made = { rows, atMs };
+    this.finished = made;
+    // Nothing is held for a page nobody looks at.
+    this.parts.trigger?.after?.(SHARED_ROWS_MS, () => {
+      if (this.finished === made) this.finished = undefined;
+    });
+    return rows;
+  }
+
   /** The stored rows and an honest account of what they are. */
   read(): AnalyticsIndexRead {
     const status = this.parts.store.status();
@@ -450,12 +502,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     this.notCounted ??= countOld(this.parts.store.ingested());
     return {
       now,
-      rows: this.parts.store
-        .rows()
-        .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
-        // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
-        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
-        .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true, lacksTokens: true } : row)),
+      rows: this.finishedRows(now),
       status: {
         schemaVersion: status.schemaVersion,
         sessions: status.sessions,
@@ -526,7 +573,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private async sweep(): Promise<AnalyticsIngestSummary> {
     const catalog = await this.parts.pricing();
     this.catalog = catalog;
+    this.outdated();
     this.noPrice = await this.parts.noPriceReasons?.().catch(() => undefined);
+    this.outdated();
     const pricingFingerprint = analyticsPricingCatalogFingerprint(catalog);
     const stored = this.parts.store.ingested();
     // The live list FIRST and the archive after: a session archived between the two reads is in the second, and one archived
@@ -597,7 +646,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       if (countedTheOldWay(stored.get(id))) this.keptOld.add(id);
     }
     this.admitted = live;
-    if (forgotten.length > 0) this.parts.store.forget(forgotten);
+    if (forgotten.length > 0) {
+      this.parts.store.forget(forgotten);
+      this.outdated();
+    }
     for (const id of forgotten) {
       this.keptOld.delete(id);
       this.keptMoved.delete(id);
@@ -682,12 +734,13 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // Also when only SOME models leave the list: the new reading then has calls with NO PRICE and its dollars are fewer than the
         // stored ones. A price CUT with every call priced replaces the row, and so does a floor made for another reason (a cache write
         // with no split by lifetime): only a call without a price says that the price is what is missing. (A row with an unpriced
-        // model that also gets a price cut keeps the old amount: declared.)
+        // model that also gets a price cut keeps the old amount: declared.) A stored $0 (a free model) is no amount that could be lost.
         const newDollars = result.row.raw.equivalentApiCostUsdMicros;
         const priceLost =
           marker !== undefined &&
           marker.hasUsage &&
           typeof marker.dollars === 'number' &&
+          marker.dollars > 0 &&
           result.row.usageRefusal === null &&
           (newDollars === null || (result.unpriced && newDollars < marker.dollars));
         const kept =
@@ -721,7 +774,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         else this.refusals.delete(entry.session.id);
       }
     }
-    if (rows.length > 0) this.parts.store.upsert(rows);
+    if (rows.length > 0) {
+      this.parts.store.upsert(rows);
+      this.outdated();
+    }
     this.notCounted = countOld(this.parts.store.ingested());
     // A pass that stopped at its read cap is followed soon by the next, until the backlog is read.
     if (pending.length > due.length || brought.left > 0) this.parts.trigger?.nudge(ANALYTICS_CATCH_UP_MS);

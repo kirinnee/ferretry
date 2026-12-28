@@ -302,6 +302,18 @@ describe('a stored cost is never replaced by less than it says because a price i
           }
         });
 
+  it('a row that says $0 (a free model) has no amount to lose: it is counted anew and holds no older count', async () => {
+    const database = await seeded();
+    database.exec('UPDATE analytics_sessions SET equivalent_api_cost_usd_micros = 0');
+    const w = world(database, { listed: BOTH, spend: () => without(0, 2) });
+    await w.service.ingest();
+    for (const row of w.service.read().rows) {
+      expect(row).toMatchObject({ tokens: 4_800, equivalentApiCostUsdMicros: null });
+      expect(row.keepsOldPrice).toBeUndefined();
+      expect(row.countedOldWay).toBeUndefined();
+    }
+  });
+
   it('an archived ferret whose row is kept has its conversation read once, not every day', async () => {
     const database = await seeded();
     let day = 23;

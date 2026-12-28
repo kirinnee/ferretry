@@ -623,6 +623,32 @@ describe('session spend, read to its end for the Insights index', () => {
     expect(reader.reachedEndOf('s')).toBe(true);
   });
 
+  test('nothing of a counted ferret is kept: its fold is let go after the answer, also when the price list moved under it', async () => {
+    for (const otherwise of [false, true]) {
+      const steps: string[] = [];
+      const reader = new SessionSpendReader({
+        reads: {
+          read: async () => {
+            steps.push('read');
+            return { status: 'read', fold: foldAt(10, 10), limited: false, stalled: false };
+          },
+          pricedOtherwise: async () => {
+            steps.push('priced');
+            return otherwise;
+          },
+          forget: () => steps.push('forget'),
+        } as never,
+        list: async () => [],
+        rates: async () => CATALOG,
+        nowMs: () => T0,
+        yieldToLoop: async () => undefined,
+      });
+      await reader.readWhole('s', CATALOG);
+      // The list is compared with the fold that is still held, and only then the fold goes.
+      expect(steps.slice(-3)).toEqual(['read', 'priced', 'forget']);
+    }
+  });
+
   test('a floor read to the end of the transcript says so, and is not read again', async () => {
     const reader = readerOver(() => ({ status: 'partial', fold: foldAt(10, 10), limited: false, stalled: false }));
     const floor = await reader.readWhole('s', CATALOG);
