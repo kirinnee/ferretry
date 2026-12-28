@@ -95,9 +95,9 @@ const withoutAgendaRefusal = (board: string): string =>
 
 const withAgendaRefusal = (board: string, problem?: string): string =>
   [
-    `The ${board} board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …).`,
+    `The ${board} board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add --file f).`,
     problem === undefined ? undefined : `The approval does not count: ${problem}.`,
-    `To track it anyway, ask first: ${TRACK_ASK_COMMAND} — then, once the owner says Yes, fy task new … --approval <ask>.`,
+    `To track it anyway, ask first; once the owner says Yes: fy task new … --approval <item>. The question, as one command:\n${TRACK_ASK_COMMAND}`,
   ]
     .filter((line): line is string => line !== undefined)
     .join(' ');

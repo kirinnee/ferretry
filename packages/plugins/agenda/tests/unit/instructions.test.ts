@@ -18,7 +18,7 @@ describe('the Agenda instructions', () => {
   test('the agenda text: split a message, look at everything open, place every wish, and the answer on an item', () => {
     for (const word of [
       '## The owner reads only the agenda',
-      'Only what stands on the agenda is guaranteed to reach the owner. What you write in this chat may never be read.',
+      'Only what stands on the agenda is guaranteed to reach the owner. What you write here may never be read.',
       'a blocker, a decision you made for them, and all they must do, is an agenda item',
       // Without the empty line Markdown draws the answer as part of the quote.
       '`> <question>`, an empty line, the answer. One quote per question',
@@ -33,13 +33,15 @@ describe('the Agenda instructions', () => {
       'is a rule: `fy agenda rule add "<their whole sentence>"`',
       'What you learn from a correction is a lesson.',
       'Only a sign-in or a setting they asked for is pressed in the chat.',
-      'What is still weak stands on it too.',
+      'Say on it what is still weak.',
       // An answered item wakes for a new question only, and that question is never a second item.
       // Two related questions: the test is whether they serve better in one look. Tried with a model: "and what about B?" as the example had it
       // join unrelated questions that begin the same way.
       '**Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?")',
       'The same subject, or an "and", is no reason.',
       'An answered item sleeps.',
+      // The sign of an item, taught: a rules file of before says `!A3`, and a ferret that writes that writes dead text.
+      'in a text it is `^A3`, also where a rule says `!A3`.',
       // Whether a Got it on it waits for a press: they asked, or it could not be done; not what they decided, by button or in words.
       '`ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live")',
       'or what they decided could NOT be done.',

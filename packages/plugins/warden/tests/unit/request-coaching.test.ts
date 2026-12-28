@@ -130,7 +130,7 @@ describe('judgedTurn', () => {
 describe('coachMessage', () => {
   it('should tell the ferret what to do, say a result is an item too, name no notice, and promise the owner nothing', () => {
     const message = coachMessage();
-    should(message).containEql('fy agenda add');
+    should(message).containEql('`fy agenda add --file f`');
     should(message).containEql('one line, the choice, your pick');
     should(message).not.containEql('notify');
     should(message).containEql('got-it');
