@@ -5,7 +5,9 @@
  * - from the press to the first page on screen, and until the last page can be searched: the two numbers are printed;
  * - the search finds the word that stands only on the last page;
  * - two windows press Approve on one version: one yes counts, the other window says how it stands;
- * - a page read to its end on the phone counts as read on the other window.
+ * - a page read to its end on the phone counts as read on the other window;
+ * - in its agenda item the answers stand once, at the foot of the pages, in sight while they are read.
+ * - a comment on marked words goes to the ferret, is answered and written back to; two windows that write to one comment lose no words.
  *
  * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
  */
@@ -53,12 +55,29 @@ const picture = (): Uint8Array => {
     chunk('IEND', new Uint8Array()),
   ]);
 };
+/** A bed as shapes, with one line of words the picture does not show. */
+const PLAN = [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="140" viewBox="0 0 320 140">',
+  '  <desc>The bed stands north to south.</desc>',
+  '  <rect x="8" y="24" width="304" height="100" rx="14" fill="#8a5a3c"/>',
+  ...[52, 124, 196, 268].map(x => `  <circle cx="${x}" cy="74" r="22" fill="#4f8a4b"/>`),
+  '</svg>',
+].join('\n');
+const DRAWING = [
+  '```mermaid',
+  'flowchart TD',
+  '  A[Before sunrise] --> B[Is the bed dry?]',
+  '  B --> C[Water it]',
+  '  %% Never at noon.',
+  '```',
+];
 const texts = Array.from({ length: PAGES }, (_, index) => {
   const number = index + 1;
   return [
     `# Bed ${number}`,
     '',
-    ...(number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
+    ...(number === 1 ? ['![The plan of the bed](pictures/plan.svg)', '', ...DRAWING, ''] : []),
+    ...(number > 1 && number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
     ...Array.from(
       { length: 30 },
       (_each, line) => `Line ${line + 1} of bed ${number}: it is watered before sunrise.\n`,
@@ -81,7 +100,7 @@ const call = async (method: string, path: string, body?: unknown): Promise<unkno
 const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): Promise<void> => {
   const at = `/v1/board/tasks/${task}/design`;
   for (const text of pages) await call('PUT', `${at}/parts/${shaOf(text)}`, { kind: 'page', text });
-  for (const bytes of pictures)
+  for (const bytes of [...pictures, Buffer.from(PLAN)])
     await call('PUT', `${at}/parts/${shaOf(bytes)}`, {
       kind: 'picture',
       base64: Buffer.from(bytes).toString('base64'),
@@ -95,12 +114,16 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
         sha: shaOf(text),
         bytes: Buffer.byteLength(text),
       })),
-      pictures: pictures.map((bytes, index) => ({
-        path: `pictures/bed-${index + 1}.png`,
-        sha: shaOf(bytes),
-        bytes: bytes.byteLength,
-        type: 'png',
-      })),
+      pictures: [
+        ...pictures.map((bytes, index) => ({
+          // The first page has the plan, the others one of these each: a picture no page shows would be refused.
+          path: `pictures/bed-${index + 2}.png`,
+          sha: shaOf(bytes),
+          bytes: bytes.byteLength,
+          type: 'png',
+        })),
+        { path: 'pictures/plan.svg', sha: shaOf(PLAN), bytes: Buffer.byteLength(PLAN), type: 'svg' },
+      ],
     },
   })) as { design: { state: string; version: number; pages: unknown[] }; next?: string };
   say(`handed over: version ${handed.design.version}, ${handed.design.pages.length} pages, ${handed.design.state}`);
@@ -158,7 +181,8 @@ const shot = async (page: Page, name: string): Promise<void> => {
 
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
-  world = await startWorld({ seed: 27, relay: true, board: false });
+  // With a runtime (`talk`): a machine just paired that nobody set up takes every opened page but a task's to its setup.
+  world = await startWorld({ seed: 27, relay: true, talk: true, board: false });
   const made = (await call('POST', '/v1/board/tasks', {
     kind: 'feature',
     title: 'Water the garden',
@@ -191,7 +215,7 @@ beforeAll(async () => {
   await call('POST', `/v1/board/tasks/${task}/stage`, { stage: 'discovery' });
   await send(
     texts,
-    Array.from({ length: PICTURES }, () => picture()),
+    Array.from({ length: PICTURES - 1 }, () => picture()),
   );
 });
 afterAll(async () => {
@@ -224,7 +248,29 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'first-390');
   // All of the page stands there as a page, with its link to the next one, and only then the yes takes a press.
   await page.getByRole('button', { name: 'Approve version 1' }).and(page.locator(':enabled')).waitFor();
-  expect(await page.locator('[data-shown-whole]').getAttribute('data-shown-whole')).toBe('page');
+  expect(
+    await page.locator('[data-shown-whole]').evaluateAll(all => all.map(each => each.getAttribute('data-shown-whole'))),
+  ).not.toContain('code');
+  // The diagram is drawn, the picture is a picture, and what neither shows is read under them.
+  await shot(page, 'drawn-390');
+  // A diagram is drawn when it comes near the screen, so the reader goes there.
+  await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'center' }));
+  await page.locator('[data-page-drawing] img').first().waitFor({ timeout: 60_000 });
+  const drawnWidths = await page
+    .locator('[data-page-picture] img')
+    .evaluateAll(all => all.map(each => (each as HTMLImageElement).naturalWidth));
+  expect(drawnWidths).toEqual([320]);
+  expect(await page.locator('[data-page-drawing] [data-source="open"]').innerText()).toContain('%% Never at noon.');
+  expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
+    'The bed stands north to south.',
+  );
+  // No line of a source runs out of its box.
+  const tooWide = await page
+    .locator('.fy-page-source :is(pre, code)')
+    .evaluateAll(all => all.filter(each => each.scrollWidth > each.clientWidth + 1 && each.clientWidth > 0).length);
+  expect(tooWide).toBe(0);
+  await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'start' }));
+  await shot(page, 'drawing-390');
   expect(await page.locator('[data-doc-page="bed-1"] a.fy-page-link', { hasText: 'bed 2' }).count()).toBe(1);
   // In the middle of the page: how much was read, the next page and the yes are still in sight.
   const foot = page.locator('[data-foot] .fy-work-doc__actions');
@@ -300,10 +346,150 @@ test('what was read on the phone is read on the computer', async () => {
   await shot(desk, 'list-1280');
 });
 
+test('in its item the answers stay in sight while the pages are read', async () => {
+  type Row = { id?: string; title?: string; state?: string };
+  const rowsIn = (value: unknown): readonly Row[] =>
+    typeof value !== 'object' || value === null ? [] : [value as Row, ...Object.values(value).flatMap(rowsIn)];
+  const item = async (): Promise<string | undefined> =>
+    rowsIn(await call('GET', '/v1/agenda/asks')).find(
+      row => row.title === 'Approve the design: Water the garden' && row.state === 'open',
+    )?.id;
+  for (let wait = 0; wait < 40 && (await item()) === undefined; wait += 1) await sleep(500);
+  const id = (await item()) ?? '';
+  expect(id).toMatch(/^A[0-9]+$/u);
+  const itemUrl = `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
+  for (const { page } of windows) {
+    const width = page.viewportSize()?.width ?? 0;
+    await page.goto(itemUrl);
+    const answers = page.locator('[data-ask-at-foot]');
+    await answers.waitFor({ timeout: 90_000 }).catch(async (error: unknown) => {
+      await shot(page, `no-item-${width}`);
+      throw error;
+    });
+    const approve = page.locator('[data-answer="approve"]');
+    expect(await approve.count(), 'Approve stands once').toBe(1);
+    await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    /** Nothing lies over it: what is at its middle is the button itself. */
+    const free = async (what: string): Promise<void> => {
+      const box = await approve.boundingBox();
+      expect((box?.y ?? 9_999) + (box?.height ?? 0), `Approve is in sight at ${width}, ${what}`).toBeLessThanOrEqual(
+        page.viewportSize()?.height ?? 0,
+      );
+      const over = await approve.evaluate(button => {
+        const { x, y, width: wide, height } = button.getBoundingClientRect();
+        const top = document.elementFromPoint(x + wide / 2, y + height / 2);
+        if (button.contains(top)) return 'nothing';
+        const names = (each: Element | null): string =>
+          each === null ? '' : `${each.outerHTML.slice(0, 160)} IN ${names(each.parentElement).slice(0, 400)}`;
+        return `${Math.round(x)},${Math.round(y)} ${Math.round(wide)}x${Math.round(height)}: ${names(top)}`;
+      });
+      if (over !== 'nothing') await shot(page, `covered-${width}`);
+      expect(over, `over Approve at ${width}, ${what}`).toBe('nothing');
+    };
+    if (width > 1000) {
+      const left = async (what: string): Promise<number> => (await page.locator(what).first().boundingBox())?.x ?? -1;
+      const [list, text] = [await left('.fy-work-doc__pages'), await left('.fy-work-doc__main')];
+      expect(list, 'the list of pages stands at the left of the text').toBeLessThan(text);
+    }
+    for (const line of [6, 18, 30]) {
+      await page
+        .locator('[data-doc-page="bed-1"]')
+        .getByText(`Line ${line} of bed 1: it is watered before sunrise.`)
+        .evaluate(each => each.scrollIntoView({ block: 'center' }));
+      await free(`line ${line}`);
+      if (line === 18) await shot(page, `item-${width}`);
+    }
+    // What a press asks for stands over the answers, and they stay in sight with it.
+    await page.locator('[data-answer="change"]').click();
+    await page.locator('[data-ask-at-foot] textarea').waitFor();
+    await free('with words to write');
+    await shot(page, `item-change-${width}`);
+  }
+});
+
+test('a comment stands at its words, is sent and answered, and a second window wipes nothing out', async () => {
+  const [phone, desk] = windows.map(each => each.page);
+  if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  type Kept = { state: string; quote?: string; says: { by: string; words: string; sent: boolean }[] };
+  const kept = async (): Promise<readonly Kept[]> =>
+    ((await call('GET', `/v1/board/tasks/${task}/design/comments`)) as { comments: Kept[] }).comments;
+  const at = `${taskUrl()}?tab=design&page=bed-2`;
+  await phone.goto(at);
+  // In the text itself: the comment beside it quotes the same words.
+  const line = phone.locator('[data-shown-whole]').getByText('Line 3 of bed 2: it is watered before sunrise.');
+  await line.waitFor({ timeout: 90_000 });
+  // The page and its picture stand there: nothing is drawn anew under the marks.
+  await phone.getByRole('button', { name: 'Approve version 1' }).and(phone.locator(':enabled')).waitFor();
+  await line.evaluate(each => window.getSelection()?.selectAllChildren(each));
+  await phone.locator('[data-comment-add]').click();
+  expect(await phone.locator('.fy-doc-comment__quote').first().innerText()).toBe(
+    'Line 3 of bed 2: it is watered before sunrise.',
+  );
+  const box = (page: Page) => page.locator('.fy-doc-comment__box textarea');
+  const done = (page: Page, name: string) => page.locator('.fy-doc-comment__box').getByRole('button', { name });
+  await box(phone).fill('Why before sunrise?');
+  await done(phone, 'Keep').click();
+  await phone.locator('[data-comment-mark="1"]').waitFor();
+  const middle = async (what: ReturnType<Page['locator']>): Promise<number> => {
+    const { y = 0, height = 0 } = (await what.boundingBox()) ?? {};
+    return y + height / 2;
+  };
+  expect(
+    Math.abs((await middle(phone.locator('[data-comment-mark="1"]'))) - (await middle(line))),
+    'it stands at the line',
+  ).toBeLessThan(24);
+  await shot(phone, 'comment-390');
+  await phone.locator('[data-comments-send]').click();
+  await phone.locator('[data-comments-send]').waitFor({ state: 'detached' });
+  expect(await kept()).toMatchObject([
+    {
+      state: 'open',
+      quote: 'Line 3 of bed 2: it is watered before sunrise.',
+      says: [{ by: 'owner', words: 'Why before sunrise?', sent: true }],
+    },
+  ]);
+  const answered = await world.adminCall(
+    'POST',
+    `/v1/board/tasks/${task}/design/comments/1/say`,
+    { words: 'Less water is lost to the sun.' },
+    LEAD_FERRET,
+  );
+  expect(answered.status, answered.text.slice(0, 200)).toBe(200);
+  expect((await kept())[0]?.says.map(each => each.by)).toEqual(['owner', 'ferret']);
+  // Both windows show the answer. The computer begins to write, and meanwhile the phone writes and keeps its words.
+  for (const page of [phone, desk]) {
+    await page.goto(at);
+    await page.locator('[data-comment-mark="1"]').click({ timeout: 90_000 });
+  }
+  const beside = desk.locator('.fy-doc-comments [data-comment="1"]');
+  await beside.getByText('Less water is lost to the sun.').waitFor();
+  await beside.getByRole('button', { name: 'Write back' }).click();
+  await box(desk).fill('Good.');
+  await phone.getByRole('dialog').getByRole('button', { name: 'Write back' }).click();
+  await box(phone).fill('And what of the evening, when the sun is gone?');
+  await done(phone, 'Write back').click();
+  await box(phone).waitFor({ state: 'detached' });
+  await done(desk, 'Write back').click();
+  await desk.locator('[data-comment-other]').waitFor();
+  expect(await box(desk).inputValue()).toBe('Good.');
+  expect(await beside.innerText()).toContain('And what of the evening, when the sun is gone?');
+  expect((await kept())[0]?.says.at(-1)?.words).toBe('And what of the evening, when the sun is gone?');
+  await shot(desk, 'comment-other-1280');
+  // Only now, with both texts in sight, a second press puts the one in the place of the other.
+  await done(desk, 'Keep').click();
+  await box(desk).waitFor({ state: 'detached' });
+  expect((await kept())[0]?.says.at(-1)).toMatchObject({ words: 'Good.', sent: false });
+  // The phone still shows its own words: it takes nothing away that it does not show, and shows what waits there now.
+  await phone.getByRole('dialog').getByRole('button', { name: 'Take away' }).click();
+  await phone.getByRole('dialog').getByText('Good.').waitFor();
+  expect((await kept())[0]?.says.at(-1)?.words).toBe('Good.');
+  await shot(phone, 'comment-kept-390');
+});
+
 test('Approve in two windows at once: one yes counts, and both say that it is approved', async () => {
   const [phone, desk] = windows.map(each => each.page);
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
-  await phone.goto(`${taskUrl()}?tab=design`);
+  for (const page of [phone, desk]) await page.goto(`${taskUrl()}?tab=design`);
   const button = (page: Page) => page.getByRole('button', { name: 'Approve version 1' });
   const ready = (page: Page) => button(page).and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
   await Promise.all([ready(phone), ready(desk)]);

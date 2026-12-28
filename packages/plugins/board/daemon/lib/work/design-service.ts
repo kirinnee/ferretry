@@ -23,8 +23,10 @@ import {
   discoveryDone,
   formatTaskRef,
   newDecisionsIn,
-  NO_PICTURES_YET,
-  pictureLines,
+  PICTURE_ALONE,
+  pictureFault,
+  picturesOfPage,
+  pictureTypeOf,
   type Task,
   type TaskId,
 } from '../../../contract/index.ts';
@@ -55,7 +57,6 @@ import {
   freeDesignBlock,
   namePages,
   notTiny,
-  pictureTypeOf,
   shownVersion,
   withDesignBlock,
   specOnOlder,
@@ -78,8 +79,6 @@ export interface DesignServicePorts {
   readonly comments: Pick<DesignComments, 'waiting' | 'openBeside' | 'markSent' | 'settleAnswered' | 'settleGone'>;
   readonly warn: (message: string) => void;
   readonly mint: () => string;
-  /** Set where the app draws the pictures of a design: until then one with a picture is refused. */
-  readonly picturesShown?: true;
 }
 
 const DAY_MS = 86_400_000;
@@ -154,8 +153,8 @@ export class DesignService {
     if (shaOf(bytes) !== sha)
       throw new BoardError('invalid', `this ${request.kind} is not what its sha-256 says: send it again`);
     const type = request.kind === 'picture' ? pictureTypeOf(bytes) : undefined;
-    if (request.kind === 'picture' && type === undefined)
-      throw new BoardError('invalid', 'this file is no picture a design can show: use png, jpeg, webp, gif or svg');
+    const fault = request.kind === 'picture' ? pictureFault(bytes) : undefined;
+    if (fault !== undefined) throw new BoardError('invalid', fault);
     if (request.kind === 'page' && request.text.includes('\u0000'))
       throw new BoardError('invalid', 'this page holds a character no text has: save it as plain Markdown');
     const part: HeldPart = {
@@ -188,7 +187,7 @@ export class DesignService {
       if (refused !== undefined) throw new BoardError('invalid', refused);
       const { content } = request;
       await this.requireParts(task, request);
-      if (this.ports.picturesShown !== true) await this.requireNoPictures(id, content);
+      await this.requireSeenPictures(id, content);
       const draft = request.draft === true;
       if (!draft && standing?.inForce === undefined) await this.requireSettled(task);
       const text = async (page: DesignPage): Promise<string> => await this.textOf(id, page.sha);
@@ -619,14 +618,19 @@ export class DesignService {
     return specOnOlder(task.id, { markdown: spec.markdown, writtenAt }, counted);
   }
 
-  /** The yes is to what the person sees, and the app does not draw pictures yet. */
-  private async requireNoPictures(id: TaskId, { pages, pictures }: DesignWriteRequest['content']): Promise<void> {
-    const places = pictures.map(picture => picture.path);
-    for (const page of pages)
-      for (const line of pictureLines(await this.textOf(id, page.sha))) places.push(`${page.id}, line ${String(line)}`);
+  /** The yes is to what the person sees: a picture that would stay words, or that no page shows, is no part of it. */
+  private async requireSeenPictures(id: TaskId, { pages, pictures }: DesignWriteRequest['content']): Promise<void> {
+    const places: string[] = [];
+    const shown = new Set<string>();
+    for (const page of pages) {
+      const { unseen, drawn } = picturesOfPage(await this.textOf(id, page.sha), pictures);
+      for (const path of drawn) shown.add(path);
+      for (const line of unseen) places.push(`${page.id}, line ${String(line)}`);
+    }
+    for (const { path } of pictures) if (!shown.has(path)) places.push(`no page shows ${path}`);
     if (places.length === 0) return;
     const more = places.length > 10 ? ` and ${String(places.length - 10)} more` : '';
-    throw new BoardError('invalid', `${NO_PICTURES_YET} It is here: ${places.slice(0, 10).join('; ')}${more}`);
+    throw new BoardError('invalid', `${PICTURE_ALONE} Not so here: ${places.slice(0, 10).join('; ')}${more}`);
   }
 
   /** Every part of the version was sent, and is what the list says. */

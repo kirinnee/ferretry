@@ -1410,8 +1410,11 @@ A Discovery **can** end with a design, never must. It is written when the owner 
 Nothing demands it: no size, no rule and no check. Without one a Discovery ends as it always did, whatever the size of the task, with no Design
 tab and no extra yes.
 
-A **design** says how something shall be and why, on up to 100 pages in groups (`contract/work/design.ts`). **It has no pictures yet**: `fy`
-and the route refuse a design with one, because the app does not draw them (`contract/work/design-pictures.ts`); a mermaid block stands there as its source. A **spec** is one precise page. The design
+A **design** says how something shall be and why, on up to 100 pages in groups, with pictures (`contract/work/design.ts`). **A picture stands on
+a line of its own**, with an empty line before and after it: `fy` and the route refuse a design with one the page would leave as words, or that no page
+shows (`contract/work/design-pictures.ts`), because nobody may say yes to a picture they cannot see. So is a file that is cut off or damaged
+(`contract/work/picture-file.ts`): a browser calls it loaded and draws an empty box. **GAP:** a file whose parts are all whole but whose picture data is wrong is
+drawn as noise or as nothing. A **spec** is one precise page. The design
 comes first, the spec is written from it and names the pages it stands on (`&C12/rain`).
 
 | Act                         | CLI                                                           | Route                                                  |
@@ -1576,6 +1579,11 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own.
   The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
   there in its order and every link shows its address. If not, the whole text stands as plain code, and that is what is approved.
+  **A page of a design also draws** (`contract/work/page-parts.ts`, `app/views/detail/page-body.tsx`): a closed block at the edge of the page whose word is `mermaid` or
+  `fy-render`, through the narrow door of a page ([fy-render.md](fy-render.md)), and a picture of this very version on a line of its own, only ever as an `<img>`,
+  with its words and its path under it. One that cannot be drawn holds the yes by its name. While the version waits for the yes the source of every drawing stands open under it, letter for letter, and so does the text
+  of an SVG file that holds more than shapes; afterwards it is folded. Approve waits for each of them, and for the pictures of the page on the screen. Everything
+  else stays text.
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
   under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency
