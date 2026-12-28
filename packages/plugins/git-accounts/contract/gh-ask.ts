@@ -5,7 +5,9 @@
  */
 import { z } from 'zod';
 import { defineState } from '@ferretry/kernel/contract';
+import { GitAccountIdSchema } from './wire.ts';
 import { GH_ROWS, type GhRow, type GhRules } from './gh-acts.ts';
+import { widenGhAsks } from './gh-asks.upgrade.ts';
 
 /** The rows a question can be asked for. Every other row at Ask me is refused with its sentence, as before. */
 export const ASKING_ROWS = [
@@ -42,8 +44,38 @@ export const GH_YES_MINUTES = 30;
 export const MAX_OPEN_GH_ASKS = 3;
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/u);
+
+/** What a long yes ("For 1 hour", "For today") opens: this row, in this repository, while the same people can see it, as this account. */
+const GhLeaveSchema = z.strictObject({
+  project: z.string().min(1).max(100),
+  account: GitAccountIdSchema,
+  repo: z.string().min(3).max(200),
+  seenBy: z.string().min(1).max(100),
+  row: z.enum(ASKING_ROWS),
+});
+export type GhLeave = z.infer<typeof GhLeaveSchema>;
+
+/** The number of a question, as the agenda writes it. */
+export const AskNumberSchema = z.string().regex(/^A[1-9][0-9]*$/u);
+
+/** What the person allowed for a while and still stands, for the page: whose, what, where and until when. Never a command. */
+export const GhLeavesSchema = z.strictObject({
+  leaves: z.array(
+    z.strictObject({
+      ask: AskNumberSchema,
+      ferret: z.string().min(1).max(160),
+      /** Its callsign, while Ferrets knows it. */
+      name: z.string().max(160).optional(),
+      row: z.enum(ASKING_ROWS),
+      repo: z.string().max(200),
+      until: z.iso.datetime(),
+    }),
+  ),
+});
+export type GhLeaveLine = z.infer<typeof GhLeavesSchema>['leaves'][number];
+
 const GhAsksSchema = z.strictObject({
-  format: z.literal(1),
+  format: z.literal(2),
   asks: z
     .array(
       z.strictObject({
@@ -51,9 +83,13 @@ const GhAsksSchema = z.strictObject({
         act: Hash,
         /** Exactly what was shown and a yes lets through: the final command and what GitHub had then. */
         identity: Hash,
-        ask: z.string().regex(/^A[1-9][0-9]*$/u),
+        ask: AskNumberSchema,
         at: z.number().int().nonnegative(),
         used: z.boolean(),
+        /** The question has the long buttons. It only says where to look: whether a leave stands is read from the person's answer. */
+        leave: GhLeaveSchema.optional(),
+        /** The long yes stands in the security log. */
+        logged: z.boolean().optional(),
       }),
     )
     .max(100),
@@ -61,7 +97,8 @@ const GhAsksSchema = z.strictObject({
 export type GhAsks = z.infer<typeof GhAsksSchema>;
 
 /**
- * One ferret's questions, one file per ferret (its name is the hash of the ferret's id): hashes and the question's number, never the command.
+ * One ferret's questions, one file per ferret (its name is the hash of the ferret's id): hashes, the question's number and the row and
+ * repository of a long yes, never the command.
  * A yes counts only through this file. A file that cannot be read is no question, so the person is asked anew.
  */
 export const GhAsksState = defineState({
@@ -69,7 +106,8 @@ export const GhAsksState = defineState({
   path: 'gh-asks/*.json',
   store: 'json',
   maxBytes: 65_536,
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: widenGhAsks },
   schema: GhAsksSchema,
   onDamaged: { narrower: 'reads as no question: a yes given before counts for nothing and the person is asked anew' },
 });

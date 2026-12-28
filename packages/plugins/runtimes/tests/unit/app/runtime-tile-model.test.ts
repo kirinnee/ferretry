@@ -5,6 +5,7 @@ import {
   blockedReason as reasonAt,
   limitLiftsAt,
   needsSetup,
+  noneCanStartButton,
   noneCanStartLine,
   noneCanStartWords,
   OLD_READING,
@@ -175,6 +176,20 @@ describe('noneCanStartWords', () => {
       'No runtime is ready yet. Sign in to one to start a ferret.',
     );
     expect(needsSetup(signedOut('a'))).toBe(true);
+  });
+
+  it('says "Set one up" (and the button "Set up") when any runtime needs more than a sign-in, such as a program that is not installed', () => {
+    const missing = optionOf(null, {
+      wrapper: 'c',
+      available: false,
+      unavailableReason: 'Claude is not installed on this machine',
+    });
+    expect(noneCanStartWords([missing], NOW, timeOf)).toBe('No runtime is ready yet. Set one up to start a ferret.');
+    expect(noneCanStartWords([signedOut('a'), missing], NOW, timeOf)).toBe(
+      'No runtime is ready yet. Set one up to start a ferret.',
+    );
+    expect(noneCanStartButton([missing])).toBe('Set up');
+    expect(noneCanStartButton([signedOut('a'), signedOut('b')])).toBe('Sign in');
   });
 
   it('keeps the old line, with the time it is back, when one only waits for its quota', () => {

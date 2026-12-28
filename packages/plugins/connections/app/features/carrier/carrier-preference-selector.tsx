@@ -443,18 +443,16 @@ export function CarrierPreferenceSelector({
     <fieldset className="m-0 min-w-0 border-0 p-0" data-carrier-preference={value}>
       <legend className={legendHidden ? 'sr-only' : 'mb-1 text-ui font-semibold text-fg'}>{legend}</legend>
       <div className="fy-cp">
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          size="sm"
-          className="mb-1 min-h-[44px]"
+          className="mb-1 flex min-h-[44px] items-center border-0 bg-transparent p-0 text-ui font-semibold text-accent underline"
           aria-expanded={more}
           aria-controls={moreId}
           data-carrier-preference-more=""
           onClick={() => setMore(open => !open)}
         >
           {more ? 'Less' : 'More'}
-        </Button>
+        </button>
         <div className="fy-cp__grid" id={moreId}>
           {CARRIER_SETTINGS.map(preference => {
             const checked = preference === value;

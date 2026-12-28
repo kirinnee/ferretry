@@ -27,6 +27,9 @@ export const GIT_ACCOUNT_AUDIT = {
   projectKeyRemoved: 'git-account.project-key-removed',
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */
   ghRun: 'git-account.gh.run',
+  /** A person allowed a ferret's commands of one row for an hour or a day, or it was taken back: the ferret, the row, the repository, the question. */
+  leaveGiven: 'git-account.gh.leave-given',
+  leaveTakenBack: 'git-account.gh.leave-taken-back',
   mergeIntent: 'git-account.merge.intent',
   /** The old per-session grant routes (ended by D18): a refused grant and a deleted record, ferret ids only. */
   mergeGranted: 'git-account.merge.granted',
@@ -74,6 +77,11 @@ export const GIT_ACCOUNT_REPOSITORY_GUARD = {
 
 export const GIT_ACCOUNT_GUARD = {
   none: 'a user code, a verification address, a login and key titles; never a token, a device code or key material',
+} as const satisfies GuardDeclaration;
+
+/** What stands allowed for a while. */
+export const GIT_ACCOUNT_LEAVE_GUARD = {
+  none: 'a ferret id and callsign, a row, a repository name, a time and a question number; never a command or a token',
 } as const satisfies GuardDeclaration;
 
 /** Ferretry's `gh` answers a child's masked output and a sentence; never a token, an environment or a config file. */
