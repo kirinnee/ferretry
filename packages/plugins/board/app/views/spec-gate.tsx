@@ -90,6 +90,8 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
               onApprove={approve}
               onRefusal={sentence => outcome?.(gate.task, sentence)}
               version={gate.version}
+              // No text stands beside this one: it names the version, and the plan is read on its task.
+              waits={false}
             />
           </div>
         )}

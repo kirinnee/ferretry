@@ -40,6 +40,7 @@ import {
 } from '../../../shell.ts';
 import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
+import { PlanPages } from '../plan-pages.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
@@ -294,6 +295,8 @@ export function ItemParts({
   /** The group whose small list of pages is open, and the page last read in each group. */
   const [listed, setListed] = useState<string | undefined>();
   const [lastRead, setLastRead] = useState<Record<string, string>>({});
+  /** The pages of a plan's own copy that stood here whole. */
+  const [readPages, setReadPages] = useState<ReadonlySet<string>>(new Set());
   const written = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   // The Board's view shows the whole document in one tab, so only the first page of the item's own copy keeps its place in the row.
   const copies = plan === undefined ? [] : written.filter(isPlanCopy);
@@ -398,9 +401,19 @@ export function ItemParts({
             <PlanTab daemon={daemon} plan={plan} read={read} />
           ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
             // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
-            <ShownWhole key={`${read.id}:${tab.id}`} onShown={plan.onCopy} written={tab.body}>
-              <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
-            </ShownWhole>
+            <>
+              <ShownWhole
+                key={`${read.id}:${tab.id}`}
+                onShown={whole => {
+                  plan.onCopy(whole);
+                  if (whole) setReadPages(held => (held.has(tab.id) ? held : new Set([...held, tab.id])));
+                }}
+                written={tab.body}
+              >
+                <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+              </ShownWhole>
+              <PlanPages onOpen={pick} pages={copies.map(each => each.id)} read={readPages} />
+            </>
           ) : tab.kind === 'own' ? (
             <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
           ) : tab.kind === 'unknown' ? (

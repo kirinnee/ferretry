@@ -236,10 +236,29 @@ describe('the plan in its item', () => {
     expect(good.root.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
     expect(good.yes()?.disabled).toBe(false);
     await mounted?.unmount();
-    const tabs = [{ id: 'plan', title: 'Plan', body: 'Paint the shed. <!-- And dig up the bed. -->' }];
+    const tabs = [
+      { id: 'plan', title: 'Plan', body: 'Paint the shed.\n\n[bed]: https://garden.example/and-dig-it-up' },
+    ];
     const short = await open({ panel: false, tabs });
-    expect(short.root.querySelector('[data-shown-whole="code"] pre')?.textContent).toContain('And dig up the bed.');
+    expect(short.root.querySelector('[data-shown-whole="code"] pre')?.textContent).toContain(
+      '[bed]: https://garden.example/and-dig-it-up',
+    );
     expect(short.yes()?.disabled).toBe(false);
+  });
+
+  it('says how many pages of a long copy were read, and leads to the next; it holds no yes', async () => {
+    const { root, yes } = await open({ panel: false });
+    const line = () => root.querySelector('[data-plan-pages]')?.textContent;
+    expect(line()).toBe('You have read 1 of 2 pages of this plan.Read page 2');
+    expect(yes()?.disabled).toBe(false);
+    await click(root, '[data-plan-next-page]');
+    await settle();
+    expect(root.textContent).toContain('Then the fence.');
+    expect(line()).toBe('You have read 2 of 2 pages of this plan.');
+    expect(root.querySelector('[data-plan-next-page]')).toBeNull();
+    await mounted?.unmount();
+    const short = await open({ panel: false, tabs: COPY.slice(0, 1) });
+    expect(short.root.querySelector('[data-plan-pages]')).toBeNull();
   });
 
   it('names a link in a plan by its address, whatever its page is called; a ferret’s own item may say the name', async () => {

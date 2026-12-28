@@ -104,6 +104,14 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     expect(yes()?.textContent).toContain('Approve version 2');
     expect(drawn.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
     expect(yes()?.disabled).toBe(false);
+    // While the text is still being read again the button takes no press.
+    const words = drawn.container.querySelector('[data-shown-whole] p');
+    await interact(() => words?.setAttribute('data-fy-hm-pending', ''));
+    await interact(() => flush());
+    expect(yes()?.disabled).toBe(true);
+    await interact(() => words?.removeAttribute('data-fy-hm-pending'));
+    await interact(() => flush());
+    expect(yes()?.disabled).toBe(false);
     // A sign that goes from the page takes the page with it: the whole text stands there as plain code, and THAT is what the yes is for.
     await interact(() => drawn.container.querySelector('[data-shown-whole] h1')?.remove());
     await settleUntil(
