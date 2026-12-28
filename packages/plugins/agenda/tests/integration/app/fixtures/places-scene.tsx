@@ -227,8 +227,36 @@ const PAGED = {
     rounds: [{ action: PAGED_ACTION, after: 'I draw it on the plan.' }],
   },
 };
+const DELETING = {
+  ...ITEM,
+  action: {
+    type: 'choice',
+    options: [
+      { id: 'delete', label: 'Delete the old branch' },
+      { id: 'keep', label: 'Keep it' },
+    ],
+  },
+  agenda: {
+    ...ITEM.agenda,
+    title: 'Remove the old branch of the garden plan',
+    premise: 'The branch plan-2025 has not moved since March.',
+    rounds: [
+      {
+        action: {
+          type: 'choice',
+          options: [
+            { id: 'delete', label: 'Delete the old branch' },
+            { id: 'keep', label: 'Keep it' },
+          ],
+        },
+        after: 'I delete the old branch for good, so nobody can read it again. Keep it leaves it as it is.',
+      },
+    ],
+  },
+};
 const itemOf = (): typeof ITEM => {
   const which = new URLSearchParams(location.search).get('item');
+  if (which === '4') return DELETING as unknown as typeof ITEM;
   return which === '2' ? (RISKY as unknown as typeof ITEM) : which === '3' ? (PAGED as unknown as typeof ITEM) : ITEM;
 };
 
@@ -454,7 +482,10 @@ if (root !== null)
           </div>
         </div>
       </RouterProvider>
-    ) : params.get('item') === '1' || params.get('item') === '2' || params.get('item') === '3' ? (
+    ) : params.get('item') === '1' ||
+      params.get('item') === '2' ||
+      params.get('item') === '3' ||
+      params.get('item') === '4' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
