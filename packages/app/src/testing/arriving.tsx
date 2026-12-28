@@ -8,7 +8,7 @@ import { settleUntil } from './settle.ts';
  */
 export const ARRIVING = <i data-module-on-its-way="" />;
 
-/** Until the module of `what` is there and drawn, however long that takes. It ends: a module that never comes fails, by its name. */
+/** Until the module of `what` is there and drawn. It ends ({@link settleUntil}): after three seconds without it the test fails, by its name. */
 export const arrived = async (view: { readonly container: HTMLElement }, what: string): Promise<void> => {
   await settleUntil(
     () => view.container.querySelector('[data-module-on-its-way]') === null,
