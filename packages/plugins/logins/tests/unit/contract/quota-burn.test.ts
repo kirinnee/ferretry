@@ -199,12 +199,15 @@ describe('barStarts', () => {
     expect(days.at(-1)).toBe(DAY_ONE);
     expect(days[0]).toBe(Date.parse('2026-11-27T00:00:00-08:00'));
   });
-  it('keeps one bar per Pacific day across the day the clocks go back (25 hours long)', () => {
-    // 2026-11-01 is 25 hours long in Pacific time; its bar must not be skipped or doubled.
-    const now = Date.parse('2026-11-03T12:00:00-08:00');
-    const { days } = barStarts(now, ZONE);
-    expect(days.map(at => new Date(at).toISOString())).toContain('2026-11-01T07:00:00.000Z');
-    expect(new Set(days).size).toBe(14);
-    expect(days.at(-1)).toBe(Date.parse('2026-11-03T00:00:00-08:00'));
+  it('starts the day the clocks go back at its own midnight (25 hours long), and the day they go forward at its own', () => {
+    const back = barStarts(Date.parse('2026-11-03T12:00:00-08:00'), ZONE).days;
+    expect(back.map(at => new Date(at).toISOString())).toContain('2026-11-01T07:00:00.000Z');
+    expect(back.at(-1)).toBe(Date.parse('2026-11-03T00:00:00-08:00'));
+    expect(new Set(back).size).toBe(14);
+    // 2027-03-14 is the day the clocks go forward in Pacific time (23 hours long); it starts at 00:00 PST.
+    const forward = barStarts(Date.parse('2027-03-15T12:00:00-07:00'), ZONE).days;
+    expect(forward.map(at => new Date(at).toISOString())).toContain('2027-03-14T08:00:00.000Z');
+    expect(forward.at(-1)).toBe(Date.parse('2027-03-15T00:00:00-07:00'));
+    expect(new Set(forward).size).toBe(14);
   });
 });
