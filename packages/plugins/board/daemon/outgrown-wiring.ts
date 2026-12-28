@@ -61,7 +61,7 @@ export const outgrownWiring = (needs: OutgrownNeeds) => {
       );
   };
   const atDone = async (id: TaskId): Promise<StillTiny | undefined> =>
-    (await service.question(id, true)) ?? (await service.heard(id));
+    await service.question(id, true);
   return {
     /** A ferret is about to say done: the question for the task it works on, or why that done is only its answer. {@link say} it once the done is noted. */
     atDone: async (ferret: string): Promise<StillTiny | undefined> => {
