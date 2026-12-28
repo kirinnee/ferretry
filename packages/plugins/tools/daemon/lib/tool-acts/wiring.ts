@@ -49,7 +49,7 @@ const insideFolder = (folder: string, cwd: string | undefined, name: string): st
  * Asks takes ONE answer check per plugin and Tools already has one, so the questions' check is held here and handed the answers of its own
  * questions by the one source the plugin registers (`source`).
  */
-export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other: AskSourceV2) {
+export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other: Required<Pick<AskSourceV2, 'apply'>>) {
   const nowMs = (): number => kernel.clock.nowMs();
   let held: AskSourceV2 | undefined;
   // ONE object per agenda: the questions note which agenda they are attached to, so a new object each time would scan it again at every ask.
@@ -109,9 +109,10 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
         continue;
       }
       try {
-        const at = kernel.roots.root('work', { ferret: run.ferret as FerretId }).resolve(relative);
+        const work = kernel.roots.root('work', { ferret: run.ferret as FerretId });
+        const at = work.resolve(relative);
         if (!at.ok) throw new Error('outside');
-        const text = await kernel.roots.readText(at.value, FILE_BYTES);
+        const text = await work.readText(at.value, FILE_BYTES);
         out.push({ name, bound: true, text, size: text.length });
       } catch {
         out.push({ name, bound: false });
@@ -159,7 +160,7 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
       apply: async answer => {
         const row = await ports.asks()?.show(answer.ask);
         if (row?.raiseKey?.startsWith(TOOL_QUESTION_KEY) === true && held !== undefined)
-          return await held.apply(answer);
+          return (await held.apply?.(answer)) ?? 'applied';
         return await other.apply(answer);
       },
     } satisfies AskSourceV2,
