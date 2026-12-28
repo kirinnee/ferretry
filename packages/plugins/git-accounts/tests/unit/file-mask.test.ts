@@ -99,6 +99,13 @@ describe('a file of GitHub', () => {
     expect(await maskAnswer(answer('short', { [TOKEN]: 1 }), around)).toHaveProperty([R], 1);
   });
 
+  test('whose own words look like base64, 200,000 letters in one line, is shown', async () => {
+    const wordy = Buffer.from(LONG).toString('base64').slice(0, 200_000);
+    const began = performance.now();
+    expect(await contentOf(answer(wordy))).toBe(sent(wordy));
+    console.info(`base64-like, 200,000 letters: ${(performance.now() - began).toFixed(0)} ms`);
+  });
+
   test('is not passed on when the check runs out of its time', async () => {
     let now = 0;
     const slow = { ...FILE_MASK_LIMITS, budgetMs: 10, now: () => (now += 6) };
@@ -122,7 +129,23 @@ describe('a file of GitHub', () => {
 
 describe('any other answer', () => {
   test('is checked in one piece, as before: too much of it is refused', async () => {
+    const padded = Buffer.from(`${LONG}x`.slice(0, 200_001 - (200_001 % 3) + 1)).toString('base64');
+    expect(padded.endsWith('==')).toBe(true);
     for (const [name, body] of [
+      [
+        'base64 with a space in it',
+        { type: 'file', encoding: 'base64', content: `${sent(LONG).slice(0, 80)} ${sent(LONG).slice(80)}` },
+      ],
+      ['base64 with more behind its end', { type: 'file', encoding: 'base64', content: `${padded}${sent('more')}` }],
+      [
+        'base64 with loose last bits',
+        {
+          type: 'file',
+          encoding: 'base64',
+          content: `${padded.slice(0, -3)}${String.fromCharCode(padded.charCodeAt(padded.length - 3) + 1)}==`,
+        },
+      ],
+      ['more than 1 MiB', { type: 'file', encoding: 'base64', content: sent(prose(1024 * 1024 + 1)) }],
       ['not a file', { type: 'dir', encoding: 'base64', content: sent(LONG) }],
       ['another coding', { type: 'file', encoding: 'none', content: sent(LONG) }],
       ['not base64', { type: 'file', encoding: 'base64', content: `${sent(LONG)}!` }],

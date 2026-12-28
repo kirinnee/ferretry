@@ -10,7 +10,7 @@
  * the answer, and every answer that is not such a file, is checked as before. A file of a million characters takes about a second, so the
  * daemon gets its turn between two windows.
  */
-import { type EchoMask, maskJson, maskText } from '@ferretry/core-vault/contract';
+import { type EchoMask, maskJson, maskText, windowOverlap } from '@ferretry/core-vault/contract';
 
 export interface FileMaskLimits {
   /** How much of the text one check reads. */
@@ -23,10 +23,8 @@ export interface FileMaskLimits {
 
 export const FILE_MASK_LIMITS: FileMaskLimits = { window: 12 * 1024, budgetMs: 5_000, now: () => performance.now() };
 
-/** The overlap: at least this much, and this many times the longest credential (`log-mask.ts` has the same, and says what is past it). */
-const MIN_OVERLAP = 4096;
-const OVERLAP_PER_CHAR = 16;
-const BASE64 = /^[A-Za-z0-9+/\s]*={0,2}\s*$/u;
+/** The most GitHub sends of a file in such an answer. */
+const MAX_FILE_BYTES = 1024 * 1024;
 
 /** Whether `text` holds the credential, or may: a check that cannot finish answers yes. */
 export async function mayHold(
@@ -36,9 +34,8 @@ export async function mayHold(
 ): Promise<boolean> {
   // The check ignores whitespace, so a run of it is one space here: no amount of folding pushes a credential out of the overlap.
   const scan = text.replaceAll(/\s+/gu, ' ');
-  const longest = Math.max(0, ...around.sent.map(sent => sent.literal.length));
-  if (longest === 0) return false;
-  const overlap = Math.max(MIN_OVERLAP, OVERLAP_PER_CHAR * longest);
+  if (around.sent.length === 0) return false;
+  const overlap = windowOverlap(around);
   const window = Math.max(limits.window, 2 * overlap);
   let spent = 0;
   for (let at = 0; ; at += window - overlap) {
@@ -52,14 +49,19 @@ export async function mayHold(
   }
 }
 
-/** The content of a file's answer, when the answer is one and its content is text; else undefined. */
+/**
+ * The content of a file's answer, when the answer is one and its content is text; else undefined, and it is checked in one piece. STRICT:
+ * only base64 that comes out the same when it is written again (line ends apart), so what is checked here is what a reader decodes later.
+ */
 function fileText(answer: unknown): { readonly content: string; readonly text: string } | undefined {
   if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) return undefined;
   const { type, encoding, content } = answer as Record<string, unknown>;
-  if (type !== 'file' || encoding !== 'base64' || typeof content !== 'string' || !BASE64.test(content))
+  if (type !== 'file' || encoding !== 'base64' || typeof content !== 'string') return undefined;
+  const bytes = Buffer.from(content, 'base64');
+  if (bytes.byteLength > MAX_FILE_BYTES || bytes.toString('base64') !== content.replaceAll(/[\r\n]/gu, ''))
     return undefined;
   try {
-    return { content, text: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(content, 'base64')) };
+    return { content, text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
   } catch {
     return undefined;
   }
