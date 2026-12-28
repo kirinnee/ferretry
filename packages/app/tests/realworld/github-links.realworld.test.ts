@@ -287,6 +287,8 @@ describe('the text of a pull request and of an issue', () => {
         const file = page.locator('[data-diff-file="docs/beds.md"]').first();
         // One bar over every file (`diff-view-bar.tsx`): Code or Rendered.
         await page.locator('[data-diff-bar]').first().getByText('Rendered', { exact: true }).click();
+        // A file's text is read when the file is near the screen: bring it there.
+        await file.scrollIntoViewIfNeeded();
         const viewer = file.locator('[data-md-diff="stranger"]');
         await viewer
           .locator('.dh-doc')
