@@ -97,11 +97,25 @@ describe('when the owner is asked', () => {
     expect(r.take().filter(did => did.startsWith('raise'))).toEqual([]);
   });
 
-  test('a plan that could not be made, or a Usage that did not answer, changes nothing', async () => {
+  test('a plan that could not be made changes nothing; a Usage that did not answer keeps today’s question, not one of a day that is over', async () => {
     const r = rig();
     await r.limit.look(report({ plan: null, noPrice: undefined }));
-    await r.limit.look(report({ spendUnread: true, noPrice: undefined }));
     expect(r.take()).toEqual([]);
+    await r.limit.look(report({ spendUnread: true, noPrice: undefined }));
+    expect(r.take()).toEqual([`withdraw but ${DAY}`]);
+    r.state.today = '2026-11-07';
+    await r.limit.look(report({ spendUnread: true, noPrice: undefined }));
+    expect(r.take()).toEqual(['withdraw but 2026-11-07']);
+  });
+
+  test('a scope that can never be read does not keep the owner from being asked about a price missing in another', async () => {
+    const r = rig();
+    for (let minute = 0; minute <= 24 * 60; minute += 1) {
+      r.state.now = minute * 60_000;
+      await r.limit.look(report({ spendUnread: true }));
+      if (r.take().some(did => did.startsWith('raise'))) r.state.standing = 'open';
+    }
+    expect(r.state.standing).toBe('open');
   });
 
   test('what could not be taken back is tried again at the next look', async () => {

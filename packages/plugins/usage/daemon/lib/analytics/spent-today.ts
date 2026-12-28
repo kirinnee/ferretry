@@ -40,18 +40,16 @@ interface Cost {
   readonly highest: number | null;
 }
 
-/** A ferret that was never asked anything and never said anything: it has no figures because there was nothing to count. */
-const neverAsked = (row: AnalyticsRawSession): boolean =>
-  row.tokens === null && row.turns === 0 && row.timeToFirstOutputMs === null;
-
 /**
+ * NOTHING IS FREE HERE, also not a ferret that seems never to have been asked anything: its missing conversation cannot be told from one that
+ * could not be read, and the count of prompts sees none that was typed straight into its terminal.
+ *
  * No bound stands for a row that may LACK TOKENS (`lacksTokens`; one counted by the old rules, whose reader stopped at a size), nor for one
  * that ran on a model with no price beside others: what is not there cannot be priced at its dearest.
  */
 const costOf = (row: AnalyticsRawSession, highestOf: (row: AnalyticsRawSession) => number | null): Cost => {
   const cost = row.equivalentApiCostUsdMicros;
   const known = Math.round(cost ?? 0);
-  if (cost === null && neverAsked(row)) return { known: 0, highest: 0 };
   if (cost !== null && costFloorReason(row) === undefined && row.countedOldWay !== true)
     return { known, highest: known };
   if (row.lacksTokens === true || row.countedOldWay === true) return { known, highest: null };

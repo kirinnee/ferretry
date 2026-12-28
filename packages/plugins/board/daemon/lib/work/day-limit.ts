@@ -74,16 +74,20 @@ export class DayLimit {
 
   /** After a tick: asks once when a task waits only for a missing price, and takes the question back when there is none any more. Never rejects. */
   async look(report: WorkPlanReport): Promise<void> {
-    // A plan that could not be made, or a Usage that did not answer, says nothing about prices.
-    if (report.plan === null || report.spendUnread === true) return;
+    // A plan that could not be made says nothing about prices.
+    if (report.plan === null) return;
     const day = this.ports.today();
     const found = report.noPrice;
+    // A scope Usage could not answer for may hide a missing price: today's question is then not taken back. It never keeps the owner from
+    // being asked about a price that IS missing somewhere else: one project that cannot be read may stay so for ever.
+    const unsure = found === undefined && report.spendUnread === true;
     try {
-      const keep = found === undefined ? undefined : day;
+      const keep = found === undefined && !unsure ? undefined : day;
       if (this.kept === undefined || this.kept.day !== keep) {
         await this.ports.items.withdraw(keep);
         this.kept = { day: keep };
       }
+      if (unsure) return;
       if (found === undefined) {
         this.since = undefined;
         return;
