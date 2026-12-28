@@ -1,0 +1,348 @@
+/**
+ * THE KIND THAT DRAWS A QUESTION WHOSE YES IS A RIGHT (179): which open Requests it lists (by raiser and key, never by a word), what a card
+ * shows (the whole text, every tab, each button with what it reaches), and how a press goes out (the question's own version, a refusal said
+ * in the daemon's words and the list read again, never a yes in focus).
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { interact, mount, type Mounted } from '@ferretry/app/testing';
+import { rightQuestionKind, RightQuestionCard } from '../../../app/features/requests/right-question-kind.tsx';
+import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
+import type { AskFull } from '../../../contract/index.ts';
+
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+});
+
+const at = '2026-12-28T21:00:00.000Z';
+const base = {
+  state: 'open',
+  urgency: 2,
+  waiting: 'owner',
+  about: { kind: 'ferret', ref: 'f1' },
+  raisedBy: 'daemon',
+  at,
+} as const;
+
+const row = (id: number, over: Record<string, unknown>) => ({
+  ...base,
+  id: `A${id}`,
+  ref: `^A${id}`,
+  type: 'yesno',
+  title: `Question ${id}`,
+  ...over,
+});
+
+const MERGE = row(3, { raiser: 'git-accounts', request: 'own', title: 'build-bot wants to merge acme/web#12' });
+const GH = row(4, {
+  raiser: 'git-accounts',
+  request: 'own',
+  type: 'choice',
+  title: 'build-bot wants to run gh pr close',
+});
+const SIGNED_OUT = row(5, {
+  raiser: 'git-accounts',
+  request: 'own',
+  type: 'notice',
+  title: 'GitHub @made-up needs signing in',
+});
+const COPIED = row(6, { raiser: 'board', request: 'own', title: 'A look-alike' });
+const RESTING = row(7, {
+  raiser: 'tools',
+  request: 'own',
+  type: 'permission',
+  waiting: 'ferret',
+  title: 'Resting on its ferret',
+});
+const TOOL = row(8, { raiser: 'tools', request: 'own', type: 'permission', title: 'build-bot wants kubectl' });
+
+const page = (rows: readonly unknown[]) => ({
+  v: 1,
+  entity: 'asks',
+  next: null,
+  version: 1,
+  indexedAt: at,
+  rows,
+});
+
+const WHOLE: Record<string, unknown> = {
+  A3: { ...MERGE, why: 'Merge pull request 12 into main.', version: 4, raiseKey: 'merge-press:ab12:1' },
+  A4: {
+    ...GH,
+    why: 'In acme/web, as @made-up.',
+    version: 2,
+    raiseKey: 'gh-ask:ab12:1',
+    options: [
+      { label: 'Allow once' },
+      { label: 'No' },
+      { label: 'For 1 hour', description: 'Every gh pr close in acme/web for one hour.' },
+    ],
+  },
+  A8: { ...TOOL, why: 'Install kubectl for this project.', version: 1, raiseKey: 'tools.need:p:kubectl:1' },
+};
+
+const scripted = (rows: readonly unknown[]) => {
+  const calls: string[] = [];
+  const client = {
+    call: async (route: string, init?: { params?: Record<string, string> }) => {
+      calls.push(`${route} ${init?.params?.ask ?? ''}`.trim());
+      if (route === 'GET /v1/agenda/asks') return page(rows);
+      if (route === 'GET /v1/agenda/asks/:ask') return WHOLE[init?.params?.ask ?? ''];
+      if (route === 'GET /v1/agenda/asks/:ask/:child')
+        return {
+          ...page([]),
+          rows: init?.params?.ask === 'A4' ? [{ tab: 'The command', body: 'gh pr close 12 --comment "done"' }] : [],
+        };
+      throw new Error(`unscripted ${route}`);
+    },
+  };
+  return { client, calls };
+};
+
+describe('which questions the kind lists', () => {
+  it('lists a merge, a GitHub command and a tool by raiser and key; a notice of the same raiser, a look-alike and one resting on its ferret are none', async () => {
+    const { client } = scripted([MERGE, GH, SIGNED_OUT, COPIED, RESTING, TOOL]);
+    const kind = rightQuestionKind('made-up', client as never, fleetIn({}));
+    const cards = await kind.list();
+    expect(cards.map(card => card.ask).sort()).toEqual(['A3', 'A4', 'A8']);
+    for (const card of cards) {
+      expect(card.pending).toBe(true);
+      expect(card.key).toBe(card.ask as string);
+    }
+    // The version of the words the card shows is on the card: a rewritten question is a new card.
+    expect(cards.find(card => card.ask === 'A3')?.version).toBe('4');
+  });
+
+  it('lists nothing while no such question waits', async () => {
+    const kind = rightQuestionKind('made-up', scripted([SIGNED_OUT, COPIED]).client as never, fleetIn({}));
+    expect(await kind.list()).toEqual([]);
+  });
+});
+
+describe('the card', () => {
+  const give = async () => 'sent';
+
+  it('shows the whole text, every tab, and each button with how far it reaches; no button is focused', async () => {
+    const ask = WHOLE.A4 as AskFull;
+    mounted = await mount(
+      <RightQuestionCard
+        ask={ask}
+        give={give}
+        onDone={() => undefined}
+        onRefresh={() => undefined}
+        tabs={[{ name: 'The command', body: 'gh pr close 12 --comment "done"' }]}
+      />,
+    );
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain('In acme/web, as @made-up.');
+    expect(text).toContain('gh pr close 12 --comment "done"');
+    const labels = [...mounted.container.querySelectorAll('[data-right-question-answer]')].map(each =>
+      each.getAttribute('data-right-question-answer'),
+    );
+    expect(labels).toEqual(['Allow once', 'No', 'For 1 hour']);
+    expect(mounted.container.querySelector('[data-right-question-reach]')?.textContent).toBe(
+      'Every gh pr close in acme/web for one hour.',
+    );
+    expect(mounted.container.contains(document.activeElement) && document.activeElement?.tagName === 'BUTTON').toBe(
+      false,
+    );
+  });
+
+  it('a press goes out under the version the card showed, and the card is done when it was taken', async () => {
+    const sent: unknown[] = [];
+    let done = 0;
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A3 as AskFull}
+        give={async (_ask, body) => void sent.push(body)}
+        onDone={() => (done += 1)}
+        onRefresh={() => undefined}
+        tabs={[]}
+      />,
+    );
+    const yes = mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="Yes"]');
+    await interact(() => yes?.click());
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ action: 'resolve', id: 'A3', askVersion: 4 });
+    expect(done).toBe(1);
+  });
+
+  it('a refusal is said in the daemon’s words, the list is read again, and the card is not done', async () => {
+    let done = 0;
+    let refreshed = 0;
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A3 as AskFull}
+        give={async () => {
+          throw new Error('Only a paired device may say yes to this.');
+        }}
+        onDone={() => (done += 1)}
+        onRefresh={() => (refreshed += 1)}
+        tabs={[]}
+      />,
+    );
+    await interact(() =>
+      mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-answer="Yes"]')?.click(),
+    );
+    expect(mounted.container.querySelector('[data-right-question-notice]')?.textContent).toBe(
+      'Only a paired device may say yes to this.',
+    );
+    expect(done).toBe(0);
+    expect(refreshed).toBe(1);
+  });
+});
+
+/**
+ * Gives the text box of the card a size (the page has no layout of its own here): a box of `scroll` pixels in 100 shows a text longer than
+ * itself, and one of 100 in 100 fits, so its end is in sight at once. Returns what puts the old sizes back.
+ */
+function boxSizes(scroll: number): () => void {
+  const proto = HTMLElement.prototype;
+  const had = ['scrollHeight', 'clientHeight'].map(name => Object.getOwnPropertyDescriptor(proto, name));
+  const size = (own: number) =>
+    function (this: HTMLElement) {
+      return this.hasAttribute('data-read-to-end') ? own : 0;
+    };
+  Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: size(scroll) });
+  Object.defineProperty(proto, 'clientHeight', { configurable: true, get: size(100) });
+  return () => {
+    ['scrollHeight', 'clientHeight'].forEach((name, index) => {
+      const old = had[index];
+      if (old === undefined) Reflect.deleteProperty(proto, name);
+      else Object.defineProperty(proto, name, old);
+    });
+  };
+}
+
+async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T> {
+  const restore = boxSizes(scroll);
+  try {
+    return await run();
+  } finally {
+    restore();
+  }
+}
+
+/** Every other row sees a text that fits its box. */
+let restoreSizes: (() => void) | undefined;
+beforeEach(() => {
+  restoreSizes = boxSizes(100);
+});
+afterEach(() => {
+  restoreSizes?.();
+});
+
+const never = () => undefined;
+const allowing = (container: Element) =>
+  [...container.querySelectorAll<HTMLButtonElement>('[data-right-question-answer]')].filter(
+    button => button.getAttribute('data-right-question-answer') !== 'No',
+  );
+
+describe('what is allowed is shown whole before it can be allowed', () => {
+  const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
+
+  it('a text longer than its box keeps every button that allows off until its end was in sight; No is never off', async () => {
+    await withBoxSizes(600, async () => {
+      mounted = await mount(
+        <RightQuestionCard
+          ask={WHOLE.A4 as AskFull}
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[long]}
+        />,
+      );
+      const box = mounted.container.querySelector<HTMLElement>('[data-read-to-end]') as HTMLElement;
+      expect(mounted.container.querySelector('[data-right-question-gate]')?.textContent).toBe('Read to the end first');
+      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+      expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+        false,
+      );
+      // The tab that holds the command stands inside the box, whole.
+      expect(box.textContent).toContain('gh api line 59');
+      // Scrolled part of the way: still not seen.
+      await interact(() => {
+        Object.defineProperty(box, 'scrollTop', { configurable: true, value: 200 });
+        box.dispatchEvent(new Event('scroll'));
+      });
+      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+      // To the end: the buttons that allow come alive and the line is gone.
+      await interact(() => {
+        Object.defineProperty(box, 'scrollTop', { configurable: true, value: 500 });
+        box.dispatchEvent(new Event('scroll'));
+      });
+      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+    });
+  });
+
+  it('a text that was not read leaves no yes to press, says so, and Try again reads the list again', async () => {
+    let refreshed = 0;
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A4 as AskFull}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={() => (refreshed += 1)}
+        tabs={[]}
+        tabsRead={false}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-right-question-unread]')?.textContent).toContain(
+      'The whole text could not be read. Try again.',
+    );
+    expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+    expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+      false,
+    );
+    await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-retry]')?.click());
+    expect(refreshed).toBe(1);
+  });
+
+  it('the list says a failed tab read: the card is a different card from the one with its tabs', async () => {
+    const calls = scripted([GH]);
+    const failing = {
+      call: async (route: string, init?: { params?: Record<string, string> }) => {
+        if (route === 'GET /v1/agenda/asks/:ask/:child') throw new Error('no tabs now');
+        return calls.client.call(route, init);
+      },
+    };
+    const cards = await rightQuestionKind('made-up', failing as never, fleetIn({})).list();
+    expect(cards.map(card => card.version)).toEqual(['2-unread']);
+  });
+});
+
+describe('how a yes is drawn', () => {
+  const card = async (raiseKey: string) => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={{ ...(WHOLE.A4 as AskFull), raiseKey }}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    return mounted.container;
+  };
+
+  it('a command that cannot be taken back is drawn as a danger and its no as calm', async () => {
+    const view = await card('gh-ask:final:ab12:1');
+    expect(
+      view.querySelector('[data-right-question-answer="Allow once"]')?.getAttribute('data-right-question-tone'),
+    ).toBe('danger');
+    expect(view.querySelector('[data-right-question-answer="No"]')?.getAttribute('data-right-question-tone')).toBe(
+      'calm',
+    );
+    expect(view.querySelector('[data-right-question-strong]')).toBeNull();
+  });
+
+  it('only the shortest yes is the strong one: not "For 1 hour", and not the no', async () => {
+    const view = await card('gh-ask:ab12:1');
+    const strong = [...view.querySelectorAll('[data-right-question-strong]')].map(each =>
+      each.getAttribute('data-right-question-answer'),
+    );
+    expect(strong).toEqual(['Allow once']);
+  });
+});

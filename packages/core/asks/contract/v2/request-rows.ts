@@ -44,6 +44,26 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   create: ['create-spend:*'],
 };
 
+/**
+ * THE QUESTIONS WHOSE YES IS A RIGHT (a merge, a push, a GitHub command at Ask me, a tool a ferret asks for): who raises them and how their keys
+ * start. They are Requests by the table above, but they are asked with the ordinary raise (no problem key, so one yes never covers another act),
+ * so a lock screen, a tap and the window know them by THIS list, never by a name inside the raise.
+ */
+export const RIGHT_QUESTION_RAISERS: readonly string[] = ['git-accounts', 'tools'];
+const RIGHT_QUESTION_KEYS: readonly string[] = ['merge-press:', 'gh-ask:', 'tool-ask:', 'tools.need:', 'tools.update:'];
+
+/** Whether a row (a list row, or an ask read whole) is such a question: by who raised it and its key, or by the mark the table gave it. A notice is none. */
+export const isRightQuestionRow = (row: {
+  readonly type?: string | undefined;
+  readonly raiser?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+  readonly request?: 'own' | undefined;
+}): boolean =>
+  row.raiser !== undefined &&
+  RIGHT_QUESTION_RAISERS.includes(row.raiser) &&
+  row.type !== 'notice' &&
+  (row.request === 'own' || RIGHT_QUESTION_KEYS.some(prefix => row.raiseKey?.startsWith(prefix) === true));
+
 /** Raised with no raise key: the sign-in ahead of time (Logins). */
 const KEYLESS: Readonly<Record<string, readonly AskRow['type'][]>> = {
   logins: ['agenda'],

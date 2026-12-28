@@ -268,6 +268,33 @@ describe('the card of one held change', () => {
   });
 });
 
+describe('the line about what No also takes back', () => {
+  const the = (container: HTMLElement): string | undefined =>
+    container.querySelector('[data-held-change-refuse-drops]')?.textContent ?? undefined;
+
+  it('stays inside Details only when the daemon says the edit is alone', async () => {
+    const view = await mount(card(() => ({}), { ...pending, ferretName: 'wren', alone: true }).element);
+    expect(the(view.container)).toBeUndefined();
+    expect(view.container.querySelector('[data-held-change-details]')?.textContent).toContain(REFUSE_ALSO_DROPS);
+    await view.unmount();
+  });
+
+  it('stands in sight in every other case: who made it is no proof that nothing else was saved', async () => {
+    for (const extra of [
+      { ferretName: 'wren' },
+      { ownSave: true },
+      { ferretName: 'wren', alsoOwnSave: true },
+      { ferretName: 'wren', alsoOutside: true },
+      { ownSave: true, alsoOutside: true },
+      {},
+    ]) {
+      const view = await mount(card(() => ({}), { ...pending, ...extra }).element);
+      expect(the(view.container)).toBe(NO_ALSO_TAKES_BACK);
+      await view.unmount();
+    }
+  });
+});
+
 describe('an edit that moved under the card', () => {
   it('keeps Refuse off too until the owner looked again, and says before what Refuse also drops', async () => {
     const w = card(() => ({ path: 'voice.yaml', discarded: true }), pending, { edited: true });

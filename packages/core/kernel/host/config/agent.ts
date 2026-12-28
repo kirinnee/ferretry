@@ -313,6 +313,8 @@ export function configStatusView(sources: AgentConfigSources): {
     readonly ferretName?: string;
     readonly alsoOwnSave?: boolean;
     readonly alsoOutside?: boolean;
+    /** The daemon knows nothing else waited in the file when this edit was written (see held-requests.ts): only then is the line about No folded. */
+    readonly alone?: boolean;
     /** The maker whose held files are asked about together with this one: one item, one touch. */
     readonly set?: string;
   }[];

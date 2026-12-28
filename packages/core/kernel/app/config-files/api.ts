@@ -38,6 +38,7 @@ const ConfigPendingSchema = z.looseObject({
   ferretName: NonEmpty.optional(),
   alsoOwnSave: z.boolean().optional(),
   alsoOutside: z.boolean().optional(),
+  alone: z.boolean().optional(),
   /** The maker whose held files are asked about together with this one (one item, one passkey touch); absent: it stands alone. */
   set: NonEmpty.optional(),
 });
