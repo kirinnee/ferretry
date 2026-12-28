@@ -368,6 +368,39 @@ describe('an item on the ask page', () => {
     }
   });
 
+  it('says how many answers end below the edge, in words and never as a press; an item whose answers all fit has no such row', async () => {
+    const request = { yes: ['red'] };
+    const { root } = await open({ ...saying(choicePage({ need: 'May he?' }), {}), request });
+    const line = () => root.querySelector<HTMLElement>('[data-answers-below]');
+    const sheet = root.querySelector('.fy-ask-sheet') as HTMLElement;
+    const answers = [...root.querySelectorAll('.fy-ask-page__answers [data-answer]')];
+    expect(answers).toHaveLength(2);
+    const ROW = 22;
+    /** The sheet ends at 700, or higher by the row that stands under it; the answers end where they are given, less what is scrolled. */
+    const says = async (ends: readonly number[], scrolled = 0, shown = true) => {
+      const put = (element: Element, bottom: () => number) => {
+        element.getBoundingClientRect = () => ({ bottom: bottom() }) as DOMRect;
+        element.getClientRects = () => (shown ? [1] : []) as unknown as DOMRectList;
+      };
+      put(sheet, () => (line() === null ? 700 : 700 - ROW));
+      for (const [at, answer] of answers.entries()) put(answer, () => (ends[at] ?? 0) - scrolled);
+      sheet.scrollTop = scrolled;
+      const own = line();
+      if (own !== null) Object.defineProperty(own, 'offsetHeight', { configurable: true, value: ROW });
+      await interact(() => void sheet.dispatchEvent(new Event('scroll')));
+      return line()?.textContent;
+    };
+    expect(await says([600, 690]), 'both fit').toBeUndefined();
+    expect(await says([760, 840]), 'a half seen one counts').toBe('2 answers below');
+    expect(line()?.closest('button, a') ?? line()?.querySelector('button, a')).toBeNull();
+    expect(await says([760, 840], 100)).toBe('1 answer below');
+    expect(await says([760, 840], 200), 'all seen: the row stays, empty').toBe('');
+    expect(await says([600, 690]), 'only the row itself is in the way: no row').toBeUndefined();
+    expect(await says([600, 690])).toBeUndefined();
+    await says([760, 840]);
+    expect(await says([760, 840], 0, false), 'in a closed tab').toBeUndefined();
+  });
+
   it('an answer’s small print is not its label again, and the reason of the pick is not that answer’s small print again', async () => {
     const { root } = await open(saying(choicePage(), {}));
     const details = [...root.querySelectorAll('.fy-ask-choice__detail')].map(each => each.textContent);
