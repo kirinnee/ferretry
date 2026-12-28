@@ -391,7 +391,7 @@ describe('the log says which engine ran and for how many seconds, and never a wo
     const made = replyRig({ onDisk: NATIVE_ONLY.reply });
     await made.engine.speak('hello there');
     const line = made.lines.find(entry => entry.message === 'voice.reply.spoke');
-    expect(line?.fields).toEqual({ engine: 'native', seconds: 0.4, audioSeconds: 0.5 });
+    expect(line?.fields).toEqual({ engine: 'native', seconds: 0.4, audioSeconds: 0.5, speed: 1 });
     noWords(made.lines);
   });
 

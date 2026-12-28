@@ -155,15 +155,72 @@ describe('the red check of a pull request', () => {
           return box !== undefined && own.top >= box.top - 1 && own.bottom <= box.bottom + 1;
         });
         expect(inBox).toBe(true);
+        /** On the screen itself, not only in the box: nothing lies over it at its place. */
+        const seen = (selector: string) =>
+          page.waitForFunction(
+            wanted => {
+              const row = [...document.querySelectorAll(wanted)].at(-1);
+              const own = row?.getBoundingClientRect();
+              if (row === undefined || own === undefined) return false;
+              const at = document.elementFromPoint(own.left + 4, own.top + own.height / 2);
+              return own.bottom <= window.innerHeight && at !== null && row.contains(at);
+            },
+            selector,
+            { timeout: 10_000 },
+          );
+        await seen('[data-ci-log-line="402"]');
         await run.shot(page, `${String(width)}-${scheme}-log`);
         await page.locator('[data-ci-log-search]').first().fill('no water');
         await page.keyboard.press('Enter');
         await page.locator('[data-ci-log-here] mark').waitFor({ timeout: 10_000 });
+        await seen('[data-ci-log-here]');
         await run.shot(page, `${String(width)}-${scheme}-search`);
         // Nothing pushes the page sideways.
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);
       }));
+});
+
+describe('the text of a pull request and of an issue', () => {
+  for (const [width, scheme] of [
+    [1280, 'dark'],
+    [1280, 'light'],
+    [390, 'dark'],
+    [390, 'light'],
+  ] as const) {
+    it(`is drawn as the chat draws it, and lends a stranger nothing, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        const asked: string[] = [];
+        page.on('request', request => asked.push(request.url()));
+        await open(page, run.goto, CHAT, scheme);
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        const text = page.locator('[data-pull-page] [data-gh-text]').first();
+        await text.locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
+        await text.locator('.code-block').first().waitFor({ timeout: 20_000 });
+        expect(await text.locator('img, iframe, a[data-fy-reference], h1, h2').count()).toBe(0);
+        expect(await text.innerText()).toContain('(https://example.com/pump-book)');
+        expect(await text.innerText()).toContain('the plan of the beds');
+        expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
+        await text.locator('table').first().scrollIntoViewIfNeeded();
+        await run.shot(page, `${String(width)}-${scheme}-text`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+
+    it(`an issue takes a comment as the account on the button, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        await open(page, run.goto, CHAT, scheme);
+        await press(page, `${HOME}/issues/12`, '[data-issue-header]');
+        expect(await page.locator('[data-issue-state]').first().innerText()).toBe('Open');
+        await page.locator('[data-issue-page] [data-compose-open]').first().click();
+        await page.locator('[data-compose-box]').first().fill('The timer stops it since this morning.');
+        await run.shot(page, `${String(width)}-${scheme}-comment`);
+        await page.getByRole('button', { name: 'Post as @dora-fake' }).first().click();
+        await page.locator('[data-compose-posted="10"]').first().waitFor({ timeout: 10_000 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+  }
 });
 
 describe('the same link in an item, a topic and a task', () => {

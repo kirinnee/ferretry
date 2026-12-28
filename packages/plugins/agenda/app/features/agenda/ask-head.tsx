@@ -1,12 +1,13 @@
 /**
  * THE HEAD OF AN OPEN ASK, ONE LINE (the owner, 2026-12-25: "super compact"): its topic, cut at the end of the line and shown whole on a
- * press, where it stands in Answer quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
+ * press, where it stands in its list (`‹ 3 of 8 ›`) or in Answer quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
  */
 
 import { X } from 'lucide-react';
 import { type ReactNode, useContext, useState } from 'react';
 import { Button } from '../../shell.ts';
 import { DeckHeadContext } from '../deck/deck-head.ts';
+import { AskSteps } from './ask-steps.tsx';
 
 export function AskHead({
   title,
@@ -41,7 +42,9 @@ export function AskHead({
           <span className="fy-ask-head__words">{title}</span>
         </button>
       </h1>
-      {deck === undefined ? null : (
+      {deck === undefined ? (
+        <AskSteps />
+      ) : (
         <p className="fy-ask-head__count" data-deck-count="" role="status">
           <span aria-hidden="true">{`${deck.at}/${deck.of}`}</span>
           <span className="sr-only">{`${deck.at} of ${deck.of}`}</span>

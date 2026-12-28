@@ -8,8 +8,8 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { itemWordFaults } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
-import { approvalInputOf, MAX_WORK_SPEC_BYTES, specBytes, whoApproves } from '../../../contract/index.ts';
-import { asWritten, type PlanItemInput, planItemWords } from '../../../daemon/lib/work/plan-item.ts';
+import { approvalInputOf, asWritten, MAX_WORK_SPEC_BYTES, specBytes, whoApproves } from '../../../contract/index.ts';
+import { type PlanItemInput, planItemWords } from '../../../daemon/lib/work/plan-item.ts';
 
 /** THE WORDS OF "APPROVE THE PLAN": the first screen says what will be done, and what to look at; the tab holds it all. */
 
@@ -298,6 +298,10 @@ describe('the words of "Approve the plan"', () => {
         should(all.split('const row = 1;')).have.length(markdown.split('const row = 1;').length);
         // A block that runs over a page is closed there and opened again, so no page is half a block.
         for (const tab of item.tabs) should((tab.body.match(/^```/gmu) ?? []).length % 2).equal(0);
+      } else if (name === 'marks') {
+        // Each mark written out would double it past the limit: it stands in a code block, on every page.
+        should(all.replaceAll(/^~{3}$|\n/gmu, '')).equal(markdown);
+        for (const tab of item.tabs) should((tab.body.match(/^~{3}$/gmu) ?? []).length).equal(2);
       } else should(all.replaceAll('\n', '')).equal(markdown);
     }
   });

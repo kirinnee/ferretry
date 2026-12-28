@@ -633,6 +633,24 @@ export interface TickResult {
  * Tells today's body from an item: a body with `item` is an item and is checked as one; one with `agenda` is today's; one with both is
  * refused (a client cannot send two versions that disagree). Returns the parsed value tagged by which door it came through.
  */
+/** What a null `after` is stored as: words the app already reads as "nothing follows" and draws no card for. */
+export const NOTHING_FOLLOWS = 'Nothing follows.';
+
+/**
+ * EVERY PART MAY BE NULL: `null` is the word `not-needed` for `about`, `where`, `need` and `tabs`, no part for `basis` and `context`, and "nothing follows" for
+ * `after` (which stays stored as words, so an older reader still reads the item). `after: not-needed` says the same. A null part is not drawn; an item stored before reads as it did.
+ */
+export function nullsAsWords(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('item' in value)) return value;
+  const item = (value as { readonly item: unknown }).item;
+  if (typeof item !== 'object' || item === null) return value;
+  const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+  for (const key of ['about', 'where', 'need', 'tabs'] as const) if (next[key] === null) next[key] = NOT_NEEDED;
+  for (const key of ['basis', 'context'] as const) if (next[key] === null) delete next[key];
+  if (next.after === null || next.after === NOT_NEEDED) next.after = NOTHING_FOLLOWS;
+  return { ...(value as Record<string, unknown>), item: next };
+}
+
 export function eitherBody<Old extends z.ZodType, Item extends z.ZodType>(
   old: Old,
   item: Item,
@@ -649,7 +667,7 @@ export function eitherBody<Old extends z.ZodType, Item extends z.ZodType>(
     if ('item' in record && 'request' in record)
       return fail("an item cannot carry request fields (expiry, yes, match): those stay on today's body");
     if ('item' in record) {
-      const parsed = item.safeParse(value);
+      const parsed = item.safeParse(nullsAsWords(value));
       if (parsed.success) return { door: 'item' as const, body: parsed.data };
       for (const issue of parsed.error.issues)
         context.addIssue({ code: 'custom', message: issue.message, path: [...issue.path] });

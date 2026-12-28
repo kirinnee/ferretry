@@ -20,12 +20,12 @@ const run = async (words: readonly string[], environment: Record<string, string>
 };
 
 describe('fy setting set', () => {
-  it('should ask for the card, say that nothing changed, and say what the speed does not reach', async () => {
+  it('should ask for the card, say that nothing changed, and say where the computer’s own voice has its speed', async () => {
     const { exit, out } = await run(['set', 'voice.speed', 'slower']);
     should(exit).equal(0);
     should(out).startWith('Nothing is changed yet.');
     should(out).containEql('Reading speed: slower (−0.1)').and.containEql('Do not say it is done');
-    should(out).containEql('computer’s own voice').and.containEql('no speed setting');
+    should(out).containEql('The computer’s own voice has its own line');
   });
 
   it('should take an amount, attached or apart', async () => {
@@ -37,7 +37,7 @@ describe('fy setting set', () => {
     const { exit, out, err } = await run(['set', 'voice.speed', '9']);
     should(exit).equal(2);
     should(out).equal('');
-    should(err).containEql('it takes 0.8 to 2.0, slower, faster');
+    should(err).containEql('it takes 0.8 to 4.0, slower, faster');
   });
 
   it('should tell a person in their own terminal where the setting is, and not claim a card', async () => {
@@ -72,7 +72,7 @@ describe('fy setting find and show', () => {
   });
 
   it('should print what it takes, and never pretend to know the value', async () => {
-    should((await run(['find', 'speed'])).out).containEql('voice.speed: Reading speed. Takes 0.8 to 2.0');
+    should((await run(['find', 'speed'])).out).containEql('voice.speed: Reading speed. Takes 0.8 to 4.0');
     should((await run(['show', 'voice.speed'])).out).containEql('can not read it');
     const none = await run(['find', 'bananas']);
     should(none.exit).equal(1);
