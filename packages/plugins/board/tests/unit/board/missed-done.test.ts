@@ -12,6 +12,8 @@ import {
   TRY_AGAIN_MS,
   windowFrom,
 } from '../../../daemon/lib/board/missed-done.ts';
+import { SLOT_WAIT_PREFIX, waitsForSlot } from '../../../daemon/lib/work/slot-wait.ts';
+import { quickRecord } from '../../../daemon/lib/work/quick-path.ts';
 import { askedNote } from '../../../daemon/lib/work/outgrown.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import { boardTask } from './support.ts';
@@ -68,6 +70,42 @@ describe('whether the Board missed a done', () => {
     expect(missed(story(CREATED, CLAIMED, note('10:00', daemon, asked)))).toBe(false);
     expect(missed(story(CREATED, CLAIMED, note('09:20', daemon, asked)))).toBe(true);
     expect(missed(story(CREATED, CLAIMED, note('10:00', daemon, asked)), {}, { judged: 2 })).toBe(true);
+  });
+
+  test('its done stands there as a note alone, for the task waited for a slot then and does still: it did', () => {
+    const full = note('10:00', daemon, `${SLOT_WAIT_PREFIX}project is at capacity`);
+    const done = note('10:01', nova, 'done: green');
+    const quick = { kind: 'make', triage: quickRecord('make') } as const;
+    const waits = { work: { ...quick, stage: 'stalled', resumeTo: 'work' } } as Partial<Task>;
+    const noted = story(CREATED, CLAIMED, full, done);
+    expect(missed(noted, waits)).toBe(true);
+    expect(missed(noted, { work: { ...quick, stage: 'work' } } as Partial<Task>)).toBe(false);
+    // Put there again after its done: that done was heard.
+    expect(missed(story(CREATED, CLAIMED, full, done, note('10:02', daemon, `${SLOT_WAIT_PREFIX}full`)), waits)).toBe(
+      false,
+    );
+    // The same words of a ferret are no wait of the planner.
+    expect(missed(story(CREATED, CLAIMED, note('10:00', nova, `${SLOT_WAIT_PREFIX}full`), done), waits)).toBe(false);
+    // It is kept already, it waits for the owner, or its yes: nothing a done alone ends.
+    for (const work of [
+      { doneSignalledAt: FINISH },
+      { ownerHold: { by: 'rounds', ask: 'A1', since: FINISH, words: 'stuck' } },
+      { resumeTo: 'spec' },
+      { triage: { ...quick.triage, quick: undefined } },
+      { kind: 'watch' },
+    ])
+      expect([work, missed(noted, { work: { ...waits.work, ...work } } as Partial<Task>)]).toEqual([work, false]);
+    // Touched since.
+    expect(missed(story(CREATED, CLAIMED, full, done, ['10:05', owner, { type: 'blocked' }]), waits)).toBe(false);
+    expect(
+      missed(
+        story(CREATED, CLAIMED, full, done, ['10:05', owner, { type: 'assigned', from: 'nova', to: 'nova' }]),
+        waits,
+      ),
+    ).toBe(false);
+    expect(waitsForSlot({ ...taskOf(noted, waits), dropped: { at: FINISH, by: owner, reason: 'x' } } as Task)).toBe(
+      false,
+    );
   });
 
   test('a hole in the story since the finish may hide the done: no', () => {

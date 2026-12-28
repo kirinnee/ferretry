@@ -194,6 +194,14 @@ describe('the question, once', () => {
     expect(world.counted).toBe(1);
   });
 
+  it('should be asked at the done of a task that waits for a slot too, and not between two turns of it', async () => {
+    const { world, service } = rig(tiny({ stage: 'stalled', resumeTo: 'work' }), WORKERS);
+
+    expect(await service.question(F1, false)).toBeUndefined();
+    expect(world.notes).toEqual([]);
+    expect((await service.question(F1, true))?.words).toContain('git counts 2 files and 21 lines');
+  });
+
   it('should be asked again of nobody because a ferret wrote the same words', async () => {
     const note = askedNote(sizeOf(WORKERS) as NonNullable<ReturnType<typeof sizeOf>>);
     const copied = withEvent(

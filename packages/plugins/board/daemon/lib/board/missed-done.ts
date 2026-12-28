@@ -3,6 +3,7 @@
  * memory only: a daemon that stops in between, or a write that fails, loses it, and the task stands at work for good.
  *
  * - THE FINISH stands with Ferrets. A done the Board heard has a note of that ferret on the task, written in the same write: a finish with no such note is missed.
+ * - A done an older Board only noted, for the task waited for a slot, is made up too ({@link isOnlyNoted}).
  * - In doubt the task stays as it is: whoever moved it since meant it, the daemon's own hand too.
  * - It STARTS NOBODY. It moves the task and leaves the word; an ended ferret reads it at its next turn.
  */
@@ -16,6 +17,8 @@ import {
 } from '../../../contract/index.ts';
 import type { SerialRun } from '../projects/serial.ts';
 import { isAskedLine } from '../work/outgrown.ts';
+import { endsByWord } from '../work/quick-path.ts';
+import { SLOT_WAIT_PREFIX, waitsForSlot } from '../work/slot-wait.ts';
 import { effectiveAssignee } from './authority.ts';
 import { isHeldReady } from './held-ready.ts';
 import { DONE_WITHOUT_MESSAGE } from './signal-done.ts';
@@ -62,6 +65,18 @@ const isDoneNote = (event: TaskEvent): boolean =>
 const isOwn = (event: TaskEvent, ferret: string): boolean =>
   event.actor.kind === 'ferret' && event.actor.ferret === ferret;
 
+/**
+ * The done stands there as a note and moved nothing, for the task waited for a slot then and still does: so it was before a done was heard there. A done
+ * that is heard ends the wait in its own write, so a wait with a done behind it is always an old one.
+ */
+export const isOnlyNoted = (task: Task, ferret: string): boolean => {
+  if (!waitsForSlot(task) || !endsByWord(task) || task.work.doneSignalledAt !== undefined) return false;
+  const waits = task.history.findLastIndex(
+    event => event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(SLOT_WAIT_PREFIX),
+  );
+  return waits !== -1 && task.history.slice(waits + 1).some(event => isOwn(event, ferret) && isDoneNote(event));
+};
+
 /** Gives or takes the task away, whoever does it: the scheduler and the return to a lead do it too. */
 const GIVES: ReadonlySet<TaskEventType> = new Set(['assigned', 'dropped']);
 /** Says where the task stands. The daemon does it for a pull request, which is no reason to forget the done. */
@@ -93,6 +108,7 @@ export const isMissed = (task: Task, asked: MissedQuestion): boolean => {
   const finished = Date.parse(asked.at);
   const story = task.history;
   const judged = asked.judged ?? 0;
+  const onlyNoted = isOnlyNoted(task, asked.ferret);
   let next = story.at(-1)?.seq ?? 0;
   for (const event of story.toReversed()) {
     if (next <= judged) break;
@@ -101,7 +117,7 @@ export const isMissed = (task: Task, asked: MissedQuestion): boolean => {
       next = 0;
       break;
     }
-    if (isOwn(event, asked.ferret) && isDoneNote(event)) return false;
+    if (isOwn(event, asked.ferret) && isDoneNote(event) && !onlyNoted) return false;
     // Also when it was given back to the same ferret: that is a new round, and the old done does not end it.
     if (GIVES.has(event.type)) return false;
     // This very done was answered with a question: told again it would count as "done said again", and that goes through.
@@ -277,8 +293,9 @@ export class MissedDones {
         if (answered === 'unread') return 'unread';
         if (answered) return 'left';
         const judged = task.history.at(-1)?.seq ?? 0;
+        const onlyNoted = isOnlyNoted(task, ferret);
         const heard = await this.ports.signalled(ferret, await this.ports.words(ferret), {
-          still: current => isMissed(current, { ...asked, judged }),
+          still: current => isOnlyNoted(current, ferret) === onlyNoted && isMissed(current, { ...asked, judged }),
           wakes: live,
         });
         if (isUnavailable(heard)) return heard;

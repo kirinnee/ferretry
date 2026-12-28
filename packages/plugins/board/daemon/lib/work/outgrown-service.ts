@@ -17,6 +17,7 @@ import {
 } from './outgrown.ts';
 import { type LooseDone, looseDoneWords } from './loose-done.ts';
 import type { RealChange } from './real-change.ts';
+import { backAtWork } from './slot-wait.ts';
 import { endsByItself } from './tiny-done.ts';
 
 export interface OutgrownPorts {
@@ -45,7 +46,8 @@ export class OutgrownService {
   /** The question, when `id` has to be asked now; `undefined`: it goes on. `atDone`: it is about to end, so a change nobody can count is said in its story. Never rejects. */
   async question(id: TaskId, atDone: boolean): Promise<StillTiny | undefined> {
     try {
-      const task = await this.ports.get(id);
+      const read = await this.ports.get(id);
+      const task = atDone && read !== undefined ? backAtWork(read) : read;
       if (task === undefined || !isTinyAtWork(task) || sizedByOwner(task) || wasLookedAt(task)) return undefined;
       const change = await this.ports.count(task);
       const size = sizeOf(change);
@@ -67,7 +69,8 @@ export class OutgrownService {
   /** A ferret says done of a task it was asked about before: what it reads when that is only its answer and ends nothing yet. `undefined`: the done goes through. Never rejects. */
   async heard(id: TaskId): Promise<StillTiny | undefined> {
     try {
-      const task = await this.ports.get(id);
+      const read = await this.ports.get(id);
+      const task = read === undefined ? undefined : backAtWork(read);
       if (task === undefined || !endsByItself(task) || !wasAsked(task)) return undefined;
       const held = await this.ports.loose(task, await this.ports.count(task));
       if (held === undefined) return undefined;

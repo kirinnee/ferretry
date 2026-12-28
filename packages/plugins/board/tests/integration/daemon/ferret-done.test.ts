@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
+import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import ferrets from '@ferretry/core-ferrets/daemon';
 import {
@@ -659,7 +660,12 @@ const HOUR = 3_600 * SECOND;
 interface Seen {
   readonly laneId: string;
   readonly assignee: string | null;
-  readonly work: { readonly stage: string; readonly doneSignalledAt?: string };
+  readonly work: {
+    readonly stage: string;
+    readonly doneSignalledAt?: string;
+    readonly answer?: { readonly text: string };
+  };
+  readonly parent: { readonly id: string };
   readonly history: readonly { readonly type: string; readonly text?: string }[];
 }
 
@@ -668,8 +674,8 @@ afterEach(() => {
   for (const each of deaf.splice(0)) each.mockRestore();
 });
 
-/** `lead` has a task at work; its helper `helper` holds a part of it, on the quick path. */
-async function missedWorld() {
+/** `lead` has a task at work; its helper `helper` holds a part of it, on the quick path. `full`: no project may run anything, with dispatch on or off. */
+async function missedWorld(full?: 'on' | 'off') {
   const clock = fixedClock(T0);
   const projects = fakeProjects();
   const find = projects.find.bind(projects);
@@ -677,6 +683,11 @@ async function missedWorld() {
   const now = { archived: false, readable: true, said: [] as object[] };
   const booted = await boot({
     clock,
+    store: new StubAsksV2Store(),
+    through: withAgendas,
+    ...(full === undefined
+      ? {}
+      : { config: { 'board.yaml': { work: { dispatch: full, capacity: { defaultProject: { maxRunning: 0 } } } } } }),
     uses: {
       projects: Object.assign(projects, {
         find: async (id: never) => (now.archived ? { id, name: 'Shop', archivedAt: T0 } : await find(id)),
@@ -693,7 +704,11 @@ async function missedWorld() {
       fakes: { gate: new FakeGate(), vault: unusedVault },
     },
   });
-  for (const each of [record('lead'), record('helper', 'lead')])
+  for (const each of [
+    record('lead'),
+    record('helper', 'lead'),
+    { ...record('gone', 'lead'), state: 'stopped' as const },
+  ])
     booted.host.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);
   let host = await booted.host.restart();
   const post = async (path: string, body: object, who = 'owner') => {
@@ -764,6 +779,13 @@ async function missedWorld() {
     start: async (job = 'board-missed-done') => {
       host = await host.restart();
       await host.runJob(job);
+    },
+    /** The planner looks once: in a full project what nobody works on waits for a slot. */
+    plan: async () => {
+      await host.runJob('board-work-plan');
+    },
+    sweep: async () => {
+      await host.runJob('board-sweep');
     },
     state: () => host.state('ferrets'),
     now,
@@ -996,3 +1018,140 @@ describe('a done that wrote nothing on purpose is not a missed one', () => {
     await w.stop();
   });
 });
+
+/** The owner's own question, a Discovery at work with `lead`. */
+const discovery = async (w: Awaited<ReturnType<typeof missedWorld>>): Promise<string> => {
+  const made = await w.post('/v1/board/tasks', {
+    ...NEW_TASK,
+    title: 'Gate opening time',
+    assignee: 'lead',
+    ask: { text: 'When does the gate open?', source: 'owner' },
+  });
+  const id = made.json<{ task: { id: string } }>().task.id;
+  await w.post(`/v1/board/tasks/${id}/triage`, { triage: { ...TINY, kind: 'find-out' } }, 'ferret:lead');
+  await w.store.write(id as never, async current => ({
+    task: { ...(current as object), work: { ...(current as Seen).work, topic: { ferret: 'lead', id: 'A7' } } } as never,
+    result: undefined,
+  }));
+  await w.post(`/v1/board/tasks/${id}`, { action: 'focus' }, 'ferret:lead');
+  await w.clock.advance(SECOND);
+  expect((await w.task(id)).work.stage).toBe('work');
+  return id;
+};
+const WORDS = 'The gate opens at seven.';
+const answersTold = (w: Awaited<ReturnType<typeof missedWorld>>) =>
+  w.everyAsk().filter(ask => JSON.stringify(ask).includes(WORDS) && ask.state === 'open');
+
+for (const dispatch of ['off', 'on'] as const)
+  describe(`a done while the task waits for a slot, dispatch ${dispatch}`, () => {
+    /** Its ferret said done and ended, the Board did not hear it, and the planner lets the task wait. */
+    const waiting = async () => {
+      const w = await missedWorld(dispatch);
+      const id = await discovery(w);
+      await w.lost(WORDS, 'lead');
+      await w.plan();
+      expect((await w.task(id)).work.stage).toBe('stalled');
+      return { ...w, id };
+    };
+    const ended = async (w: Awaited<ReturnType<typeof waiting>>) => {
+      const after = await w.task(w.id);
+      expect({ stage: after.work.stage, lane: after.laneId, answer: after.work.answer?.text }).toEqual({
+        ...{ stage: 'done', lane: 'done', answer: WORDS },
+      });
+      expect((await w.notes(w.id)).filter(note => note.startsWith('done'))).toEqual([`done: ${WORDS}`]);
+      await w.sweep();
+      expect(answersTold(w)).toHaveLength(1);
+    };
+
+    test('the planner was faster than the done: the task ends, and its answer stands on the agenda once', async () => {
+      const w = await missedWorld(dispatch);
+      const id = await discovery(w);
+      const real = FerretTasks.prototype.signalled;
+      let hears = (): void => undefined;
+      const heard = new Promise<void>(resolve => {
+        hears = resolve;
+      });
+      const ear = spyOn(FerretTasks.prototype, 'signalled').mockImplementation(async function (
+        this: FerretTasks,
+        ...said: Parameters<FerretTasks['signalled']>
+      ) {
+        await heard;
+        return await real.apply(this, said);
+      });
+      deaf.push(ear);
+      await w.signalDone(WORDS, 'lead');
+      await w.until('the done', async () => ear.mock.calls.length === 1);
+      await w.plan();
+      expect((await w.task(id)).work.stage).toBe('stalled');
+      hears();
+      await w.until('the end', async () => (await w.task(id)).work.stage === 'done');
+      await ended({ ...w, id });
+      await w.stop();
+    });
+
+    test('the done was missed and is made up at the next start: the same', async () => {
+      const w = await waiting();
+      await w.start();
+      await ended(w);
+      await w.stop();
+    });
+
+    test('an older Board only noted the done: the next start ends the task and writes no second note', async () => {
+      const w = await waiting();
+      await w.post(`/v1/board/tasks/${w.id}`, { action: 'note', text: `done: ${WORDS}` }, 'ferret:lead');
+      await w.start();
+      await ended(w);
+      const { history } = await w.task(w.id);
+      await w.start();
+      expect((await w.task(w.id)).history).toEqual(history);
+      await w.stop();
+    });
+
+    test('it was only noted, and the owner gave the task to another ferret since: it stays', async () => {
+      const w = await waiting();
+      await w.post(`/v1/board/tasks/${w.id}`, { action: 'note', text: `done: ${WORDS}` }, 'ferret:lead');
+      await w.clock.advance(SECOND);
+      await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: 'helper' });
+      await w.start();
+      const after = await w.task(w.id);
+      expect([after.assignee, after.work.stage, after.work.answer]).toEqual(['helper', 'stalled', undefined]);
+      await w.stop();
+    });
+
+    test('a done without a word ends no Discovery there either, and the wait is over', async () => {
+      const w = await missedWorld(dispatch);
+      const id = await discovery(w);
+      await w.lost(undefined, 'lead');
+      await w.plan();
+      await w.start();
+      const after = await w.task(id);
+      expect([after.work.stage, after.work.answer]).toEqual(['work', undefined]);
+      expect(await w.notes(id)).toContain('signalled done');
+      await w.stop();
+    });
+
+    test('a task that waits and was never done goes on waiting', async () => {
+      const w = await waiting();
+      const made = await w.post('/v1/board/tasks', {
+        ...NEW_TASK,
+        title: 'Second badge',
+        assignee: 'lead',
+        ask: { text: 'Make the second badge green.', source: 'session:lead' },
+        parent: { id: (await w.task()).parent.id },
+      });
+      const other = made.json<{ task: { id: string } }>().task.id;
+      await w.post(`/v1/board/tasks/${other}`, { action: 'claim' }, 'ferret:gone');
+      await w.plan();
+      const before = await w.task(other);
+      expect(before.work.stage).toBe('stalled');
+      await w.start();
+      await w.plan();
+      await ended(w);
+      expect(await w.task(other)).toMatchObject({
+        assignee: 'gone',
+        work: { stage: 'stalled' },
+        history: before.history,
+      });
+      await w.stop();
+    });
+  });
