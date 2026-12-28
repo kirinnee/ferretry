@@ -8,6 +8,9 @@ import { antigravityHarness, type AntigravityChannelSource } from './harness.ts'
 import { AntigravitySignInFlow } from './lib/sign-in.ts';
 import { spawnSignInChild } from './lib/sign-in-child.ts';
 import { antigravitySignInRoutes } from './lib/sign-in-routes.ts';
+import { AntigravityUsageReader } from './lib/usage.ts';
+import { runAgyUsage } from './lib/usage-child.ts';
+import { antigravityUsageRoutes } from './lib/usage-routes.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -35,8 +38,17 @@ export default implementDaemon(manifest, {
       after: (ms, run) => ctx.kernel.clock.after(milliseconds(ms), run),
     });
     ctx.kernel.lifecycle.onStop(async () => signIn.shutdown());
+    // What is left: agy's own `usage` command, run with the same machine sign-in home (it spends nothing).
+    const usage = new AntigravityUsageReader({
+      program: async () => {
+        const found = await harness.discover();
+        return found.found ? { binary: found.binary } : undefined;
+      },
+      run: binary => runAgyUsage(ctx.kernel, ctx.kernel.paths.home())(binary),
+      nowMs: () => ctx.kernel.clock.nowMs(),
+    });
     return {
-      routes: antigravitySignInRoutes(signIn),
+      routes: { ...antigravitySignInRoutes(signIn), ...antigravityUsageRoutes(usage) },
       // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
       // it joined again after a restart (a run file never holds it), so a setting changed meanwhile counts and none said means ask.
       beforeListen: async () => {

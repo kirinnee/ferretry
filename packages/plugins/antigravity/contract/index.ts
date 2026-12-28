@@ -50,3 +50,4 @@ export const ANTIGRAVITY_RELEASE_HOST = 'storage.googleapis.com';
 export const ANTIGRAVITY_RELEASE_BUCKET = 'antigravity-public/antigravity-cli';
 
 export * from './sign-in.ts';
+export * from './usage.ts';
