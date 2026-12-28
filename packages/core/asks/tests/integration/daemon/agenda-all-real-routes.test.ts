@@ -400,8 +400,8 @@ describe('fy agenda all over the real routes', () => {
     };
     const rewrite = await call('PUT', `/v1/agendas/${ids[1]}`, lead, {
       etag: list.etag,
-      stillTrue: ['about', 'context', 'need', 'steps'],
-      item: { ...todo, where: 'The posts and rails are in.' },
+      stillTrue: ['overview', 'steps'],
+      item: { ...todo, now: todo.now.replace('The ground is dug.', 'The posts and rails are in.') },
     });
     expect([rewrite.status, rewrite.status === 200 ? '' : rewrite.body]).toEqual([200, '']);
     const after = json(await call('GET', `/v1/agendas/${ids[1]}`, lead)) as {
