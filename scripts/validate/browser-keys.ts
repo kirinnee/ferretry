@@ -145,6 +145,10 @@ export interface ByHand {
 }
 export const BY_HAND = 'config/browser-keys-by-hand.tsv';
 
+/** Does the name stand in the text WHOLE: no letter, digit or hyphen follows it (a name made longer is another name). */
+export const stands = (text: string, key: string): boolean =>
+  new RegExp(`${key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![A-Za-z0-9-])`, 'u').test(text);
+
 export const byHandOf = (text: string): readonly ByHand[] =>
   dataLines(text).map(line => {
     const [key, file, ...how] = line.split('\t');
@@ -159,7 +163,7 @@ export const handFindings = (rows: readonly ByHand[], read: (file: string) => st
       return [
         `${BY_HAND}: ${row.key} is said to stand in ${row.file}, which is not there: if the name moved, change the row; if it went, add its line to ${REMOVED}`,
       ];
-    if (!text.includes(row.key))
+    if (!stands(text, row.key))
       return [
         `${BY_HAND}: ${row.key} no longer stands in ${row.file}: a person's choice kept under it is lost if it was renamed. Change the row to the new name and add the old one to ${REMOVED}`,
       ];
@@ -221,7 +225,7 @@ export const currentKeys = (root: string): readonly string[] => {
   for (const file of files) for (const key of keysOf(file, readFile(file), global)) keys.add(key);
   const byHandText = existsSync(join(root, BY_HAND)) ? readFileSync(join(root, BY_HAND), 'utf8') : '';
   // A by-hand name counts only while it stands in its file: a rename makes the old name "gone" (red) and the row red.
-  for (const row of byHandOf(byHandText)) if (readFile(row.file).includes(row.key)) keys.add(row.key);
+  for (const row of byHandOf(byHandText)) if (stands(readFile(row.file), row.key)) keys.add(row.key);
   return [...keys];
 };
 

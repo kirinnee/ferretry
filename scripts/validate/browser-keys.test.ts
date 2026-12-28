@@ -11,6 +11,7 @@ import {
   LIST,
   readList,
   readRemoved,
+  stands,
 } from './browser-keys.ts';
 
 const root = join(import.meta.dir, '..', '..');
@@ -84,6 +85,12 @@ describe('names put in by hand, for the ones that reach the store through a wrap
     expect(handFindings(rows, () => "export const KEY = 'fy-machine-latency';")[0]).toContain(
       'no longer stands in a.ts',
     );
+    // a name only made LONGER is another name: the old one no longer stands
+    expect(handFindings(rows, () => "export const KEY = 'fy-machine-rtt-v2';")[0]).toContain(
+      'no longer stands in a.ts',
+    );
+    expect(stands('`fy.pulls.viewed.${scope}`', 'fy.pulls.viewed')).toBe(true);
+    expect(stands("'fy.pulls.viewed2'", 'fy.pulls.viewed')).toBe(false);
     expect(handFindings(rows, () => undefined)[0]).toContain('which is not there');
     expect(handFindings(byHandOf('fy-x\ta.ts\t \n'), () => 'fy-x')[0]).toContain('says not how');
   });
