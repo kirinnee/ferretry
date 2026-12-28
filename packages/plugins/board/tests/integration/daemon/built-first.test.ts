@@ -308,6 +308,23 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
+  test('a plan with its yes stands in Ready until its ferret changes a file: then it is on it, once', async () => {
+    const w = await world({ stage: 'work', triage: triage(), spec: APPROVED_SPEC });
+    const now = async () => await w.store.get(w.id as never);
+    expect((await now())?.laneId).toBe('ready');
+    await w.turn('look at it', [shell('rg card src')]);
+    expect((await now())?.assignee).toBeNull();
+    await w.turn('go on', [edit('src/card.ts')]);
+    expect((await now())?.assignee).toBe('f1');
+    expect((await now())?.laneId).toBe('doing');
+    const events = (await now())?.history.filter(event => event.type === 'assigned') ?? [];
+    await w.again();
+    await w.turn('go on', [edit('src/card.ts')]);
+    expect((await now())?.history.filter(event => event.type === 'assigned')).toEqual(events);
+    expect(events.at(-1)?.actor).toEqual({ kind: 'daemon' });
+    await w.host.stop();
+  });
+
   test('Leave it: nothing moves, the task says so, and nobody is asked again', async () => {
     const w = await world();
     await w.turn(WISH, [edit('src/card.ts')]);

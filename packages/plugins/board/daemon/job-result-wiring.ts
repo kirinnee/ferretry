@@ -100,6 +100,18 @@ export const ownItems =
     return items;
   };
 
+/** Whether an open item about this task wants an answer: one that only wants to be read does not. */
+export const asksOwnerAbout =
+  (find: Pick<AsksApiV2, 'find' | 'readAgenda'>) =>
+  async (task: TaskId): Promise<boolean> => {
+    const { rows } = await find.find({ in: `task:${task}`, state: ['open'], sort: '-at', limit: MAX_ITEMS });
+    for (const row of rows) {
+      const read = await find.readAgenda?.(row.id);
+      if (read?.agenda.rounds.at(-1)?.action.type !== GOT_IT) return true;
+    }
+    return false;
+  };
+
 export function resultWiring(needs: ResultNeeds) {
   const holderOf = (task: Task): string => task.assignee ?? task.owner;
   const own = ownItems(needs.find);

@@ -24,6 +24,8 @@ import { type AlertAbout, type BoardCaller, effectiveAssignee, type TranscriptEv
 import { KeyedSerial } from './lib/projects/serial.ts';
 import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
 import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
+import { WorkBegins, type WorkBeginsPorts } from './lib/work/work-begins.ts';
+import { WorkEnds, type WorkEndsPorts } from './lib/work/work-ends.ts';
 import { leaveNote } from './lib/work/owner-go.ts';
 import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
@@ -31,7 +33,7 @@ import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/wor
 import { besideWarning, type HisPress, hisPressFor, type SaidBeside, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
-import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
+import { asksOwnerAbout, type ResultNeeds, resultWiring } from './job-result-wiring.ts';
 import type { Outgrown } from './outgrown-wiring.ts';
 import { changeOf, inWords } from './unreviewed-wiring.ts';
 
@@ -78,6 +80,8 @@ export interface BuiltFirstNeeds {
   /** Moves a tiny task whose result he has to done. Absent: none ends by itself. */
   readonly resultTold?: (id: TaskId) => Promise<void>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
+  /** What the statuses that move by themselves need of the board (`work-begins.ts`, `work-ends.ts`): what a task waits on, and their two writes. */
+  readonly moves: Pick<WorkBeginsPorts, 'begin'> & Pick<WorkEndsPorts, 'waiting' | 'write'>;
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
   readonly deaf?: ResultNeeds['deaf'];
@@ -118,6 +122,45 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       ? undefined
       : { name: found.name, folder, helper: false, ...(found.runtime === undefined ? {} : { runtime: found.runtime }) };
   };
+
+  const changedSince = async (ferret: string, folder: string, since: string): Promise<readonly string[]> => {
+    const id = FerretIdSchema.parse(ferret);
+    const change = await git.read(folder, since, [], needs.kernel.roots.root('work', { ferret: id }));
+    return change.kind === 'read' ? [...change.uncommitted, ...change.files.map(file => file.path)] : [];
+  };
+
+  const begins = new WorkBegins({
+    begin: needs.moves.begin,
+    waits: async task => (await needs.moves.waiting(task)).length > 0,
+    changedSince,
+    folder: async ferret => {
+      const id = FerretIdSchema.safeParse(ferret);
+      if (!id.success) return undefined;
+      return (await needs.ferrets.workFolder(id.data))?.folder ?? (await needs.ferrets.get(id.data))?.folder;
+    },
+    onIt: async ferret => {
+      const ref = await needs.focus.focusOf(ferret);
+      return ref === null || (ref.machineId !== undefined && ref.machineId !== needs.machineId())
+        ? undefined
+        : await read(ref.id);
+    },
+    tail: needs.tail,
+    tasks: async () => (await needs.store.read('all')).cards,
+    working: async () =>
+      new Set((await needs.ferrets.list()).filter(each => each.state === 'working').map(each => String(each.id))),
+    warn: needs.warn,
+  });
+
+  const ends = new WorkEnds({
+    waiting: needs.moves.waiting,
+    write: needs.moves.write,
+    asksOwner: asksOwnerAbout(needs.asks),
+    now: () => String(needs.kernel.clock.now()),
+    tasks: async () => (await needs.store.read('all')).cards,
+    get: read,
+    standing: needs.standing,
+    warn: needs.warn,
+  });
 
   const answers = new OwnerAnswers(needs.asks);
   const ledger = new ConversationLedger(needs.conversation, answers);
@@ -172,11 +215,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     tail: needs.tail,
     leads,
     get: read,
-    changedSince: async (ferret, folder, since) => {
-      const id = FerretIdSchema.parse(ferret);
-      const change = await git.read(folder, since, [], needs.kernel.roots.root('work', { ferret: id }));
-      return change.kind === 'read' ? [...change.uncommitted, ...change.files.map(file => file.path)] : [];
-    },
+    changedSince,
     standing: needs.standing,
     rounds: needs.unreviewed.rounds,
     started: async task => await needs.roundRoles()[0]?.started?.(task),
@@ -279,10 +318,13 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     /** Whether this rule judged the turn (see {@link BuiltFirstService.turnEnded}); one turn end of a ferret at a time. */
     turnEnded: async (ferret: string): Promise<boolean> =>
       await serial.run(ferret, async () => {
+        await begins.look(ferret);
         await results.turnEnded(ferret);
         return await service.turnEnded(ferret);
       }),
     tidy: async (): Promise<void> => {
+      await begins.tick();
+      await ends.tick();
       await service.tidy();
       await results.tidy();
     },

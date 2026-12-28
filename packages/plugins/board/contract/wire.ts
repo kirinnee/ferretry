@@ -229,6 +229,8 @@ export const PrLinkSchema = z
     headRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
     /** The branch the PR merges into, as GitHub last said (a retarget moves it): where a stacked PR goes once the one below merged. Absent on a link cached before it was kept. */
     baseRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
+    /** Whether `baseRefName` is the repository's default branch, as GitHub said in the same answer. Absent on a link cached before it was kept. */
+    intoDefault: z.boolean().optional(),
     /**
      * The commit `changes` was read at: the head while the PR is open, the merge commit once merged. A kind is kept
      * across polls only for that SAME commit; absent on a link cached before it was kept, whose kind then goes unless a

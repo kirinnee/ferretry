@@ -6,6 +6,7 @@ import {
   type TaskId,
   MAX_TASK_BRIEF_LENGTH,
   UNFILED_PROJECT_ID,
+  workSpecOf,
 } from '../../../contract/index.ts';
 import should from 'should';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
@@ -1793,7 +1794,7 @@ describe("a ferret's done on the board", () => {
     should(stored(ports, 'F1').work.stage).equal('work');
   });
 
-  it('should not tell a task that waits in discovery, spec or plans, and say "needs its spec" to one triaged and still in Triage', async () => {
+  it('should not tell a task that waits in discovery, plans or with its plan written, and say "needs its spec" to one triaged that has none', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
     const ask = { text: 'fix the footer link', source: 'owner' };
@@ -1806,7 +1807,10 @@ describe("a ferret's done on the board", () => {
           owner: 'lead',
           assignee: stage,
           ask,
-          work: { kind: 'make', stage, triage: triage({ size: 'small' }) },
+          work: {
+            ...{ kind: 'make', stage, triage: triage({ size: 'small' }) },
+            ...(stage === 'spec' ? { spec: workSpecOf({ version: 1, markdown: '# A plan' }) } : {}),
+          },
         }),
       ),
     });

@@ -109,6 +109,9 @@ export const githubWatchJob = (needs: GithubWatchNeeds): GithubWatch => {
         const ferret = recipient?.ferret ?? (await nudgeTarget(needs.helpers, alertFallback(task, reason)));
         // A task still in Triage is told to whoever holds it, an interactive session too: nothing else will move it.
         if (reason === 'merged-held') await needs.alerts.send(ferret, message, { task: task.id, start: true });
+        // It is told where it stands: a ferret that has ended is not started for that.
+        else if (reason === 'merged-at-work')
+          await alerts.send(ferret, message, task.id, { start: false, surface: false });
         else await alerts.send(ferret, message, task.id);
       },
     },

@@ -142,6 +142,16 @@ describe('parseRepositoryAnswer', () => {
     should(parsed?.prs.get(2)?.observation.baseRef).be.undefined();
     should(parsed?.prs.get(3)?.observation.baseRef).be.undefined();
     should(parsed?.prs.get(3)?.observation.headRef).equal('feat/pr-3');
+    // Whether it goes into the repository's default branch, said only where GitHub named both.
+    const into = (base: string | null, name?: string) => {
+      const raw = JSON.parse(answer({ prs: { 1: prNode(1, { base }) } }));
+      raw.data.repository.defaultBranchRef = name === undefined ? null : { name };
+      return parseRepositoryAnswer(JSON.stringify(raw), poll({ numbers: [1] }))?.prs.get(1)?.observation.intoDefault;
+    };
+    should(into('trunk', 'trunk')).be.true();
+    should(into('feat/base', 'trunk')).be.false();
+    should(into('trunk')).be.undefined();
+    should(into(null, 'trunk')).be.undefined();
     should(pollArguments(poll({ numbers: [1] }))?.join(' ')).containEql('headRefName baseRefName');
   });
 
