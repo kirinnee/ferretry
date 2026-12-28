@@ -471,7 +471,11 @@ describe('the copies the updates left', () => {
   test('a governed device needs a fresh passkey, a ferret is refused, and a text that is no date never arrives', async () => {
     const { routes, asked } = over();
     const stale = await routes[DELETE](call(SHOWN, remoteDevice(false).standing()));
-    expect([stale.status, json(stale).code]).toEqual([403, STEP_UP_REQUIRED_CODE]);
+    // The demand names the act, so the passkey window can say what it is for.
+    expect([stale.status, json(stale)]).toMatchObject([
+      403,
+      { code: STEP_UP_REQUIRED_CODE, demand: { capability: 'fleet', axis: 'configure', act: 'delete-older-copies' } },
+    ]);
     await expect(routes[DELETE](call(SHOWN, ferretStanding('F1' as never)))).rejects.toMatchObject({ status: 403 });
     await expect(routes[DELETE](call({ stamps: ['../../etc'] }, ownerStanding()))).rejects.toMatchObject({
       status: 400,

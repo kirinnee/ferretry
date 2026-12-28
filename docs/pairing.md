@@ -629,6 +629,15 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   unknown, and unknown is live); the text of a JavaScript dialog an app page has open (`browser_dialog`: the page is frozen
   while it is open, so nothing can be asked of it first); and a marker inside a shadow root or a cross-site frame is not searched for.
 
+## When no code could be redeemed
+
+A computer holds at most 32 devices and takes at most 10 new ones an hour on each way in. A redeemer who meets either limit is given
+the one answer a wrong code gets, so a stranger learns nothing. The person MAKING the code is told instead, before a code is made and
+before a passkey proof is spent (`409 pairing_not_possible`, `mintBlock`): "This computer has 32 devices, the most it can hold. Remove
+one first: …" naming the device unused longest, or "10 devices were added in the last hour, the most this computer takes. Try again in
+N minutes." The hourly sentence is said only when both ways in are spent; a computer reached by one way alone hears nothing when that
+way is spent, and the code fails as it did before. A device past its idle time is ended first, so it never counts toward the 32.
+
 ## Revoking
 
 A carrier walk that proves the daemon at the paired address was replaced offers **Pair again** and opens

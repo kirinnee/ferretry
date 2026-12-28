@@ -128,3 +128,52 @@ describe('the Overview when the read fails', () => {
     await mounted.unmount();
   });
 });
+
+describe('the Overview when nothing was read from GitHub', () => {
+  const parts = (answer: unknown, projects: unknown) => (
+    <RouterProvider>
+      <ScreenHrefProvider href={href}>
+        {[OverviewRepositories, OverviewOpenPulls].map(Part => (
+          <Part
+            client={
+              {
+                call: async (route: string) => (route === 'GET /v1/pulls/watch' ? answer : projects),
+              } as unknown as PullsClient
+            }
+            daemon="box"
+            key={Part.name}
+            layout="wide"
+            onNavigate={() => undefined}
+            project={PROJECT}
+          />
+        ))}
+      </ScreenHrefProvider>
+    </RouterProvider>
+  );
+
+  it('never says "No open PRs" beside a sentence that says nothing was read: with local repositories the Repositories part says why, with none the PR part does', async () => {
+    const record = (repos: unknown[]) => [{ id: PROJECT, name: 'harbor', path: '/work/harbor', repos }];
+    const noAccount = overview(view({ watch: false, watchedBy: 'default', repos: [] }));
+    const local = await mount(parts(noAccount, record([{ path: 'web' }])));
+    await settleUntil(
+      () => local.container.querySelector('[data-overview-local-why]') !== null,
+      'the local sentence',
+      interact,
+    );
+    expect(local.container.textContent).toContain(
+      'No GitHub account is linked, so CI and pull requests are not shown.',
+    );
+    expect(local.container.textContent).not.toContain('No open PRs');
+    expect(local.container.querySelector('[data-overview-part="open-prs"]')).toBeNull();
+    await local.unmount();
+
+    const none = await mount(parts(noAccount, record([])));
+    await settleUntil(
+      () => none.container.querySelector('[data-overview-open-prs-empty]') !== null,
+      'the reason',
+      interact,
+    );
+    expect(none.container.textContent).not.toContain('No open PRs');
+    await none.unmount();
+  });
+});
