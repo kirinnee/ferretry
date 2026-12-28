@@ -71,6 +71,14 @@ describe('the daemon’s own look at listed names', () => {
     expect((await w.passed(['.profile', 'a.ts'], [], true)).files).toEqual(['.profile', 'a.ts']);
   });
 
+  test('Git’s own folder never passes, also when hidden files are asked for', async () => {
+    const w = await looking();
+    await put(w.project, { '.git/config': '', 'sub/.git/HEAD': '', '.gitignore': '', 'sub/a.ts': '' });
+    expect(
+      await w.passed(['.git/config', 'sub/.git/HEAD', '.gitignore', 'sub/a.ts'], ['.git', 'sub/.git', 'sub'], true),
+    ).toEqual({ files: ['.gitignore', 'sub/a.ts'], folders: ['sub'] });
+  });
+
   test('the project folder itself is judged each time: private or gone is refused, not answered', async () => {
     const w = await looking();
     await put(w.project, { 'a.ts': '' });

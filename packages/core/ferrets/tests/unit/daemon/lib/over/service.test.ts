@@ -27,6 +27,8 @@ function world(change: Partial<OverRecord> = {}) {
     } as OverRecord,
     known: true,
     declared: false,
+    /** It said it waits and named nothing that ends it. */
+    openWait: false,
     screen: 'clear' as ScreenFact,
     pending: 'none' as Tri,
     /** When Mailbox says the newest message but the judge's own question was typed, and the newest that is new work. */
@@ -63,7 +65,7 @@ function world(change: Partial<OverRecord> = {}) {
     nowMs: () => w.nowMs,
     binary: 'fy',
     record: ferret => (ferret === 'h' && w.known ? w.record : undefined),
-    declared: () => w.declared,
+    declared: () => (w.declared ? 'bound' : w.openWait ? 'open' : 'nothing'),
     screen: async () => {
       w.reads.screen += 1;
       return w.screen;
@@ -631,6 +633,40 @@ describe('after the question was answered', () => {
     w.service.turnEnded('h', 'none');
     registry(w, t0, 'idle', 18.5);
     should((await poll(w, t0, 25))?.over?.since).equal(at(t0, 18));
+    should(w.sent).have.length(1);
+  });
+
+  it('should be over at once, unasked, when a helper waits for nothing it can name, and stay so until the lead writes', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    w.openWait = true;
+    w.lastWords = 'I need the colour of the gate.';
+    w.service.turnEnded('h', 'none');
+    registry(w, t0, 'idle', 0);
+    // Not before it has been idle five seconds, as for every other word.
+    should(await poll(w, t0, 4)).eql({ asked: false, over: null });
+    const told = { asked: false, over: { since: at(t0, 0), lastWords: w.lastWords } };
+    should(await poll(w, t0, 5)).eql(told);
+    should(await poll(w, t0, 8)).eql(told);
+    w.handedAt = at(t0, 9);
+    w.workAt = at(t0, 9);
+    should((await poll(w, t0, 10))?.over).equal(null);
+    should(w.sent).have.length(0);
+  });
+
+  it('should be over when the answer to our question is such a wait', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    should((await poll(w, t0, 0))?.asked).equal(true);
+    // Declared before its turn ended: our question is still being answered.
+    w.openWait = true;
+    should(await poll(w, t0, 1)).eql({ asked: true, over: null });
+    goto(w, t0, 3);
+    w.service.turnEnded('h', 'none');
+    registry(w, t0, 'idle', 3.5);
+    should((await poll(w, t0, 10))?.over?.since).equal(at(t0, 3));
     should(w.sent).have.length(1);
   });
 

@@ -256,15 +256,31 @@ describe('fy rename', () => {
 
 describe('fy resume', () => {
   test('V-0376 revives the ferret and shows it, sending a message to deliver on revival', async () => {
-    const api = new RecordingApi({ get: fleet[0] });
+    const api = new RecordingApi({ get: sessionView({ id: 'lead', name: 'wren', state: 'stopped' }) });
     const { io, presenter } = capturedPresenter();
-    await new ResumeSessionController(api, presenter).execute('wren');
-    await new ResumeSessionController(api, presenter).execute('wren', { message: ' go on ' });
+    await new ResumeSessionController(api, presenter, 'fy').execute('wren');
+    await new ResumeSessionController(api, presenter, 'fy').execute('wren', { message: ' go on ' });
     expect(api.calls.filter(call => call.method === 'resume')).toEqual([
       { method: 'resume', args: ['wren', undefined] },
       { method: 'resume', args: ['wren', 'go on'] },
     ]);
     expect(io.out[0]).toContain('wren (lead)');
+  });
+
+  test('says that a living ferret did not get the words, names fy send, and resumes nothing; without words it is as before', async () => {
+    for (const state of ['idle', 'working', 'starting'] as const) {
+      const api = new RecordingApi({ get: sessionView({ id: 'lead', name: 'wren', state }) });
+      const { presenter } = capturedPresenter();
+      const subject = new ResumeSessionController(api, presenter, 'fy');
+      await expect(subject.execute('wren', { message: 'green' })).rejects.toThrow(
+        'wren is still alive, so there is nothing to resume and your words were NOT passed on. Use: fy send wren "<message>"',
+      );
+      expect(api.calls.filter(call => call.method === 'resume')).toEqual([]);
+      await subject.execute('wren', { message: '  ' });
+      expect(api.calls.filter(call => call.method === 'resume')).toEqual([
+        { method: 'resume', args: ['wren', undefined] },
+      ]);
+    }
   });
 });
 

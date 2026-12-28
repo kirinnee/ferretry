@@ -10,6 +10,7 @@ detect: ollama
 codex:
   models:
     - id: gpt-oss:20b
+      noPrice: 'Runs on your own computer through Ollama: there is no per-token price.'
       label: gpt-oss 20B
       tier: fast
       context: 128000
@@ -17,6 +18,7 @@ codex:
       defaultEffort: medium
       default: true
     - id: gpt-oss:120b
+      noPrice: 'Runs on your own computer through Ollama: there is no per-token price.'
       label: gpt-oss 120B
       tier: best
       context: 128000

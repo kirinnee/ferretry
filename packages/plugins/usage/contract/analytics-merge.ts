@@ -26,7 +26,7 @@ export class AnalyticsMergeError extends Error {
  * Every measure field of an aggregate row, DERIVED from the schema rather than listed: a measure the
  * protocol grows is merged the day it lands, instead of being silently dropped from a fleet view.
  */
-const NOT_MEASURES = new Set(['labels', 'sessions', 'rates', 'costGaps']);
+const NOT_MEASURES = new Set(['labels', 'sessions', 'rates', 'costGaps', 'costFloors']);
 const MEASURE_KEYS = Object.keys(AnalyticsAggregateResultSchema.shape).filter(
   key => !NOT_MEASURES.has(key),
 ) as AnalyticsMeasureKey[];
@@ -120,12 +120,14 @@ function mergeRow(
     ]),
   ) as { [K in AnalyticsMeasureKey]: AnalyticsMeasure };
   const costGaps = mergeCostGaps(left.costGaps, right.costGaps);
+  const costFloors = mergeCostGaps(left.costFloors, right.costFloors);
   return {
     labels: left.labels,
     sessions,
     rates: { stall: rate('stall'), failure: rate('failure'), completion: rate('completion') },
     ...measures,
     ...(costGaps === undefined ? {} : { costGaps }),
+    ...(costFloors === undefined ? {} : { costFloors }),
   };
 }
 

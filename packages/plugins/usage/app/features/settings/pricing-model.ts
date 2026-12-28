@@ -41,6 +41,9 @@ export const PROVIDER_LABELS = {
   zai: 'Z.ai (GLM)',
   minimax: 'MiniMax',
   alibaba: 'Alibaba (Qwen)',
+  google: 'Google (Gemini)',
+  mistral: 'Mistral',
+  xai: 'xAI (Grok)',
 } as const satisfies Readonly<Record<AnalyticsPricingProvider, string>>;
 
 export const RATE_LABELS = {
