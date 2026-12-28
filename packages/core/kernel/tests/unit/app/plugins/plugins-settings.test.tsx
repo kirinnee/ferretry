@@ -202,18 +202,13 @@ describe('the view', () => {
   it('says what a held switch waits for, and how long a restart has taken', () => {
     const held = draw(
       { ...FRESH, held: { etag: 'e1', changes: ['turns voice on'], madeBy: 'Made by your own save.' } },
-      { problem: 'It failed.' },
+      { problem: 'It failed.', waits: createElement('p', { 'data-test': 'waits' }, 'Waiting for your OK') },
     );
-    expect(held).toContain('Waiting for your confirmation');
-    expect(held).toContain('None of this is in effect yet. Confirm puts all of it into effect:');
-    expect(held).toContain('turns voice on');
-    expect(held).toContain('Made by your own save.');
-    expect(held).toContain('data-config-confirm="plugins.yaml"');
+    // What waits is one line from the shared part; the page has no Confirm and no list of its own.
+    expect(held).toContain('Waiting for your OK');
+    expect(held).not.toContain('data-config-confirm');
+    expect(held).not.toContain('Confirm puts all of it into effect');
     expect(held).toContain('It failed.');
-    // Without the etag of what waits there is nothing a yes could name.
-    expect(draw({ ...FRESH, held: { etag: undefined, changes: ['turns voice on'] } })).not.toContain(
-      'data-config-confirm',
-    );
     const restarting = { waiting: { streaming: 'off' as const }, phase: 'restarting' as const };
     expect(draw(restarting)).toContain('This page checks by itself');
     expect(draw(restarting, { slow: true })).toContain('taking longer than usual');

@@ -368,7 +368,6 @@ export function PluginsSettings({
       setBusy(id);
       setProblem(undefined);
       setConfirm(undefined);
-      setConfirming(IDLE);
       newest.current += 1;
       try {
         const answer: PluginSwitchAnswer = PluginSwitchAnswerSchema.parse(
