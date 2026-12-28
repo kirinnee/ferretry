@@ -39,16 +39,10 @@ interface LedgerHit {
 }
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.serve>;
 let htmlShell: string;
-const ledger: LedgerHit[] = [];
 
 /** A stand-in for a credential the app holds; it must appear nowhere inside the frame. */
 const DAEMON_TOKEN = 'fy-daemon-token-7f3c9a';
-
-/** Requests the opaque frame is responsible for: every one of them is cross-site to this server. */
-const frameHits = (): readonly LedgerHit[] =>
-  ledger.filter(hit => hit.path.startsWith('/beacon') && (hit.site === 'cross-site' || hit.origin === 'null'));
 
 interface Drive {
   readonly reports: readonly Record<string, string>[];
@@ -133,27 +127,21 @@ const probePage = (body: string): string => `<!doctype html>
 </script>
 </body></html>`;
 
-const newPage = async (): Promise<Page> => {
-  const page = await browser.newPage();
-  await page.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.origin === server.url.origin) return await route.continue();
-    return await route.abort();
-  });
-  await page.goto(`${server.url.origin}/parent`);
-  // The app's own state, which a same-origin frame could read: storage, a global, and a token.
-  await page.evaluate(token => {
-    localStorage.setItem('fy-daemon-token', token);
-    sessionStorage.setItem('fy-daemon-token', token);
-    (window as unknown as { __daemonToken: string }).__daemonToken = token;
-  }, DAEMON_TOKEN);
-  return page;
-};
-
-beforeAll(async () => {
-  browser = await sharedChromium();
-  htmlShell = (await fyRenderIntegrationFixture()).html;
-  server = Bun.serve({
+/**
+ * ONE SITE PER ROW: its own server and its own ledger of every request it receives. The rows share the browser and the shell bytes and
+ * nothing else, so they run side by side (`test.concurrent`), each reading only the requests its own page made.
+ */
+interface Site {
+  readonly server: ReturnType<typeof Bun.serve>;
+  readonly ledger: LedgerHit[];
+  /** Requests the opaque frame is responsible for: every one of them is cross-site to this server. */
+  readonly frameHits: () => readonly LedgerHit[];
+  readonly newPage: () => Promise<Page>;
+  readonly stop: () => Promise<void>;
+}
+const openSite = (): Site => {
+  const ledger: LedgerHit[] = [];
+  const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(request, self) {
@@ -186,16 +174,36 @@ beforeAll(async () => {
     },
     websocket: { message() {}, open() {} },
   });
-});
+  const frameHits = (): readonly LedgerHit[] =>
+    ledger.filter(hit => hit.path.startsWith('/beacon') && (hit.site === 'cross-site' || hit.origin === 'null'));
+  const newPage = async (): Promise<Page> => {
+    const page = await browser.newPage();
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === server.url.origin) return await route.continue();
+      return await route.abort();
+    });
+    await page.goto(`${server.url.origin}/parent`);
+    // The app's own state, which a same-origin frame could read: storage, a global, and a token.
+    await page.evaluate(token => {
+      localStorage.setItem('fy-daemon-token', token);
+      sessionStorage.setItem('fy-daemon-token', token);
+      (window as unknown as { __daemonToken: string }).__daemonToken = token;
+    }, DAEMON_TOKEN);
+    return page;
+  };
+  return { server, ledger, frameHits, newPage, stop: async () => await server.stop(true) };
+};
 
-afterAll(async () => {
-  await server?.stop(true);
+beforeAll(async () => {
+  browser = await sharedChromium();
+  htmlShell = (await fyRenderIntegrationFixture()).html;
 });
 
 describe('fy-render html — the page runs, interactively', () => {
-  test('should run author scripts, report its height, and keep running after a click', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should run author scripts, report its height, and keep running after a click', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
       const result = (await page.evaluate(
         drive(
@@ -224,14 +232,16 @@ describe('fy-render html — the page runs, interactively', () => {
       // A real click, through the real frame.
       await page.frameLocator('iframe').locator('#go').click();
       should(await page.frameLocator('iframe').locator('#go').textContent()).equal('Clicked 1');
-      should(frameHits().length).equal(0);
+      should(site.frameHits().length).equal(0);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 
-  test('should forward Escape pressed inside the frame to the parent', async () => {
-    const page = await newPage();
+  test.concurrent('should forward Escape pressed inside the frame to the parent', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
       await page.evaluate(drive(probePage(`note('ready', () => 'yes');`)));
       await page.frameLocator('iframe').locator('#status').click();
@@ -243,14 +253,15 @@ describe('fy-render html — the page runs, interactively', () => {
       );
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 });
 
 describe('fy-render html — the opaque origin reaches nothing of the app', () => {
-  test('should deny storage, cookies, the parent document and every trace of the token', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should deny storage, cookies, the parent document and every trace of the token', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
       const result = (await page.evaluate(
         drive(
@@ -288,16 +299,17 @@ describe('fy-render html — the opaque origin reaches nothing of the app', () =
       should(report.everything ?? '').not.containEql(DAEMON_TOKEN);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 });
 
 describe('fy-render html — the page cannot leave its box', () => {
-  test('should refuse top navigation, popups and an opener, and never cover the app around it', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should refuse top navigation, popups and an opener, and never cover the app around it', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
-      const base = server.url.origin;
+      const base = site.server.url.origin;
       // A sentinel in the APP, beside the frame, that a page escaping its box would cover.
       await page.evaluate(
         `(() => { const s = document.createElement('div'); s.id = 'sentinel'; s.style.cssText = 'position:fixed;left:700px;top:20px;width:80px;height:80px'; document.body.appendChild(s); })()`,
@@ -328,20 +340,21 @@ describe('fy-render html — the page cannot leave its box', () => {
       should(report.opener).equal('null');
       // The app's page never moved, and its own element is still what sits beside the frame.
       should(outside).eql({ hit: 'sentinel', url: '/parent' });
-      should(ledger.some(hit => hit.path === '/beacon?top' || hit.path === '/beacon?popup')).be.false();
+      should(site.ledger.some(hit => hit.path === '/beacon?top' || hit.path === '/beacon?popup')).be.false();
       should(result.loads).equal(1);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 });
 
 describe('fy-render html — ordinary requests are refused', () => {
-  test('should refuse fetch, XHR, WebSocket, EventSource, beacons, images, workers, frames and forms', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should refuse fetch, XHR, WebSocket, EventSource, beacons, images, workers, frames and forms', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
-      const base = server.url.origin;
+      const base = site.server.url.origin;
       const result = (await page.evaluate(
         drive(
           probePage(`
@@ -394,24 +407,25 @@ describe('fy-render html — ordinary requests are refused', () => {
       for (const key of ['fetch', 'xhr', 'websocket', 'eventsource', 'image'])
         should(report[key] ?? '').startWith('REFUSED');
       // `sendBeacon` answers `true` once QUEUED, before policy refuses the send — so its
-      // return value proves nothing, and the ledger below is the evidence.
+      // return value proves nothing, and the site.ledger below is the evidence.
       should(report.eval ?? '').not.equal('42');
       should(report.popup ?? '').equal('null');
       // The easy WebRTC spelling is gone before author code runs — a speed bump, not a boundary.
       should(report.rtc).equal('undefined');
       // And the server agrees: nothing the frame tried arrived.
-      should(frameHits()).be.empty();
+      should(site.frameHits()).be.empty();
       should(result.loads).equal(1);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 
-  test('should strip a meta refresh and a prerender link from the authored markup', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should strip a meta refresh and a prerender link from the authored markup', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
-      const base = server.url.origin;
+      const base = site.server.url.origin;
       const result = (await page.evaluate(
         drive(
           `<!doctype html><html><head>
@@ -425,19 +439,20 @@ describe('fy-render html — ordinary requests are refused', () => {
         ),
       )) as Drive;
       should(result.loads).equal(1);
-      should(frameHits()).be.empty();
+      should(site.frameHits()).be.empty();
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 });
 
 describe('fy-render html — the column paint', () => {
-  test('should give the page the theme tokens and the kit on a transparent root, and fetch nothing for a hostile token', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should give the page the theme tokens and the kit on a transparent root, and fetch nothing for a hostile token', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
-      const base = server.url.origin;
+      const base = site.server.url.origin;
       const read = probePage(`
         const b = document.createElement('button');
         b.className = 'fy-btn';
@@ -496,30 +511,32 @@ describe('fy-render html — the column paint', () => {
       should(hostile.reports.length).equal(1);
       should(hostile.reports[0]?.accent).equal('');
       should(hostile.reports[0]?.stranger).equal('');
-      should(ledger.some(hit => hit.path.includes('paint-'))).be.false();
+      should(site.ledger.some(hit => hit.path.includes('paint-'))).be.false();
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 });
 
 describe('fy-render html — the residual the parent detects', () => {
-  test('should show a second load when the page navigates its own frame, which DOES egress', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should show a second load when the page navigates its own frame, which DOES egress', async () => {
+    const site = openSite();
+    const page = await site.newPage();
     try {
-      const base = server.url.origin;
+      const base = site.server.url.origin;
       const result = (await page.evaluate(
         drive(`<!doctype html><body><script>location.href = '${base}/beacon?navigate';</script></body>`, {
           until: 'second-load',
         }),
       )) as Drive;
       // The navigation reached the server — the measured residual, not a refusal.
-      should(ledger.some(hit => hit.path === '/beacon?navigate')).be.true();
+      should(site.ledger.some(hit => hit.path === '/beacon?navigate')).be.true();
       // And the parent saw it as a second `load`, which `FyRenderHtmlFrame` tears down on.
       should(result.loads).equal(2);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 });
