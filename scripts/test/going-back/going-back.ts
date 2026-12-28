@@ -268,6 +268,9 @@ try {
   await seedFerret();
   let d = await boot(NEW);
   console.log(`# new build ${NEW} on ${home}`);
+  // Work is off until somebody turns it on: here the owner does, at the machine.
+  const work = await call(d, 'PUT', '/v1/config/file', { path: 'plugins.yaml', text: 'work: on\n' });
+  check('new: Work is turned on', work.status === 200, work.text);
   const topic = await call(d, 'POST', '/v1/topics', TOPIC_BODY);
   check('new: the topic is made', topic.status === 200 && topic.json?.id === 'A1', topic.text);
   for (const name of names) {
