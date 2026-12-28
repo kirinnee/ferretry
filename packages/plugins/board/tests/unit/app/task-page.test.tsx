@@ -237,6 +237,20 @@ describe('a Discovery and the tasks that come from it', () => {
     expect(went).toEqual([expect.stringMatching(/F12$/u)]);
   });
 
+  it('says what the task changes, with every sign of it in sight, and that the wish it came from goes on', async () => {
+    const origin = { kind: 'discovery', of: 'F12', change: 'the lid gets a ring\u200B of rubber' };
+    const { root } = await open(
+      next('F13', { work: { kind: 'make', stage: 'triage', origin } }),
+      discovery({ next: ['F13'] }, { goesOn: { open: 1, total: 1 } }),
+    );
+    await openTab(root, 'from-discovery');
+    const line = root.querySelector('[data-what-it-changes]')?.textContent ?? '';
+    expect(line).toStartWith('What it changes: the lid gets a ring');
+    expect(line).not.toContain('\u200B');
+    expect(line).toMatch(/200B/iu);
+    expect(page(root)).toContain('Goes on in &F13');
+  });
+
   it('says so when the Discovery has no answer yet, or cannot be seen here', async () => {
     const early = await open(next('F13'), boardTask('F12', { work: { kind: 'find-out', stage: 'triage' } }));
     await openTab(early.root, 'from-discovery');

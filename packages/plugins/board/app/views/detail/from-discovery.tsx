@@ -3,6 +3,7 @@
  * live from the board and never a copy, and the ways to the whole of it and to its design. {@link NextTasks}, on the Discovery: the tasks it ended
  * with and where each stands, so an answered wish never looks finished while its work is still open.
  */
+import { everySignSeen } from '@ferretry/std';
 import type { ReactNode } from 'react';
 import { formatTaskRef, type TaskView } from '../../../contract/index.ts';
 import { useBoardTask, useBoardTasks } from '../../hooks/use-board.ts';
@@ -44,6 +45,12 @@ function DesignLink({ store, machine, onNavigate, discovery }: Reads & { readonl
   );
 }
 
+/** The one line a Discovery gave its next task: what it changes. It is what decides whether the task needs a yes, so a person reads every sign of it. */
+export function WhatItChanges({ task }: { readonly task: TaskView }): ReactNode {
+  const change = task.work.origin?.kind === 'discovery' ? task.work.origin.change : undefined;
+  return change === undefined ? null : <p data-what-it-changes="">What it changes: {everySignSeen(change)}</p>;
+}
+
 export function FromDiscovery({ id, ...reads }: Reads & { readonly id: string }): ReactNode {
   const { store, machine, onNavigate } = reads;
   const { task, missing, status, error } = useBoardTask(store, machine, id);
@@ -70,7 +77,7 @@ export function FromDiscovery({ id, ...reads }: Reads & { readonly id: string })
         >
           {ref} {task.title}
         </button>
-        <span className="fy-board-detail__quiet">{laneNameOf(task.lane)}</span>
+        <span className="fy-board-detail__quiet">{laneWords(task, laneNameOf(task.lane))}</span>
         <DesignLink {...reads} discovery={task} />
       </div>
       {text === null ? (

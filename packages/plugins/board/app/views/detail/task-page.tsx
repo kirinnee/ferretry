@@ -46,7 +46,7 @@ import {
   prIconName,
   TermsTable,
 } from './board-detail-sections.tsx';
-import { FromDiscovery, NextTasks } from './from-discovery.tsx';
+import { FromDiscovery, NextTasks, WhatItChanges } from './from-discovery.tsx';
 import { Situation } from './situation.tsx';
 import { Facts, SpecVersions, TriageSection } from './work-sections.tsx';
 
@@ -299,10 +299,14 @@ export function TaskPage({
       </div>
     ),
     plans: () => <WrittenDocument kind="plans" task={task} text={texts.plans ?? ''} />,
-    'from-discovery': () =>
-      from.map(id => (
-        <FromDiscovery id={id} key={id} machine={machine.connection} onNavigate={onNavigate} store={store} />
-      )),
+    'from-discovery': () => (
+      <>
+        <WhatItChanges task={task} />
+        {from.map(id => (
+          <FromDiscovery id={id} key={id} machine={machine.connection} onNavigate={onNavigate} store={store} />
+        ))}
+      </>
+    ),
     discovery: () => (
       <>
         {texts.discovery === null ? null : <WrittenDocument kind="discovery" task={task} text={texts.discovery} />}
