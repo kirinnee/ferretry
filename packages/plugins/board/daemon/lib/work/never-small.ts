@@ -6,6 +6,8 @@
  * A word too many costs the owner one more yes; a word too few skips a yes about the sign-in, so the list errs on the side of asking.
  */
 interface NeverSmall {
+  /** What a file of it touches, as a question to its ferret names it; absent: it is asked about by its size alone. */
+  readonly what?: Touched;
   /** Whole words of a path (`src/auth/login-form.ts` has src, auth, login, form, ts), or two neighbours joined (`sign-in`). */
   readonly words: readonly string[];
   readonly paths: readonly RegExp[];
@@ -16,9 +18,13 @@ interface NeverSmall {
   readonly everyFile?: true;
 }
 
+/** What a changed file belongs to, by its name: three of the owner's four (a name never says that something is deleted), and how data is stored. */
+export type Touched = 'the sign-in' | 'money' | 'going live' | 'how data is stored';
+
 const NEVER_SMALL: readonly NeverSmall[] = [
   {
     // Sign-in or access.
+    what: 'the sign-in',
     words: [
       ...['auth', 'authn', 'authz', 'oauth', 'oidc', 'saml', 'sso', 'jwt', 'mfa', '2fa', 'otp', 'totp', 'csrf', 'cors'],
       ...[
@@ -70,6 +76,7 @@ const NEVER_SMALL: readonly NeverSmall[] = [
   },
   {
     // Money.
+    what: 'money',
     words: [
       ...[
         'payment',
@@ -93,6 +100,7 @@ const NEVER_SMALL: readonly NeverSmall[] = [
   },
   {
     // Stored data.
+    what: 'how data is stored',
     words: [
       ...[
         'migration',
@@ -126,6 +134,7 @@ const NEVER_SMALL: readonly NeverSmall[] = [
   },
   {
     // The deploy.
+    what: 'going live',
     words: [
       ...[
         'deploy',
@@ -197,19 +206,25 @@ const wordsOf = (text: string): ReadonlySet<string> => {
 const LOOKS = /\.(?:css|scss|less|svg|png|jpe?g|gif|webp|ico|md|mdx|txt|rst)$/iu;
 
 /** Whether a path is a test: it changes nothing a person uses. */
-const isTestPath = (path: string): boolean =>
+export const isTestPath = (path: string): boolean =>
   /(?:^|\/)(?:tests?|__tests__|spec|specs)\//iu.test(path) || /[._-](?:test|spec)\.[^/]+$/iu.test(path);
 
-/** Whether a file of this name is one of them. */
-export const pathNeverSmall = (path: string): boolean => {
+const kindsOfPath = (path: string): readonly NeverSmall[] => {
   const words = wordsOf(path);
   const harmless = LOOKS.test(path) || isTestPath(path);
-  return NEVER_SMALL.some(
+  return NEVER_SMALL.filter(
     kind =>
       (kind.everyFile === true || !harmless) &&
       (kind.words.some(word => words.has(word)) || kind.paths.some(pattern => pattern.test(path))),
   );
 };
+
+/** Whether a file of this name is one of them. */
+export const pathNeverSmall = (path: string): boolean => kindsOfPath(path).length > 0;
+
+/** What a file of this name touches. A NET WITH HOLES: a name need not say it, and a file that says it may hold a title alone. So it is a reason to ask, never to refuse. */
+export const pathTouches = (path: string): Touched | undefined =>
+  kindsOfPath(path).find(kind => kind.what !== undefined)?.what;
 
 /** Whether a line speaks of one of them. */
 export const lineNeverSmall = (line: string): boolean => {

@@ -65,6 +65,25 @@ describe('the item about a design', () => {
       'makes a decision you have not',
     );
   });
+  test('what to weigh before the yes is ONE paragraph that begins as a spec’s does, the decisions under it; with nothing to weigh there is none', () => {
+    const reason = (code: string) => ({ code, text: 'why' });
+    const reasons = ['owner-idea', 'hard-to-undo-risk', 'design-unsettled'].map(
+      reason,
+    ) as DesignItem['body']['reasons'];
+    const weigh =
+      '**Before you say yes:** The work can touch data, money or something people use now, or is hard to undo. You were asked about an earlier version and did not say yes to it.';
+    expect(designItemWords(item({ reasons })).whereWeAre.split('\n\n').at(-1)).toBe(weigh);
+    const decisions = [{ page: 'rain', words: 'a second tank' }];
+    expect(designItemWords(item({ reasons, decisions })).whereWeAre.split('\n\n').slice(-2)).toEqual([
+      `${weigh} The design makes a decision you have not made yet, in its own words:`,
+      '- a second tank (on the page “The rain”)',
+    ]);
+    const plain = designItemWords(
+      item({ reasons: [reason('owner-idea')] as DesignItem['body']['reasons'] }),
+    ).whereWeAre;
+    expect(plain).not.toContain('Before you say yes');
+    expect(plain).toEndWith('Its first page is “The start”.');
+  });
   test('a later version says which one counts until then', () => {
     expect(designItemWords(item({}, { inForce: 2 })).whereWeAre).toContain(
       'Version 2 counts until you say yes to this one.',

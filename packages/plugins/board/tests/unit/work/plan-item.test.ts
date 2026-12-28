@@ -58,6 +58,18 @@ const taken = (item: ReturnType<typeof words>) => {
 };
 
 describe('the words of "Approve the spec"', () => {
+  it('should say first that work has begun, with its open pull requests, and say nothing of it when there are none', () => {
+    const pull = (number: number) => ({ url: `https://github.com/o/r/pull/${String(number)}`, number });
+    const { whereWeAre } = words({ pulls: [pull(2)] });
+    should(whereWeAre).startWith(
+      'Work on it has begun already and is not merged: [pull request 2](https://github.com/o/r/pull/2).\n\n',
+    );
+    // The agenda takes the item with the link in it.
+    should(taken(words({ pulls: [pull(2)] })).context).containEql('What I need from you');
+    should(words({ pulls: [1, 2, 3, 4, 5].map(pull) }).whereWeAre).containEql('pull/3) and 2 more.');
+    should(words().whereWeAre).not.containEql('begun already');
+    should(words({ pulls: [] }).whereWeAre).equal(words().whereWeAre);
+  });
   it('should say the wish, the goals without their ids, and nothing to look at when there is no real reason', () => {
     const item = words();
 

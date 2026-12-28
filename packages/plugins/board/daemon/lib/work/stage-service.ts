@@ -91,6 +91,7 @@ import { lessThanTheWish, recordOf } from './triage-given.ts';
 import { withAnswer } from './answer-rules.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo } from './owner-go.ts';
+import { backToTriage, GREW_REASON, isTinyAtWork } from './outgrown.ts';
 import { requireTopic, topicTaken } from './threads.ts';
 import { builtByMerge } from './github-moves.ts';
 import {
@@ -304,14 +305,20 @@ export class WorkService {
       const stood = await this.requireTask(id);
       await this.requireMayMove(caller, stood);
       const words = await this.laterWordsOf(stood);
-      const task = readyForTriage(askedLater(stood, words, MAX_ASK_LENGTH));
+      const ready = readyForTriage(askedLater(stood, words, MAX_ASK_LENGTH));
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
       }
-      const judged = recordOf(task, given);
+      const judged = recordOf(
+        ready,
+        given,
+        isTinyAtWork(ready) ? { loops: this.ports.loops?.asked() === true } : undefined,
+      );
       if (!judged.ok) throw refusal(judged.error);
       const record = judged.value;
+      const back = backToTriage(ready, record, request.loop?.answer === 'yes');
+      const task = back ?? ready;
       if (caller.kind === 'ferret') {
         const never = neverTinyRefusal(
           await this.withBesideOf(task, record),
@@ -334,13 +341,14 @@ export class WorkService {
         record,
         words,
         topic,
-        child: triageChildOf(task, (await this.judgedTriage(task, record, caller)).route),
+        grew: back !== undefined,
+        child: triageChildOf(task, (await this.judgedTriage(task, record, caller, back !== undefined)).route),
       };
     });
     if ('twin' in planned) return planned.twin;
-    const { record, words, topic } = planned.value;
+    const { record, words, topic, grew } = planned.value;
     // Loop or no loop is decided BEFORE the task is written, so a task that reaches work is never seen without it.
-    const loop = await this.loopOf(id, record, request.loop, caller);
+    const loop = await this.loopOf(id, record, request.loop, caller, grew);
     if (loop?.ok === true && loop.changed) await this.ports.loops?.decide(id, loop.decision);
     let queued = false;
     // A triage that may send the task to work reads the STORED clash waits, as every move into work does: it takes the dependency section.
@@ -353,13 +361,20 @@ export class WorkService {
         id,
         async (current, reserved) => {
           const read = this.requireCard(current, id);
-          const held = readyForTriage(askedLater(read, words, MAX_ASK_LENGTH));
+          const ready = readyForTriage(askedLater(read, words, MAX_ASK_LENGTH));
+          const back = backToTriage(ready, record, request.loop?.answer === 'yes');
+          const held = back ?? ready;
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
           await this.requireMayMove(caller, held);
           // Another write may have put it on a topic, or under a task, since it was read above.
           const taken = topic === undefined ? undefined : topicTaken(held, topic.id);
           if (taken !== undefined) throw new BoardError('invalid', taken);
-          const decided = await this.triagedOf(topic === undefined ? held : { ...held, topic }, record, caller);
+          const decided = await this.triagedOf(
+            topic === undefined ? held : { ...held, topic },
+            record,
+            caller,
+            back !== undefined,
+          );
           if (!decided.ok) throw refusal(decided.error);
           // A title somebody set stays, whoever triages: judged on the row as it is stored, for `held` may have the name of a later message.
           const named =
@@ -402,7 +417,7 @@ export class WorkService {
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
-          const back =
+          const returned =
             read.work.stage === held.work.stage
               ? named
               : withEvent(
@@ -411,13 +426,13 @@ export class WorkService {
                     type: 'staged',
                     from: read.work.stage,
                     to: 'triage',
-                    reason: 'it had no triage: it gets one now',
+                    reason: back === undefined ? 'it had no triage: it gets one now' : GREW_REASON,
                     lane,
                   },
                   { now, actor },
                 );
           const titled =
-            named === held ? back : withEvent(back, { type: 'field-edited', field: 'title' }, { now, actor });
+            named === held ? returned : withEvent(returned, { type: 'field-edited', field: 'title' }, { now, actor });
           // What they wrote for the question before is no word for this work (`onHisWord`).
           const newest = words.at(-1);
           const since =
@@ -473,6 +488,7 @@ export class WorkService {
           const response = await this.responseOf(stored, born, {
             route: decided.value.route,
             made: born.map(each => ({ id: each.id })),
+            ...(back === undefined ? {} : { grew: true as const }),
             ...this.stillOnRounds(held, loop?.decision),
             ...(waitsAbove === undefined ? {} : { next: heldAboveSentence(held, waitsAbove) }),
           });
@@ -579,7 +595,14 @@ export class WorkService {
    * What the triage's loop answer comes to: the decision to write, a refusal, or `undefined` when nothing is asked (no port, a task that is not
    * a make task, Loops off). A make task is triaged WITH the answer unless it already has one; the owner's word stands against a ferret's.
    */
-  private async loopOf(id: TaskId, record: TriageRecord, answer: LoopAnswer | undefined, caller: BoardCaller) {
+  private async loopOf(
+    id: TaskId,
+    record: TriageRecord,
+    answer: LoopAnswer | undefined,
+    caller: BoardCaller,
+    /** A tiny task that grew: a ferret's "no loop" was one for the tiny one. */
+    grew: boolean,
+  ) {
     const loops = this.ports.loops;
     // Loops off: nothing is asked, and an answer given all the same is not written.
     if (loops === undefined || !loops.asked() || record.kind !== 'make') return undefined;
@@ -587,7 +610,8 @@ export class WorkService {
     // A file that cannot be read asks nothing and writes nothing: a review is asked for as before (the file's own promise).
     if (prior === 'unreadable') return undefined;
     if (answer === undefined) {
-      if (prior === undefined) throw new BoardError('invalid', LOOP_ASKED_WORDS);
+      if (prior === undefined || (grew && prior.loop === 'no' && prior.by !== 'owner'))
+        throw new BoardError('invalid', LOOP_ASKED_WORDS);
       return { ok: true, decision: prior, changed: false } as const;
     }
     const change = await this.loopChanged(await this.requireTask(id), prior, answer, caller);
@@ -1247,8 +1271,8 @@ export class WorkService {
   }
 
   /** The record as the stage rules judge it. */
-  private async triagedOf(task: Task, record: TriageRecord, caller: BoardCaller) {
-    return triagedWork(task, record, { ...(await this.triageFacts(task)), byOwner: caller.kind === 'owner' });
+  private async triagedOf(task: Task, record: TriageRecord, caller: BoardCaller, grew: boolean) {
+    return triagedWork(task, record, { ...(await this.triageFacts(task, grew)), byOwner: caller.kind === 'owner' });
   }
 
   /** `task` and every task above it from the store, the top task last. */
@@ -1311,17 +1335,18 @@ export class WorkService {
   }
 
   /** Whether the record is acceptable for the task as it stands, before the write reserves anything for its route. */
-  private async judgedTriage(task: Task, record: TriageRecord, caller: BoardCaller) {
-    const decided = await this.triagedOf(task, record, caller);
+  private async judgedTriage(task: Task, record: TriageRecord, caller: BoardCaller, grew: boolean) {
+    const decided = await this.triagedOf(task, record, caller, grew);
     if (!decided.ok) throw refusal(decided.error);
     return decided.value;
   }
 
-  private async triageFacts(task: Task) {
-    // Live work under the task, or live work its triage made wherever it sits now (a reparent does not free the route).
+  private async triageFacts(task: Task, grew: boolean) {
+    // Live work under the task, or live work its triage made wherever it sits now (a reparent does not free the route). The parts that
+    // helpers have of a tiny task that grew are no reason to leave it without a plan.
     const made = task.work.made ?? [];
     const kept = [
-      ...(await this.ports.store.childrenOf([task.id])),
+      ...(grew ? [] : await this.ports.store.childrenOf([task.id])),
       ...(made.length === 0 ? [] : await this.ports.store.many(made)),
     ];
     return { hasChildren: kept.some(child => child.dropped === null) };
