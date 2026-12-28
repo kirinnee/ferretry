@@ -421,7 +421,6 @@ export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
 export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
 export {
-  AddressesStay,
   type LinkPlace,
   LinkPlaceProvider,
   type OwnPage,

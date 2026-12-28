@@ -66,7 +66,7 @@ describe('what the thing of a link is called', () => {
     const stop = pages.watch(FERRET, () => {});
     await tick();
     const page = pages.find('https://github.com/octo/demo/pull/9', FERRET);
-    expect([page?.name, page?.title]).toEqual(['Pull request octo/demo#9', 'Water the roses']);
+    expect(page?.name).toBe('Pull request octo/demo#9: Water the roses');
     const view = await mount(<p>{page?.label?.() as ReactNode}</p>);
     const label = () => view.container.querySelector('[data-link-label]');
     expect(label()?.textContent).toBe('#9 Water the roses, CI running');
@@ -78,7 +78,7 @@ describe('what the thing of a link is called', () => {
     });
     expect(label()?.textContent).toBe('#9 Water the roses, CI passing');
     // A link drawn from now on has the new words.
-    expect(pages.find('https://github.com/octo/demo/pull/9', FERRET)?.title).toBe('Another title');
+    expect(pages.find('https://github.com/octo/demo/pull/9', FERRET)?.name).toContain('Another title');
     await view.unmount();
     stop();
     expect(state.listeners.size).toBe(0);
@@ -102,7 +102,6 @@ describe('what the thing of a link is called', () => {
     await tick();
     const page = old.find('https://github.com/octo/demo/pull/9', FERRET);
     expect(page?.name).toBe('Pull request octo/demo#9');
-    expect(page?.title).toBeUndefined();
     expect(page?.label).toBeUndefined();
     end();
   });
@@ -113,7 +112,7 @@ describe('what the thing of a link is called', () => {
     const stop = pages.watch(FERRET, () => {});
     await tick();
     const page = pages.find('https://github.com/octo/demo/pull/9', FERRET);
-    expect(page?.title).toBeUndefined();
+    expect(page?.name).toBe('Pull request octo/demo#9');
     const view = await mount(<p>{page?.label?.() as ReactNode}</p>);
     expect(view.container.textContent).toContain('<U+202E>');
     expect(view.container.textContent).toContain('…');

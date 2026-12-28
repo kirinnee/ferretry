@@ -35,10 +35,8 @@ export type LinkPlace = { readonly ferret: string } | { readonly project: string
 
 /** The page Ferretry has for one address, in one place. */
 export interface OwnPage {
-  /** What it is, for the tooltip: "Pull request octo/demo#12". Ours: no word of it is a stranger's. */
+  /** What it is, for the tooltip: "Pull request octo/demo#12". */
   readonly name: string;
-  /** What its author called it, for the tooltip, once that is known. */
-  readonly title?: string | undefined;
   /** The whole page's address in this app. */
   readonly to: string;
   /** Opens it as a tab beside the chat on screen; `false` where there is no such column (a phone, a page that is no chat): `to` is then the way. */
@@ -82,20 +80,6 @@ export function LinkPlaceProvider({
   );
   return <Place.Provider value={place}>{children}</Place.Provider>;
 }
-
-const Stay = createContext(false);
-
-/**
- * AROUND A TEXT THAT IS APPROVED (a plan, a request, a question of rights): a link below keeps its address as its words, letter for letter.
- * A title is written by whoever opened the pull request, and in such a text it would stand in the sentence a person says yes to. The press
- * still opens the page here. Off unless a surface says so; whether a text is one of these is that surface's to know.
- */
-export function AddressesStay({ children }: { readonly children: ReactNode }) {
-  return <Stay.Provider value={true}>{children}</Stay.Provider>;
-}
-
-/** Whether the links here keep their addresses. */
-export const useAddressesStay = (): boolean => useContext(Stay);
 
 const never = (): (() => void) => () => undefined;
 
