@@ -276,14 +276,23 @@ test('A STOP MUST STOP: a program that moved to another group of its ferret whil
   expect(w.live.size).toBe(0);
 });
 
-test('A STOP MUST STOP: a program in a group nobody can place is not signalled, and never said to be gone', async () => {
-  for (const place of ['build-of-somebody.scope', '']) {
+test('A STOP MUST STOP: a program below the pane that moves itself to a group of its own meanwhile is ended there', async () => {
+  for (const place of ['run-1.scope', '']) {
     const w = world([row(10, 1), row(11)], [11]);
     const named = await nameDoomed(w.host, [10], owned, 'own');
     w.live.set(11, { ...row(11, 1), scope: place === '' ? '' : path(place) });
-    await expect(patient(w, named)).rejects.toThrow('pid 11 still runs');
-    expect(w.signals).toEqual(['SIGTERM:10']);
+    await patient(w, named);
+    expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+    expect(w.live.size).toBe(0);
   }
+});
+
+test('A STOP MUST STOP: a program known by its group alone that left it is not signalled, and never said to be gone', async () => {
+  const w = world([row(10, 1), row(77, 1)]);
+  const named = await nameDoomed(w.host, [10], owned, 'own');
+  w.live.set(77, { ...row(77, 1), scope: path('run-1.scope') });
+  await expect(patient(w, named)).rejects.toThrow('pid 77 still runs');
+  expect(w.signals).toEqual(['SIGTERM:10']);
 });
 
 test('A STOP MUST STOP: a read that fails is not a program that ended', async () => {
@@ -354,18 +363,14 @@ test('A STOP MUST STOP: a pane that tmux takes into its own group while the stop
   expect(w.signals).toEqual(['SIGTERM:10']);
 });
 
-test('A STOP MUST STOP: a program below the pane that nobody can place gets no signal, and is said while it runs', async () => {
-  const w = world([row(10, 1), inGroup(11, 10, 'build-of-the-ferret.scope')], [11]);
-  await expect(patient(w, await nameDoomed(w.host, [10], owned, 'own'))).rejects.toThrow(
-    'could not prove whose pid 11 is, so it got no signal',
+test('A STOP MUST STOP: a program below the pane that had put itself in a group of its own is ended with what it started', async () => {
+  const w = world(
+    [row(10, 1), inGroup(11, 10, 'run-1.scope'), inGroup(12, 11, 'run-1.scope'), row(13, 10, other)],
+    [11, 12, 13],
   );
-  expect(w.signals).toEqual(['SIGTERM:10']);
-  // It ends by itself with the window: then there is nothing left to say.
-  const quiet = world([row(10, 1), inGroup(11, 10, 'build-of-the-ferret.scope')], [11]);
-  const named = await nameDoomed(quiet.host, [10], owned, 'own');
-  quiet.live.delete(11);
-  await patient(quiet, named);
-  expect(quiet.signals).toEqual(['SIGTERM:10']);
+  await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGTERM:12']);
+  expect([...w.live.keys()]).toEqual([13]);
 });
 
 test('A STOP MUST STOP: a pane number given to another process while its tree is read names no stranger', async () => {
@@ -461,15 +466,31 @@ test('A STOP MUST STOP: a number given to a stranger before the second look clai
   expect(await nameDoomed(w.host, named, undefined, 'own')).toEqual([]);
 });
 
-test('A STOP MUST STOP: what a program that nobody can place starts is not ours by that program’s own group', async () => {
-  const w = world([row(10, 1), inGroup(11, 10, 'build.scope')], [11]);
+test('A STOP MUST STOP: the person’s own browser, opened by the ferret, keeps running with all it started, and is named in one line', async () => {
+  const browser = 'app-browser-11.scope';
+  // Its first helper was started before the browser took its own group, so it still stands in the ferret's.
+  const w = world(
+    [row(10, 1), inGroup(11, 10, browser), row(12, 11), inGroup(13, 11, browser), row(14)],
+    [11, 12, 13, 14],
+  );
+  const left: string[] = [];
+  await patient(w, await nameDoomed(w.host, [10], owned, 'own', (pid, group) => left.push(`${pid} ${group}`)));
+  expect(w.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:14']);
+  expect([...w.live.keys()]).toEqual([11, 12, 13]);
+  expect(left).toEqual([`11 ${browser}`]);
+});
+
+test('A STOP MUST STOP: a browser that takes its own group while the stop is on is left alone too', async () => {
+  const w = world([row(10, 1), row(11)], [11]);
   const named = await nameDoomed(w.host, [10], owned, 'own');
-  w.live.set(12, inGroup(12, 11, 'build.scope'));
-  w.host.tree = async root =>
-    ({ kind: 'read', rows: root === 11 ? [w.live.get(12)] : [] }) as unknown as Awaited<ReturnType<typeof w.host.tree>>;
-  const again = await nameDoomed(w.host, named, owned, 'own');
-  expect(again.filter(process => process.pid > 10).map(process => [process.pid, process.unproven])).toEqual([
-    [11, true],
-    [12, true],
-  ]);
+  w.live.set(11, inGroup(11, 10, 'app-browser-11.scope'));
+  await patient(w, named);
+  expect(w.signals).toEqual(['SIGTERM:10']);
+});
+
+test('A STOP MUST STOP, LIMITS OFF: a pane inside a desktop terminal’s group is ended with all below it', async () => {
+  const terminal = 'app-terminal-5.scope';
+  const w = world([inGroup(10, 1, terminal), inGroup(11, 10, terminal)], [11]);
+  await patient(w, await nameDoomed(w.host, [10], undefined, 'own'));
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
 });

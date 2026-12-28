@@ -200,7 +200,12 @@ export class SessionStop {
             .map(line => Number(line.trim()))
             .filter(pid => Number.isSafeInteger(pid) && pid > 1)),
     ];
-    return await nameDoomed(host, [...new Set(roots)], await this.scopeToSweep(session, ferret), ferret);
+    return await nameDoomed(host, [...new Set(roots)], await this.scopeToSweep(session, ferret), ferret, (pid, group) =>
+      this.options.log?.warn(
+        `Left running below ${session}: pid ${String(pid)} (${group}) looks like a program of your own, not the ferret's`,
+        { session },
+      ),
+    );
   }
 
   /** The scope recorded at the launch, when it is this ferret's. */

@@ -31,7 +31,7 @@ const alive = async (pid: number): Promise<boolean> => {
   return stat !== '' && !/\) [ZX] /u.test(stat);
 };
 
-async function world(apart: boolean) {
+async function world(apart: boolean, own = false) {
   const root = await mkdtemp(join(tmpdir(), 'fy-nogroup-'));
   const environment: Record<string, string> = {
     PATH: process.env['PATH'] ?? '/usr/bin:/bin',
@@ -86,6 +86,12 @@ async function world(apart: boolean) {
       '#!/bin/sh',
       'trap "" HUP INT TERM',
       `sh -c 'trap "" HUP INT TERM; echo $$ > "${root}/helper-$1"; while :; do sleep 0.2; done' sh "$1" &`,
+      // A program that puts itself in a group of its own, as a server started for the person might.
+      ...(own
+        ? [
+            `systemd-run --user --scope --quiet sh -c 'trap "" HUP INT TERM; echo $$ > "${root}/server-$1"; while :; do sleep 0.2; done' sh "$1" &`,
+          ]
+        : []),
       `echo $$ > "${root}/agent-$1"`,
       'while :; do sleep 0.2; done',
     ].join('\n'),
@@ -104,16 +110,39 @@ async function world(apart: boolean) {
       async () => (await read(`agent-${name}`)) > 0 && (await read(`helper-${name}`)) > 0,
       'the agent and its helper',
     );
-    const own = [await read(`agent-${name}`), await read(`helper-${name}`)];
-    pids.push(...own);
-    return { handle: started.value.handle, own };
+    if (own) await waitFor(async () => (await read(`server-${name}`)) > 0, 'the server in its own group');
+    const pidsOf = [
+      await read(`agent-${name}`),
+      await read(`helper-${name}`),
+      ...(own ? [await read(`server-${name}`)] : []),
+    ];
+    pids.push(...pidsOf);
+    return { handle: started.value.handle, own: pidsOf };
   };
   return { launch, runner };
 }
 const groupOf = async (pid: number) => await readFile(`/proc/${String(pid)}/cgroup`, 'utf8').catch(() => 'no procfs');
 const living = async (pids: readonly number[]) => (await Promise.all(pids.map(alive))).filter(Boolean).length;
 
+/** Whether this host has a user manager to ask for a group. */
+const manager = Bun.spawnSync(['sh', '-c', 'systemd-run --user --scope --quiet true']).exitCode === 0;
+
 describe('TmuxRunner stop of a ferret without a group of its own', () => {
+  it.skipIf(!manager)(
+    'should end a program that had put itself in a group of its own',
+    async () => {
+      const { launch, runner } = await world(true, true);
+      const ferret = await launch('abcc');
+      expect(ferret.own).toHaveLength(3);
+      expect(await groupOf(ferret.own[2] ?? 0)).not.toBe(await groupOf(ferret.own[0] ?? 0));
+
+      await runner.stop(ferret.handle, 'now', ferretId('abcc'));
+
+      expect(await living(ferret.own)).toBe(0);
+    },
+    30_000,
+  );
+
   for (const apart of [false, true])
     for (const how of ['now', 'polite'] as const)
       it(`should end the agent and its helper (${how}), and leave the ferret beside it alone, ${apart ? 'as this host groups panes' : 'both in one group'}`, async () => {
