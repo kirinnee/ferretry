@@ -73,12 +73,12 @@ export interface HoldFacts {
   readonly owner?: string | undefined;
   /** The task's own title, for the words the owner reads. */
   readonly title?: string | undefined;
+  /** What the task's ferret wrote it is for. */
+  readonly purpose?: string | undefined;
   readonly hold: { readonly ask: string; readonly words: string } | undefined;
 }
 
 export interface ItemsDeps {
-  /** Whether a waiting watch is raised on the agenda at all (`WATCH_APPROVAL_ON_AGENDA`); off: no watch item, and an open one is closed silently. */
-  readonly watchApprovalOnAgenda?: boolean | undefined;
   readonly asks: () => ItemsAsks | undefined;
   readonly watches: {
     /** Every ACTIVE watch that is not approved now. */
@@ -198,15 +198,6 @@ export class OwnerItems {
   // ── watches ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async watchItems(asks: ItemsAsks): Promise<void> {
-    // Approval from the agenda is switched off (`WATCH_APPROVAL_ON_AGENDA`): no watch item is raised, and one an earlier build raised is
-    // closed without a word to anyone (nothing was decided; the watch itself is untouched and is approved by its command).
-    if (this.deps.watchApprovalOnAgenda !== true) {
-      for (const row of await this.openRows(asks, WATCH_ASK_PREFIX))
-        await this.each('a watch item could not be closed', row.id, () =>
-          this.close(asks, row, { reason: 'withdrawn' }, 'closed-watch'),
-        );
-      return;
-    }
     // A watch whose lead is GONE has nobody to wake and is never asked about: its item closes. A lead not known yet (records loading)
     // changes nothing either way: no item is raised and an open one is left exactly as it is.
     const standing = new Map<string, LeadStanding>();
@@ -227,13 +218,13 @@ export class OwnerItems {
           const known = await this.known(asks, key);
           if (known === 'open' || known === 'dismissed') return;
           if (known === 'none') {
-            const taskTitle = (await this.deps.board.hold(watch.task))?.title;
+            const task = await this.deps.board.hold(watch.task);
             await asks.raise(
               {
                 kind: 'reply',
-                title: watchItemTitle(taskTitle),
+                title: watchItemTitle(task?.title),
                 why: watchItemWhy(),
-                context: watchItemContext({ lead: watch.lead, taskTitle }),
+                context: watchItemContext({ taskTitle: task?.title, purpose: task?.purpose }),
                 urgency: 2,
                 about: { kind: 'task', ref: watch.task },
                 raisedBy: 'daemon',

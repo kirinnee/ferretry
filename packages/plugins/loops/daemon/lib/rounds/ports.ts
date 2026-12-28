@@ -93,6 +93,8 @@ export interface RoundBoard {
         readonly lastBy?: MovedBy | undefined;
         /** The task's owner ferret, when its owner is a ferret. */
         readonly owner?: string | undefined;
+        /** What its ferret wrote it is for: its premise, else its one line. */
+        readonly purpose?: string | undefined;
         /** The task's own title. */
         readonly title?: string | undefined;
         readonly hold: { readonly ask: string; readonly words: string } | undefined;
