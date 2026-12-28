@@ -151,10 +151,10 @@ describe('a trend bucket nothing could price', () => {
     );
     const rendered = render(<AnalyticsQueryChart response={response} />);
     const cells = rendered.root.findAllByType('td').map(node => node.children.join(''));
-    expect(cells).toEqual(['Unpriced', '$3.00']);
+    expect(cells).toEqual(['No list price', '$3.00']);
     const titles = rendered.root
       .findAll(node => node.props['data-chart-point'] !== undefined)
       .map(node => node.props.title);
-    expect(titles).toEqual(['10-12 · Unpriced', '10-13 · $3.00']);
+    expect(titles).toEqual(['10-12 · No list price', '10-13 · $3.00']);
   });
 });

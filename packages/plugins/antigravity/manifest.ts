@@ -27,6 +27,14 @@ export default definePlugin({
         audit: { skip: 'a read of the one sign-in the person started; not recorded' },
         guard: { none: "the state names Google's sign-in link, which authorizes nothing alone" },
       }),
+      route('GET /v1/antigravity/usage', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: "a read of what is left on the machine's own sign-in; it spends nothing and names no account" },
+        guard: { none: 'agy answers with percentages and refill times only' },
+      }),
       route('POST /v1/antigravity/sign-in', {
         minimum: 'operator',
         caller: 'person',

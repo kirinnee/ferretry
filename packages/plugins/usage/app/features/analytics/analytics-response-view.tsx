@@ -42,7 +42,7 @@ const rawEquivalentCost = (row: AnalyticsRawSession): string => {
   const value = row.equivalentApiCostUsdMicros;
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
     ? formatUsdMicros(BigInt(value))
-    : 'Unpriced';
+    : 'No list price';
 };
 
 const rawValue = (row: AnalyticsRawSession, metric: AnalyticsMetric | undefined): string => {

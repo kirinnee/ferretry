@@ -125,7 +125,7 @@ describe('SessionAnalyticsSurface', () => {
     expect(output).toContain('This session$43.51');
     expect(output).toContain('10.8M tokens');
     expect(output).toContain('With childrenAt least $85.91');
-    expect(output).toContain('1 unpriced');
+    expect(output).toContain('1 without a list price');
     expect(output).toContain('3+ children');
     expect(output).toContain('Context at 62% · 41 turns · cache reads 16%');
     expect(output).not.toContain('sum by');
@@ -156,7 +156,7 @@ describe('SessionAnalyticsSurface', () => {
     );
     await settle();
     const output = text(renderer);
-    expect(output).toContain('This sessionUnpriced');
+    expect(output).toContain('This sessionNo list price');
     expect(output).toContain('Tokens not counted');
     expect(output).not.toContain('0+ children');
     expect(output).not.toContain('Context at');
@@ -648,6 +648,18 @@ describe('SessionAnalyticsSurface', () => {
       await settle();
       expect(text(unpriced.renderer)).toContain('At least $3.10');
       expect(text(unpriced.renderer)).not.toContain('so far');
+    });
+
+    it('says AT LEAST on the ferret own page when its ended cost is only a floor, and the plain figure when it is exact', async () => {
+      const floored = live({
+        row: { ...ENDED_ROW, costFloor: 'long_prompt' },
+        members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }],
+      });
+      await settle();
+      expect(text(floored.renderer)).toContain('At least $2.70');
+      const exact = live({ row: ENDED_ROW, members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }] });
+      await settle();
+      expect(text(exact.renderer)).not.toContain('At least');
     });
 
     it('says Not known yet when no member has a price, never At least $0.00 or $0', async () => {

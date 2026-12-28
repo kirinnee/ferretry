@@ -4,7 +4,7 @@ label: OpenAI
 docs: https://learn.chatgpt.com/docs/models
 verified: '2026-10-18'
 unverified:
-  - 'GPT-6 requests over 272K input tokens (cache included) cost more, and the live session cost prices each request at its tier (longContext below). Insights still prices a whole session at the short-context rate, so a long-context session is under-counted THERE.'
+  - 'GPT-6 requests over 272K input tokens (cache included) cost more, and the live session cost prices each request at its tier (longContext below). Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least.'
 codex:
   models:
     - id: gpt-6-astra
