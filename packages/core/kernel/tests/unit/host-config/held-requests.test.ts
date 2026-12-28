@@ -796,6 +796,8 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     await heldBy(h, { owner: true }, 'e1', ['turns voice on']);
     await heldBy(h, { owner: true }, 'e2', ['turns voice on', 'turns work on']);
     expect(h.raiser.about(edit('voice.yaml', 'e2')).madeByLine).toBe('Made by your own save.');
+    // The person's own save and no ferret's: the window opens at once where they pressed.
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).ownSave).toBe(true);
   });
 
   test('with the agenda off the line is as true: nothing was raised, and the earlier change is still said', async () => {
