@@ -662,6 +662,18 @@ describe('SessionAnalyticsSurface', () => {
       expect(text(exact.renderer)).not.toContain('At least');
     });
 
+    it('takes the cost route’s figure while its own ended row is still the older, doubled count', async () => {
+      const old = live({
+        row: { ...ENDED_ROW, equivalentApiCostUsdMicros: 5_400_000, countedOldWay: true },
+        members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }],
+      });
+      await settle();
+      const shown = text(old.renderer);
+      expect(shown).toContain('$2.70');
+      expect(shown).not.toContain('$5.40');
+      expect(shown).not.toContain('At least');
+    });
+
     it('says Not known yet when no member has a price, never At least $0.00 or $0', async () => {
       const page = live({
         row: RUNNING_ROW,

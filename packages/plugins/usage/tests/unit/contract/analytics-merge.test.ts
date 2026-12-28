@@ -688,5 +688,24 @@ describe('the counts one machine reports and an older one does not', () => {
     should(merged.scope).not.have.property('countedOldWay');
     const both = mergeAnalyticsResponses([withScope(left, { atLeast: 1 }), withScope(right, { atLeast: 2 })]);
     should(both.scope).containEql({ atLeast: 3 });
+    // Those that can never be counted again are summed too, or the page would say for ever that they wait.
+    const kept = mergeAnalyticsResponses([
+      withScope(left, { countedOldWay: 2, oldWayKept: 2 }),
+      withScope(right, { countedOldWay: 1, oldWayKept: 1 }),
+    ]);
+    should(kept.scope).containEql({ countedOldWay: 3, oldWayKept: 3 });
+  });
+  it('sums how many rows of the index are not counted again, and says nothing when one machine does not tell', () => {
+    const withIndex = (rows: readonly Session[], extra: object) => {
+      const base = answer(rows, [], 'sum');
+      return { ...base, index: { ...base.index, ...extra } } as AnalyticsResponse;
+    };
+    const both = mergeAnalyticsResponses([
+      withIndex(left, { notCountedAgain: 2 }),
+      withIndex(right, { notCountedAgain: 1 }),
+    ]);
+    should(both.index.notCountedAgain).equal(3);
+    const silent = mergeAnalyticsResponses([withIndex(left, { notCountedAgain: 2 }), answer(right, [], 'sum')]);
+    should(silent.index).not.have.property('notCountedAgain');
   });
 });
