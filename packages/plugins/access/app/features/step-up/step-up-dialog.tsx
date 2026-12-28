@@ -56,8 +56,7 @@ export const STEP_UP_BOUND_SCOPE_NOTE =
 export const STEP_UP_ONCE_SCOPE_NOTE = STEP_UP_ONCE_SENTENCE;
 
 /** The same prompt for an ordinary change before the machine has said its minute: neutral, and true whatever it is set to. */
-export const STEP_UP_RIDES_SCOPE_NOTE =
-  'Then nothing else asks for the time this machine is set to, except what always asks.';
+const STEP_UP_RIDES_SCOPE_NOTE = 'Then nothing else asks for the time this machine is set to, except what always asks.';
 
 /** What a confirmation does when a bound request shares its prompt with others: it is stamped for none of them, and buys the ordinary window. */
 export const sharedBoundNote = (scope: string): string =>
