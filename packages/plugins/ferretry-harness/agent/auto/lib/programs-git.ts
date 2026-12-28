@@ -74,7 +74,7 @@ export const git: Check = run => {
 
 /** What may put files into the work tree that nobody has seen. */
 const BRINGS =
-  /^(?:pull|checkout|switch|merge|rebase|reset|restore|stash|cherry-pick|revert|am|apply|clone|worktree|submodule|read-tree|bisect)$/u;
+  /^(?:pull|checkout|switch|merge|rebase|reset|restore|stash|cherry-pick|revert|am|apply|clone|worktree|submodule|read-tree|checkout-index|bisect)$/u;
 const CLONE = ['-b', '--branch', '--depth', '-o', '--origin', '--reference', '-j', '-c'];
 
 function brings(verb: string, run: Run): void {

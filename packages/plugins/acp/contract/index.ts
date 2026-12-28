@@ -162,8 +162,11 @@ export type AcpConfig = z.infer<typeof AcpConfigSchema>;
 
 /** How a ferret's questions are met: each held for a person, only what looks risky (the harness says which), or none. */
 export type AskMode = 'ask' | 'auto' | 'allow-once';
-/** What a harness says of one call under `auto`: it goes, or a person is asked and reads this sentence. */
-export type AutoSays = { readonly goes: true } | { readonly asks: string };
+/**
+ * What a harness says of one call under `auto`: it goes, a person is asked and reads this sentence, or nobody needs to be asked: the ferret gets a
+ * no with this sentence and does it in another way by itself.
+ */
+export type AutoSays = { readonly goes: true } | { readonly asks: string } | { readonly refuses: string };
 export type AutoLook = (ferret: string, toolCall: Readonly<Record<string, unknown>>) => AutoSays | Promise<AutoSays>;
 
 export const AcpLaunchSchema = z.strictObject({
@@ -477,7 +480,7 @@ export interface AcpApi {
    * changed meanwhile counts. A harness that says nothing is asked. Repeating a harness replaces its function.
    *
    * With `auto` the function is read at EVERY question, of an agent this daemon launched too, and may answer `auto`: the harness then says for
-   * the one call whether it goes, or the sentence that says why a person is asked. A failure of it asks. A question an MCP App's call
+   * the one call whether it goes, or the sentence that says why a person is asked, or the one the ferret is told no with at once. A failure of it asks. A question an MCP App's call
    * causes is never answered by it.
    */
   permissionsFor?(harness: string, resolve: (ferret: string) => AskMode, auto?: AutoLook): void;

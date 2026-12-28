@@ -2,6 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
+import { AUTO_RULES } from '../../contract/index.ts';
 import type { ModelMessage, ToolHost } from '../../contract/index.ts';
 import {
   callTool,
@@ -168,6 +169,8 @@ describe('prompt → tool → answer', () => {
       [undefined, no],
       [{ 'ferretry.dev': { refused: 'It is too long to show.' } }, `${no}. It is too long to show.`],
       [{ 'ferretry.dev': { refused: 7 } }, no],
+      // Sent back by Auto: no person said no.
+      [{ 'ferretry.dev': { refused: AUTO_RULES.steps } }, `not run. ${AUTO_RULES.steps}`],
     ];
     for (const [answerMeta, told] of cases) {
       const w = open(

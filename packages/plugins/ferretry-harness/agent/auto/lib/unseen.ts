@@ -60,8 +60,8 @@ export class Unseen {
    */
   asks(opened: string, named = false): readonly Asked[] | undefined {
     if (this.links.size + this.carried.length + this.folders.size === 0) return [];
-    const plain = opened.replace(/\/+$/u, '');
-    const path = named && !/(?:^|\/)\.{0,2}$/u.test(plain) ? posix.dirname(plain) : plain;
+    // With a slash at its end the name means what it leads to.
+    const path = named && !/(?:^|\/)\.{0,2}$/u.test(opened) ? posix.dirname(opened) : opened;
     const way = wayOf(path);
     const isAt = (at: string, name: string): boolean =>
       at === name || (isPattern(posix.basename(at)) && posix.dirname(at) === posix.dirname(name));
