@@ -200,8 +200,10 @@ describe('the usage route', () => {
   test('answers the reader’s answer, checked against its contract, and is declared like the other reads (person, configure, never stored)', async () => {
     const table = antigravityUsageRoutes({
       read: async () => ({ state: 'unavailable', reason: 'Antigravity did not answer.' }),
+      held: () => ({}),
+      left: async () => ({}),
     });
-    const response = await table['GET /v1/antigravity/usage']();
+    const response = await table['GET /v1/antigravity/usage']({ query: new Map() } as never);
     expect(JSON.parse(response.body)).toEqual({ state: 'unavailable', reason: 'Antigravity did not answer.' });
     const declared = JSON.stringify(
       (manifest.actions?.routes ?? []).find(route => JSON.stringify(route).includes('/usage')),
