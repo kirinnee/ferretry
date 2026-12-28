@@ -493,7 +493,7 @@ export function TopicDecisions({
       <ol className="fy-topic__list" data-decisions="">
         {waiting.map(summary => {
           const itemTo = {
-            to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
+            to: hrefOf(summary.id),
             go: (to: string) => router?.navigate(to),
           };
           return (
