@@ -30,7 +30,9 @@ import { formatTaskRef, letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
 import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
+import type { PagePictures } from '../../hooks/use-page-pictures.ts';
 import { Prose } from './board-detail-sections.tsx';
+import { PageBody } from './page-body.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
 
@@ -61,6 +63,10 @@ export interface PageShown {
   readonly page: string;
   readonly version: number | null;
   readonly whole: boolean;
+  /** Pictures of this page that could not be read, by their paths. */
+  readonly missing?: readonly string[];
+  /** Pictures of this page that were read and cannot be drawn, by their paths. */
+  readonly broken?: readonly string[];
 }
 
 export interface WorkDocumentProps {
@@ -86,6 +92,8 @@ export interface WorkDocumentProps {
   readonly before?: DocPlace['before'];
   /** The address of a page. Given, a link written in one page to another (`rain.md#why`) opens that page here; absent, it is its words. */
   readonly pageHref?: (id: string) => string;
+  /** The pages of a design show drawings and pictures (`page-body.tsx`): the pictures of this version. Absent: such lines stay text. */
+  readonly pictures?: PagePictures;
   /** Told when the end of a page's text was on the screen. */
   readonly onEnd?: (page: string) => void;
   /** Told whether every sign of the open page stands there: `false` while it is read or drawn. A yes waits for it. */
@@ -108,6 +116,7 @@ const TONE = { draft: undefined, waits: 'accent', approved: 'ok' } as const;
 /** Room left above what a page is opened at. */
 const AIR = 12;
 
+type PicturesLost = Required<Pick<PageShown, 'missing' | 'broken'>>;
 /** Where to stand once a page is on show: at its top, at a heading, or where the reader left it. */
 interface Landing {
   readonly page: string;
@@ -126,6 +135,7 @@ export function WorkDocument({
   onPage,
   before,
   pageHref,
+  pictures,
   onEnd,
   onShown,
   terms,
@@ -245,11 +255,13 @@ export function WorkDocument({
   // An approved text is looked at once it stands there. The answer belongs to one page of one version: after a step to another it is asked anew.
   const [stands, setStands] = useState<string | null>(null);
   const whole = written !== undefined && (shown?.approved !== true || stands === docKey);
+  const [lost, setLost] = useState<{ readonly of: string; readonly pictures: PicturesLost } | null>(null);
+  const pictureFaults = lost?.of === docKey ? lost.pictures : undefined;
   const tellShown = useRef(onShown);
   tellShown.current = onShown;
   useEffect(() => {
-    if (open !== undefined) tellShown.current?.({ page: open, version, whole });
-  }, [open, version, whole]);
+    if (open !== undefined) tellShown.current?.({ page: open, version, whole, ...pictureFaults });
+  }, [open, version, whole, pictureFaults]);
   const looked = (prose: ReactNode): ReactNode =>
     shown?.approved !== true || shown.markdown === undefined || written === undefined ? (
       prose
@@ -368,14 +380,30 @@ export function WorkDocument({
                   // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
                   <ReferenceSurfaceProvider surface={linked}>
                     <div className="fy-board-detail__prose">
-                      {looked(
-                        <WorkProse
-                          className="fy-seg"
+                      {pictures !== undefined && shown.approved === true && shown.markdown !== undefined ? (
+                        <PageBody
                           docKey={docKey}
-                          fileKey={`page:${docKey}`}
-                          text={written}
-                          {...(terms === undefined ? {} : { terms })}
-                        />,
+                          key={docKey}
+                          live={live}
+                          markdown={shown.markdown}
+                          onStands={now => {
+                            setStands(now.whole ? docKey : null);
+                            setLost({ of: docKey, pictures: { missing: now.missing, broken: now.broken } });
+                          }}
+                          pictures={pictures}
+                          terms={terms}
+                          waits={state === 'waits'}
+                        />
+                      ) : (
+                        looked(
+                          <WorkProse
+                            className="fy-seg"
+                            docKey={docKey}
+                            fileKey={`page:${docKey}`}
+                            text={written}
+                            {...(terms === undefined ? {} : { terms })}
+                          />,
+                        )
                       )}
                     </div>
                   </ReferenceSurfaceProvider>
