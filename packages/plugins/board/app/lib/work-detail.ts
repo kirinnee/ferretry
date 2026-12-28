@@ -71,7 +71,7 @@ export const triageView = (work: WorkBlock | undefined): TriageView | null => {
     },
     { label: 'Spec depth', value: triageDepth(record) },
     { label: 'Goes to', value: ROUTE_TEXT[routeAfterTriage(record)] },
-    { label: 'Find out', value: joined(record.discovery ?? [], 'nothing') },
+    { label: 'Discovery', value: joined(record.discovery ?? [], 'nothing') },
   ];
   if (record.emergency) facts.push({ label: 'Emergency', value: 'yes: stop the harm first' });
   if (record.performance !== undefined) {

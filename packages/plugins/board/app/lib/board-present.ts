@@ -236,6 +236,7 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
   const work = task.work;
   const worn: BoardSegment[] = [];
   if (work !== undefined) {
+    const stage = STAGE_LABEL[work.stage];
     worn.push(
       {
         key: 'kind',
@@ -245,14 +246,10 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
         title: WORK_KIND_HINT[work.kind],
         optional: false,
       },
-      {
-        key: 'stage',
-        text: STAGE_LABEL[work.stage],
-        icon: null,
-        tone: 'quiet',
-        title: `Stage: ${STAGE_LABEL[work.stage]}`,
-        optional: false,
-      },
+      // A Discovery at the stage of that name says the word once.
+      ...(stage === WORK_KIND_LABEL[work.kind]
+        ? []
+        : [{ key: 'stage', text: stage, icon: null, tone: 'quiet', title: `Stage: ${stage}`, optional: false } as const]),
     );
   }
   for (const badge of task.badges ?? []) {

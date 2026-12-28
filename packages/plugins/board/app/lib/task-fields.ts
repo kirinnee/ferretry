@@ -9,10 +9,10 @@ import type { FerretNames } from './board-present.ts';
 import type { FactRow } from './work-detail.ts';
 
 const WORK_KINDS: Readonly<Record<TaskView['work']['kind'], string>> = {
-  make: 'make something',
-  'find-out': 'find something out',
-  act: 'do something once',
-  watch: 'watch something',
+  'find-out': 'Discovery: answers a question',
+  make: 'Make: changes something that stays',
+  act: 'Act: does something once',
+  watch: 'Watch: looks again and again',
 };
 
 export const taskFields = (

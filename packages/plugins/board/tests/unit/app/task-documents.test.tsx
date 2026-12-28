@@ -67,6 +67,24 @@ describe('the discovery', () => {
     expect(discoveryText(finding({ outcome: null, assumptions: [] }))).toContain('It is still running.');
     expect(discoveryText(boardTask('F1'))).toBeNull();
   });
+
+  it('begins with the answer', () => {
+    const answered = discoveryText(
+      finding({ outcome: { outcome: 'clear' }, assumptions: [], answer: 'The lid lets the steam out.\n' }),
+    );
+    expect(answered).toStartWith('## The answer\n\nThe lid lets the steam out.\n\n## How it ended');
+  });
+
+  it('is not there for work that never looked into anything: its empty record is no discovery; a Discovery at work says it runs', () => {
+    const work = {
+      stage: 'work',
+      triage: { ...TRIAGE, discovery: null, assumptions: [] },
+      discovery: { outcome: null, assumptions: [] },
+    };
+    for (const kind of ['make', 'act', 'watch'])
+      expect(discoveryText(boardTask('F1', { work: { ...work, kind } }))).toBeNull();
+    expect(discoveryText(boardTask('F1', { work: { ...work, kind: 'find-out' } }))).toContain('It is still running.');
+  });
 });
 
 describe('the result', () => {

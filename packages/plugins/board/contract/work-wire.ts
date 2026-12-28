@@ -125,7 +125,7 @@ export const WorkProofSchema = z.strictObject({ via: z.enum(['watch', 'stage-run
 export type WorkProof = z.infer<typeof WorkProofSchema>;
 
 /** Why a task a triage route made exists: the kind of route and the task it was made for. */
-export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
+export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping', 'discovery']), of: WorkCardIdSchema });
 export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
 
 /** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, or stop what a failed task still holds. */
@@ -177,7 +177,7 @@ export const WorkBlockSchema = z
     /** The stage a parked or stalled task returns to. */
     resumeTo: CardPhaseSchema.optional(),
     triage: TriageRecordSchema.optional(),
-    discovery: WorkDiscoverySchema.optional(),
+    discovery: WorkDiscoverySchema.extend({ answer: z.string().optional(), next: z.array(WorkCardIdSchema).optional() }).optional(),
     spec: WorkSpecSchema.optional(),
     priority: WorkPrioritySchema.optional(),
     /** Marks the task an emergency: it may pause one lower running task to take its slot. */

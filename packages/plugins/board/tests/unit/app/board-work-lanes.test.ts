@@ -288,10 +288,16 @@ describe('what a Work task face says', () => {
     expect(segments[2]).toMatchObject({ text: 'work' });
   });
 
-  it('says "find out" for a find-out task and keeps a stalled task\'s stage', () => {
+  it('says "discovery" once for a Discovery at the stage of that name', () => {
+    const task = laned('F1', 'doing', { work: { kind: 'find-out', stage: 'discovery' } });
+    const texts = taskSegments(task, { names, now: NOW, category: 'active', machine: null }).map(({ text }) => text);
+    expect(texts.filter(text => text === 'discovery')).toHaveLength(1);
+  });
+
+  it('says "discovery" for a find-out task and keeps a stalled task\'s stage', () => {
     const task = laned('F1', 'ready', { work: { kind: 'find-out', stage: 'stalled' }, badges: ['stalled'] });
     const segments = taskSegments(task, { names, now: NOW, category: 'backlog', machine: null });
-    expect(segments.find(segment => segment.key === 'kind')?.text).toBe('find out');
+    expect(segments.find(segment => segment.key === 'kind')?.text).toBe('discovery');
     expect(segments.find(segment => segment.key === 'stage')?.text).toBe('stalled');
     expect(segments.find(segment => segment.key === 'badge-stalled')?.text).toBe('waiting for a slot');
   });

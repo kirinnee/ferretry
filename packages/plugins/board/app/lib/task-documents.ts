@@ -58,12 +58,18 @@ export const plansText = (task: Pick<TaskView, 'work'>, children: readonly Child
   ].join('\n');
 };
 
-/** What was looked into before the spec, how that ended and what it settled. */
+/**
+ * What a Discovery found: its answer first, then how it ended, what was looked into and what it settled. A task that is no Discovery and whose own
+ * record is empty (nothing ended, asked or assumed) has none: it never looked into anything.
+ */
 export const discoveryText = (task: Pick<TaskView, 'work'>): string | null => {
   const { discovery, triage } = task.work ?? {};
   if (discovery === undefined) return null;
   const { outcome, assumptions } = discovery;
+  const answer = discovery.answer?.trim() ?? '';
   const asked = triage?.discovery ?? [];
+  const empty = outcome === null && answer === '' && asked.length === 0 && assumptions.length === 0;
+  if (empty && task.work.kind !== 'find-out') return null;
   const settled = assumptions.filter(each => each.status === 'settled');
   const open = assumptions.filter(each => each.status === 'open');
   const ended =
@@ -75,6 +81,7 @@ export const discoveryText = (task: Pick<TaskView, 'work'>): string | null => {
           ? 'It ended without a clear answer.'
           : `It was split into tasks of its own:\n\n${bullets(outcome.children.map(id => formatTaskRef({ id })))}`;
   return [
+    ...(answer === '' ? [] : [section('The answer', answer)]),
     section('How it ended', ended),
     ...(outcome?.outcome === 'inconclusive'
       ? [
