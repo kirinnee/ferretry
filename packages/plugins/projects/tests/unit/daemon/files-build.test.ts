@@ -652,7 +652,29 @@ describe('a file is not looked at a second time when its folder has been', () =>
 
     expect(paths(index)).toEqual(['top.ts', 'src/a.ts', 'wide/c.ts', 'src/deep/b.ts']);
     expect(skip(index, 'unsupported')).toBe(3);
-    expect(asked.sort()).toEqual(['gone/d.ts', 'top.ts', 'wide/c.ts']);
+    expect(asked.sort()).toEqual(['gone/d.ts', 'src/gone.ts', 'top.ts', 'wide/c.ts']);
+  });
+
+  test('a name the folder holds in another spelling than Git is asked of the disk and stays in the list', async () => {
+    const stored = 'Re\u0301sume\u0301.md';
+    const named = 'R\u00e9sum\u00e9.md';
+    const world = disk({ docs: dir(), [`docs/${stored}`]: file(), 'docs/read.md': file() });
+    // The disk takes both spellings, and both cases, for one name, as a Mac's does.
+    const root = heldRoot(world);
+    const onDisk = new Set([`docs/${stored}`, 'docs/read.md'].map(name => name.normalize('NFC').toLowerCase()));
+    const probe: HeldRoot['probe'] = () => ({
+      classify: async rels =>
+        rels.map(rel => (onDisk.has(rel.normalize('NFC').toLowerCase()) ? 'file' : 'unsupported')),
+      close: async () => undefined,
+    });
+
+    const index = await build(world, {
+      git: git([`docs/${named}`, 'docs/READ.md', 'docs/gone.md']),
+      pins: { ...seen(world), project: async () => ({ ok: true, root: { ...root, probe } }) },
+    });
+
+    expect(paths(index).sort()).toEqual(['docs/READ.md', `docs/${named}`]);
+    expect(skip(index, 'unsupported')).toBe(1);
   });
 
   test('a folder the policy refuses keeps its own reason, and its files are not asked of the disk', async () => {

@@ -72,8 +72,8 @@ export class Judge {
 /**
  * `root` (one repository) with probes that ask the disk nothing the folder looks have not asked already. Whether Git's name is
  * a plain file there now is in the entries the sign-in look read from the held folder, so a file is not looked at a second
- * time. What the looks did not settle goes to the root's own probe: a folder that is gone or would not open, and one whose
- * look saw only part of its names. A name in a folder the policy refused is answered `file` and stays out all the same: the
+ * time. What the looks did not settle goes to the root's own probe: a folder that is gone or would not open, one whose look
+ * saw only part of its names, and a name the folder does not list in Git's spelling. A name in a folder the policy refused is answered `file` and stays out all the same: the
  * build counts it by the folder's own reason. What the looks saw is dropped with the returned root.
  */
 export function answeredByLooks(root: HeldRoot, judge: Judge): HeldRoot {
@@ -84,7 +84,12 @@ export function answeredByLooks(root: HeldRoot, judge: Judge): HeldRoot {
     const entries = kept.get(folder);
     if (verdict === 'unreadable' || (verdict === 'ok' && entries === undefined)) return () => undefined;
     if (verdict !== 'ok') return () => 'file';
-    return name => (entries?.get(name) === 'file' ? 'file' : 'unsupported');
+    return name => {
+      const type = entries?.get(name);
+      // Not in the list is not "not there": a disk can hold one name in another spelling than Git's (é as one sign or as two,
+      // other capitals), so the disk is asked. Only a name that IS there as something else is settled.
+      return type === undefined || type === 'file' ? type : 'unsupported';
+    };
   };
   const probe = (): PinnedFileProbe => {
     const disk = root.probe();
