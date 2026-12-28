@@ -526,6 +526,7 @@ test('A STOP MUST STOP: the look after the window closed does not find the helpe
     { ...inGroup(11, 5, 'app-browser-11.scope'), argv: 'browser --headless' },
     row(12, 11),
   ]);
+  test.protect([99, 5, 1]);
   await test.end(await nameDoomed(test.host, [10], owned, 'own'));
   expect(test.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:12']);
 });
@@ -575,7 +576,17 @@ test('A STOP MUST STOP: an agent below a terminal server that stands in a deskto
     [inGroup(99, 5, 'daemon.service'), { ...inGroup(7, 5, terminal), argv: '/usr/bin/tmux -S /run/s new-session' }],
   ]) {
     const w = world([...above, row(77, 7), row(78, 77)]);
+    w.protect([99, 5, 1]);
     await patient(w, await nameDoomed(w.host, [], owned, 'own'));
     expect(w.signals).toEqual(['SIGTERM:77', 'SIGTERM:78']);
   }
+});
+
+test('A STOP MUST STOP: a driven browser that takes the desktop’s group while the stop is on is ended there', async () => {
+  const w = world([row(10, 1), row(11), row(12, 11)], [11, 12]);
+  const named = await nameDoomed(w.host, [10], owned, 'own');
+  w.live.set(11, { ...inGroup(11, 10, 'app-browser-11.scope'), argv: 'browser --remote-debugging-pipe' });
+  await patient(w, named);
+  expect(w.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGTERM:12']);
+  expect(w.live.size).toBe(0);
 });
