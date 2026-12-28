@@ -17,6 +17,9 @@ describe('the tab a task opens on', () => {
     const plain = ['task', 'spec', 'history', 'fields'] as const;
     expect(firstTab('discovery', ['task', 'discovery'])).toBe('discovery');
     expect(firstTab('work', plain)).toBe('task');
+    // At work a design is behind: it never comes before the spec made from it.
+    expect(firstTab('work', ['task', 'design', 'spec'])).toBe('task');
+    expect(firstTab('work', ['design', 'spec'])).toBe('spec');
     expect(firstTab('plans', plain)).toBe('spec');
     expect(firstTab('done', plain)).toBe('task');
     expect(firstTab('triage', ALL)).toBe('task');

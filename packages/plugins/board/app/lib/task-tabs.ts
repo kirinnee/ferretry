@@ -22,7 +22,7 @@ const WANTED: Readonly<Record<string, readonly TaskTabKey[]>> = {
   discovery: ['design', 'discovery'],
   spec: ['spec'],
   plans: ['plans', 'spec'],
-  work: ['plans'],
+  work: ['plans', 'task', 'spec'],
   built: ['result'],
   proven: ['result'],
   done: ['result'],
