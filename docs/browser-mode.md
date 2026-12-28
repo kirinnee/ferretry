@@ -460,6 +460,8 @@ A page that stops moving sends Chrome's screencast nothing more, so the picture 
 
 Neither touches the guard: every picture that is sent still passes the capture's own check, and nothing skips it. They were measured with a real Chrome on a test server (a page that scrolls and then turns plain, 20 runs: the plain picture was the last one in every run, where it was lost in roughly a third of the runs before); not measured on a small ARM computer.
 
+**Declared gap:** when the computer's clock is set back by less than two seconds and the page then stands still, its last picture can still be missing until the next change, because a stamp that little older is taken for one that was overtaken.
+
 ## Honest limits
 
 - **Some sites challenge anyway.** Plenty of sites score the network, not the browser: a datacenter IP —
