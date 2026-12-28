@@ -423,6 +423,20 @@ describe('a reload in the middle of a start', () => {
     expect(marked(stopped, 'data-new-ferret-notice')).toBe(0);
   });
 
+  it('keeps CHANGED words over a reload too: the start is compared by what it was SENT with, not by what was kept last', async () => {
+    const h = await sentAndLost();
+    type(h, 'prompt', 'A different, longer message');
+    // The kept words are now the changed ones; the kept start still says what it was sent with.
+    expect(keptForm(HERE)).toMatchObject({ prompt: 'A different, longer message' });
+    const again = reload(h, answering({ id: 'f7', state: 'running' }));
+    await settle();
+    expect(shown(again, 'prompt')).toBe('A different, longer message');
+    expect(marked(again, 'data-new-ferret-notice')).toBe(1);
+    expect(keptForm(HERE)).toMatchObject({ prompt: 'A different, longer message' });
+    expect(keptForm(HERE)?.attempt).toBeUndefined();
+    expect(posts(again)).toHaveLength(0);
+  });
+
   it('keeps words typed before the answer came: they are the next ferret’s', async () => {
     let answer = (): void => undefined;
     const during = new Promise<void>(done => {

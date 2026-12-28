@@ -64,6 +64,7 @@ import {
   RequestMetaSchema,
   requireOwner,
   requireDeviceForRight,
+  requireVersionForRight,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
   slicePage,
@@ -126,7 +127,7 @@ export class StubAsksV2Store {
   readonly answers: AskAnswerV2[] = [];
   readonly answered: StubAnswered[] = [];
   readonly sources = new Map<string, AskSourceV2>();
-  readonly tellers = new Set<string>(['vault', 'accounts', 'board']);
+  readonly tellers = new Set<string>(['vault', 'accounts', 'board', 'git-accounts']);
   readonly told = new Set<string>();
   /** Who started whom: sub-ferret → its lead. */
   readonly leads = new Map<string, string>();
@@ -310,7 +311,9 @@ export class StubAsksV2 implements AsksApiV2 {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
           throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
-        requireDeviceForRight(by, { raiser: ask.raiser, raiseKey: ask.full.raiseKey }, answer);
+        const question = { raiser: ask.raiser, raiseKey: ask.full.raiseKey };
+        requireDeviceForRight(by, question, answer);
+        requireVersionForRight(question, answer);
         if (answer.effect === 'dismiss') {
           // The real store lists a dismissal among the owner's acts (its effect says so); `apply` is not run for it.
           store.sequence += 1;
