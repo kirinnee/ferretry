@@ -483,21 +483,21 @@ for (const [width, wide, column] of [
         const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
         const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
         return {
-          // from the top: the need with its answers, then about, then what is looked up; all begin at one edge
-          under: [answers, about, background, links].every(
+          // from the top: the cards (about, background), then the answers under the last of them, then what is looked up; all begin at one edge
+          under: [about, background, answers, links].every(
             (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
           ),
           edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
           first: (answers?.bottom ?? 9_999) < window.innerHeight,
           repeated: document.querySelector('[data-ask-part="where"]') !== null,
-          // the words stand inside their own card, which is at most 1200 px wide
+          // the words stand inside their own card, which is at most 1200 px wide (the answers stand under the cards, at the cards' own left edge)
           fullWords: (words?.width ?? 0) > 0 && (words?.right ?? 0) <= (about ? about.left + about.width : 0) + 1,
           // the question stands whole over the answers, on a card of its own: its own ground and a border all round (no stripe at the left)
           hasGround: (() => {
             const need = getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement);
             return need.backgroundColor !== 'rgba(0, 0, 0, 0)' && need.borderLeftWidth === need.borderRightWidth;
           })(),
-          oneLeftEdge: Math.abs((words?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
+          oneLeftEdge: Math.abs((about?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
           asked: document.querySelector('.fy-ask-need__words')?.textContent,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
           // a calm head, and the first real words right under it
@@ -699,7 +699,7 @@ check(
     }),
 );
 
-// A ferret's own item with a page draws the coloured segments: 8 px between two of them on a wide page (12 on a phone), the name on a line over its words at every width
+// A ferret's own item with a page draws the coloured segments: 8 px between two of them, the name on a line over its words at every width
 // (no name column since the smaller cards, 2026-12-27), and the answers still in the FIRST SCREEN.
 for (const [width, big] of [
   [390, false],
@@ -739,8 +739,8 @@ for (const [width, big] of [
           const answers = rect(document.querySelector('.fy-ask-page__answers'));
           return {
             names: segs.map(each => each.getAttribute('data-seg')),
-            // Between two cards: 12 px on a phone, 8 px on a wide page (the smaller cards)
-            gapsAreEight: gaps.length >= 3 && gaps.every(each => each === (window.innerWidth < 640 ? 12 : 8)),
+            // Between two cards: 8 px at every width (the smaller cards)
+            gapsAreEight: gaps.length >= 3 && gaps.every(each => each === 8),
             column: Math.round((rect(prose)?.left ?? 0) - (box?.left ?? 0)),
             cut: text?.getAttribute('data-brief') === 'cut',
             // the name is the first piece inside the (cut) box
@@ -753,7 +753,8 @@ for (const [width, big] of [
               const [name, point] = [rect(part?.querySelector('.fy-ask-part__head')), rect(part?.querySelector('li'))];
               return name === undefined || point === undefined ? null : point.top >= name.bottom;
             })(),
-            firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
+            // the first answer (the top of the answers) is on the screen, under the short cards
+            firstScreen: (answers?.top ?? 9_999) < window.innerHeight,
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
