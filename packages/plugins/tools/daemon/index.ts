@@ -196,7 +196,16 @@ export default implementDaemon(manifest, {
     });
     // Asks takes ONE answer check per plugin: this one hands each answer to the questions of a command or to a tool request.
     const guard = toolActsWiring(
-      { kernel, asks: () => needs.asks, installs: () => installs.all(), runCommand, ferrets: needs.ferrets },
+      {
+        kernel,
+        asks: () => needs.asks,
+        installs: () => installs.all(),
+        files: installs,
+        projects,
+        packages,
+        runCommand,
+        ferrets: needs.ferrets,
+      },
       { apply: async answer => await applying.apply(answer) },
     );
     acts = guard.check;
@@ -210,6 +219,7 @@ export default implementDaemon(manifest, {
         search,
         async () => await openNeeds({ projects, asks: waiting }),
         updates,
+        guard.page,
       ),
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },

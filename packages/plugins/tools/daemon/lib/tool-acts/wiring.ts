@@ -7,12 +7,21 @@ import type { ToolCommand, ToolCommandResult } from '../../../contract/run.ts';
 import { TOOL_KIND, ToolAsk } from './ask.ts';
 import { ToolAskBook } from './ask-book.ts';
 import { type CheckedRun, type FileFact, ToolActsCheck } from './check.ts';
+import { createHash } from 'node:crypto';
+import { binOf } from '../../../contract/package.ts';
+import type { InstallFiles, PackageFiles, ProjectDirectory } from '../ports.ts';
+import { resolveProject } from '../projects.ts';
 import { GrantStore } from './grant-store.ts';
+import { ToolActsPage } from './page-service.ts';
 
 export interface ToolActsWiringPorts {
   readonly kernel: Pick<KernelPorts, 'state' | 'clock' | 'roots' | 'redaction'>;
   readonly asks: () => AsksApiV2 | undefined;
   readonly installs: () => ReadonlyMap<string, ProjectToolsFile>;
+  /** The install files (for the page's one write) and the projects and packages the page names them by. */
+  readonly files: InstallFiles;
+  readonly projects: ProjectDirectory;
+  readonly packages: Pick<PackageFiles, 'read'>;
   readonly runCommand: (command: ToolCommand) => Promise<ToolCommandResult>;
   /** Tools' own view of Ferrets: where a ferret works, and what it is called. */
   readonly ferrets: {
@@ -120,8 +129,21 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
     }
     return out;
   };
+  const grants = new GrantStore(kernel.state, nowMs);
+  const page = new ToolActsPage({
+    installs: ports.files,
+    project: async reference => await resolveProject(ports.projects, reference ?? ''),
+    programOf: async tool => {
+      const kept = await ports.packages.read(tool);
+      return kept === undefined ? undefined : binOf(kept.package);
+    },
+    grants,
+    nowMs,
+    nameOf: async ferret => (await ports.ferrets.get(ferret as FerretId))?.name,
+  });
   const check = new ToolActsCheck({
     settings: run => ports.installs().get(run.project)?.tools[run.tool]?.installs[run.install]?.acts,
+    login: run => loginOf(run.project, run.tool, run.install),
     present: run => ports.installs().get(run.project)?.tools[run.tool]?.installs[run.install] !== undefined,
     kubectlWhere: async run => {
       const read = await ports.runCommand({
@@ -136,14 +158,29 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
       const [cluster, namespace] = read.stdout.trim().split('\t');
       return cluster === undefined || cluster === '' ? undefined : { cluster, ...(namespace ? { namespace } : {}) };
     },
-    grants: (() => {
-      const store = new GrantStore(kernel.state, nowMs);
-      return { take: call => store.take(call), add: grant => store.add(grant) };
-    })(),
+    grants: { take: call => grants.take(call), add: grant => grants.add(grant) },
     files,
     ask: question => asking.ask(question),
     nowMs,
     newId: () => crypto.randomUUID(),
+  });
+  // A yes lasts for the install it was given for, with the login it had: another install of the same name, or the same one with other
+  // secret pointers, starts with none. Swept at boot (installs taken off while the daemon was down) and at every change of the files.
+  const loginOf = (project: string, tool: string, install: string): string | undefined => {
+    const row = ports.installs().get(project)?.tools[tool]?.installs[install];
+    // Where its secrets point and when it was last signed in: a swapped pointer, a new sign-in or a new install all read differently.
+    return row === undefined
+      ? undefined
+      : createHash('sha256')
+          .update(JSON.stringify([row.secrets, row.signedInAt ?? null, row.addedAt]))
+          .digest('hex');
+  };
+  // Housekeeping only: a yes of another login never covers a command (it is bound to the fingerprint), so what lingers is harmless, and the
+  // sweep runs on a CHANGE of the files, never at start, when the files may not be read yet and every yes would look orphaned.
+  ports.files.onChange(() => {
+    void grants
+      .sweep(grant => loginOf(grant.project, grant.tool, grant.install) === grant.login)
+      .catch(() => kernel.log.warn('Tools: could not end the yes of an install that was taken off'));
   });
   // A question open before a restart is answered by a press that must find its check: attach as soon as the agenda is there.
   const attach = (left = 60): void => {
@@ -153,6 +190,8 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
   };
   return {
     check,
+    /** The page: the rows of a tool with a login and the yes that lasts. */
+    page,
     /** Joins the questions to the agenda (the deadline timers and the open questions found again), as soon as it stands. */
     attach: () => attach(),
     /** The one answer check of the plugin: an answer to a question of ours goes to the questions, any other to the one it had. */

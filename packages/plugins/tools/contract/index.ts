@@ -21,6 +21,8 @@ export * from './package.ts';
 export * from './run.ts';
 export * from './search.ts';
 export * from './update.ts';
+export * from './tool-acts/page.ts';
+export { ROW_NAMES, type RowSetting } from './tool-acts/rows.ts';
 export * from './wire.ts';
 
 export const TOOLS_WORDS: readonly Word[] = [

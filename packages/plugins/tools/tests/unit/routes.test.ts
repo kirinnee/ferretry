@@ -3,7 +3,7 @@ import type { CallContext } from '@ferretry/kernel/contract';
 import { ToolsEndpoints } from '../../contract/index.ts';
 import { toolRoutes } from '../../daemon/routes.ts';
 
-const routes = toolRoutes({} as never, {} as never, {} as never, {} as never, async () => [], {} as never);
+const routes = toolRoutes({} as never, {} as never, {} as never, {} as never, async () => [], {} as never, {} as never);
 
 test('every named route keeps the stricter ToolName and InstallName gate before reaching a service', async () => {
   for (const [key, params, part] of [

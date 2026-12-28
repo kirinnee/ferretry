@@ -1,6 +1,13 @@
 import { endpoint, endpoints, MAX_REQUEST_BODY_BYTES, MAX_TEXT_BODY_BYTES } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { ToolRunAnswerSchema, ToolRunRequestSchema } from './run.ts';
+import {
+  ToolActsAnswerSchema,
+  ToolActsSetAnswerSchema,
+  ToolActsSetRequestSchema,
+  ToolActsTakeBackAnswerSchema,
+  ToolActsTakeBackRequestSchema,
+} from './tool-acts/page.ts';
 import { ToolSearchAnswerSchema } from './search.ts';
 import {
   ToolApprovalSchema,
@@ -55,5 +62,15 @@ export const ToolsEndpoints = endpoints({
   }),
   need: endpoint('POST /v1/tools/need', { ...body(ToolNeedRequestSchema), response: ToolNeedAnswerSchema }),
   use: endpoint('POST /v1/tools/use', { ...body(ToolUseRequestSchema), response: orHeld(ToolUseAnswerSchema) }),
+  // The rows of a tool with a login and the yes that lasts (point 129): read, set a row, take a yes back.
+  acts: endpoint('GET /v1/tools/acts', { response: ToolActsAnswerSchema }),
+  setAct: endpoint('POST /v1/tools/acts', {
+    ...body(ToolActsSetRequestSchema),
+    response: orHeld(ToolActsSetAnswerSchema),
+  }),
+  takeBack: endpoint('POST /v1/tools/acts/take-back', {
+    ...body(ToolActsTakeBackRequestSchema),
+    response: ToolActsTakeBackAnswerSchema,
+  }),
   remove: endpoint('DELETE /v1/tools/installs/:tool/:install', { response: orHeld(ToolRemoveAnswerSchema) }),
 });

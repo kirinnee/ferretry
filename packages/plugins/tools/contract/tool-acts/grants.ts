@@ -29,6 +29,8 @@ export const GrantSchema = z.strictObject({
   kind: z.enum(['look', 'change']),
   /** What the yes was given for, as Ferretry read it when it asked ("garden-prod/garden"); a command whose target reads otherwise does not match. */
   target: z.string().min(1).max(512),
+  /** The install's login as it stood when the yes was given (a fingerprint, never a value): another login is another install for a yes. */
+  login: z.string().min(1).max(128).optional(),
   /** `project`, or the one ferret's id. */
   scope: z.string().min(1).max(64),
   /** Times left; absent when the yes counts by time. */
@@ -50,6 +52,8 @@ export interface ToolCall {
   readonly kind: ActKind;
   readonly target: string;
   readonly ferret: string;
+  /** The fingerprint of the install's login now; a yes given under another does not cover it. */
+  readonly login?: string;
 }
 
 /** Whether a longer yes is within the limits (a count or a time worth having, and no more than the most). */
@@ -74,6 +78,7 @@ export function grantOf(
     install: call.install,
     kind: call.kind as 'look' | 'change',
     target: call.target,
+    ...(call.login === undefined ? {} : { login: call.login }),
     scope: scope === 'project' ? 'project' : call.ferret,
     ...('times' in longer ? { left: longer.times } : { until: longer.until }),
     at: now,
@@ -93,6 +98,7 @@ export function covers(grant: Grant, call: ToolCall, now: number): boolean {
     grant.install === call.install &&
     grant.kind === call.kind &&
     grant.target === call.target &&
+    grant.login === call.login &&
     (grant.scope === 'project' || grant.scope === call.ferret)
   );
 }
@@ -124,6 +130,13 @@ export const withdraw = (grants: readonly Grant[], id: string): readonly Grant[]
 /** The grants a project's removal ends. */
 export const withoutProject = (grants: readonly Grant[], project: string): readonly Grant[] =>
   grants.filter(g => g.project !== project);
+
+/**
+ * The grants whose install is still the one they were given for. `stands` says whether an install (project, tool, install name) is still
+ * there with the same login: a yes does not pass to a new install of the same name, nor to the same install given another login.
+ */
+export const standing = (grants: readonly Grant[], stands: (grant: Grant) => boolean): readonly Grant[] =>
+  grants.filter(stands);
 
 /** A grant said in words for the page ("2 of 3 left", "until 4:30 PM"): the clock is the caller's, so the time is handed in as text. */
 export function leftWords(grant: Grant, untilText: (ms: number) => string): string {

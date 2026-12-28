@@ -29,6 +29,26 @@ const made = (scope: 'ferret' | 'project', longer: Parameters<typeof grantOf>[3]
   return g;
 };
 
+describe('a yes is bound to the login it was given under', () => {
+  test('another login does not cover the command, the same login does', () => {
+    const call = {
+      project: 'p',
+      tool: 'kubectl',
+      install: 'work',
+      kind: 'change',
+      target: 'c/n',
+      ferret: 'f1',
+      login: 'aaa',
+    } as const;
+    const grant = grantOf('g1', call, 'project', { times: 3 }, 1_000);
+    expect(grant?.login).toBe('aaa');
+    expect(covers(grant as Grant, call, 1_000)).toBe(true);
+    expect(covers(grant as Grant, { ...call, login: 'bbb' }, 1_000)).toBe(false);
+    const { login: _none, ...without } = call;
+    expect(covers(grant as Grant, without, 1_000)).toBe(false);
+  });
+});
+
 describe('a yes that lasts', () => {
   test('only looks and changes may last: keys, deletes and an unknown word are once only', () => {
     expect(canBeLonger('look')).toBe(true);

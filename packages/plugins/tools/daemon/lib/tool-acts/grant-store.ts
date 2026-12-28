@@ -5,6 +5,7 @@ import {
   live,
   MAX_GRANTS,
   take,
+  standing,
   type ToolCall,
   withdraw,
   withoutProject,
@@ -55,6 +56,14 @@ export class GrantStore {
 
   async withdraw(id: string): Promise<boolean> {
     return await this.change(current => withdraw(current, id));
+  }
+
+  /** An install taken off, or given another login, ends its yes: `stands` says which installs are still the ones a yes was given for. */
+  async sweep(stands: (grant: Grant) => boolean): Promise<boolean> {
+    return await this.change(current => {
+      const kept = standing(current, stands);
+      return kept.length === current.length ? current : kept;
+    });
   }
 
   /** A project taken off ends its yes. */

@@ -54,6 +54,8 @@ export interface ToolActsPorts {
   readonly settings: (run: CheckedRun) => RowSettings | undefined;
   /** Whether this install is still on the project: one that was taken off while a question stood is no install to run with. */
   readonly present: (run: CheckedRun) => boolean;
+  /** A fingerprint of the install's login: a yes that lasts is bound to it, so a sign-in again or a swapped login asks anew. */
+  readonly login?: (run: CheckedRun) => string | undefined;
   /** Where kubectl acts, read with the install's OWN login, never by the ferret: the cluster's address and the context's namespace. */
   readonly kubectlWhere: (
     run: CheckedRun,
@@ -87,6 +89,13 @@ export class ToolActsCheck {
     if (verdict === undefined) return undefined;
     if ('refused' in verdict) return verdict.refused;
     const who = { project: run.project, tool: run.tool, install: run.install, ferret: run.ferret };
+    const login = this.ports.login?.(run);
+    const call = (kind: ActKind, at: string): ToolCall => ({
+      ...who,
+      kind,
+      target: at,
+      ...(login === undefined ? {} : { login }),
+    });
     const settings = this.ports.settings(run);
     const first = outcomeOf(verdict, settings, who, undefined, [], this.ports.nowMs());
     if ('refuse' in first) return first.refuse;
@@ -100,7 +109,7 @@ export class ToolActsCheck {
     if ('run' in settled) return undefined;
     const { kind } = settled.ask;
     if (settled.ask.longer && target !== undefined && verdict.files.length === 0) {
-      const used = await this.ports.grants.take({ ...who, kind, target });
+      const used = await this.ports.grants.take(call(kind, target));
       if (used !== undefined) return undefined;
     }
     const files = await this.ports
@@ -134,16 +143,9 @@ export class ToolActsCheck {
     if ('refuse' in again) return again.refuse;
     if (answer.yes === 'once' || target === undefined || !settled.ask.longer || verdict.files.length > 0)
       return undefined;
-    const grant = grantOf(
-      this.ports.newId(),
-      { ...who, kind, target },
-      answer.scope,
-      answer.longer,
-      this.ports.nowMs(),
-    );
+    const grant = grantOf(this.ports.newId(), call(kind, target), answer.scope, answer.longer, this.ports.nowMs());
     // A yes that cannot be written down, or is out of its limits, is a yes for this one run.
-    if (grant !== undefined && (await this.ports.grants.add(grant)))
-      await this.ports.grants.take({ ...who, kind, target });
+    if (grant !== undefined && (await this.ports.grants.add(grant))) await this.ports.grants.take(call(kind, target));
     return undefined;
   }
 }

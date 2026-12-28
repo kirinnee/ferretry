@@ -66,3 +66,18 @@ describe('the grants file', () => {
     expect(await store.list()).toEqual([]);
   });
 });
+
+describe('a yes lasts for the install it was given for', () => {
+  test('an install taken off, or given another login, ends its yes; the others stay', async () => {
+    const store = new GrantStore(memoryState(), () => NOW);
+    await store.add(grantOf('g1', call, 'project', { times: 10 }, NOW) as never);
+    await store.add(grantOf('g2', { ...call, install: 'other' }, 'project', { times: 10 }, NOW) as never);
+    await store.add(grantOf('g3', { ...call, project: 'p2' }, 'project', { times: 10 }, NOW) as never);
+    // "work" of p1 is gone (or has another login now); the rest still stand.
+    expect(await store.sweep(grant => !(grant.project === 'p1' && grant.install === 'work'))).toBe(true);
+    expect((await store.list()).map(grant => grant.id).sort()).toEqual(['g2', 'g3']);
+    // Nothing to end: the file is not written again.
+    expect(await store.sweep(() => true)).toBe(true);
+    expect(await store.list()).toHaveLength(2);
+  });
+});
