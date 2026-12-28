@@ -680,7 +680,7 @@ describe('SessionAnalyticsSurface', () => {
         const page = live({ row, members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }], failCost });
         await settle();
         const shown = text(page.renderer);
-        expect(shown).toContain('At least $2.70');
+        expect(shown).toContain('This sessionAt least $2.70');
         expect(shown).toContain('No list price for mystery-1, so its part is left out: at least this much');
       }
       const exact = live({ row: ENDED_ROW, members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }] });
