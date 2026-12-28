@@ -43,20 +43,22 @@ function harness(answers: Record<string, unknown>) {
 }
 const invocation = (args: string[] = [], options: Record<string, string | boolean> = {}) => ({ args, options });
 
-describe('fy connector', () => {
+describe('fy mcp-server', () => {
   test('the bare command and `status` print the report: off says why', async () => {
     const h = harness({
       'GET /v1/connector': {
         enabled: false,
         switchedOn: false,
-        disabledReason: 'The connector is off. Switch it on in the app.',
+        disabledReason: 'The MCP server is off. Switch it on in the app (Settings › MCP server).',
         pending: [],
         grants: [],
       },
     });
-    expect(await h.verbs.connector(invocation())).toBe(0);
-    expect(await h.verbs['connector status'](invocation())).toBe(0);
-    expect(h.out[0]).toBe('The Claude connector is off.\nThe connector is off. Switch it on in the app.');
+    expect(await h.verbs['mcp-server'](invocation())).toBe(0);
+    expect(await h.verbs['mcp-server status'](invocation())).toBe(0);
+    expect(h.out[0]).toBe(
+      'The MCP server is off.\nThe MCP server is off. Switch it on in the app (Settings › MCP server).',
+    );
     expect(h.out[1]).toBe(h.out[0]);
   });
 
@@ -72,33 +74,33 @@ describe('fy connector', () => {
         grants: [grant],
       },
     });
-    await h.verbs.connector(invocation());
+    await h.verbs['mcp-server'](invocation());
     const text = h.out[0] ?? '';
     expect(text).toContain('MCP URL: https://mcp.example.com/mcp');
     expect(text).toContain('K7Q-2MF');
     expect(text).toContain('expires in 5 min');
     expect(text).not.toContain('\u001b');
-    expect(text).toContain('fy connector approve <code>');
+    expect(text).toContain('fy mcp-server approve <code>');
     expect(text).toContain('cg_abcdefghij');
-    expect(text).toContain('fy connector revoke <id>');
+    expect(text).toContain('fy mcp-server revoke <id>');
   });
 
   test('--json prints the protocol document and nothing else', async () => {
     const status = { enabled: false, switchedOn: false, pending: [], grants: [] };
     const h = harness({ 'GET /v1/connector': status });
-    await h.verbs.connector(invocation([], { json: true }));
+    await h.verbs['mcp-server'](invocation([], { json: true }));
     expect(JSON.parse(h.out[0] ?? '')).toEqual(status);
   });
 
   test("approve names the request by what the person typed and sends an EMPTY body (who acts is the daemon's)", async () => {
     const h = harness({ 'POST /v1/connector/requests/:id/approve': grant });
-    expect(await h.verbs['connector approve'](invocation(['k7q2mf']))).toBe(0);
+    expect(await h.verbs['mcp-server approve'](invocation(['k7q2mf']))).toBe(0);
     expect(h.calls[0]).toEqual({
       route: 'POST /v1/connector/requests/:id/approve',
       init: { params: { id: 'k7q2mf' }, body: {} },
     });
     expect(h.out[0]).toContain('Approved "Claude" (cg_abcdefghij)');
-    await h.verbs['connector approve'](invocation(['K7Q-2MF'], { json: true }));
+    await h.verbs['mcp-server approve'](invocation(['K7Q-2MF'], { json: true }));
     expect(JSON.parse(h.out[1] ?? '').id).toBe('cg_abcdefghij');
   });
 
@@ -107,29 +109,29 @@ describe('fy connector', () => {
       'POST /v1/connector/requests/:id/deny': pending,
       'POST /v1/connector/grants/:id/revoke': grant,
     });
-    await h.verbs['connector deny'](invocation(['cr_abcdefghij']));
-    await h.verbs['connector revoke'](invocation(['cg_abcdefghij']));
+    await h.verbs['mcp-server deny'](invocation(['cr_abcdefghij']));
+    await h.verbs['mcp-server revoke'](invocation(['cg_abcdefghij']));
     expect(h.out[0]).toContain('Nothing was signed in.');
     expect(h.out[1]).toContain('It is refused on its very next call.');
   });
 
   test('a missing target is usage (exit 2) and calls nothing', async () => {
     const h = harness({});
-    expect(await h.verbs['connector approve'](invocation())).toBe(2);
+    expect(await h.verbs['mcp-server approve'](invocation())).toBe(2);
     expect(h.calls).toEqual([]);
     expect(h.err[0]).toContain('name the sign-in');
   });
 
   test('a daemon answer in the wrong shape is refused, not rendered', async () => {
     const h = harness({ 'GET /v1/connector': { enabled: true, token: 'fyc_at_leak' } });
-    await expect(h.verbs.connector(invocation())).rejects.toBeDefined();
+    await expect(h.verbs['mcp-server'](invocation())).rejects.toBeDefined();
   });
 
   test('a refusal from the daemon propagates for the shell to print with exit 1', async () => {
     const h = harness({
       'POST /v1/connector/requests/:id/approve': new Error('The sign-in expired. Start it again in Claude.'),
     });
-    await expect(h.verbs['connector approve'](invocation(['K7Q-2MF']))).rejects.toThrow('expired');
+    await expect(h.verbs['mcp-server approve'](invocation(['K7Q-2MF']))).rejects.toThrow('expired');
   });
 
   test('expiresIn: seconds under 90, minutes after, expired at or past the end', () => {

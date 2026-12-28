@@ -3700,7 +3700,7 @@ Cloudflare Tunnel: Edit, Zone › DNS: Edit and Zone › Zone: Read on that zone
 2. `PUT /accounts/{account}/cfd_tunnel/{id}/configurations` with the ingress `tunnelIngress` builds:
    the session rule `hostname: <label>.<zone>`, `path: ^/v1/rendezvous/<daemonId>/client$`,
    `service: http://127.0.0.1:<originPort>`; then the connector rule — the same hostname and service with
-   `path: TUNNEL_CONNECTOR_PATH_PATTERN`, the nine fixed paths of the daemon's Claude connector (`/mcp`,
+   `path: TUNNEL_CONNECTOR_PATH_PATTERN`, the nine fixed paths of the daemon's MCP server (`/mcp`,
    `/oauth/{register,authorize,authorize/wait,token,revoke}`, `/.well-known/oauth-protected-resource[/mcp]`,
    `/.well-known/oauth-authorization-server`); then `http_status:404` for everything else. The daemon's tunnel
    listener answers `404` to the connector paths unless the owner switched the connector on.
@@ -3826,7 +3826,7 @@ partial one. The operator runbook is
   daemon's own host, so an arrival through it comes from a loopback peer. The tunnel therefore never
   points at the daemon's API listener: the daemon binds a **second** listener on `127.0.0.1`, on an
   ephemeral port (the `originPort` it provisions with), that serves **only**
-  `GET /v1/rendezvous/<its daemonId>/client` — plus, while the owner has the Claude connector switched on and
+  `GET /v1/rendezvous/<its daemonId>/client` — plus, while the owner has the MCP server switched on and
   it has no address of its own, the connector's nine fixed public paths (the kernel's public door,
   [grants.md](grants.md) "Public connector arrivals": credential-less, never a `/v1` route, `404` otherwise) — and
   answers `404` to everything else, and that stamps every

@@ -36,7 +36,7 @@ const device = (id: string, createdAt: string, name = id): PairedDevice => ({
 });
 
 describe('security log words for a plugin own kinds', () => {
-  it('has a sentence for every Claude connector kind, and shows an unheard-of kind by its raw name', () => {
+  it('has a sentence for every kind of the MCP server, and shows an unheard-of kind by its raw name', () => {
     for (const kind of [
       'connector.client-registered',
       'connector.grant-approved',
@@ -46,7 +46,7 @@ describe('security log words for a plugin own kinds', () => {
       'connector.tool',
     ]) {
       expect(auditEventWords(kind), kind).not.toBe(kind);
-      expect(auditEventWords(kind), kind).toMatch(/^A (used )?Claude connector /u);
+      expect(auditEventWords(kind), kind).toContain('MCP server');
     }
     expect(auditEventWords('device.paired')).toBe('A device was paired');
     expect(auditEventWords('update.started')).toBe('An update was started');

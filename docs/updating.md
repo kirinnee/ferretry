@@ -742,7 +742,7 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
 - **Who waits.** A ferret always does (`FY_SESSION_ID` is set): it only exists because a daemon ran
   it, so a daemon that refuses it is restarting. A person waits only while a restart is known to be
   underway — `fy daemon restart` (and so every update) leaves `<state home>/restarting.json`, which
-  expires on its own after two minutes — so `fy list` against a daemon somebody _stopped_ still fails at
+  expires on its own after two minutes — so `fy status` against a daemon somebody _stopped_ still fails at
   once. `fy daemon …` itself never waits: those verbs are the restart.
 - **How long.** Up to 60 seconds from the first failure, looking again after 250 ms, 500 ms, 1 s, then
   every 2 s. It says `fy: daemon restarting, retrying for up to 60s…` once, on stderr (never on the MCP

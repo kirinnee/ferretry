@@ -331,8 +331,8 @@ Board and Agenda both say what keeps a ferret live; a write or a pin brings one 
 archived.
 The rule, what keeps a session live, the timer and the declared gaps are [docs/session-archive.md](docs/session-archive.md).
 
-The **Claude connector** (`packages/plugins/connector`) lets the Claude app reach a machine's ferrets as a remote MCP
-server, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
+The **MCP server** (`packages/plugins/connector`, `fy mcp-server`) lets an app like Claude reach a machine's ferrets over
+MCP, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
 **public-door routes** — served only to a door arrival (its own `127.0.0.1` listener, or the built-in tunnel while no
 `publicUrl` is set), never on the API listener, with Gate reading no credential there — and its `/v1/connector` routes
 are a person's. The contract, the pages a person sees and what is built so far are

@@ -8,6 +8,7 @@ export const GONE_NAMES: readonly GoneWord[] = [
   { words: ['daemon', 'update'], now: ['update'] },
   { words: ['daemon', 'tunnel'], now: ['tunnel'] },
   { words: ['daemon', 'import'], now: ['runtime', 'link'] },
+  { words: ['connector'], now: ['mcp-server'] },
   { words: ['migrate'], now: ['ferret', 'move'] },
   { words: ['session', 'compact-at'], now: ['compact-at'] },
   { words: ['import', 'conversations'], now: ['link'] },

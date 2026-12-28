@@ -1,4 +1,4 @@
-/** Settings › Claude connector: every state of the tab over a scripted client, and every act it can take. */
+/** Settings › MCP server: every state of the tab over a scripted client, and every act it can take. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { installManualClock, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -43,13 +43,13 @@ const open = async (answers: Answers, options: { focus?: string | null; pollMs?:
 const read = (status: ConnectorStatus) => ({ 'GET /v1/connector': status });
 const switchOf = (root: ParentNode): HTMLElement => root.querySelector('[role="switch"]') as HTMLElement;
 
-describe('Settings › Claude connector', () => {
+describe('Settings › MCP server', () => {
   it('is off by default: the switch is off, the daemon’s reason is said, and no address is shown', async () => {
     const { root } = await open(read(OFF));
     expect(root.querySelector('[data-settings="connector"]')).not.toBeNull();
     expect(switchOf(root).getAttribute('aria-checked')).toBe('false');
-    expect(text(root, '[data-setting-hint]')).toContain('Off. Nothing on this machine answers Claude.');
-    expect(text(root, '[data-setting-hint]')).toContain('Switch it on in Settings › Claude connector.');
+    expect(text(root, '[data-setting-hint]')).toContain('Off. No AI app can reach this machine.');
+    expect(text(root, '[data-setting-hint]')).toContain('Switch it on in Settings › MCP server.');
     expect(root.querySelector('[data-connector-url]')).toBeNull();
     expect(text(root, '[data-connector-empty="pending"]')).toContain('No sign-in is waiting');
     expect(text(root, '[data-connector-empty="grants"]')).toBe('Nothing is connected.');
@@ -68,7 +68,7 @@ describe('Settings › Claude connector', () => {
   it('shows the address Claude is given, where it comes from, and that an address in config wins', async () => {
     const { root } = await open(read(ON));
     expect(text(root, '[data-connector-url]')).toBe('https://ferretry.example/mcp');
-    expect(root.querySelector('[aria-label="Copy the connector address"]')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Copy the MCP server address"]')).not.toBeNull();
     expect(text(root, '[data-connector-source]')).toContain('config/connector.yaml');
     expect(text(root, '[data-connector-source]')).toContain('always wins over the built-in tunnel');
   });
@@ -227,7 +227,7 @@ describe('Settings › Claude connector', () => {
   it('says a machine without the connector needs an update, naming the command', async () => {
     const { root } = await open({ 'GET /v1/connector': refusal(404, 'unknown_route', 'no route GET /v1/connector') });
     expect(root.querySelector('[data-setup-note="connector-outdated"]')?.textContent).toContain(
-      'This machine needs an update to use the Claude connector.',
+      'This machine needs an update to be an MCP server.',
     );
     expect(root.textContent).toContain('fy update');
     expect(root.querySelector('[role="switch"]')).toBeNull();
