@@ -22,9 +22,8 @@ export const answeredLine = (title: string, sent: Sent | undefined): string =>
     ? sentLine(sent)
     : `${ANSWERED} “${title}”${sent === undefined || sent.sent !== 'choice' ? '.' : `: ${sent.label}`}`;
 
-/** Not needed, said wherever the person is by then: over another item it must say which one was closed. */
-export const closedLine = (title: string): string =>
-  title === '' ? 'Closed as not needed.' : `Closed as not needed: “${title}”`;
+/** Not needed, said wherever the person is by then: one short line, for on a phone it lies over the head of the next item. */
+export const CLOSED_LINE = 'Closed as not needed.';
 
 /** A Later or an answer nobody knows arrived: never the words of a refusal. */
 export const NOT_SURE = 'Not sure this arrived. Look at the item before you try again.';

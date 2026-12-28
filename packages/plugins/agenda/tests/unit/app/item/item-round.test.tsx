@@ -577,7 +577,7 @@ describe('no empty bar under the item parts', () => {
     await interact(() => (notNeeded as HTMLElement | undefined)?.click());
     await spin();
     expect(root.textContent).not.toContain('Close it without an answer?');
-    expect(pageSays().map(line => line.split(':')[0])).toEqual(['Closed as not needed']);
+    expect(pageSays()).toEqual(['Closed as not needed.']);
     forgetPageLines();
   });
 });

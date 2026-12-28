@@ -134,7 +134,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
 - **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
-  asks nothing first. One line at the top of the page, over the next item, the list or the chat, says "Closed as not needed: “<title>”" with **Undo** for 8 seconds (`lib/not-needed.ts`).
+  asks nothing first. One line at the top of the page, over the next item, the list or the chat, says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`).
   Until then the closing waits on this device (`features/outbox/held-answers.ts`): an Undo puts the item, its words and its picks back and the ferret never hears of it. A page that is
   hidden, left or closed before that sends it at once; what an ended page could not send any more goes with the next one, so it is never lost. Another device loses the item when the
   machine has it. A closing tells a stopped ferret only once it runs again: it never starts one.

@@ -19,6 +19,7 @@ export {
   ContextMenu,
   type ContextMenuItem,
   CopyButton,
+  type PageLineAbout,
   pageLines,
   PageTabs,
   pagePanelId,

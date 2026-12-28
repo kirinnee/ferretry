@@ -7,9 +7,9 @@
 
 import type { AgendaOutboxEntry } from '../features/outbox/agenda-outbox.ts';
 import type { AskRow } from '../../contract/index.ts';
-import { pageLines } from '../shell.ts';
+import { type PageLineAbout, pageLines } from '../shell.ts';
 import type { AgendaRuntime } from './agenda-runtime.ts';
-import { closedLine, NOT_SURE, refusedLine } from './answer-words.ts';
+import { CLOSED_LINE, NOT_SURE, refusedLine } from './answer-words.ts';
 import type { AnswerBody } from './ask-answer.ts';
 import type { PostedAnswer } from './ask-answers.ts';
 import { plainTitle } from './ask-view.ts';
@@ -22,6 +22,9 @@ const HOLD_MS = UNDO_MS + 1_000;
 const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
+/** What the last such line is about. */
+let last: PageLineAbout | undefined;
+
 /** Closes one item as not needed and says so. Done when it is on this device, like every answer. */
 export const postNotNeeded = async (
   runtime: AgendaRuntime,
@@ -31,7 +34,6 @@ export const postNotNeeded = async (
 ): Promise<PostedAnswer> => {
   const daemon = runtime.connection.daemonId;
   const title = plainTitle(row.title);
-  // One line per item: an item closed after this one leaves this one its Undo.
   const about = { daemon, act: `agenda-not-needed:${row.id}` };
   const posted = await runtime.answers.post(daemon, row, { route: 'act', body }, drafts, HOLD_MS);
   const { undo } = posted;
@@ -51,9 +53,12 @@ export const postNotNeeded = async (
           pageLines.say(about, { kind: 'refused', says: `Could not undo “${title}”: ${wordsOf(failure)}` }),
       );
     };
+    // ONE line: the one of an item closed just before goes, or nobody could tell whose Undo is whose.
+    if (last !== undefined) pageLines.drop(last);
+    last = about;
     pageLines.say(about, {
       kind: 'answer',
-      says: closedLine(title),
+      says: CLOSED_LINE,
       leavesAfterMs: UNDO_MS,
       press: { label: 'Undo', run: press },
     });
@@ -61,7 +66,7 @@ export const postNotNeeded = async (
   posted.outcome.then(
     outcome => {
       if (outcome === 'maybe') pageLines.say(about, { kind: 'refused', says: refusedLine(title, NOT_SURE) });
-      else if (undo === undefined) pageLines.say(about, { kind: 'answer', says: closedLine(title) });
+      else if (undo === undefined) pageLines.say(about, { kind: 'answer', says: CLOSED_LINE });
     },
     // A page that waited (this browser keeps nothing) says the refusal itself.
     (failure: unknown) => {

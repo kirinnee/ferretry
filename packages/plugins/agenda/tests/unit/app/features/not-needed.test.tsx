@@ -78,7 +78,7 @@ describe('on the item’s page', () => {
     const { root, left } = await openItem(table);
     await notNeeded(root);
     expect(left()).toBe(1);
-    expect(pageSays()).toEqual(['Closed as not needed: “Ask 1”']);
+    expect(pageSays()).toEqual(['Closed as not needed.']);
     // One line, not two: "Answered" is not said beside it.
     expect(answeredNotice.snapshot()).toBeNull();
     expect(posts(table)).toEqual([]);
@@ -147,6 +147,15 @@ describe('what came of it', () => {
     }
   });
 
+  it('one line: an item closed right after another takes the line, and each is closed', async () => {
+    const table = tableWith(reply(1), reply(2));
+    await post(table);
+    await interact(() => postNotNeeded(table.runtime, row(2), notNeededBody({ ...row(2), version: 1 })));
+    expect(pageLines.read().map(line => line.act)).toEqual(['agenda-not-needed:A2']);
+    await letGo(table);
+    expect(posts(table)).toHaveLength(2);
+  });
+
   it('an Undo that comes too late says so', async () => {
     const table = tableWith(reply(1));
     await post(table);
@@ -162,9 +171,7 @@ describe('what came of it', () => {
     table.runtime.answers.post = async () => ({ kept: false, outcome: Promise.resolve('sent') });
     await post(table);
     await spin();
-    expect(pageLines.read().map(line => [line.says, line.press])).toEqual([
-      ['Closed as not needed: “Ask 1”', undefined],
-    ]);
+    expect(pageLines.read().map(line => [line.says, line.press])).toEqual([['Closed as not needed.', undefined]]);
   });
 });
 

@@ -266,7 +266,7 @@ describe('what the menu does', () => {
     await choose(root, 'A1', 'not-needed');
     expect(root.querySelector('[data-ask="A1"]')).toBeNull();
     expect(root.querySelector('[data-ask="A2"]')).not.toBeNull();
-    expect(pageSays()).toEqual(['Closed as not needed: “Ask 1”']);
+    expect(pageSays()).toEqual(['Closed as not needed.']);
     expect(posts(world)).toEqual([]);
     await interact(() => pageLines.read()[0]?.press?.run());
     await spin();
