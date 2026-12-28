@@ -149,7 +149,7 @@ beforeAll(async () => {
     clock: wallClock(),
     endpoint: `http://127.0.0.1:${String(cdp)}`,
     stageDirectory: join(root, 'stage'),
-    environment: { HOME: process.env.HOME, PATH: process.env.PATH },
+    environment: { HOME: process.env.HOME, PATH: process.env.PATH, FY_PM_NOACK: process.env.FY_PM_NOACK },
     profile: join(root, 'profile'),
     // NO frameIntervalMs: the cast keeps its own pace (the thing under measurement).
   });
