@@ -446,6 +446,9 @@ describe('changing a login from its card on the list', () => {
     await click(view.container.querySelector('[data-login-remove] [data-change-submit]'), 'Remove');
     await until(() => stages === 2, 'the removal staged anew');
     await until(() => view.container.querySelector('[data-login-remove]') !== null, 'the new confirm card');
+    expect(view.container.querySelector('[data-login-remove-ran-out]')?.textContent).toBe(
+      'The first one had run out. Press Remove once more.',
+    );
     await click(view.container.querySelector('[data-login-remove] [data-change-submit]'), 'Remove again');
     await until(() => calls.some(call => call.route === APPLY && call.params?.changeId === 'chg2'), 'the new apply');
     await view.unmount();
