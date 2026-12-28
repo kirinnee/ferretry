@@ -72,6 +72,8 @@ unit	0.0	packages/app/tests/unit/connect/member.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list-unpaired.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list.test.ts
 unit	0.0	packages/app/tests/unit/daemons/machine-names.test.ts
+unit	0.2	packages/app/tests/unit/diff/block-colour.test.tsx
+unit	0.0	packages/app/tests/unit/diff/diff-hunks.test.ts
 unit	0.0	packages/app/tests/unit/fy-render/html-kit.test.ts
 unit	0.0	packages/app/tests/unit/get-started-page.test.ts
 unit	0.1	packages/app/tests/unit/hooks/bus.test.ts
@@ -590,7 +592,6 @@ unit	0.0	packages/core/ferrets/tests/unit/app-hooks-list-scope.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/ask-owners.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/command-bar.test.ts
 unit	0.1	packages/core/ferrets/tests/unit/app/files/address-file.test.tsx
-unit	0.0	packages/core/ferrets/tests/unit/app/files/diff-syntax.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-draft-notice.test.tsx
 unit	0.8	packages/core/ferrets/tests/unit/app/files/file-drafts-device.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-drafts-follow.test.ts
@@ -4663,7 +4664,6 @@ unit	0.0	packages/plugins/proxies/tests/unit/resolver.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/status.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/wire.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/worker-approvals.test.ts
-unit	0.2	packages/plugins/pulls/tests/unit/app/block-colour.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-check-link.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-format.test.ts
 unit	0.2	packages/plugins/pulls/tests/unit/app/ci-job-log.test.tsx
@@ -4711,7 +4711,6 @@ unit	0.0	packages/plugins/pulls/tests/unit/content-route.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/contract.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/daemon.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/detail.test.ts
-unit	0.0	packages/plugins/pulls/tests/unit/diff-hunks.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pr-cli.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pull.test.ts
 unit	0.1	packages/plugins/pulls/tests/unit/files-route.test.ts

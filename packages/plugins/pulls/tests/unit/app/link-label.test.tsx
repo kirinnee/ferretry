@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 import type { LinkPlace } from '@ferretry/app';
-import { interact, mount } from '@ferretry/app/testing';
+import { ensureDom, interact, mount } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { LinkNamesStore, SETTLE_MS } from '../../../app/lib/link-names.ts';
 import { ownPagesFor } from '../../../app/lib/own-pages.ts';
 import type { Thing } from '../../../app/lib/thing.ts';
 import { LINK_NAMES_ROUTE, type LinkNames, PullsChanged } from '../../../contract/index.ts';
+
+// These rows need a page's window; alone, no other file has made one yet.
+ensureDom();
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const repo = { owner: 'octo', name: 'demo' };

@@ -1,7 +1,5 @@
+import { SPLIT_FROM } from '@ferretry/app/ui';
 import { PullFileText } from './pull-file-text.tsx';
-
-/** Below this width the two sides stack (new first); from it they sit side by side. The same line Jaeda's `renderDiff` splits at. */
-const SPLIT_FROM_PX = 768;
 
 /** One side, drawn like a comment of the pull request. */
 function Side({ label, text, name }: { readonly label: string; readonly text: string; readonly name: 'old' | 'new' }) {
@@ -31,15 +29,15 @@ export function RenderedDiff({
 }) {
   const before = oldText === undefined ? null : <Side label="Before" name="old" text={oldText} />;
   const after = newText === undefined ? null : <Side label="After" name="new" text={newText} />;
-  const split = width >= SPLIT_FROM_PX && before !== null && after !== null;
-  // Stacked, the new text comes first: it is what the reader came to see.
+  // The same width as every other diff: below it the two sides stack.
+  const split = width >= SPLIT_FROM && before !== null && after !== null;
   return (
     <div
       className={split ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}
       data-rendered-diff={split ? 'split' : 'stacked'}
     >
-      {split ? before : after}
-      {split ? after : before}
+      {before}
+      {after}
     </div>
   );
 }
