@@ -103,6 +103,14 @@ describe('weightedRises and barsOf', () => {
     expect([at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8)]).toEqual([0, 2, 2, 3, 3, 0, 0, 1, 0]);
     expect(bars.hours.reduce((total, value) => total + value, 0)).toBe(11);
   });
+  it('and per quarter hour, the last of the 96 being the quarter of now (8:30 to 8:45), a climb in the quarter it was read in', () => {
+    expect(bars.quarters).toHaveLength(96);
+    // The reading at 1:00 is 7 hours 30 minutes = 30 quarters before 8:30: bar 95 - 30.
+    expect(bars.quarters[95 - 30]).toBe(2);
+    expect(bars.quarters[95 - 26]).toBe(2);
+    expect(bars.quarters.reduce((total, value) => total + value, 0)).toBe(11);
+    expect(bars.quarters.filter(value => value > 0)).toHaveLength(5);
+  });
   it('and per day, the last bar being today (the viewer’s day)', () => {
     expect(bars.days).toHaveLength(14);
     expect(bars.days[13]).toBe(11);
@@ -161,15 +169,15 @@ describe('weightedRises and barsOf', () => {
 describe('firstRead', () => {
   const now = Date.parse('2026-12-11T12:30:00-08:00');
   it('finds the hour bar and the day bar that hold the first reading, the last bar being now', () => {
-    expect(firstRead(now - 2 * HOUR, now, ZONE)).toEqual({ hour: 21, day: 13 });
-    expect(firstRead(now - 3 * 24 * HOUR, now, ZONE)).toEqual({ hour: 0, day: 10 });
+    expect(firstRead(now - 2 * HOUR, now, ZONE)).toEqual({ quarter: 87, hour: 21, day: 13 });
+    expect(firstRead(now - 3 * 24 * HOUR, now, ZONE)).toEqual({ quarter: 0, hour: 0, day: 10 });
   });
   it('a first reading older than the bars means all of them are read', () => {
-    expect(firstRead(now - 20 * 24 * HOUR, now, ZONE)).toEqual({ hour: 0, day: 0 });
+    expect(firstRead(now - 20 * 24 * HOUR, now, ZONE)).toEqual({ quarter: 0, hour: 0, day: 0 });
   });
   it('no reading, or one from the future, means none of them are', () => {
-    expect(firstRead(undefined, now, ZONE)).toEqual({ hour: 24, day: 14 });
-    expect(firstRead(now + HOUR, now, ZONE)).toEqual({ hour: 24, day: 14 });
+    expect(firstRead(undefined, now, ZONE)).toEqual({ quarter: 96, hour: 24, day: 14 });
+    expect(firstRead(now + HOUR, now, ZONE)).toEqual({ quarter: 96, hour: 24, day: 14 });
   });
 });
 
