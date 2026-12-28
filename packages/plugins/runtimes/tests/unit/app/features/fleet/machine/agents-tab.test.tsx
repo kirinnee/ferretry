@@ -793,6 +793,21 @@ describe('the Agents tab', () => {
     await interact(() => publishHeldFiles('agents-machine', undefined));
   });
 
+  it('reads its file again once what waited is answered, also when no word of a changed file came', async () => {
+    const calls: Call[] = [];
+    await open({ calls });
+    const readsOf = (file: string): number =>
+      calls.filter(call => call.route === FILE && JSON.stringify(call).includes(file)).length;
+    for (const file of ['harness-claude-code.yaml', LIMITS, AGENDA, 'conversation.yaml']) {
+      await interact(() => publishHeldFiles('agents-machine', new Map([[file, 'A1']])));
+      const before = readsOf(file);
+      await interact(() => publishHeldFiles('agents-machine', new Map()));
+      await settle();
+      expect(readsOf(file)).toBeGreaterThan(before);
+    }
+    await interact(() => publishHeldFiles('agents-machine', undefined));
+  });
+
   it('says so when the daemon holds the widening for the owner, and shows a refusal as it is', async () => {
     // A held save leaves the file WAITING, with the etag the answer carried.
     const waitingFile = (call: Call) => ({

@@ -8,7 +8,7 @@
  * changes the machine ends in a `ChangeApplyPanel`, so a caller that may not change it is told why before it clicks.
  */
 
-import { Loading } from '@ferretry/app/ui';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -698,6 +698,7 @@ export interface SignInsTabProps {
 export function SignInsTab(props: SignInsTabProps) {
   return (
     <div className="fy-lg">
+      <WaitsForYourOk daemon={daemonOfClient(props.client)} file="logins/" />
       <SignInsBody {...props} />
     </div>
   );

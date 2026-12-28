@@ -23,9 +23,9 @@ export function OutcomeNotes({ outcome, name }: { readonly outcome: Outcome | nu
 export function HeldNote({ waiting }: { readonly waiting: readonly string[] }) {
   if (waiting.length === 0) return null;
   return (
-    <SetupNote live tone="warn" name="proxy-held" title="Saved, but not in effect until you confirm it">
+    <SetupNote live tone="warn" name="proxy-held" title="Saved, but not in effect yet">
       <span data-proxy-held-why="">
-        Waiting for you because {waiting.join('; ')}. The setting in effect stays until you confirm.
+        What waits: {waiting.join('; ')}. The setting in effect stays until you allow it.
       </span>
     </SetupNote>
   );

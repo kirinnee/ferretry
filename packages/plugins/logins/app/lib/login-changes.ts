@@ -57,24 +57,24 @@ type StageResult =
   | { readonly kind: 'staged'; readonly staged: LoginChangeView }
   | Extract<ChangeResult, { kind: 'refused' }>;
 
-const heldSentence = (sentences: readonly string[], staged: LoginChangeView): string =>
-  `Waiting for your confirmation. Review the held change in Settings › Configuration files${staged.saves?.length ? `, or run ${staged.saves.map(path => `fy config confirm ${path}`).join(' and ')} at the machine` : ''}. It takes effect only after you confirm: ${sentences.join('; ')}.`;
+const heldSentence = (sentences: readonly string[]): string =>
+  `Not in effect yet, it waits for your OK: ${sentences.join('; ')}.`;
 
 /** An add cannot open a login that is still held. Existing editors need the held outcome to wipe typed fields. */
 function changeResult(staged: LoginChangeView, outcome: LoginChangeOutcome): ChangeResult {
   return outcome.outcome === 'held' && staged.change.kind === 'login.add'
-    ? { kind: 'refused', sentence: heldSentence(outcome.sentences, staged) }
+    ? { kind: 'refused', sentence: heldSentence(outcome.sentences) }
     : { kind: 'applied', staged, outcome };
 }
 
 /** What a finished change says to the person: nothing for a plain apply, the owner's hold or a failed sign-out otherwise. */
-function outcomeSentence(outcome: LoginChangeOutcome, staged: LoginChangeView): string | null {
+function outcomeSentence(outcome: LoginChangeOutcome): string | null {
   switch (outcome.outcome) {
     case 'applied':
     case 'signed-out':
       return null;
     case 'held':
-      return heldSentence(outcome.sentences, staged);
+      return heldSentence(outcome.sentences);
     case 'sign-out-failed':
       return `Could not sign out: ${outcome.reason}`;
   }
@@ -118,7 +118,7 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
       try {
         const result = await work();
         if (result.kind === 'refused') setRefusal(result.sentence);
-        else if ('outcome' in result) setRefusal(outcomeSentence(result.outcome, result.staged));
+        else if ('outcome' in result) setRefusal(outcomeSentence(result.outcome));
         return result;
       } catch (error) {
         const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;

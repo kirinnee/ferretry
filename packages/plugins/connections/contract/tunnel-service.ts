@@ -239,9 +239,8 @@ export const TUNNEL_HELD_TITLE = 'Waiting for your OK';
 /** Said under {@link TUNNEL_HELD_TITLE}. */
 export const TUNNEL_HELD_DETAIL =
   'Not an error. Turning the tunnel on changes how this machine can be reached, so nothing has changed yet.';
-/** How to approve it in the app. */
-export const TUNNEL_APPROVE_IN_APP =
-  'Approve in the app: Settings › Files, then Confirm under "Waiting for you". You’ll be asked for your passkey.';
+/** How a terminal says to approve it in the app; the app itself opens the Request from its own Decide. */
+const TUNNEL_APPROVE_IN_APP = 'Approve it in the app: it is under Requests.';
 /** How to approve it at the machine: the command, and what it says before it. */
 export const TUNNEL_APPROVE_AT_MACHINE = 'Or at the machine, run:';
 export const TUNNEL_APPROVE_COMMAND = `fy config confirm ${TUNNEL_CONFIG_FILE}`;

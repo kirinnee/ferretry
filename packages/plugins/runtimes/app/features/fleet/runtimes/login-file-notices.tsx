@@ -52,7 +52,7 @@ export function LoginFileNotices({
           {notice}
         </p>
       ))}
-      <WaitsForYourOk daemon={daemonOfClient(client)} file="logins/" />
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="logins/" onAnswered={() => void read()} />
     </div>
   );
 }

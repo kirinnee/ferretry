@@ -199,7 +199,12 @@ function AgentPermissionsSection({
           </p>
         )}
         {PERMISSION_FILES.map(each => (
-          <WaitsForYourOk key={each.file} daemon={daemonOfClient(client)} file={each.file} />
+          <WaitsForYourOk
+            key={each.file}
+            daemon={daemonOfClient(client)}
+            file={each.file}
+            onAnswered={() => void read()}
+          />
         ))}
       </Block>
     </FleetGroup>
@@ -290,15 +295,11 @@ function AgentControlSection({
     // "X was not saved: reason" is NOT dropped here: it is about a save that did not happen, not about what the file says now.
     // It goes when a save starts or when one of ITS switches is flipped.
   }, [file]);
-  useConfigFileChanges(
-    client,
-    LIMITS_FILE,
-    () => {
-      void read();
-      onRefresh();
-    },
-    LIMITS_PLUGIN,
-  );
+  const moved = (): void => {
+    void read();
+    onRefresh();
+  };
+  useConfigFileChanges(client, LIMITS_FILE, moved, LIMITS_PLUGIN);
   // The machine's answer moved (a refresh): an edit in progress is the person's, an untouched switch follows it.
   useEffect(() => {
     const before = savedRef.current;
@@ -450,7 +451,7 @@ function AgentControlSection({
             {left.held ? waitingChangeWords(left.sentences) : savedBesideWaitingWords(left.sentences)}
           </p>
         ) : null}
-        <WaitsForYourOk daemon={daemonOfClient(client)} file={LIMITS_FILE} />
+        <WaitsForYourOk daemon={daemonOfClient(client)} file={LIMITS_FILE} onAnswered={moved} />
         {pending ? (
           <ChangeApplyPanel
             machineName={machineName}
@@ -650,7 +651,7 @@ function AgendaModeSection({
         </Block>
       )}
       <li className="px-panel py-3 empty:hidden">
-        <WaitsForYourOk daemon={daemonOfClient(client)} file={AGENDA_FILE} />
+        <WaitsForYourOk daemon={daemonOfClient(client)} file={AGENDA_FILE} onAnswered={() => void read()} />
       </li>
     </FleetGroup>
   );
@@ -716,7 +717,7 @@ function ConversationsSection({ client }: { readonly client: LiveRuntimesClient 
         </Block>
       )}
       <li className="px-panel py-3 empty:hidden">
-        <WaitsForYourOk daemon={daemonOfClient(client)} file={CONVERSATION_FILE} />
+        <WaitsForYourOk daemon={daemonOfClient(client)} file={CONVERSATION_FILE} onAnswered={() => void read()} />
       </li>
     </FleetGroup>
   );

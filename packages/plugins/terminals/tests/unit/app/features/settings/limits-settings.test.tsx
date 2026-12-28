@@ -1,5 +1,6 @@
 import '@ferretry/app/testing';
 import { describe, expect, it } from 'bun:test';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
 import { ensureDom, interact, mount, must, runAsync, settleUntil } from '@ferretry/app/testing';
 import { LimitsSurface, limitsBadge } from '../../../../../app/features/settings/limits-settings.tsx';
 import { LIMITS_COMMAND, limitsCommands } from '../../../../../app/features/settings/limits-command.ts';
@@ -89,6 +90,21 @@ describe('S-0137 Settings › Ferret limits', () => {
     expect(shown.container.querySelector('[data-no-memory-limit]')?.textContent).toContain('Start fewer ferrets');
     expect(shown.container.querySelector('[data-no-memory-limit] code')).toBeNull();
     expect(shown.container.textContent).not.toContain('What is in force');
+    await shown.unmount();
+  });
+
+  it('a raised limit that waits is one line with one Decide, and what is in force is read again after the answer', async () => {
+    const calls: string[] = [];
+    const shown = await mount(<LimitsSurface api={apiOf(view(), calls)} daemon="limits-machine" />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    await interact(() => publishHeldFiles('limits-machine', new Map([['limits.yaml', 'A3']])));
+    expect(shown.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    expect(shown.container.textContent).not.toMatch(/confirm/iu);
+    await interact(() => shown.container.querySelector<HTMLElement>('[data-held-decide-button]')?.click());
+    expect(requestOpens.take('limits-machine')).toBe('A3');
+    await interact(() => publishHeldFiles('limits-machine', new Map()));
+    expect(calls).toHaveLength(2);
+    await interact(() => publishHeldFiles('limits-machine', undefined));
     await shown.unmount();
   });
 
