@@ -148,12 +148,27 @@ describe('asking the person', () => {
       yes: async () => (choice === undefined ? undefined : { choice, by: 'device:d1', at: NOW }),
     } as unknown as OwnerQuestions;
     const state = { read: async () => ({ ok: true, value: undefined }), update: async () => ({ ok: true }) };
+    let spent = false;
     const asking = new ToolAsk({
       questions,
-      book: new ToolAskBook(
-        state as never,
-        () => NOW,
-        async () => undefined,
+      // The book of one act: a yes can be spent once, as the real book keeps it (the real one has its own rows).
+      book: Object.assign(
+        new ToolAskBook(
+          state as never,
+          () => NOW,
+          async () => undefined,
+        ),
+        {
+          of: () => ({
+            hold: async (next: (current: string | undefined) => Promise<string>) => ({ ask: await next(undefined) }),
+            used: async () => spent,
+            use: async () => {
+              if (spent) return false;
+              spent = true;
+              return true;
+            },
+          }),
+        },
       ),
       asks: () => undefined,
       nameOf: async () => 'gardener',
@@ -209,6 +224,14 @@ describe('asking the person', () => {
     expect(once.raised[0]?.mark).toBe('once:');
     const no = world({ yes: false, sentence: 'The person said no.' });
     expect(await no.asking.ask(question())).toEqual({ no: 'The person said no.' });
+  });
+
+  test('a yes is spent by the run that takes it: the same press lets no second run through', async () => {
+    const w = world({ yes: true, ask: 'A5' }, 'Allow once');
+    const same = question({ longer: false });
+    expect(await w.asking.ask(same)).toEqual({ yes: 'once' });
+    const second = await w.asking.ask(same);
+    expect(second).toEqual({ no: expect.stringContaining('already used') });
   });
 
   test('another content of the same file is another question; the same command and content is the same identity', async () => {

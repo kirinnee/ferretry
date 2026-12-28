@@ -178,7 +178,8 @@ describe('a ferret asks for a tool on a real host', () => {
     });
     // A repeat while the ask is open is the same ask, never a second.
     expect((await need(host, { why: 'still need it' })).json).toEqual({ ask, repeat: true });
-    expect([...store.asks.keys()]).toEqual([ask]);
+    // (The one notice about the new rules of a tool may stand beside it.)
+    expect([...store.asks].filter(([, each]) => each.full.type !== 'notice').map(([id]) => id)).toEqual([ask]);
 
     await ownerAnswers(store, ask, 'approve');
     expect((await store.view('agenda').show(ask as never))?.state).toBe('answered');

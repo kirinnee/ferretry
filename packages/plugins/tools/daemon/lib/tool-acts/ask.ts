@@ -31,6 +31,10 @@ export const TOOL_KIND: QuestionKind = {
   late: 'That question expired. The ferret asks again if it still needs it.',
 };
 
+/** A yes is spent by the one run that takes it: a second run of the same command meets this and is asked anew. */
+const SPENT =
+  "The person's yes was already used by another run of this command, or could not be written down, so nothing was run. Run it again: it asks them anew.";
+
 export interface ToolAskDeps {
   readonly questions: OwnerQuestions;
   readonly book: ToolAskBook;
@@ -142,6 +146,8 @@ export class ToolAsk {
     };
     const answer = await this.deps.questions.ask(asked);
     if (!answer.yes) return { no: answer.sentence };
+    // The yes is spent here, once: whatever the run does next, the same press never lets a second run through.
+    if (!(await asked.book.use(answer.ask))) return { no: SPENT };
     const yes = await this.deps.questions.yes(kind, answer.ask);
     const chosen =
       yes?.choice === undefined ? undefined : longerOf(yes.choice, choices ?? [], yes.at, this.deps.midnight);
