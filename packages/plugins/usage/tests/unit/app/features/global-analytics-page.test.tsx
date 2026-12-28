@@ -319,6 +319,29 @@ describe('AnalyticsOverviewPage', () => {
     expect(text(whole)).toContain('1 session may have cost more');
   });
 
+  it('says "at least" the same way for a price that is only a floor, on every dollar figure of the page', async () => {
+    const renderer = overview(
+      async (_daemon, query) =>
+        rawResponse(
+          [rawRow({ id: 'long', day: '2026-10-14', equivalentApiCostUsdMicros: 5_200_000, costFloor: 'long_prompt' })],
+          query,
+        ),
+      [MACHINES[0]!],
+    );
+    await settle();
+    const page = text(renderer);
+    expect(page).toContain('Equivalent API cost ≥ $5.20 in');
+    expect(page).toContain('1 session may have cost more');
+    // The figure, Over time, the splits and the top sessions: not one of them says a plain $5.20.
+    expect(page.split('$5.20').length - 1).toBeGreaterThan(3);
+    expect(page.split('$5.20').length).toBe(page.split('≥ $5.20').length);
+    const amounts = renderer.root
+      .findAll(node => node.props['data-split-amount'] !== undefined && node.type === 'span')
+      .map(node => node.children.join(''));
+    expect(amounts.length).toBeGreaterThan(0);
+    expect(new Set(amounts)).toEqual(new Set(['≥ $5.20']));
+  });
+
   it('names a machine that did not answer, and shows the ones that did while a slow one is out', async () => {
     let releaseB: ((response: AnalyticsResponse) => void) | undefined;
     const renderer = overview(async (daemon, query) => {

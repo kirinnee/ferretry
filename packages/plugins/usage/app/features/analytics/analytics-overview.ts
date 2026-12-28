@@ -284,11 +284,14 @@ export const overviewTotals = (rows: readonly OverviewRow[]): OverviewTotals => 
   };
 };
 
+/** What stands before a figure: nothing when it is exact. */
+export type FigureSign = '' | '~' | '≥ ';
+
 /**
  * The sign before a figure that is not exact: "~" while a session in it holds an older count (it may be too high, so "at least"
  * would be untrue), else "≥ " for a cost that is only a floor. Active time was never counted another way.
  */
-export const figureSign = (totals: OverviewTotals, metric: OverviewMetric): '' | '~' | '≥ ' => {
+export const figureSign = (totals: OverviewTotals, metric: OverviewMetric): FigureSign => {
   if (metric !== 'active' && totals.oldCounts.waiting + totals.oldCounts.kept > 0) return '~';
   return metric === 'cost' && totals.costFloors > 0 ? '≥ ' : '';
 };

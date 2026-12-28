@@ -148,7 +148,13 @@ const splitProps = (rows: readonly OverviewRow[], split: OverviewSplit, metric: 
   label: `${METRIC_TITLES[metric]} ${SPLIT_TITLES[split].toLowerCase()}`,
   rows: overviewGroups(rows, split, metric).map(group => {
     const reading = metricReading(group.totals, metric);
-    return { key: group.key, value: reading.value, unknown: reading.unknown, sessions: group.totals.sessions };
+    return {
+      key: group.key,
+      value: reading.value,
+      unknown: reading.unknown,
+      sessions: group.totals.sessions,
+      sign: figureSign(group.totals, metric),
+    };
   }),
   format: (value: number) => formatMetric(metric, value),
   unknownWord: UNKNOWN_WORDS[metric],
