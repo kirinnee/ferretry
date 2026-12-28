@@ -238,18 +238,21 @@ describe('an item on the ask page', () => {
     const { root } = await open(
       agendaOf(longPage({ tabs: [{ id: 'notes', title: 'Notes', body: 'Ten a week.' }] }), LONG_FORM),
     );
-    expect(root.querySelector('[data-dock-asked-way]')).toBeNull();
+    const way = (page: HTMLElement) => page.querySelector('[data-dock-asked-way]')?.textContent;
+    expect(way(root)).toBeUndefined();
     await click(root, '[data-item-tab="notes"]');
+    expect(way(root)).toBe('Answer →');
     await click(root, '[data-dock-asked-way]');
     expect(openTab(root)).toBe('Overview');
     await mounted?.unmount();
-    // Those of a to-do stand in its own tab, where nothing leads to itself.
+    // Those of a to-do stand in its own tab, and from there a press leads to the whole of the question.
     const todo = await open(agendaOf(todoPage()));
     await click(todo.root, '[data-item-tab="item:more"]');
     await click(todo.root, '[data-dock-asked-way]');
     expect(openTab(todo.root)).toBe('To do');
-    expect(todo.root.querySelector('[data-dock-asked]')).not.toBeNull();
-    expect(todo.root.querySelector('[data-dock-asked-way]')).toBeNull();
+    expect(way(todo.root)).toBe('Overview →');
+    await click(todo.root, '[data-dock-asked-way]');
+    expect(openTab(todo.root)).toBe('Overview');
   });
 
   it('a to-do has its steps in the tab "To do"; "Overview" says how many are done and leads there', async () => {

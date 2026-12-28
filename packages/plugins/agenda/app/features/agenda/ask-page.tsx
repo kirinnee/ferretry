@@ -1619,16 +1619,20 @@ export function AskPage({
       ? (once.need ?? title)
       : undefined;
   const answersTab = steps === undefined ? OVERVIEW_TAB : TODO_TAB;
+  const answersAway = !asWords && itemTab !== answersTab && (choices.length > 0 || itemAnswers);
   const askedLine =
     askedElsewhere === undefined ? null : (
       <div className="fy-dock-asked" data-dock-asked="">
         <WorkProse docKey={`agenda:${id}:asked`} text={askedElsewhere} />
-        {/* Answers that stand neither on the message box nor under this page: one press leads to them. */}
-        {asWords || itemTab === answersTab || (choices.length === 0 && !itemAnswers) ? null : (
-          <button className="fy-ask-need__below" data-dock-asked-way="" onClick={() => goTo(answersTab)} type="button">
-            Answer →
-          </button>
-        )}
+        {/* One press leads to answers that stand neither on the message box nor in this tab; else to the whole of the question. */}
+        <button
+          className="fy-ask-need__below"
+          data-dock-asked-way=""
+          onClick={() => goTo(answersAway ? answersTab : OVERVIEW_TAB)}
+          type="button"
+        >
+          {answersAway ? 'Answer' : 'Overview'} →
+        </button>
       </div>
     );
   const footAnswers =
@@ -1790,6 +1794,18 @@ export function AskPage({
                   go={goTab?.item === id ? goTab : undefined}
                   more={moreTab}
                   onOpen={setItemTab}
+                  // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Overview" alone.
+                  overPlan={
+                    planOn === undefined || !open || once.where === undefined ? undefined : (
+                      <AskSection
+                        docKey={`agenda:${id}:where`}
+                        label="Where we are"
+                        part="where"
+                        text={once.where}
+                        whole
+                      />
+                    )
+                  }
                   onRefresh={() => setRoundTurn(turn => turn + 1)}
                   todo={steps === undefined ? undefined : itemAskOf('answers')}
                   onActions={mayStandAtFoot ? setFootPlace : undefined}
@@ -1800,6 +1816,7 @@ export function AskPage({
                 >
                   <AgendaRoundRest
                     about={whyCards}
+                    whereWhole={planOn !== undefined && open}
                     answers={
                       <>
                         {itemAskOf('need')}

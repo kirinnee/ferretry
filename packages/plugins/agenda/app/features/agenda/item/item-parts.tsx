@@ -110,6 +110,8 @@ export interface ItemPartsProps {
   readonly todo?: ReactNode;
   /** What he looks up last (what happens after the answer, what it is based on): the tab "More", the last one. */
   readonly more?: ReactNode;
+  /** Stands over the document the yes is for: what the program says to look at before that yes ("Where we are"). It is pressed there, not on "Overview". */
+  readonly overPlan?: ReactNode;
   /** A tab the page asks for (a press on "2 of 5 done"): opened once for each `turn`. */
   readonly go?: { readonly tab: string; readonly turn: number } | undefined;
   /** Told which tab stands open, at first and on every change. */
@@ -388,6 +390,7 @@ export function ItemParts({
   children,
   todo,
   more,
+  overPlan,
   go,
   onOpen,
   renderTopicTab,
@@ -599,6 +602,7 @@ export function ItemParts({
             {each.node}
           </div>
         ))}
+        {plan !== undefined && tab !== undefined && (tab === byPanel || copies.includes(tab)) ? overPlan : null}
         {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
           <PlanTab daemon={daemon} onActions={onActions} plan={plan} read={read} />
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (

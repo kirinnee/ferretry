@@ -330,11 +330,38 @@ describe('the plan in its item', () => {
     expect(short.yes()?.disabled).toBe(false);
   });
 
+  it('what to look at before the yes stands in the open page, whole, with no press: at the Board’s view, at the item’s own copy, for a design', async () => {
+    const warning = `It waits. **Before you say yes:** ${'It changes what is stored. '.repeat(12)}It is hard to undo.`;
+    /** What a person can see: nothing of a tab that is shut. */
+    const seen = (root: HTMLElement): string => {
+      const copy = root.cloneNode(true) as HTMLElement;
+      for (const shut of copy.querySelectorAll('[hidden]')) shut.remove();
+      return copy.textContent ?? '';
+    };
+    const round = roundOf(COPY);
+    const agenda = { ...round.agenda, whereWeAre: warning };
+    for (const options of [
+      { place: true, documents: [{ kind: 'spec', name: 'Spec' }] },
+      { panel: false },
+      { key: 'board.design:F12:v2', tabs: [] },
+    ] as const) {
+      const { root } = await open({ ...options, round: { agenda } });
+      expect(root.querySelector('[data-item-pane="item:overview"]')?.hasAttribute('hidden')).toBe(true);
+      expect(seen(root)).toContain('Before you say yes:');
+      expect(seen(root)).toContain('It is hard to undo.');
+      expect(root.querySelector('[data-ask-part="where"] [data-brief]')).toBeNull();
+      await click(root, '[data-item-tab="item:overview"]');
+      await settle();
+      expect(seen(root).split('Before you say yes:')).toHaveLength(2);
+      await mounted?.unmount();
+    }
+  });
+
   it('the answers stand under the item’s own copy too, once, and in "Overview" when that is open', async () => {
     const { root, yes } = await open({ panel: false });
     expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);
     expect(root.querySelector('[data-copy-foot] [data-answer="approve"]')).toBe(yes());
-    expect(root.querySelector('[data-dock-asked-way]')).toBeNull();
+    expect(root.querySelector('[data-dock-asked-way]')?.textContent).toBe('Overview →');
     await click(root, '[data-item-tab="item:overview"]');
     await settle();
     expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);

@@ -27,10 +27,11 @@ export interface ItemRoundProps {
   readonly read: AgendaRound;
   /** Reads the round again. */
   readonly onRefresh: () => void;
-  /** The first tab, "Overview"; `todo`, `more`, `go` and `onOpen` as `ItemPartsProps` says. */
+  /** The first tab, "Overview"; `todo`, `more`, `overPlan`, `go` and `onOpen` as `ItemPartsProps` says. */
   readonly children?: ReactNode;
   readonly todo?: ItemPartsProps['todo'];
   readonly more?: ItemPartsProps['more'];
+  readonly overPlan?: ItemPartsProps['overPlan'];
   readonly go?: ItemPartsProps['go'];
   readonly onOpen?: ItemPartsProps['onOpen'];
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
@@ -153,6 +154,7 @@ function Parts({
   children,
   todo,
   more,
+  overPlan,
   go,
   onOpen,
   plan,
@@ -177,6 +179,7 @@ function Parts({
       more={more}
       onActions={onActions}
       onOpen={onOpen}
+      overPlan={overPlan}
       plan={plan}
       renderAsked={(asked, asks) => <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />}
       task={taskOfItem(read, plan?.plan.task)}

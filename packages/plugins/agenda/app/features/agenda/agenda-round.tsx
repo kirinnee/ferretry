@@ -168,7 +168,10 @@ export function AgendaRoundRest({
   names,
   about = null,
   answers = null,
+  whereWhole = false,
 }: {
+  /** "Where we are" is never folded: the yes to a document rests on it. */
+  readonly whereWhole?: boolean;
   /** The card of what the owner wanted, drawn by the page. */
   readonly about?: ReactNode;
   /** What is needed of him, with its answers (options, buttons, a form): the last thing before the links and tasks. */
@@ -214,7 +217,7 @@ export function AgendaRoundRest({
         part="where"
         text={words.where}
         // A Got it asks nothing: its "Where we are" is the answer itself, never folded.
-        whole={itemPageOf(round)?.type === 'got-it' || round.action.type === 'got-it'}
+        whole={whereWhole || itemPageOf(round)?.type === 'got-it' || round.action.type === 'got-it'}
       />
     );
   return (
