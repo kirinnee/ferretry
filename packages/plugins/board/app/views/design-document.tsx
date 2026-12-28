@@ -1,0 +1,276 @@
+/**
+ * THE DESIGN OF A TASK, READ WHOLE: what its Discovery found out, then the pages of one version, in the one view for documents
+ * (`detail/work-document.tsx`). A task's page and an item of the Agenda draw this one. A task without a design has none of it.
+ *
+ *  - THE VERSION ON SCREEN STAYS. A newer one is said at the foot and read when the reader asks for it; until then nothing can be approved,
+ *    because the yes is asked for the newer one. The pages of a version are its own list, so two versions never mix on screen.
+ *  - THE YES names the version on screen, and is there only when the daemon says it would be taken (`canApprove`): not for a draft, not while
+ *    the design is read, and not when it cannot be read, which is said in a sentence and never looks like a task with no design.
+ *  - A host that says the yes itself (`approve: 'host'`, an item whose buttons are the approval) gets no button here and is told what is on
+ *    screen (`onDesign`).
+ */
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type BoardResult,
+  type DesignState,
+  type DesignView,
+  type DesignWriteAnswer,
+  formatTaskRef,
+  type TaskView,
+} from '../../contract/index.ts';
+import { useDesign, useDesignPages } from '../hooks/use-design.ts';
+import { useDocPlace } from '../hooks/use-doc-place.ts';
+import type { BoardWriteError } from '../lib/board-client.ts';
+import type { DaemonBoardStore } from '../lib/board-store.ts';
+import type { DaemonConnection } from '../lib/machine.ts';
+import { designPagePath } from '../lib/paths.ts';
+import { discoveryText } from '../lib/task-documents.ts';
+import { WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
+import { ApproveSpec } from './detail/work-sections.tsx';
+import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
+
+/** The page that holds what the Discovery found. No page of a design can be called this: their names have no `_`. */
+export const FOUND_PAGE = '_found';
+
+const STATE_WORDS: Readonly<Record<DesignState, string>> = {
+  draft: 'a draft. Its ferret has not asked for your yes yet.',
+  waits: 'waiting for your yes',
+  approved: 'approved',
+  changes: 'you asked for a change',
+  older: 'a later version took its place',
+  withdrawn: 'its ferret took it back',
+};
+
+/** What stands after the version: where its yes is, and what was written about it. */
+export const designWords = (design: Pick<DesignView, 'state' | 'approver' | 'words'>): string =>
+  [
+    design.state === 'waits' && design.approver === 'none' ? 'it needs no yes' : STATE_WORDS[design.state],
+    ...(design.words === undefined ? [] : [`“${design.words}”`]),
+  ].join(': ');
+
+/** The version a reader is offered instead of the one on screen: the one that counts now, else a draft that is newer still. */
+export const newerVersion = (shown: DesignView, now: DesignView): number | null =>
+  now.version > shown.version ? now.version : now.newest > shown.version ? now.newest : null;
+
+export interface DesignDocumentProps {
+  readonly store: DaemonBoardStore;
+  readonly machine: DaemonConnection;
+  readonly task: TaskView;
+  /** Moves when the host did: the design is read again. */
+  readonly stamp?: string;
+  /** Who says the yes: this view's own button (`here`), or the host's (`host`). */
+  readonly approve?: 'here' | 'host';
+  /** Told what is on screen whenever it moves; `null`: there is no design to say yes to (none, or it cannot be read). */
+  readonly onDesign?: ((seen: SpecSeen | null) => void) | undefined;
+  /** The document has the screen to itself: the open page stands in the address. */
+  readonly inAddress?: boolean;
+  /** Drawn when the task has no design. */
+  readonly none: ReactNode;
+}
+
+/** The design of a task. Give it the task's id as its `key`: what is held on screen belongs to one task. */
+export function DesignDocument({
+  store,
+  machine,
+  task,
+  stamp = '',
+  approve = 'here',
+  onDesign,
+  inAddress = false,
+  none,
+}: DesignDocumentProps): ReactNode {
+  // Moves after a refused yes and on Try again: the daemon is asked once more.
+  const [turn, setTurn] = useState(0);
+  const read = useDesign(store, machine, task, `${stamp}:${turn}`);
+  // What the reader is reading: the first version this view drew, kept until THEY ask for another.
+  const [held, setHeld] = useState<DesignView | null>(null);
+  const now = read.kind === 'here' ? read.design : null;
+  useEffect(() => {
+    if (held === null && now !== null) setHeld(now);
+  }, [held, now]);
+  const absent = read.kind === 'none' || read.kind === 'failed';
+  const tell = useRef(onDesign);
+  tell.current = onDesign;
+  useEffect(() => {
+    if (absent) tell.current?.(null);
+  }, [absent]);
+  if (read.kind === 'none') return none;
+  if (read.kind === 'failed')
+    return (
+      <div className="fy-board-detail__quiet" data-design="failed" role="alert">
+        <p>
+          The design of {formatTaskRef({ id: task.id })} could not be read: {read.why}
+        </p>
+        <button className="kt-btn" onClick={() => setTurn(value => value + 1)} type="button">
+          Try again
+        </button>
+      </div>
+    );
+  const shown = held ?? now;
+  if (shown === null || now === null)
+    return (
+      <p className="fy-board-detail__quiet" role="status">
+        Reading the design…
+      </p>
+    );
+  return (
+    <DesignReading
+      approve={approve}
+      // The same version moves too (a yes from another window): its state is the newest one read.
+      design={now.version === shown.version ? now : shown}
+      inAddress={inAddress}
+      machine={machine}
+      newer={newerVersion(shown, now)}
+      now={now}
+      onDesign={onDesign}
+      onRead={setHeld}
+      onRefused={() => {
+        setTurn(value => value + 1);
+        void store.reconcile(machine.daemonId, [task.id]);
+      }}
+      store={store}
+      task={task}
+    />
+  );
+}
+
+/** One version on screen. */
+function DesignReading({
+  store,
+  machine,
+  task,
+  design,
+  now,
+  newer,
+  approve,
+  inAddress,
+  onDesign,
+  onRead,
+  onRefused,
+}: {
+  readonly store: DaemonBoardStore;
+  readonly machine: DaemonConnection;
+  readonly task: TaskView;
+  readonly design: DesignView;
+  /** The version the daemon names now. */
+  readonly now: DesignView;
+  /** The number of a version newer than the one on screen, or `null`. */
+  readonly newer: number | null;
+  readonly approve: 'here' | 'host';
+  readonly inAddress: boolean;
+  readonly onDesign: ((seen: SpecSeen | null) => void) | undefined;
+  readonly onRead: (design: DesignView) => void;
+  readonly onRefused: () => void;
+}): ReactNode {
+  const place = useDocPlace(inAddress);
+  const { pages, retry } = useDesignPages(store, machine, design, place.page);
+  const found = useMemo(() => discoveryText(task), [task]);
+  const all = useMemo<readonly WorkDocumentPage[]>(
+    () => [
+      ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found }]),
+      ...pages.map(({ failed, ...page }) =>
+        failed === undefined
+          ? page
+          : {
+              ...page,
+              body: (
+                <div role="alert">
+                  <p className="fy-board-detail__quiet">This page could not be read: {failed}</p>
+                  <button className="kt-btn" onClick={retry} type="button">
+                    Try again
+                  </button>
+                </div>
+              ),
+            },
+      ),
+    ],
+    [found, pages, retry],
+  );
+  // After a newer version was opened its Approve waits a moment, so a second tap meant for Read never lands on it.
+  const [settled, setSettled] = useState(true);
+  const [failed, setFailed] = useState<string | null>(null);
+  const line = useRef<HTMLParagraphElement>(null);
+  const focus = useRef(false);
+  useEffect(() => {
+    if (settled) return;
+    const timer = setTimeout(() => setSettled(true), APPROVE_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+  const { version } = design;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version on screen is what the focus follows
+  useEffect(() => {
+    if (!focus.current) return;
+    focus.current = false;
+    line.current?.focus();
+  }, [version]);
+  // A version that waits is newer than the one on screen: a yes would say something about pages nobody opened.
+  const canApprove = design.canApprove && settled && now.version === version;
+  const tell = useRef(onDesign);
+  tell.current = onDesign;
+  useEffect(() => {
+    tell.current?.({ task: task.id, version, newest: now.version, canApprove });
+  }, [task.id, version, now.version, canApprove]);
+  const readNewer = (next: DesignView): void => {
+    setFailed(null);
+    setSettled(false);
+    focus.current = true;
+    onRead(next);
+  };
+  const openNewer = (wanted: number): void => {
+    if (wanted === now.version) {
+      readNewer(now);
+      return;
+    }
+    store.designOf(machine, task.id, wanted).then(
+      next => {
+        if (next !== null) readNewer(next);
+      },
+      reason => setFailed(reason instanceof Error ? reason.message : String(reason)),
+    );
+  };
+  const say = async (wanted: number): Promise<BoardResult<DesignWriteAnswer, BoardWriteError>> => {
+    const answer = await store.approveDesign(machine, task.id, wanted);
+    // A yes is taken by the feed as well; a refusal means the daemon knows more than this screen, so it is asked again.
+    onRefused();
+    return answer;
+  };
+  const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
+  const mine = approve === 'here';
+  return (
+    <div className="fy-item-work" data-design={design.state} data-task={task.id}>
+      <WorkDocument
+        actions={
+          mine && design.canApprove && now.version === version ? (
+            settled ? (
+              <ApproveSpec onApprove={say} version={version} />
+            ) : (
+              <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
+            )
+          ) : undefined
+        }
+        before={place.before}
+        headRef={line}
+        onPage={place.open}
+        page={place.page}
+        pageHref={href}
+        pages={all}
+        state={design.state === 'approved' ? 'approved' : design.state === 'waits' ? 'waits' : 'draft'}
+        stateText={mine || design.state !== 'waits' ? designWords(design) : undefined}
+        task={task.id}
+        terms={task.terms}
+        version={version}
+      />
+      {newer === null ? null : (
+        <p className="fy-item-work__newer" data-newer={newer} role="status">
+          {newer === now.version
+            ? `Version ${newer} came while you read version ${version}.`
+            : `Version ${newer} is a draft.`}{' '}
+          {failed === null ? null : `It could not be read: ${failed} `}
+          <button className="kt-btn" onClick={() => openNewer(newer)} type="button">
+            Read version {newer}
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
