@@ -80,6 +80,10 @@ export class BrowserFrameGovernor<TFrame> {
       // newest frame is the page as it is now. Refusing the new frame and starting over (as this once did) threw away the very picture a page
       // that then stood still would never send again. The window stays at its ceiling and nothing is retained without an acknowledgement.
       zzc('GOVERNOR window full: oldest acknowledgement released');
+      if (process.env.FY_PM_NOGOV === '1') {
+        this.reportAcknowledgementFailure(session);
+        return;
+      }
       const oldest = this.heldAcknowledgements.shift();
       if (oldest !== undefined && oldest.session === session) this.acknowledge(oldest);
     }

@@ -149,7 +149,7 @@ export class Screencasts {
       // Chrome makes several jpegs at once and hands each over when IT is done, so a small picture taken later can arrive before a big one
       // taken earlier. The older one is then not the page any more: it is acknowledged (above) and dropped, never taken for a new change.
       const stamp = event.metadata?.timestamp;
-      if (typeof stamp === 'number' && Number.isFinite(stamp)) {
+      if (process.env.FY_PM_NOSTAMP !== '1' && typeof stamp === 'number' && Number.isFinite(stamp)) {
         if (newestStamp !== undefined && stamp < newestStamp && newestStamp - stamp < OVERTAKEN_STAMP_S) return;
         newestStamp = stamp;
       }

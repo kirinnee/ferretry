@@ -167,6 +167,7 @@ beforeAll(async () => {
       PATH: process.env.PATH,
       FY_PM_NOACK: process.env.FY_PM_NOACK,
       FY_PM_LOG: process.env.FY_PM_LOG,
+      FY_PM_NOSTAMP: process.env.FY_PM_NOSTAMP,
     },
     profile: join(root, 'profile'),
     // NO frameIntervalMs: the cast keeps its own pace (the thing under measurement).
