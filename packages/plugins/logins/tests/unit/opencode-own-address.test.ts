@@ -28,6 +28,7 @@ import { presetDefaultEnv } from '../support/preset-env.ts';
  */
 const ZAI_KEY = secretReference('ZAI_API_KEY');
 const DASH_KEY = secretReference('DASHSCOPE_API_KEY');
+const own = (name: string) => secretReference(name);
 const presetOf = (id: string) => {
   const found = builtInPresets().find(entry => entry.id === id);
   if (found === undefined) throw new Error(`no preset ${id}`);
@@ -48,6 +49,34 @@ const MAKERS = [
     key: DASH_KEY,
     own: 'https://coding-intl.dashscope.aliyuncs.com/apps/anthropic',
     other: 'https://other.example.com/apps/anthropic',
+  },
+  {
+    preset: 'baseten',
+    variable: 'BASETEN_API_KEY',
+    key: own('BASETEN_API_KEY'),
+    own: 'https://inference.baseten.co',
+    other: 'https://other.example.com',
+  },
+  {
+    preset: 'fireworks',
+    variable: 'FIREWORKS_API_KEY',
+    key: own('FIREWORKS_API_KEY'),
+    own: 'https://api.fireworks.ai/inference',
+    other: 'https://other.example.com/inference',
+  },
+  {
+    preset: 'novita',
+    variable: 'NOVITA_API_KEY',
+    key: own('NOVITA_API_KEY'),
+    own: 'https://api.novita.ai/anthropic',
+    other: 'https://other.example.com/anthropic',
+  },
+  {
+    preset: 'synthetic',
+    variable: 'SYNTHETIC_API_KEY',
+    key: own('SYNTHETIC_API_KEY'),
+    own: 'https://api.synthetic.new/anthropic',
+    other: 'https://other.example.com/anthropic',
   },
 ] as const;
 
@@ -158,6 +187,46 @@ describe('the address of a login is compared as a whole origin', () => {
       } as never),
     ).toBe(true);
     expect(standsAtPresetAddress({ claude: { env: { ANTHROPIC_BASE_URL: 'https://x.example' } } } as never)).toBe(true);
+  });
+});
+
+describe('EVERY preset whose OpenCode half spends the same secret as another half has a row, so the next maker cannot forget it', () => {
+  const baseUrlsAt = (value: unknown, address: string): unknown => {
+    if (Array.isArray(value)) return value.map(each => baseUrlsAt(each, address));
+    if (value === null || typeof value !== 'object') return value;
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([name, each]) => [
+        name,
+        name.endsWith('_BASE_URL') || name === 'baseUrl' ? address : baseUrlsAt(each, address),
+      ]),
+    );
+  };
+  const secretsOf = (env: Record<string, string> | undefined): string[] =>
+    Object.values(env ?? {}).flatMap(value =>
+      [...value.matchAll(/\$\{secret:([A-Za-z0-9_]+)\}/gu)].map(found => found[1] ?? ''),
+    );
+
+  test('each such preset, made at another address, gives OpenCode no key: other address, never a key', () => {
+    const checked: string[] = [];
+    for (const preset of builtInPresets()) {
+      const made = credentialFromPreset(preset, { env: presetDefaultEnv(preset) }) as unknown as Record<string, any>;
+      const half = made.opencode as { env?: Record<string, string> } | undefined;
+      if (half === undefined) continue;
+      const sent = new Set(
+        [made.env, made.claude?.env, made.codex?.env, made.copilot?.env].flatMap(env => secretsOf(env)),
+      );
+      if (!secretsOf(half.env).some(name => sent.has(name))) continue;
+      const moved = baseUrlsAt(made, 'https://other.example.com/x') as Record<string, any>;
+      expect(
+        opencodeKeyAnswer({ ...moved, harness: 'claude-code' } as never),
+        `${preset.id} at another address`,
+      ).toEqual({
+        kind: 'other-address',
+      });
+      checked.push(preset.id);
+    }
+    // Every maker the table knows, and the four added with it: none may fall out of this list.
+    for (const id of ['zai-glm', 'baseten', 'fireworks', 'novita', 'synthetic']) expect(checked).toContain(id);
   });
 });
 

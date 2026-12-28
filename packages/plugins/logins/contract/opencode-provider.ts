@@ -73,6 +73,32 @@ const PRESET_NATIVE_KEY: Readonly<Record<string, NativeKeyRow>> = {
     maker: 'Alibaba Cloud',
     hosts: ['coding-intl.dashscope.aliyuncs.com'],
   },
+  // The makers whose own OpenCode half spends the SAME secret as their Claude half: each needs its row, or a login at another address
+  // would hand the other address's key to the maker (OpenCode always talks to the maker's own address). A test reads ALL presets.
+  baseten: {
+    variable: 'BASETEN_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'BASETEN_API_KEY'],
+    maker: 'Baseten',
+    hosts: ['inference.baseten.co'],
+  },
+  fireworks: {
+    variable: 'FIREWORKS_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'FIREWORKS_API_KEY'],
+    maker: 'Fireworks',
+    hosts: ['api.fireworks.ai'],
+  },
+  novita: {
+    variable: 'NOVITA_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'NOVITA_API_KEY'],
+    maker: 'Novita',
+    hosts: ['api.novita.ai'],
+  },
+  synthetic: {
+    variable: 'SYNTHETIC_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'SYNTHETIC_API_KEY'],
+    maker: 'Synthetic',
+    hosts: ['api.synthetic.new'],
+  },
 };
 
 /**
