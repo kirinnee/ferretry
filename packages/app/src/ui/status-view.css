@@ -294,9 +294,10 @@
   outline-offset: 2px;
   border-radius: 4px;
 }
+/* Drawn INSIDE the bar, so the first and the last bar are never cut at the edge of the row or of its card. */
 .fy-status__bar[data-picked] {
-  outline: 1px solid var(--fg);
-  outline-offset: 1px;
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
 }
 .fy-status__burn-pick {
   min-height: 1.3em;
