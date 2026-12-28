@@ -36,6 +36,15 @@ const quietSentence = (stats: WatchStats, format: TimeFormatter): string => {
 };
 
 /**
+ * What was seen, then why it counts: `p99 820 ms, over 500`. Where the reason IS what was seen (an exit code), it is said once: `exit code 1`, and
+ * `exit code 1 and the text held a watched phrase` when a second rule found something. No comma there: what follows one is all the timer keeps of a finding.
+ */
+const seenAndWhy = (seen: string, detail: string): string => {
+  const reasons = detail.split(', ');
+  return reasons.includes(seen) ? [seen, ...reasons.filter(each => each !== seen)].join(' and ') : `${seen}, ${detail}`;
+};
+
+/**
  * `stats` is the counter BEFORE this check. Example:
  * "Checked 120 times since 9:02 AM, all quiet until now. This one: p99 820 ms, over 500."
  */
@@ -48,6 +57,6 @@ export const wakeLine = (
   const { code, detail } = decision.reason;
   // A failed probe has nothing to describe beyond its own reason.
   const probeFailed = code === 'probe-error' || code === 'probe-broken';
-  const tail = probeFailed ? detail : `${describeObservation(observation)}, ${detail}`;
+  const tail = probeFailed ? detail : seenAndWhy(describeObservation(observation), detail);
   return `${quietSentence(stats, format)} This one: ${tail}.`;
 };
