@@ -205,14 +205,7 @@ export class AskDesk {
     const looked = forExtension ? undefined : this.ports.rule(params);
     if (looked !== undefined) {
       const refusal = await looked;
-      const then = this.ports.now();
-      if (then.exited) return;
-      if (this.#epoch !== epoch) {
-        // A Stop came while the rule was read: nobody is asked, and nothing is allowed after it.
-        this.#written(this.ports.respond(id, CANCELLED));
-        await this.#commit({ t: 'closed', at: then.at }, this.#line, true);
-        return;
-      }
+      if (await this.#over(id, epoch)) return;
       if (refusal !== undefined) {
         const no = params.options.find(option => option.kind === 'reject_once');
         this.#written(
@@ -223,7 +216,7 @@ export class AskDesk {
         );
         this.ports.log.info('an ACP request was refused by the work rule');
         await this.#commit(
-          { t: 'chose', at: then.at, tool: toolTitle, label: no?.name ?? 'Deny', auto: true },
+          { t: 'chose', at: this.ports.now().at, tool: toolTitle, label: no?.name ?? 'Deny', auto: true },
           this.#line,
           true,
         );
@@ -290,6 +283,16 @@ export class AskDesk {
       next,
       true,
     );
+  }
+
+  /** Whether the question is over since it came (the agent is gone, or a Stop came): then nobody says yes to it any more. */
+  async #over(id: string | number, epoch: number): Promise<boolean> {
+    const now = this.ports.now();
+    if (now.exited) return true;
+    if (this.#epoch === epoch) return false;
+    this.#written(this.ports.respond(id, CANCELLED));
+    await this.#commit({ t: 'closed', at: now.at }, this.#line, true);
+    return true;
   }
 
   /**

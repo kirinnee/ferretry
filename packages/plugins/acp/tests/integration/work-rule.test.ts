@@ -1,17 +1,19 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { HandOver } from '@ferretry/core-ferrets/contract';
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
-import { type Script, until, type World, world } from '../support/world.ts';
+import { FakeHeldPipes } from '../support/held-pipes.ts';
+import { MemoryRunJournals } from '../support/run-journal-memory.ts';
+import { FERRET, type Script, until, type World, world } from '../support/world.ts';
 
 /**
  * EVERY WISH GETS ITS TASK, for a harness that has no hook of its own (docs/board.md): a real child speaks ACP to the runner; what the
  * keeper of the work says is made up here. The rule itself is Board's, and stands in its own rows.
  */
 const FIRST = 'Triage the wish first: fy task triage --new';
-const opened: { readonly w: World; readonly handle: RunnerHandle }[] = [];
+const opened: { readonly w: World; readonly handle: RunnerHandle; readonly runner?: World['runner'] }[] = [];
 afterEach(async () => {
-  for (const { w, handle } of opened.splice(0)) {
-    await w.runner.stop(handle, 'now').catch(() => undefined);
+  for (const { w, handle, runner } of opened.splice(0)) {
+    await (runner ?? w.runner).stop(handle, 'now', FERRET).catch(() => undefined);
     await w.done();
   }
 });
@@ -82,6 +84,13 @@ describe('the word beside a prompt', () => {
     ]);
     expect(await r.said()).toEqual(['Please add a search box.', 'thanks']);
   });
+
+  test('a command of the agent’s own goes alone', async () => {
+    const r = await start([[DONE]], { note: 'Is this a wish?' });
+    expect(await r.w.runner.queue?.(r.handle, '/compact')).toBe('left');
+    await r.idle(1);
+    expect(await r.heard()).toEqual([[{ type: 'text', text: '/compact' }]]);
+  });
 });
 
 describe('the lock at a command that hands work over', () => {
@@ -140,6 +149,64 @@ describe('the lock at a command that hands work over', () => {
     await stopped.w.runner.stopTurn?.(stopped.handle, { key: 'Escape', whenIdle: false });
     await stopped.idle(1);
     expect(stopped.asked).toHaveLength(1);
+  });
+
+  test('after a Stop nothing is sent by itself, even when the agent says it ended as usual', async () => {
+    const says: { handOver?: string } = { handOver: FIRST };
+    const r = await start([[run('push', { command: 'git push' }), { wait: 80 }, DONE], [DONE]], says);
+    await r.w.runner.deliver(r.handle, { text: 'push' });
+    await until(async () => (await r.answers()).length === 1);
+    // Pressed twice: the second one finds nothing to take back.
+    await r.w.runner.signal(r.handle, 'interrupt');
+    await r.w.runner.signal(r.handle, 'interrupt');
+    await r.idle(1);
+    expect(r.asked).toHaveLength(1);
+    // The next prompt of a person is an ordinary one again.
+    await r.w.runner.deliver(r.handle, { text: 'and now?' });
+    await r.idle(2);
+    expect(await r.said()).toEqual(['push', 'and now?']);
+  });
+
+  test('a daemon that restarts while the rule is read: the request is read again, and the held agent gets its answer', async () => {
+    const pipes = new FakeHeldPipes();
+    let letGo = (_: undefined): void => undefined;
+    let asked = 0;
+    const w = await world(
+      undefined,
+      [],
+      undefined,
+      false,
+      undefined,
+      { pipes: () => pipes, journals: new MemoryRunJournals() },
+      {
+        note: async () => undefined,
+        handOver: async () => {
+          asked += 1;
+          return asked === 1 ? await new Promise<undefined>(resolve => (letGo = resolve)) : FIRST;
+        },
+      },
+    );
+    const started = await w.runner.start(
+      await w.spec(
+        { prompts: [[run('push', { command: 'git push' }), { hang: true }]] },
+        { permissions: 'allow-once' },
+      ),
+    );
+    if (!started.ok) throw new Error('start refused');
+    const { handle } = started.value;
+    await w.runner.deliver(handle, { text: 'push' });
+    await until(() => asked === 1);
+    const down = w.runner.shutdown();
+    letGo(undefined);
+    await down;
+    const next = w.restarted();
+    opened.push({ w, handle, runner: next });
+    next.boot();
+    await next.attach(handle, undefined, undefined, FERRET);
+    await until(async () => (await Bun.file(w.logPath).text()).includes('permissionAnswer'));
+    const heard = await Bun.file(w.logPath).text();
+    expect(heard).toContain(FIRST);
+    expect(heard).not.toContain('"optionId":"yo"');
   });
 
   test('a keeper that breaks holds nothing', async () => {

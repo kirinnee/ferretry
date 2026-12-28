@@ -180,7 +180,7 @@ export interface Live {
   readonly queue: string[];
   /** What was refused by the work rule in this prompt: when it ends with the rule still unmet, the ferret is told once, in a prompt of its own. */
   refused: readonly HandOver[] | undefined;
-  /** The prompt running now is that telling: a refusal inside it is not told again. */
+  /** Nothing is told by itself until the next prompt: the one running now is that telling, or a person pressed Stop. */
   told: boolean;
   /** While the pending-turn marker is being kept, ahead of the prompt: a cancel must not overtake the prompt it cancels. */
   sending: Promise<void> | undefined;
@@ -1081,8 +1081,10 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.transcript !== undefined)
       await this.deps.pending.mark(live.ferret, live.transcript, this.deps.clock.now());
     // Asked as the prompt goes, a held one too: what was true when it was queued may be settled since. Only the person's words are kept
-    // and recorded; the word beside them is for the agent alone, a block of its own that says so (ACP's `annotations.audience`).
-    const note = live.told ? undefined : await this.deps.rule?.note(live.ferret).catch(() => undefined);
+    // and recorded; the word beside them is for the agent alone, a block of its own that says so (ACP's `annotations.audience`). A command
+    // of the agent's own ("/compact") goes alone: a word behind it could be read as its argument.
+    const alone = live.told || text.trimStart().startsWith('/');
+    const note = alone ? undefined : await this.deps.rule?.note(live.ferret).catch(() => undefined);
     const params = {
       sessionId: live.sessionId,
       prompt: [{ type: 'text', text }, ...(note === undefined ? [] : [forAgentOnly(note)])],
@@ -1167,8 +1169,9 @@ export class AcpRunner implements Runner, AcpApi {
     const ended = PromptResultSchema.safeParse(answered.value);
     if (refused === undefined || live.told || !ended.success || ended.data.stopReason === 'cancelled') return;
     const word = await this.deps.rule?.handOver(live.ferret, refused).catch(() => undefined);
-    if (word === undefined || this.#closing || live.view.phase !== 'idle' || live.delivering || live.configuring)
-      return;
+    // Looked at once more right before: a Stop, a delivery or an end may have come while the rule was read.
+    if (word === undefined || live.told || this.#closing || live.view.phase !== 'idle') return;
+    if (live.delivering || live.configuring || live.queue.length > 0) return;
     await this.#prompt(live, `${OUR_WORD}\n${word}`, true);
   }
 
@@ -1371,6 +1374,9 @@ export class AcpRunner implements Runner, AcpApi {
 
   /** `session/cancel`; a request still held is answered cancelled, as the protocol requires. */
   #cancel(live: Live): void {
+    // A person stopped it: whatever way the agent ends this turn, Ferretry sends nothing after it by itself.
+    live.refused = undefined;
+    live.told = true;
     if (live.sending !== undefined) {
       void live.sending.then(() => this.#cancel(live));
       return;
