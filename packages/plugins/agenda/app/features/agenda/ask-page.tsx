@@ -136,7 +136,7 @@ import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
-import { askFormFor, askFromOf, contextStandsFirst } from './ask-renderers.tsx';
+import { askFormFor, askFromOf, contextStandsFirst, drawsWithoutFerret } from './ask-renderers.tsx';
 import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { OVERVIEW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
@@ -841,7 +841,7 @@ export function AskPage({
     overOwnChat !== `${daemon}/${ferret ?? ''}` &&
     who !== undefined;
   const drawn =
-    shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
+    shown === undefined || (from === undefined && !drawsWithoutFerret(shown.raiser))
       ? {}
       : askFormFor(daemon, shown, from ?? { ferret: '', ferretName: '' });
   // A closed approval of repository files (or of a Loops watch or stopped loop) is a record: what was asked about, never the live card, which could approve what is there now.

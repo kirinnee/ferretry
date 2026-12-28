@@ -58,6 +58,10 @@ const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
 /** The raise key of Git accounts' one item about a missing `gh`; its other asks have no card. */
 const GIT_ACCOUNTS_NO_GH_KEY = 'git-accounts.no-gh';
 
+/** The raisers whose card stands in an item about the computer itself, that no ferret is behind. */
+export const drawsWithoutFerret = (raiser: string | undefined): boolean =>
+  raiser === 'mcp' || raiser === 'loops' || raiser === 'git-accounts';
+
 /** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
 const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
 

@@ -577,6 +577,29 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
   expect(mounted.container.querySelector('.fy-ask-page__meta')).toBeNull();
 });
 
+it('mounts the press for a missing gh on its machine item, beside the ordinary Done', async () => {
+  const world = askWorld();
+  world.daemon.asks.A1 = full(1, {
+    type: 'task',
+    raiser: 'git-accounts',
+    from: undefined,
+    about: { kind: 'machine' },
+    raiseKey: 'git-accounts.no-gh',
+    why: 'gh is missing on this computer.',
+  } as never);
+  const drawn: Record<string, unknown>[] = [];
+  mounted = await mount(
+    <ShellContext.Provider value={shellWithInputOwner(drawn, 'git-accounts', 'ask:git-accounts')}>
+      <RouterProvider>
+        <AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />
+      </RouterProvider>
+    </ShellContext.Provider>,
+  );
+  await spin();
+  expect(drawn.at(-1)).toMatchObject({ raiseKey: 'git-accounts.no-gh', why: 'gh is missing on this computer.' });
+  expect(labels(mounted.container)).toContain('Done');
+});
+
 it('never folds what a permission allows, while Approve is in sight', async () => {
   const world = askWorld();
   world.daemon.asks.A1 = full(1, {

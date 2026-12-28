@@ -35,7 +35,7 @@ export default provideToShell(
       // Built once per daemon over this plugin's own client, so `panel` is one component for as long as that client lasts.
       [CONNECT_ACCOUNT_HOOK]: ({ client }) => ({
         projectKeyStatus: (project: string, accounts: readonly string[]) => projectKeyStatus(client, project, accounts),
-        ghMissing: () => createElement(GhMissing, { client, words: true }),
+        ghMissing: () => createElement(GhMissing, { client }),
         panel: ({
           connected,
           onConnected,

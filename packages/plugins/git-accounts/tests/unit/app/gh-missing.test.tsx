@@ -41,7 +41,7 @@ const press = (root: Element) => root.querySelector('[data-gh-install]');
 describe('gh is missing', () => {
   it('says so and opens Computer tools of this computer; the read asks for no passkey', async () => {
     const { client, calls } = clientOf({ state: 'missing' });
-    const root = await open(<GhMissing client={client} words />);
+    const root = await open(<GhMissing client={client} />);
     expect(root.textContent).toBe('gh is missing on this computer. Ferrets need it to open pull requests.Install gh');
     expect(press(root)?.getAttribute('href')).toEndWith('/settings/onboarding/tools');
     expect(calls.find(call => call.route === 'GET /v1/git-accounts/gh-program')?.quiet).toBe(true);
@@ -49,28 +49,41 @@ describe('gh is missing', () => {
 
   it('names a gh that is there and not used', async () => {
     const { client } = clientOf({ state: 'missing', elsewhere: '/snap/bin' });
-    const root = await open(<GhMissing client={client} words />);
+    const root = await open(<GhMissing client={client} />);
     expect(root.textContent).toStartWith('gh is there (/snap/bin), but Ferretry uses only one from Homebrew, Nix or');
     expect(root.textContent).not.toContain('missing');
   });
 
   it('draws nothing while gh is here, when the look could not tell, and when the read failed', async () => {
     for (const answer of [{ state: 'here' }, { state: 'unknown' }, new Error('away')] as const)
-      expect((await open(<GhMissing client={clientOf(answer).client} words />)).textContent).toBe('');
+      expect((await open(<GhMissing client={clientOf(answer).client} />)).textContent).toBe('');
   });
 
   it('a device that may not install reads whom to ask, and has no press', async () => {
-    const root = await open(<GhMissing client={clientOf({ state: 'missing' }, 'no').client} words />);
+    const root = await open(<GhMissing client={clientOf({ state: 'missing' }, 'no').client} />);
     expect(press(root)).toBeNull();
     expect(root.textContent).toContain('Ask the person who owns this computer.');
   });
 });
 
 describe('the agenda’s item', () => {
-  it('has the press alone, its own words say the rest; another item of this plugin has nothing', async () => {
+  it('says why, the way and the press, for the page leaves an item’s own words to the plugin that draws in it', async () => {
+    const why = 'gh is missing on this computer. Without it ferrets cannot open pull requests in your linked projects.';
+    const value = { raiseKey: 'git-accounts.no-gh', why };
     const Ask = createGhMissingAsk(clientOf({ state: 'missing' }).client);
-    expect((await open(<Ask value={{ raiseKey: 'git-accounts.no-gh' }} />)).textContent).toBe('Install gh');
-    expect((await open(<Ask value={{ raiseKey: 'git-accounts.signed-out:github-1:1' }} />)).textContent).toBe('');
+    expect((await open(<Ask value={value} />)).textContent).toBe(
+      `${why}Settings, Computer tools installs it, or shows the line to run.Install gh`,
+    );
+    // gh came meanwhile: the reason stands, there is nothing left to press.
+    const Done = createGhMissingAsk(clientOf({ state: 'here' }).client);
+    expect((await open(<Done value={value} />)).textContent).toBe(why);
+  });
+
+  it('draws nothing in another item of this plugin', async () => {
+    const Ask = createGhMissingAsk(clientOf({ state: 'missing' }).client);
+    expect((await open(<Ask value={{ raiseKey: 'git-accounts.signed-out:github-1:1', why: 'x' }} />)).textContent).toBe(
+      '',
+    );
     expect((await open(<Ask value={undefined} />)).textContent).toBe('');
   });
 });
