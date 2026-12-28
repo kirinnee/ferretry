@@ -465,6 +465,8 @@ describe('a task’s design', () => {
     await press(must(button('Try again'), 'try again'));
     expect(document.querySelector('[data-approve-held]')).toBeNull();
     expect(button('Approve version 2')).toBeDefined();
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true, whole: false });
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
     expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true, whole: true });
   });
 
