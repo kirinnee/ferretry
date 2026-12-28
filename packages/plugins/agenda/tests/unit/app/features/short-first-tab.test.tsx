@@ -5,7 +5,13 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
-import { type AgendaRead, AgendaBodySchema, AgendaRoundSchema, ItemPageSchema } from '@ferretry/core-asks/contract/v2';
+import {
+  type AgendaRead,
+  AgendaActionSchema,
+  AgendaBodySchema,
+  AgendaRoundSchema,
+  ItemPageSchema,
+} from '@ferretry/core-asks/contract/v2';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { mountShell, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
@@ -27,7 +33,7 @@ const BASIS = 'The page was opened ten times on an old phone.';
 const WHERE = 'Smaller pictures brought it to three seconds, so only the map is left.';
 const PREMISE = 'The ferret wants to open the garden shed for one hour.';
 
-const MAP = {
+const MAP = AgendaActionSchema.parse({
   type: 'choice',
   options: [
     { id: 'take-it-away', label: 'Take it away' },
@@ -35,8 +41,8 @@ const MAP = {
   ],
   recommended: 'take-it-away',
   why: 'Nobody opens it on a phone.',
-} as const;
-const SHED = {
+});
+const SHED = AgendaActionSchema.parse({
   type: 'choice',
   options: [
     { id: 'allow', label: 'Allow once' },
@@ -44,7 +50,7 @@ const SHED = {
   ],
   recommended: 'deny',
   why: 'Deny is the safe side.',
-} as const;
+});
 
 const Stored = AgendaBodySchema.extend({ rounds: AgendaRoundSchema.array() });
 const links = { tasks: [], artifacts: [] };
