@@ -5,6 +5,7 @@
 import { lstat, readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isBuilt, isPrecious, UNKNOWN } from '../lib/places.ts';
+import { DEEP, front, isPattern } from '../lib/pattern.ts';
 import { git } from './repository.ts';
 
 /** The most names looked at in folders git ignores, and the most repositories inside the path. */
@@ -31,9 +32,9 @@ async function isElsewhere(root: string): Promise<boolean> {
 
 /** The first folder of the path whose name is known whole. */
 function knownPart(path: string): { readonly base: string; readonly whole: boolean } {
-  const pieces = path.split('/');
-  const at = pieces.findIndex(piece => /[*?[{]/u.test(piece) || piece.includes(UNKNOWN));
-  return at === -1 ? { base: path, whole: true } : { base: pieces.slice(0, at).join('/') || '/', whole: false };
+  const [known = path] = path.split(new RegExp(`/[^/]*${UNKNOWN}`, 'u'));
+  const base = front(known);
+  return { base: base === '' ? '/' : base, whole: base === path };
 }
 
 /** The lines of `git status -z` whose file still stands: what is gone cannot be lost again. */
@@ -61,8 +62,10 @@ export class Loss {
   constructor(private readonly isMine: (path: string) => boolean) {}
 
   /** Whether removing the path loses nothing that cannot be got back. `whole`: the repository that begins there goes with it. */
-  async none(path: string, whole = true): Promise<boolean> {
-    if (this.isMine(path)) return true;
+  async none(asked: string, whole = true): Promise<boolean> {
+    // Git reads `*` over folders too.
+    const path = asked.replaceAll(`/${DEEP}/`, '/*').replaceAll('/**/', '/*');
+    if (!isPattern(path) && this.isMine(path)) return true;
     const { base, whole: isKnown } = knownPart(path);
     const there = await lstat(base).catch((error: NodeJS.ErrnoException) => error.code);
     if (there === 'ENOENT' || there === 'ENOTDIR') return true;
@@ -74,7 +77,11 @@ export class Loss {
     if (root === undefined) return false;
     if (whole && isKnown && root === base && !(await isElsewhere(root))) return false;
     const args = ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--'];
-    const said = await git(folder, [...args, path.includes(UNKNOWN) ? base : path]);
+    // It reads a pattern for the whole of a name: what lies in a folder that it finds is named beside it.
+    const said = await git(folder, [
+      ...args,
+      ...(path.includes(UNKNOWN) ? [base] : isPattern(path) ? [path, `${path}/*`] : [path]),
+    ]);
     if (said === undefined) return false;
     for (const line of standing(said)) {
       const file = join(root, line.slice(3)).replace(/\/$/u, '');

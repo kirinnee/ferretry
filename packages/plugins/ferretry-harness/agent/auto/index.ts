@@ -3,20 +3,23 @@
  * asked again of the real paths. The answer goes beside the agent's question; the daemon decides by the setting of now.
  */
 import { homedir } from 'node:os';
+import { basename } from 'node:path';
 import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/index.ts';
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
 import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
-import { isThere, landsAt, Made, newPiece } from './adapters/made.ts';
-import { isPattern, linksIn, names, touches } from './adapters/patterns.ts';
+import { isGoneWith, isThere, landsAt, Made, newPiece } from './adapters/made.ts';
+import { linksIn, names, rootsOf } from './adapters/patterns.ts';
 import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
 import { type Call, judgeCall } from './lib/call.ts';
 import type { Relied, Verdict } from './lib/judge.ts';
+import { DEEP, front, isPattern, isPiece, touches } from './lib/pattern.ts';
 import {
   absolute,
   folderOf,
   holdsFolder,
   holdsKey,
   isBuilt,
+  isPrecious,
   type Place,
   removing,
   SCRATCH,
@@ -98,7 +101,7 @@ export function createAuto(options: AutoOptions): AutoLook {
   const loses = async (at: string, whole: 'all' | 'new', folder: string, inside: Set<string>): Promise<boolean> => {
     if (made.covers(at)) return false;
     if (whole !== 'new' && isBuilt(at, folder)) return !(await onlyBuilt(at, folder));
-    const loss = new Loss(path => made.covers(path));
+    const loss = new Loss(path => made.covers(path, true));
     if (!(await (whole === 'new' ? loss.none(at, false) : loss.none(at)))) return true;
     for (const each of loss.inside) inside.add(each);
     return false;
@@ -112,7 +115,7 @@ export function createAuto(options: AutoOptions): AutoLook {
     strays: ReadonlySet<string>,
   ): Promise<boolean> => {
     if (touches(at, strays)) return false;
-    if (made.covers(at) || [...makes].some(each => within(at, each))) return true;
+    if (made.covers(at, false, makes)) return true;
     const root = folderOf(at, place);
     return root !== undefined && !(await loses(at, 'all', root, new Set()));
   };
@@ -135,31 +138,49 @@ export function createAuto(options: AutoOptions): AutoLook {
       ...new Map(verdict.relies.map(each => [`${each.act} ${each.path} ${each.from ?? ''}`, each])).values(),
     ];
     if (once.length > MAX_PATHS) return stops('unread');
-    // A pattern may lead through a link: what it finds there is judged by its real place.
+    // A pattern is no name: each one that it finds is judged, by its real place.
+    const finds: Relied[] = [];
     for (const { path, act } of [...once]) {
       if (!isPattern(path) || !/^(?:read|write|over|move|remove|remove-all)$/u.test(act)) continue;
-      const whole = await really(path);
+      // Everything in a folder is each thing in it.
+      const whole = await really(path.replace(/\/\*\*$/u, '/*'));
       if (whole === undefined) continue;
-      const known = await names(whole);
-      const found = known ?? (await linksIn(whole));
       const takes = act.startsWith('remove') || act === 'move';
+      const known = await names(whole);
+      if (known === undefined && takes && !made.covers(whole) && !isBuilt(whole, place.folder)) {
+        // What git holds everything in, at any depth; git itself says nothing of it.
+        const last = basename(whole);
+        if (/^[.*?[{!@+\\]/u.test(last) && isPiece(last, '.git')) return stops('lose-work');
+        if (act !== 'move' && sharedFolder(whole, place) !== undefined) return stops('delete-outside');
+        if (!whole.includes('**')) return stops('unread');
+      }
+      // A program that looks through folders passes links by.
+      const found = known ?? (whole.includes(DEEP) ? await rootsOf(whole) : await linksIn(whole));
       if (found === undefined && takes) return stops('unread');
       for (const each of found ?? []) {
         // A link on the way is gone through; one at the end is itself what is taken.
         const isEnd = !path.endsWith('/') && each.split('/').length === whole.split('/').length;
         const leads = await (takes && isEnd ? reallyNamed(each) : really(each));
         // A link that only may be meant, and leads nowhere, holds nothing up.
-        if (leads === each || (leads === undefined && (act === 'read' || known === undefined))) continue;
+        if (leads === undefined && (act === 'read' || known === undefined)) continue;
         if (leads === undefined) return stops('unread');
+        if (act === 'over') {
+          if (isPrecious(leads) && !made.covers(leads, true) && !isBuilt(leads, place.folder))
+            return stops('lose-work');
+          continue;
+        }
         const rule = ruleAt(act, leads, place);
         if (rule !== undefined) return stops(rule, leads);
-        if (act !== 'read') once.push({ path: leads, act });
+        if (act === 'read') continue;
+        finds.push({ path: leads, act });
+        if (leads !== each) once.push({ path: leads, act });
       }
       if (once.length > MAX_PATHS) return stops('unread');
     }
     const makes = new Set<string>();
     const takes = new Set<string>();
-    const gone = new Set<string>();
+    /** The real place of each path that is taken away or made. */
+    const places = new Map<string, string>();
     /** What this command moves that is not the ferret's own, where it lands. */
     const strays = new Set<string>();
     for (const { path, act, from } of once) {
@@ -207,28 +228,40 @@ export function createAuto(options: AutoOptions): AutoLook {
       const shared = at === undefined ? undefined : sharedFolder(at, place);
       const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
-      if (act === 'move') {
-        gone.add(at);
-      } else if (act === 'write' || act === 'link') {
+      places.set(path, at);
+      if (act === 'move') continue;
+      if (act === 'write' || act === 'link') {
         const moved = from === undefined ? undefined : await reallyNamed(from);
         if (moved === undefined || (await isOwn(moved, place, makes, strays))) {
-          const first = await newPiece(at, root);
+          // A pattern that finds something writes into what stands there: nothing is made.
+          const first = isPattern(at) && (await names(at))?.length !== 0 ? undefined : await newPiece(at, root);
           if (first !== undefined) makes.add(first);
         } else for (const lands of await landsAt(moved, at, makes, strays)) strays.add(lands);
       } else if (touches(at, strays)) return stops(shared === undefined ? 'lose-work' : 'delete-outside');
       else if (shared !== undefined) takes.add(at);
-      else if (![...makes].some(each => within(at, each)))
+      else if (![...makes].some(each => within(front(at), each)))
         if (await loses(at, 'all', root, inside)) return stops('lose-work');
     }
     // Last, for a command may make a thing and remove it.
     for (const at of takes) if (!(await made.holds(at, makes))) return stops('delete-outside');
     for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
-    for (const at of [...gone, ...takes]) made.forget(at);
-    made.add(
-      [...makes].filter(at => !gone.has(at) && !takes.has(at)),
-      strays,
-    );
-    return verdict;
+    // In the order of the command: what is removed and then made again is the ferret's.
+    const kept = new Set<string>();
+    const taken = new Set<string>();
+    for (const { path, act } of verdict.relies) {
+      const at = places.get(path);
+      if (at === undefined) continue;
+      if (act === 'write' || act === 'link') {
+        for (const first of [...makes, ...taken]) if (within(at, first)) kept.add(first);
+      } else if (act === 'move' || act.startsWith('remove')) {
+        // Whether it runs or not, this one stays the ferret's when it is made again.
+        if (made.covers(at) && !isPattern(at)) taken.add(at);
+        made.forget(at);
+        for (const first of kept) if (isGoneWith(first, at)) kept.delete(first);
+      }
+    }
+    made.add(kept, strays);
+    return { ...verdict, relies: [...verdict.relies, ...finds] };
   };
 
   return async call => {

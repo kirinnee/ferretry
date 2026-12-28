@@ -35,6 +35,7 @@ const READ: readonly (readonly [string, string, readonly string[]])[] = [
   ['functions', 'a() { b; }; function c { d; }; function e() { f; }', ['b', 'd', 'f']],
   ['assignments', 'A=1 B="2 3" c; D=(x $(y) \n z); E[1]+=2; F= g', ['c', 'y', '', '', 'g']],
   ['a pattern in brackets', 'ls !(a|b) *.ts [ab]', ['ls … … …']],
+  ['the sign in front of one is no part of a name', 'ls a@(b).ts +(c)', ['ls … …']],
   ['money that is no variable', 'a $ "$" $%', ['a $ $ $%']],
   ['an output of both kinds', '&>x a; b &>>c', ['a', 'b']],
 ];
