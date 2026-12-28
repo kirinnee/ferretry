@@ -86,6 +86,15 @@ describe('a Discovery that a ferret says it is through with', () => {
     should(told[0]?.options).deepEqual({ task: 'F2', start: true });
   });
 
+  it('should start nobody for that when the done was one the board had missed', async () => {
+    const { subject, told } = build(discovery());
+
+    await subject.signalled('child', undefined, { still: () => true, wakes: false });
+
+    should(told).have.length(1);
+    should(told[0]?.options).deepEqual({ task: 'F2', start: false });
+  });
+
   it('should still keep it open, and say in the log that the ferret could not be told, when the tell is refused', async () => {
     const { subject, ports, warnings } = build(discovery(), async () => {
       throw new Error('the pane is gone');

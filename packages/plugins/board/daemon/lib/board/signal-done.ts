@@ -5,7 +5,7 @@
 import { DONE_PREFIX, MAX_TASK_NOTE_LENGTH } from '../../../contract/index.ts';
 
 /** What a `done` with no message says on the task. */
-const DONE_WITHOUT_MESSAGE = 'signalled done';
+export const DONE_WITHOUT_MESSAGE = 'signalled done';
 
 /** Text cut to a field's limit, saying it was cut. */
 export const clip = (text: string, max: number): string =>

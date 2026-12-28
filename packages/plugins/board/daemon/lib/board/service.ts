@@ -672,6 +672,8 @@ export class BoardService {
     message: string | undefined,
     /** Its ferret has to answer something first (`outgrown.ts`): the done is noted, and moves nothing. */
     asked = false,
+    /** A done the board missed (`missed-done.ts`): written only while this says so of the task as it is stored now. */
+    still?: (task: Task) => boolean,
   ): Promise<SignalDoneOutcome | null> {
     const machineId = this.requireMachine();
     const focus = await this.ports.focus.focusOf(ferret);
@@ -686,6 +688,7 @@ export class BoardService {
         before = current;
         // A question was answered: a task held ready for work that never came is no task, so nothing is said of it.
         if (current === undefined || isHeldReady(current)) return { task: null, result: null };
+        if (still !== undefined && !still(current)) return { task: null, result: null };
         await refuseArchived(this.ports.archived, current.projectId);
         const context = await this.context(current, caller);
         const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
