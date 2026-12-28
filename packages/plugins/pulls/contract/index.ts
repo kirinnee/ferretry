@@ -20,6 +20,7 @@ export * from './merge.ts';
 export * from './repo-facts.ts';
 export * from './app-hooks.ts';
 export * from './ferret-project.ts';
+export * from './link-names.ts';
 export * from './ferret-repo-status.ts';
 export * from './repo-segment.ts';
 export * from './rerun.ts';
