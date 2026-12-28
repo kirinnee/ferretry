@@ -94,7 +94,7 @@ describe('one message box', () => {
   test('an item over it: its box stands at the foot of the chat, not in the sheet, and the chat’s own is out of reach', async () => {
     await open({ item: {} });
     expect(here().querySelector('main[data-embedded]')).not.toBeNull();
-    expect(q('[data-sheet]')?.childElementCount).toBe(0);
+    expect(q('[data-sheet] .fy-composer')).toBeNull();
     expect(line()).toBe('To: Slow shop pageWrite to the chat');
     const away = must(q('[data-chat-foot="away"]'), 'the chat’s own box');
     expect(away.hasAttribute('data-session-input')).toBe(true);
@@ -192,6 +192,49 @@ describe('one message box', () => {
     expect(hint()).toBe('Or say what you want instead');
     await draw({ item: { ask: 'A6' } });
     expect(hint()).toBe('Answer this item');
+  });
+
+  test('the chat under it comes late, or goes for a moment: the same box moves, with its words, its file on the way up and the caret', async () => {
+    shared = client();
+    const late = (chat: boolean) => (
+      <ConversationClientProvider client={shared}>
+        {chat ? (
+          <PageCoveredProvider value={true}>
+            <ChatScreen params={{ ferret: 'f1' }} />
+          </PageCoveredProvider>
+        ) : null}
+        <CloseOverlayProvider key="over" value={() => undefined}>
+          <OverlayOwnChatProvider value="alpha/f1">
+            <div data-sheet="">
+              <AgendaConversationPanel
+                {...({ ferret: 'f1', ask: 'A5', topic: 'Slow shop page' } as unknown as PanelProps)}
+              />
+            </div>
+          </OverlayOwnChatProvider>
+        </CloseOverlayProvider>
+      </ConversationClientProvider>
+    );
+    mounted = await mount(late(false));
+    await settle();
+    const form = must(q('[data-sheet] .fy-composer'), 'the box in the sheet');
+    const input = must(form.querySelector<HTMLInputElement>('input[type="file"]'), 'the file input');
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'lake.txt')] });
+    await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await interact(() => must(box('A5'), 'the box').replaceDraft('half a word'));
+    const field = document.activeElement;
+    expect(form.contains(field)).toBe(true);
+    const tray = () => form.textContent?.includes('lake.txt');
+    expect(tray()).toBe(true);
+    for (const chat of [true, false, true]) {
+      await mounted.render(late(chat));
+      await settle();
+      expect(q(`${chat ? '[data-chat-foot="here"]' : '[data-sheet]'} .fy-composer`), `the chat is there: ${chat}`).toBe(
+        form,
+      );
+      expect(box('A5')?.draft()).toBe('half a word');
+      expect(tray()).toBe(true);
+      expect(document.activeElement === field, `the caret, the chat is there: ${chat}`).toBe(true);
+    }
   });
 
   test('over another page (the Inbox, another ferret’s chat) the item keeps a box of its own', async () => {

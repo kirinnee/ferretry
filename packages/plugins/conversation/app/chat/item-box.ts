@@ -37,7 +37,19 @@ const set = (key: string, next: ItemBox): void => {
 export const offerItemPlace = (key: string, place: HTMLElement): (() => void) => {
   set(key, { ...boxOf(key), place });
   return () => {
-    if (boxOf(key).place === place) set(key, { ...boxOf(key), place: undefined });
+    if (boxOf(key).place !== place) return;
+    // While the place still stands on the page: what is drawn in it leaves before it goes, with its caret.
+    guests.get(key)?.();
+    set(key, { ...boxOf(key), place: undefined });
+  };
+};
+
+const guests = new Map<string, () => void>();
+/** What is drawn in the lent place, told right before that place goes. */
+export const beforePlaceGoes = (key: string, leave: () => void): (() => void) => {
+  guests.set(key, leave);
+  return () => {
+    if (guests.get(key) === leave) guests.delete(key);
   };
 };
 

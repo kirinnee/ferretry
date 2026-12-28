@@ -9,13 +9,14 @@
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatScreen } from '../chat/chat-screen.tsx';
-import { itemBoxKey, nameItemBox, setBoxTo, takeItemBox, useItemBox } from '../chat/item-box.ts';
+import { beforePlaceGoes, itemBoxKey, nameItemBox, setBoxTo, takeItemBox, useItemBox } from '../chat/item-box.ts';
 import type { AskReply } from '../chat/session-chat-page.tsx';
 import { useOverItsChat } from '../composer/item-sign.tsx';
 import { useConversationDaemon } from '../client.ts';
+import { moveBox } from './moved-box.ts';
 
 /**
  * What the slot's page hands its panels: the ferret whose conversation it is, and the ask open above it — and, when the
@@ -71,13 +72,15 @@ function useOneBox({ ferret, ask, topic, asked }: AgendaConversationProps) {
     last.current = asked;
     setBoxTo(key, 'item');
   }, [asked, key]);
-  const away = here && box.item?.id === ask && box.to === 'chat';
+  // The box moves in once the chat has opened that place for it (an element that is still inert would take the caret away).
+  const open = here && box.item?.id === ask;
+  const away = open && box.to === 'chat';
   return useMemo(
     () =>
-      place === undefined
+      place === undefined || !open
         ? undefined
-        : { place, oneBox: { away, toChat: () => setBoxTo(key, 'chat'), toItem: () => setBoxTo(key, 'item') } },
-    [place, away, key],
+        : { key, place, oneBox: { away, toChat: () => setBoxTo(key, 'chat'), toItem: () => setBoxTo(key, 'item') } },
+    [place, open, away, key],
   );
 }
 
@@ -89,6 +92,23 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
 
 function ItemConversation(props: AgendaConversationProps): ReactNode {
   const shared = useOneBox(props);
+  // ONE ELEMENT OF ITS OWN, moved between the two places and never drawn anew: the place at the foot of the chat may come (a link opened cold, the chat
+  // is still being read) or go while the person writes, speaks or sends a file up.
+  const [own] = useState(() => {
+    const element = document.createElement('div');
+    element.className = 'fy-item-box__own';
+    return element;
+  });
+  const under = useRef<HTMLDivElement | null>(null);
+  const place = shared?.place;
+  const key = shared?.key;
+  useLayoutEffect(() => {
+    const home = under.current;
+    const to = place ?? home;
+    if (to !== null) moveBox(own, to);
+    return key === undefined || home === null ? undefined : beforePlaceGoes(key, () => moveBox(own, home));
+  }, [own, place, key]);
+  useLayoutEffect(() => () => own.remove(), [own]);
   const {
     ask,
     topic,
@@ -126,5 +146,10 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
       params={{ ferret: props.ferret }}
     />
   );
-  return shared === undefined ? screen : createPortal(screen, shared.place);
+  return (
+    <>
+      <div className="fy-item-box__own" ref={under} />
+      {createPortal(screen, own)}
+    </>
+  );
 }

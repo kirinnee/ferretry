@@ -2648,6 +2648,10 @@ button.fy-context-ring::after {
   flex: none;
   min-width: 0;
 }
+/* The element the item's box is drawn in, wherever it stands: no box of its own in the layout. */
+.fy-item-box__own {
+  display: contents;
+}
 .fy-box-to {
   display: flex;
   align-items: center;

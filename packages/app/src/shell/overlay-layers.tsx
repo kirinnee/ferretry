@@ -3,7 +3,8 @@
  *
  * - UNDER: the last ordinary page the person was on, kept mounted whatever the address says now, so a chat keeps its scroll place,
  *   its draft, its voice and its terminals while the agenda is open over it. With no such page (a link opened cold, a reload) the
- *   chat of the item's own ferret stands under it, else the machine's home page.
+ *   chat of the item's own ferret stands under it, else the machine's home page. So it is too when that chat finds no such ferret (an item of
+ *   the machine itself, a ferret that was removed: `useNothingHere`).
  * - OVER: the overlay screen itself, in a panel at the wide width and a sheet over the whole height on a phone. X, Escape and a press
  *   beside the panel close it by taking the history steps back out, so the next Back is the page's own and nothing springs open later.
  *
@@ -16,6 +17,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -70,6 +72,9 @@ const chatUnder = (under: HeldPage): string | null => {
     : null;
 };
 
+/** What the entry of such a chat begins with: nobody opened it, it was only put there. */
+const COLD_CHAT = 'under-chat:';
+
 /** The chat of the ferret an item is about: what a link opened cold, or a reload, stands over. None for a screen of no ferret, or without a chat. */
 const chatOf = (over: OverlayRoute, routes: RouteTable): HeldPage | undefined => {
   const ferret = over.params.ferret;
@@ -77,7 +82,7 @@ const chatOf = (over: OverlayRoute, routes: RouteTable): HeldPage | undefined =>
   const href = `${daemonHomeHref(over.daemon)}/ferrets/${encodeURIComponent(ferret)}/chat`;
   const route = routes.parse(href);
   return route.kind === 'screen' && route.screen.id === 'chat'
-    ? { route, entryKey: `under:${over.daemon}/${ferret}`, href, index: -1 }
+    ? { route, entryKey: `${COLD_CHAT}${over.daemon}/${ferret}`, href, index: -1 }
     : undefined;
 };
 
@@ -101,15 +106,28 @@ export interface HeldPage {
  * The page under an overlay: whatever page was last on screen, on ANY machine (an item of another computer stands over this one's chat); with none, the
  * chat of the item's own ferret, else that machine's home page.
  */
-const underOf = (over: OverlayRoute, held: HeldPage | undefined, routes: RouteTable): HeldPage =>
-  held !== undefined
-    ? held
-    : (chatOf(over, routes) ?? {
-        route: { kind: 'daemon-home', daemon: over.daemon },
-        entryKey: `under:${over.daemon}`,
-        href: daemonHomeHref(over.daemon),
-        index: -1,
-      });
+const coldUnder = (over: OverlayRoute, routes: RouteTable): HeldPage => chatOf(over, routes) ?? homeUnder(over);
+
+const homeUnder = (over: OverlayRoute): HeldPage => ({
+  route: { kind: 'daemon-home', daemon: over.daemon },
+  entryKey: `under:${over.daemon}`,
+  href: daemonHomeHref(over.daemon),
+  index: -1,
+});
+
+/** Told by a page under an overlay that the machine has nothing at its address. */
+const NothingHere = createContext<(() => void) | undefined>(undefined);
+export const NothingHereProvider = NothingHere.Provider;
+/**
+ * For a page whose machine answers that there is no such thing (a chat of no ferret). Under a link opened cold, where nobody asked for this page, the
+ * machine's home page takes its place; a page the person opened stays and says it itself.
+ */
+export function useNothingHere(nothing: boolean): void {
+  const tell = useContext(NothingHere);
+  useEffect(() => {
+    if (nothing) tell?.();
+  }, [nothing, tell]);
+}
 
 /** Whether the screen drawn in the overlay brings its own head and close button (the frame then draws none, so there is one X). */
 const OwnHead = createContext<((own: boolean) => void) | undefined>(undefined);
@@ -161,6 +179,8 @@ export function useLayers(): {
   readonly ownChat: string | null;
   /** The chat (`computer/ferret`) the page under is, whoever the overlay belongs to, else null: where the sheet takes only the chat's column. */
   readonly overChat: string | null;
+  /** The page under found nothing at its address (`useNothingHere`). */
+  readonly nothingUnder: () => void;
 } {
   const { route, entryKey, index } = useRouter();
   const { routes } = useShell();
@@ -173,14 +193,28 @@ export function useLayers(): {
   // WHAT AN OVERLAY STANDS OVER is fixed when its history entry first draws: item > card > Back is the same item again, and a card seen between
   // (an ordinary page, held for a moment) is not what closing it gives back. Closing shows what stood there before the Inbox.
   const overs = useRef(new Map<string, HeldPage>());
+  // Opened cold there is no such page: the one put there at first stays, whatever item comes next, until the sheet closes.
+  const cold = useRef<HeldPage | undefined>(undefined);
   let under: HeldPage;
   if (over === undefined) under = held.current as HeldPage;
   else {
-    const known = overs.current.get(entryKey) ?? underOf(over, held.current, routes);
+    const known = overs.current.get(entryKey) ?? held.current ?? cold.current ?? coldUnder(over, routes);
+    if (held.current === undefined) cold.current = known;
     overs.current.set(entryKey, known);
     under = known;
   }
   const opened = useRef<string | null | undefined>(undefined);
+  const [, draw] = useState(0);
+  const now = useRef({ over, entryKey, under });
+  now.current = { over, entryKey, under };
+  const nothingUnder = useCallback((): void => {
+    const { over: item, entryKey: entry, under: page } = now.current;
+    if (item === undefined || !page.entryKey.startsWith(COLD_CHAT)) return;
+    cold.current = homeUnder(item);
+    for (const [key, each] of overs.current) if (each === page || key === entry) overs.current.set(key, cold.current);
+    opened.current = null;
+    draw(turn => turn + 1);
+  }, []);
   if (over === undefined) opened.current = undefined;
   else if (opened.current === undefined) {
     opened.current = overOwnChat(under, over) ? `${over.daemon}/${over.params.ferret ?? ''}` : null;
@@ -191,6 +225,7 @@ export function useLayers(): {
     overKey: entryKey,
     ownChat: opened.current ?? null,
     overChat: over === undefined ? null : chatUnder(under),
+    nothingUnder,
   };
 }
 
@@ -507,8 +542,11 @@ export const UnderPage = ({
   under,
   over,
   overKey,
+  nothing,
   children,
 }: {
+  /** The page found nothing at its address (`useNothingHere`). */
+  readonly nothing?: () => void;
   readonly under: HeldPage;
   readonly over: OverlayRoute | undefined;
   readonly overKey: string;
@@ -517,7 +555,7 @@ export const UnderPage = ({
   <HeldRoute entryKey={under.entryKey} route={under.route}>
     <PageCovered.Provider value={over !== undefined}>
       <OpenOver.Provider value={over === undefined ? undefined : { route: over, entryKey: overKey }}>
-        {children}
+        <NothingHere.Provider value={nothing}>{children}</NothingHere.Provider>
       </OpenOver.Provider>
     </PageCovered.Provider>
   </HeldRoute>

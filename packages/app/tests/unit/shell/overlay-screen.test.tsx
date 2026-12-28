@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
-import { PageStripPlace, usePageCovered, usePageStripPlace } from '../../../src/index.ts';
+import { PageStripPlace, useNothingHere, usePageCovered, usePageStripPlace } from '../../../src/index.ts';
 import { useOverlayDaemon } from '../../../src/shell/overlay-layers.tsx';
 import { sideExpand } from '../../../src/shell/side-expand.ts';
 import { useOwnOverlayHead } from '../../../src/shell/overlay-layers.tsx';
@@ -28,6 +28,15 @@ const StripAt = () => {
   );
 };
 const Covered = ({ id }: { readonly id: string }) => <i data-testid={id}>{usePageCovered() ? 'covered' : 'seen'}</i>;
+
+/** A chat whose machine answers that it has no such ferret (the machine's own items carry a name that is none). */
+const nobody = { answers: () => undefined as void };
+const ChatOfNobody = () => {
+  const [none, setNone] = useState(false);
+  nobody.answers = () => setNone(true);
+  useNothingHere(none);
+  return <div data-testid="nobody">{none ? 'no such ferret' : 'reading'}</div>;
+};
 
 /** A chat that keeps the box of its ferret's item at its own foot (Conversation's `item-box.ts`): two boxes, one of them on the screen. */
 const boxes = { item: true, here: 'item' as 'item' | 'chat', draw: () => undefined as void };
@@ -71,7 +80,9 @@ const half = provideToShell(
     build: () => ({
       screens: {
         chat: ({ params }: { readonly params: Readonly<Record<string, string>> }) =>
-          params.ferret === 'f3' ? (
+          params.ferret === 'nobody' ? (
+            <ChatOfNobody />
+          ) : params.ferret === 'f3' ? (
             <ChatWithBoxes />
           ) : (
             <div className="fy-ferret-row" data-testid="row">
@@ -663,6 +674,42 @@ describe('an overlay screen', () => {
     await settle();
     expect(window.location.pathname).toBe('/d/d1/ferrets/f1/chat');
     expect(overlay()).toBeNull();
+  });
+
+  test('an item of the machine itself, or of a removed ferret, opened cold: its machine has no such ferret, so the home page stands under it and Escape goes there', async () => {
+    await boot('/d/d1/agenda/nobody/A3');
+    expect(q('nobody')?.textContent).toBe('reading');
+    await interact(() => nobody.answers());
+    await settle();
+    expect(q('nobody')).toBeNull();
+    expect(q('item')?.textContent, 'the item stays').toBe('item A3');
+    // The next item is of a ferret that is there: what the sheet stands over does not change until it closes.
+    await interact(() => must(q('next-item-other-ferret'), 'the next item').click());
+    await settle();
+    expect(q('chat')).toBeNull();
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1');
+  });
+
+  test('a chat that finds no such ferret stays when a person opened it, and says so itself', async () => {
+    await boot('/d/d1/ferrets/nobody/chat');
+    await interact(() => nobody.answers());
+    await settle();
+    expect(q('nobody')?.textContent).toBe('no such ferret');
+    expect(window.location.pathname).toBe('/d/d1/ferrets/nobody/chat');
+  });
+
+  test('opened cold, the next item of another ferret keeps the first one’s chat under it, and Escape goes there', async () => {
+    await boot('/d/d1/agenda/f1/A3');
+    const chat = q('chat');
+    await interact(() => must(q('next-item-other-ferret'), 'the next item').click());
+    await settle();
+    expect(q('item')?.textContent).toBe('item A9');
+    expect(q('chat')).toBe(chat);
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/ferrets/f1/chat');
   });
 
   test("a screen of no ferret opened cold stands over the machine's home page, and Escape goes there", async () => {
