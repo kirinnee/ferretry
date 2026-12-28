@@ -55,7 +55,7 @@ function StepRow({
   const moving = useMotionAllowed();
   return (
     <li
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-sm gap-y-0.5 py-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_4.5rem]"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-sm gap-y-0.5 py-1 [@container(min-width:560px)]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_4.5rem]"
       data-ci-step={step.number}
       data-ci-slowest={slowest ? 'true' : undefined}
     >
@@ -83,14 +83,17 @@ function StepRow({
         )}
       </span>
       <span
-        className="mono text-right text-cell tabular-nums text-fg-soft sm:order-3"
+        className="mono text-right text-cell tabular-nums text-fg-soft [@container(min-width:560px)]:order-3"
         data-ci-duration={live ? 'live' : 'done'}
       >
         {durationText(step, nowMs, ticking)}
         {live && <span className="ml-1 font-sans text-2xs text-accent">live</span>}
       </span>
       {/* The bar is a picture of the duration beside it; the number is the information. */}
-      <span aria-hidden="true" className="relative col-span-2 h-1.5 rounded-full bg-border sm:order-2 sm:col-span-1">
+      <span
+        aria-hidden="true"
+        className="relative col-span-2 h-1.5 rounded-full bg-border [@container(min-width:560px)]:order-2 [@container(min-width:560px)]:col-span-1"
+      >
         {drawn !== undefined && (
           <span
             className={`absolute inset-y-0 min-w-[3px] rounded-full ${STATUS_FILL[status]}${live && moving ? ' animate-pulse' : ''}`}
@@ -174,7 +177,7 @@ export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, lo
             </p>
           ) : (
             <>
-              <ol className="m-0 list-none divide-y divide-border-soft p-0">
+              <ol className="m-0 list-none divide-y divide-border-soft p-0 [container-type:inline-size]">
                 {drawnSteps.map(step => (
                   <StepRow
                     key={step.number}

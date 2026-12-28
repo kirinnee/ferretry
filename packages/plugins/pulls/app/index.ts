@@ -2,12 +2,14 @@ import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/man
 import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '@ferretry/app';
 import { createElement } from 'react';
+import { PULLS_OWN_PAGES_HOOK } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import type { PullsClient } from './lib/client.ts';
 import { pullsCommands } from './command-bar.ts';
 import { ferretPrFor } from './features/ferret-pr/ferret-pr-line.ts';
 import { lazyComponent } from './lazy.ts';
 import { forgetPullsOf } from './lib/forget.ts';
+import { ownPagesFor } from './lib/own-pages.ts';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable, which is also why the
@@ -164,6 +166,8 @@ export default provideToShell(
     commands: pullsCommands,
     forget: forgetPullsOf,
     hooks: {
+      // Where a link to GitHub in anybody's words leads: our own page, for a repository of the project it stands in.
+      [PULLS_OWN_PAGES_HOOK]: ownPagesFor,
       [INSIGHTS_HOOK]: ({ client }) => projectSection(client),
       [RUNS_HOOK]: ({ client }) => projectRuns(client),
       [CHECKS_HOOK]: ({ client }) => projectChecks(client),

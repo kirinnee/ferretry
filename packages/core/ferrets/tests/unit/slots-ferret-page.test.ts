@@ -9,8 +9,10 @@ import {
   isActionsRowSlotProps,
   isFerretListRowMarkSlotProps,
   isFilesSearchSlotProps,
+  isMessageBoxSlotProps,
   isNewFerretContinueSlotProps,
   isNewFerretProjectSlotProps,
+  MESSAGE_BOX_SLOT,
   NEW_FERRET_CONTINUE_SLOT,
   NEW_FERRET_PROJECT_SLOT,
 } from '../../contract/index.ts';
@@ -27,11 +29,13 @@ describe('the ferret page’s slots', () => {
     expect(isNewFerretContinueSlotProps({ picked: null })).toBe(false);
     expect(FERRET_LIST_ROW_MARK_SLOT).toBe('ferrets.list-row-mark');
     expect(FERRET_MENU_SLOT).toBe('ferrets.menu');
+    expect(MESSAGE_BOX_SLOT).toBe('ferrets.message-box');
     expect([...FERRET_SLOTS]).toEqual([
       ...FERRET_ACCOUNT_SLOTS,
       ACTIONS_ROW_SLOT,
       FILES_SEARCH_SLOT,
       FERRET_MENU_SLOT,
+      MESSAGE_BOX_SLOT,
       NEW_FERRET_CONTINUE_SLOT,
       NEW_FERRET_PROJECT_SLOT,
       FERRET_LIST_ROW_MARK_SLOT,
@@ -59,5 +63,28 @@ describe('the ferret page’s slots', () => {
     expect(isNewFerretProjectSlotProps({ value: '', id: 'f', recent: [], onPick: offer })).toBe(false);
     expect(isNewFerretProjectSlotProps({ daemon: 'd', value: 3, id: 'f', recent: [], onPick: offer })).toBe(false);
     expect(isNewFerretProjectSlotProps(null)).toBe(false);
+  });
+});
+
+describe('the message box slot of a first message', () => {
+  const base = {
+    formKey: 'form-1',
+    words: '',
+    onWords: () => undefined,
+    sendLabel: 'Start',
+    onSend: async () => undefined,
+  };
+
+  it('reads only a host that holds the words, tells their change, names the send and takes the answer as a promise', () => {
+    expect(isMessageBoxSlotProps(base)).toBe(true);
+    expect(
+      isMessageBoxSlotProps({ ...base, files: { max: 16, maxTotalBytes: 20 * 1024 * 1024 }, blocked: 'No folder yet' }),
+    ).toBe(true);
+    expect(isMessageBoxSlotProps({ ...base, words: undefined })).toBe(false);
+    expect(isMessageBoxSlotProps({ ...base, formKey: undefined })).toBe(false);
+    expect(isMessageBoxSlotProps({ ...base, onWords: undefined })).toBe(false);
+    expect(isMessageBoxSlotProps({ ...base, sendLabel: undefined })).toBe(false);
+    expect(isMessageBoxSlotProps({ ...base, onSend: undefined })).toBe(false);
+    expect(isMessageBoxSlotProps(null)).toBe(false);
   });
 });

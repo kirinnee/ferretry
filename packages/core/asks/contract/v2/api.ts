@@ -140,7 +140,7 @@ export interface AsksApiV2 {
   finishedAmong?(refs: readonly AskRef[]): Promise<readonly AskRef[]>;
   /**
    * Tells a ferret something in its own terminal, once per `sendId` (`'known'`: already queued, sent or delivered). ONLY the
-   * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
+   * Vault's, Accounts', Git accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
    * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
   tell?(ferret: string, text: string, sendId: string, options?: { readonly hold?: true }): Promise<'queued' | 'known'>;

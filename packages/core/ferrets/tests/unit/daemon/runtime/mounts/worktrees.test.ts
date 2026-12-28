@@ -501,6 +501,8 @@ describe('the managed-worktree mount', () => {
       ['invalid_branch', 422],
       ['invalid_session_id', 422],
       ['invalid_group', 422],
+      ['invalid_common_directory', 422],
+      ['linked_checkout', 422],
       ['ambiguous_remote_branch', 422],
       ['unresolved_base', 422],
       ['registry_damaged', 500],
