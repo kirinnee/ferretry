@@ -1,0 +1,82 @@
+/**
+ * THE ANSWER THAT IS A FILE, with the bearer taken out. GitHub sends a file as one long base64 string, and the Vault check of ONE string
+ * (`maskJson`) gives up on a long one, so a long file was never passed on. Here the same check reads the string in WINDOWS that overlap by
+ * many times the longest credential, as `log-mask.ts` does for a log, and it reads it twice:
+ *
+ *   - as GitHub sent it, so whatever the check finds in the whole string it finds in a window of it;
+ *   - as the file really is, decoded, which is what a person will read (a credential folded over two lines is whole here).
+ *
+ * A find in either, or a check that runs out of budget, replaces the WHOLE content: nothing is let through unchecked. Every other field of
+ * the answer, and every answer that is not such a file, is checked as before. A file of a million characters takes about a second, so the
+ * daemon gets its turn between two windows.
+ */
+import { type EchoMask, maskJson, maskText, windowOverlap } from '@ferretry/core-vault/contract';
+
+export interface FileMaskLimits {
+  /** How much of the text one check reads. */
+  readonly window: number;
+  /** The most time the checks of one text may take, in milliseconds; what the daemon does between them does not count. */
+  readonly budgetMs: number;
+  /** The clock, in milliseconds. */
+  readonly now: () => number;
+}
+
+export const FILE_MASK_LIMITS: FileMaskLimits = { window: 12 * 1024, budgetMs: 5_000, now: () => performance.now() };
+
+/** The most GitHub sends of a file in such an answer. */
+const MAX_FILE_BYTES = 1024 * 1024;
+
+/** Whether `text` holds the credential, or may: a check that cannot finish answers yes. */
+export async function mayHold(
+  text: string,
+  around: EchoMask,
+  limits: FileMaskLimits = FILE_MASK_LIMITS,
+): Promise<boolean> {
+  // The check ignores whitespace, so a run of it is one space here: no amount of folding pushes a credential out of the overlap.
+  const scan = text.replaceAll(/\s+/gu, ' ');
+  if (around.sent.length === 0) return false;
+  const overlap = windowOverlap(around);
+  const window = Math.max(limits.window, 2 * overlap);
+  let spent = 0;
+  for (let at = 0; ; at += window - overlap) {
+    const started = limits.now();
+    const part = scan.slice(at, at + window);
+    if (maskText(part, around) !== part) return true;
+    if (at + window >= scan.length) return false;
+    spent += limits.now() - started;
+    if (spent > limits.budgetMs) return true;
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
+/**
+ * The content of a file's answer, when the answer is one and its content is text; else undefined, and it is checked in one piece. STRICT:
+ * only base64 that comes out the same when it is written again (line ends apart), so what is checked here is what a reader decodes later.
+ */
+function fileText(answer: unknown): { readonly content: string; readonly text: string } | undefined {
+  if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) return undefined;
+  const { type, encoding, content } = answer as Record<string, unknown>;
+  if (type !== 'file' || encoding !== 'base64' || typeof content !== 'string') return undefined;
+  const bytes = Buffer.from(content, 'base64');
+  if (bytes.byteLength > MAX_FILE_BYTES || bytes.toString('base64') !== content.replaceAll(/[\r\n]/gu, ''))
+    return undefined;
+  try {
+    return { content, text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** One JSON answer, parsed and checked. Throws as `maskJson` does: not JSON, or too complex to check. */
+export async function maskAnswer(
+  text: string,
+  around: EchoMask,
+  limits: FileMaskLimits = FILE_MASK_LIMITS,
+): Promise<unknown> {
+  const answer: unknown = JSON.parse(text);
+  const file = fileText(answer);
+  if (file === undefined) return JSON.parse(maskJson(text, around));
+  const rest = JSON.parse(maskJson(JSON.stringify({ ...(answer as object), content: '' }), around)) as object;
+  const held = (await mayHold(file.content, around, limits)) || (await mayHold(file.text, around, limits));
+  return { ...rest, content: held ? around.mask : file.content };
+}
