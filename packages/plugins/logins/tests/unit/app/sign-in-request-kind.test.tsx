@@ -135,6 +135,32 @@ describe('login Requests in the window', () => {
     expect(gone.map(card => card.ask)).toEqual(['A1']);
   });
 
+  it('an ask of a shape this build cannot read is left out, and the next one still draws: two asks, one strange = one card', async () => {
+    const listed = [row('A1', 2), row('A2', 2)];
+    const list = await loginSignInKind(
+      client(listed, { A1: { nonsense: true }, A2: whole() }) as never,
+      () => undefined,
+    ).list();
+    expect(list.map(card => card.ask)).toEqual(['A2']);
+  });
+
+  it('Open puts the whole batch off when the host gives later(), and only marks the card done when it does not (yet)', async () => {
+    const calls: string[] = [];
+    const [card] = await loginSignInKind(client([row('A1', 2)], { A1: whole() }) as never, () =>
+      calls.push('open'),
+    ).list();
+    if (card === undefined) throw new Error('no card');
+    const press = (hooks: object): void =>
+      (
+        card.render({ onDone: () => calls.push('done'), onRefresh: () => undefined, ...hooks }) as ReactElement<{
+          onOpen: () => void;
+        }>
+      ).props.onOpen();
+    press({ later: () => calls.push('later') });
+    press({});
+    expect(calls).toEqual(['open', 'later', 'open', 'done']);
+  });
+
   it('lists nothing when Agenda is off', async () => {
     expect(await cards(client([], {}, true))).toEqual([]);
   });

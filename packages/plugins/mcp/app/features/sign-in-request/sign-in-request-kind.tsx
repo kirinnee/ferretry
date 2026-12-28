@@ -97,6 +97,15 @@ const isPluginPaused = (reason: unknown): boolean =>
 /** The machine answered that this ask is not there (closed and gone meanwhile). */
 const isNoSuchAsk = (reason: unknown): boolean => reason instanceof DaemonCallError && reason.status === 404;
 
+/**
+ * What Open does to the window: the page it opens must be free, so the whole batch is put off as Later does and the bar keeps the line until the
+ * daemon closes the ask. The host gives `later` (one function beside `onDone`); until it does, the card is only marked done, as before. ONE line to swap.
+ */
+const openAndLater = (hooks: { readonly onDone: () => void; readonly later?: () => void }): void => {
+  if (hooks.later === undefined) hooks.onDone();
+  else hooks.later();
+};
+
 type KindClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
 
 /** The kind over one machine's client. `open` goes to the page where the sign-in is (Settings › MCP › Sign-ins). */
@@ -115,10 +124,11 @@ export function mcpSignInKind(client: KindClient, open: () => void): RequestKind
       const read = await Promise.all(
         mcpRows(page).map(async row => {
           try {
-            return {
-              row,
-              whole: WholeSchema.parse(await client.call(ASK_ONE_ROUTE, { params: { ask: row.id }, quiet: true })),
-            };
+            const parsed = WholeSchema.safeParse(
+              await client.call(ASK_ONE_ROUTE, { params: { ask: row.id }, quiet: true }),
+            );
+            // An ask of a shape this build cannot read (an older or newer machine) is left out, like a list row it cannot read: it is not a hiccup of the line.
+            return parsed.success ? { row, whole: parsed.data } : undefined;
           } catch (reason) {
             // Only "there is no such ask" drops it (it was closed meanwhile); a read that failed any other way throws, so the window keeps what it had.
             if (isNoSuchAsk(reason)) return undefined;
@@ -144,7 +154,7 @@ export function mcpSignInKind(client: KindClient, open: () => void): RequestKind
               <SignInRequestCard
                 onOpen={() => {
                   open();
-                  hooks.onDone();
+                  openAndLater(hooks);
                 }}
                 title={whole.title}
                 why={whole.why}

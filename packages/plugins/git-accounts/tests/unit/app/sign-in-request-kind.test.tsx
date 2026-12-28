@@ -111,6 +111,36 @@ describe('signed-out GitHub accounts in the window', () => {
     expect(gone.map(card => card.ask)).toEqual(['A1']);
   });
 
+  it('an ask of a shape this build cannot read is left out, and the next one still draws: two asks, one strange = one card', async () => {
+    const listed = [
+      { id: 'A1', raiser: 'git-accounts', at: AT },
+      { id: 'A2', raiser: 'git-accounts', at: AT },
+    ];
+    const list = await gitSignedOutKind(
+      client(listed, { A1: { nonsense: true }, A2: whole() }) as never,
+      () => undefined,
+    ).list();
+    expect(list.map(card => card.ask)).toEqual(['A2']);
+  });
+
+  it('Open puts the whole batch off when the host gives later(), and only marks the card done when it does not (yet)', async () => {
+    const calls: string[] = [];
+    const [card] = await gitSignedOutKind(
+      client([{ id: 'A1', raiser: 'git-accounts', at: AT }], { A1: whole() }) as never,
+      () => calls.push('open'),
+    ).list();
+    if (card === undefined) throw new Error('no card');
+    const press = (hooks: object): void =>
+      (
+        card.render({ onDone: () => calls.push('done'), onRefresh: () => undefined, ...hooks }) as ReactElement<{
+          onOpen: () => void;
+        }>
+      ).props.onOpen();
+    press({ later: () => calls.push('later') });
+    press({});
+    expect(calls).toEqual(['open', 'later', 'open', 'done']);
+  });
+
   it('lists nothing when Agenda is off', async () => {
     expect(await cards(client([], {}, true))).toEqual([]);
   });
