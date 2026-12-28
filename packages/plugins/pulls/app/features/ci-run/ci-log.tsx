@@ -57,6 +57,7 @@ function LogPage({
   total,
   label,
   goal,
+  here,
   words,
 }: {
   readonly lines: readonly string[];
@@ -64,6 +65,8 @@ function LogPage({
   readonly total: number;
   readonly label: string;
   readonly goal: LogGoal | null;
+  /** The line the search stands at now, the only one marked as such: the box may still stand where an earlier one was. */
+  readonly here: LogGoal['line'] | undefined;
   /** What is searched for: marked where a line holds it. */
   readonly words: string;
 }) {
@@ -110,10 +113,10 @@ function LogPage({
             return (
               <div
                 key={index}
-                className={`flex${goal?.line === index ? ' bg-accent-bg' : ''}`}
+                className={`flex${here === index ? ' bg-accent-bg' : ''}`}
                 style={{ height: `${ROW_REM}rem`, lineHeight: `${ROW_REM}rem` }}
                 data-ci-log-line={index + 1}
-                data-ci-log-here={goal?.line === index ? '' : undefined}
+                data-ci-log-here={here === index ? '' : undefined}
               >
                 <span
                   aria-hidden="true"
@@ -182,7 +185,16 @@ function LogLines({
   };
   return (
     <div className="grid gap-0.5">
-      <LogPage key={current} lines={shown} first={first} total={lines.length} label={label} goal={goal} words={words} />
+      <LogPage
+        key={current}
+        lines={shown}
+        first={first}
+        total={lines.length}
+        label={label}
+        goal={goal}
+        here={asked?.line}
+        words={words}
+      />
       <div
         className="flex flex-wrap items-center gap-x-sm gap-y-0.5 text-meta"
         data-ci-log-pager={pages > 1 ? '' : undefined}
@@ -302,15 +314,19 @@ function LogBody({ log, jobName }: { readonly log: CiJobLog; readonly jobName: s
     () => (here === undefined || stand === null ? null : { line: here.line, ask: stand.ask }),
     [here, stand],
   );
-  const move = (by: 1 | -1): void => {
-    if (total === 0) return;
-    const next = at === undefined ? (by === 1 ? 0 : total - 1) : (at + by + total) % total;
-    setStand({ words, at: next, ask: (stand?.ask ?? 0) + 1 });
+  const move = (by: 1 | -1, asked = typed): void => {
+    // Enter pressed right behind the last letter: the search on screen is still the one before it, so this one is made for what the box holds.
+    const settled = asked === words;
+    const count = settled ? total : searchLog(steps, asked).found.length;
+    if (count === 0) return;
+    const from = settled ? at : undefined;
+    const next = from === undefined ? (by === 1 ? 0 : count - 1) : (from + by + count) % count;
+    setStand({ words: asked, at: next, ask: (stand?.ask ?? 0) + 1 });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    move(event.shiftKey ? -1 : 1);
+    move(event.shiftKey ? -1 : 1, event.currentTarget.value);
   };
   const whole = useMemo(() => allText(log.steps), [log.steps]);
   // The failed steps are open; with none, the last one that says anything.

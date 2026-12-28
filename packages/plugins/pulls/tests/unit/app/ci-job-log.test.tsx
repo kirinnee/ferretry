@@ -212,6 +212,13 @@ describe('the log of a job', () => {
     expect(found()).toBe('2 of 2 lines');
     await type(box, 'hose');
     expect(found()).toBe('No line has it');
+    // Enter right behind the last letter, before the search has caught up with it.
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(box, 'leaks');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect([found(), here()]).toEqual(['1 of 1 line', ['2the pump leaks']]);
   });
 
   const drawn = async (run: ReturnType<typeof failedRun>) => {
