@@ -130,7 +130,8 @@ describe('the seven makers: the model a new login takes has a price, or its make
   const KNOWN: Readonly<Record<string, readonly string[]>> = {
     baseten: ['opus', 'sonnet'],
     friendli: ['opus', 'sonnet'],
-    deepinfra: ['opus', 'sonnet', 'subagent'],
+    // (the price wire carries the three tier slots opus, sonnet and haiku; DeepInfra's subagent slot names the same model as its sonnet)
+    deepinfra: ['opus', 'sonnet'],
   };
   const bare = (id: string): string => id.replace(/\[[^\]]*\]$/u, '');
   for (const maker of ['baseten', 'fireworks', 'friendli', 'novita', 'synthetic', 'together', 'deepinfra']) {
