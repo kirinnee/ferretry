@@ -78,8 +78,8 @@ interface World {
   /** The pages said to be read, "page:text". */
   readonly read: string[];
   now: DesignView | null | Error;
-  /** Parts are answered at once, or by `release`. */
-  hold: boolean;
+  /** Parts are answered at once, or by `release`: all of them, or the pictures only. */
+  hold: boolean | 'pictures';
   readonly release: () => Promise<void>;
   /** The task the board answers with. */
   readonly shows: (task: TaskView) => void;
@@ -123,7 +123,8 @@ const world = (now: World['now'], texts: readonly string[]): World => {
         designPart: async (_daemon, _id, wanted): Promise<DesignPart> => {
           const text = known.get(wanted) ?? '';
           parts.push(text);
-          if (own.hold) await new Promise<void>(resolve => waiting.push(resolve));
+          if (own.hold === true || (own.hold === 'pictures' && text.startsWith('png:')))
+            await new Promise<void>(resolve => waiting.push(resolve));
           if (own.broken.has(text)) throw new Error('the page is damaged');
           if (text.startsWith('png:')) return { kind: 'picture', type: 'png', base64: btoa(text) };
           return { kind: 'page', text };
@@ -277,6 +278,30 @@ describe('a task’s design', () => {
     expect(yes().disabled).toBe(false);
     // The other page was never opened: it holds nothing, and its picture was not asked for.
     expect(w.parts.filter(part => part.startsWith('png:'))).toEqual(['png:bed', 'png:bed']);
+  });
+
+  it('holds the yes for a picture on its way however long it takes, and a moment more once it is there', async () => {
+    const bed = { path: 'pictures/bed.png', sha: sha('png:bed'), bytes: 4, type: 'png' as const };
+    const page = '# Bed\n\n![A bed](pictures/bed.png)';
+    const seen: (SpecSeen | null)[] = [];
+    const w = world(design(1, { a: page }, { pictures: [bed] }), [page, 'png:bed']);
+    w.hold = 'pictures';
+    await show(w, { onDesign: each => seen.push(each) });
+    const yes = () => must(button('Approve version 1'), 'the yes') as HTMLButtonElement;
+    for (let wait = 0; wait < 3; wait += 1) {
+      await interact(() => clock.advance(APPROVE_SETTLE_MS));
+      expect(yes().disabled).toBe(true);
+      expect(seen.at(-1)?.whole).toBe(false);
+    }
+    await w.release();
+    await interact(() => find('img').dispatchEvent(new Event('load')));
+    await settle();
+    // The picture made the page longer: what is under the finger now was somewhere else a moment ago.
+    expect(yes().disabled).toBe(true);
+    expect(seen.at(-1)?.whole).toBe(false);
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
+    expect(yes().disabled).toBe(false);
+    expect(seen.at(-1)?.whole).toBe(true);
   });
 
   it('announces a newer version and never swaps it in; its pages come only when it is asked for, and its yes a moment later', async () => {

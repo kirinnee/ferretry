@@ -331,7 +331,8 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
     const [, lead = '', mark = '', behind = ''] = FENCE.exec(raw) ?? [];
     const deep = /^(?: {4}| {0,3}\t)/u.test(raw) && raw.trim() !== '';
     if (inset && open !== undefined && !deep && raw.trim() !== '') {
-      push({ text: open.mark, closes: true });
+      // It ended with the line before: this one is no part of it.
+      lines.push({ text: open.mark, at: at - 1, closes: true });
       open = undefined;
       inset = false;
     } else if (open === undefined && deep && fresh && lists.around(indentOf(raw)) === undefined) {

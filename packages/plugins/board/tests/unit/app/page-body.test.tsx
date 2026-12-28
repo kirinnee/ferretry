@@ -97,6 +97,14 @@ describe('a drawing on a page of a design', () => {
     expect(told.at(-1)).toEqual({ whole: true, missing: [] });
   });
 
+  it('holds the yes until its source stands there', async () => {
+    // The first word is said before the look at the source: a drawing alone is not enough.
+    expect((await show(DRAWING)).told).toEqual([
+      { whole: false, missing: [] },
+      { whole: true, missing: [] },
+    ]);
+  });
+
   it('has its source a press away when nobody is asked for a yes', async () => {
     const { root, told } = await show(DRAWING, { waits: false });
     const name = root.querySelector('.fy-page-source__name');
