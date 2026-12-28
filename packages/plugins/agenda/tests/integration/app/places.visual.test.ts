@@ -699,8 +699,8 @@ check(
     }),
 );
 
-// A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
-// name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
+// A ferret's own item with a page draws the coloured segments: 8 px between two of them on a wide page (12 on a phone), the name on a line over its words at every width
+// (no name column since the smaller cards, 2026-12-27), and the answers still in the FIRST SCREEN.
 for (const [width, big] of [
   [390, false],
   [344, false],
@@ -708,7 +708,7 @@ for (const [width, big] of [
   [1280, false],
 ] as const)
   check(
-    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}${big ? ' with a big text size' : ''}`,
+    `a ferret's item with a page: the segments, 8 px apart, the name over its words, the answers in the first screen, at ${width}${big ? ' with a big text size' : ''}`,
     () =>
       scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
         await run.goto('/?theme=watercolour-light&style=paint&item=3');
@@ -739,8 +739,8 @@ for (const [width, big] of [
           const answers = rect(document.querySelector('.fy-ask-page__answers'));
           return {
             names: segs.map(each => each.getAttribute('data-seg')),
-            // Between two cards: 12 px on a phone, 10 px on a wide page (natalie's drawing)
-            gapsAreEight: gaps.length >= 3 && gaps.every(each => each === (window.innerWidth < 640 ? 12 : 10)),
+            // Between two cards: 12 px on a phone, 8 px on a wide page (the smaller cards)
+            gapsAreEight: gaps.length >= 3 && gaps.every(each => each === (window.innerWidth < 640 ? 12 : 8)),
             column: Math.round((rect(prose)?.left ?? 0) - (box?.left ?? 0)),
             cut: text?.getAttribute('data-brief') === 'cut',
             // the name is the first piece inside the (cut) box
@@ -773,15 +773,15 @@ for (const [width, big] of [
           nameFirst: true,
           firstScreen: true,
           sideways: false,
-          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 266 }),
+          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 0 }),
         });
         expect(run.errors).toEqual([]);
       }),
   );
 
-// EVERY name (also "The ferret's own idea", the longest) ends at least 8 px left of its words, on a wide page and in a box just over 640 px (a side panel).
+// EVERY name (also "The ferret's own idea", the longest) stands on a line over its words, never beside them, on a wide page and in a box just over 640 px (a side panel).
 for (const boxed of [false, true])
-  check(`every name stands 8 px or more left of its words at 1280${boxed ? ', in a box just over 640 px' : ''}`, () =>
+  check(`every name stands over its words at 1280${boxed ? ', in a box just over 640 px' : ''}`, () =>
     scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
       await run.goto('/?theme=watercolour-light&style=paint&item=3');
       await page.waitForSelector('.fy-ask-choice');
@@ -792,48 +792,45 @@ for (const boxed of [false, true])
         });
       await settled(page);
       const seen = await page.evaluate(() => {
-        // The cards that stand on words of their own (what you wanted, based on, context, where we are): the need and what follows have no column of their own.
+        // The cards that stand on words of their own (what you wanted, based on, context, where we are): the need and what follows have no words of that kind.
         const withWords = [...document.querySelectorAll('[data-seg]')].filter(
           part => part.querySelector('.fy-ask-part__prose') !== null,
         );
         const parts = withWords.map(part => {
           const label = part.querySelector('.fy-ask-part__label');
           const words = part.querySelector('.fy-ask-part__prose');
-          const range = document.createRange();
-          if (label !== null) range.selectNodeContents(label);
+          const l = label?.getBoundingClientRect();
+          const w = words?.getBoundingClientRect();
           return {
             name: label?.textContent ?? '',
-            gap: Math.round((words?.getBoundingClientRect().left ?? 0) - range.getBoundingClientRect().right),
+            // the words start under the name (a pixel of rounding allowed), and at its left edge
+            under: Math.round((w?.top ?? 0) - (l?.bottom ?? 0)),
+            left: Math.abs((w?.left ?? 0) - (l?.left ?? 0)),
           };
         });
-        // the name stands on the FIRST line of its words, never in the middle of a part of several lines
-        const top = withWords.map(part => {
-          const [label, words] = [part.querySelector('.fy-ask-part__label'), part.querySelector('.fy-ask-part__prose')];
-          return Math.abs((label?.getBoundingClientRect().top ?? 0) - (words?.getBoundingClientRect().top ?? 0));
-        });
-        // the small sign is centred on the first line of the name (23 px tall)
+        // the small sign is centred on the name's line
         const sign = withWords.map(part => {
           const [label, mark] = [part.querySelector('.fy-ask-part__label'), part.querySelector('[data-seg-sign]')];
           const [l, m] = [label?.getBoundingClientRect(), mark?.getBoundingClientRect()];
-          return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + 11.5));
+          return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + (l?.height ?? 0) / 2));
         });
         return {
           names: parts.map(each => each.name),
-          least: Math.min(...parts.map(each => each.gap)),
-          highest: Math.max(...top),
+          least: Math.min(...parts.map(each => each.under)),
+          leftest: Math.max(...parts.map(each => each.left)),
           signOff: Math.max(...sign),
         };
       });
       expect(seen.names).toContain('The ferret\u2019s own idea');
-      expect(seen.least).toBeGreaterThanOrEqual(8);
-      expect(seen.highest).toBeLessThanOrEqual(3);
+      expect(seen.least).toBeGreaterThanOrEqual(-1);
+      expect(seen.leftest).toBeLessThanOrEqual(14);
       expect(seen.signOff).toBeLessThanOrEqual(2);
       expect(run.errors).toEqual([]);
     }),
   );
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
-check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 17, at 1280', () =>
+check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 16, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=watercolour-light&style=paint&item=3');
     await page.waitForSelector('.fy-ask-choice');
@@ -850,7 +847,7 @@ check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is
         mark: of('.fy-ask-choice__mark'),
       };
     });
-    expect(size).toEqual({ name: 15, detail: 14, needed: 17, mark: 13 });
+    expect(size).toEqual({ name: 15, detail: 14, needed: 16, mark: 13 });
     expect(run.errors).toEqual([]);
   }),
 );
