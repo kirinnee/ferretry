@@ -28,6 +28,50 @@
   flex-wrap: wrap;
   gap: var(--gap-sm);
 }
+.fy-work-doc__next {
+  display: none;
+}
+/* The foot of a narrow view: how much was read, the next page and the yes stay in sight while the page is read. */
+@container (max-width: 639.98px) {
+  .fy-work-doc[data-foot] .fy-work-doc__actions {
+    position: sticky;
+    z-index: 2;
+    bottom: calc(var(--fy-doc-under, 0px) * -1);
+    padding-block: var(--gap-sm);
+    border-top: var(--divider-width) solid var(--divider-color);
+    background: var(--bg);
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes {
+    flex: 1 1 100%;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes > :is(p, .fy-read-count) {
+    flex: 1 1 100%;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes > :is(.fy-work-doc__next, .fy-work-approve, .fy-item-work__approve-wait) {
+    flex: 1 1 0;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes > .fy-work-approve:has(.fy-work-approve__refusal) {
+    flex-basis: 100%;
+  }
+  .fy-work-doc[data-foot] .fy-work-approve {
+    align-items: stretch;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__next {
+    display: inline-flex;
+  }
+  .fy-work-doc[data-foot] .fy-work-doc__yes .kt-btn {
+    justify-content: center;
+    white-space: nowrap;
+  }
+  /* The foot has the next page already. */
+  .fy-work-doc[data-foot] .fy-work-doc__step[data-step='Next'] {
+    display: none;
+  }
+  /* A link the keyboard goes to is not left behind the foot. */
+  .fy-work-doc[data-foot] .fy-work-doc__text :is(a, button) {
+    scroll-margin-block: 4rem 9rem;
+  }
+}
 .fy-work-doc__text:focus {
   outline: none;
 }
@@ -35,7 +79,7 @@
 .fy-work-doc__bar {
   position: sticky;
   z-index: 2;
-  top: 0;
+  top: calc(var(--fy-doc-over, 0px) * -1);
   display: flex;
   min-width: 0;
   min-height: 44px;
