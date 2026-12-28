@@ -372,12 +372,14 @@ function verbKind(verb: string, second: string | undefined): ActKind {
 export function kubectlReading(args: readonly string[]): {
   readonly verb: string | undefined;
   readonly words: readonly string[];
+  readonly files: readonly string[];
   readonly sure: boolean;
 } {
   const read = parse(args);
   return {
     verb: read.words[0],
     words: read.words.slice(1),
+    files: read.files,
     sure: !read.unknownFlag && !read.beforeVerbUnknown && !read.dangling,
   };
 }

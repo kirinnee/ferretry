@@ -27,7 +27,7 @@ export function shownArgs(args: readonly string[]): { readonly args: string[]; r
   // (a namespace called secret-garden) is no word of the command.
   // Not sure of the verb: a `patch` anywhere is enough. A patch from a file (`-f key.yaml`) names its kind in the file, so no word says it: hidden.
   const patching = reading.verb === 'patch' || (!reading.sure && args.includes('patch'));
-  const fromFile = args.some(arg => /^(-f|-k|--filename|--kustomize)(=|$)/u.test(arg.replaceAll('_', '-')));
+  const fromFile = reading.files.length > 0;
   const names = patching && (!reading.sure || fromFile || reading.words.some(word => namesSecrets(word)));
   const setsEnv = !reading.sure
     ? args.some(arg => arg === 'env')

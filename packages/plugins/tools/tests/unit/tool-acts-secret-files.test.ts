@@ -148,6 +148,8 @@ describe('a command shown on the agenda, as kubectl reads it', () => {
   test('where the reading is not sure, or the patch comes from a file, the patch is hidden', () => {
     expect(shown('--no-such-flag', 'patch', 'x', '-p', `{"a":"${MADE}"}`).args.join(' ')).not.toContain(MADE);
     expect(shown('patch', '-f', 'key.yaml', '-p', `{"a":"${MADE}"}`).args.join(' ')).not.toContain(MADE);
+    expect(shown('patch', '-fkey.yaml', '-p', `{"a":"${MADE}"}`).args.join(' ')).not.toContain(MADE);
+    expect(shown('patch', '--filename=key.yaml', '-p', `{"a":"${MADE}"}`).args.join(' ')).not.toContain(MADE);
   });
 
   test('a patch of a deployment in a namespace called secret-garden is shown whole', () => {
