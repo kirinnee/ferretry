@@ -9,6 +9,7 @@ import type { GitFileRef } from '../../contract/index.ts';
 import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
 import { START_RULES } from '../../contract/index.ts';
+import { breathe } from '../support/breathe.ts';
 
 const TOKEN = 'ghu_FAKE_TOKEN_FOR_THE_TEST_0123456789';
 const COMMIT = 'a'.repeat(40);
@@ -30,7 +31,7 @@ function world(answer: () => Response) {
       list: async () => [],
       token: async () => TOKEN,
     } as never,
-    new FetchGithubHttp(network),
+    new FetchGithubHttp(network, breathe),
     {} as never,
     {} as never,
     () => undefined,
@@ -131,7 +132,7 @@ describe('a picture', () => {
   });
 
   test('the reader itself takes no other address', async () => {
-    const http = new FetchGithubHttp({ request: async () => new Response(SVG) });
+    const http = new FetchGithubHttp({ request: async () => new Response(SVG) }, breathe);
     for (const url of [
       `https://api.github.com/repos/o/r/contents/a.png`,
       `https://api.github.com/repos/o/r/contents/../actions/secrets?ref=${COMMIT}`,

@@ -12,6 +12,7 @@ import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
 import { SignedOutNotices } from '../../daemon/features/signed-out/notices.ts';
 import { AccountBook } from '../../daemon/lib/accounts.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
+import { breathe } from '../support/breathe.ts';
 
 const ID = 'github-4242' as GitAccountId;
 const account = (rest: Partial<GitAccount> = {}): GitAccount => ({
@@ -455,7 +456,7 @@ describe('what the REAL adapter reports before it reads a body (adapter + servic
     const network: FetchPort = { request: async () => answers.shift()!.response };
     const service = new GitAccountsService(
       it.book,
-      new FetchGithubHttp(network),
+      new FetchGithubHttp(network, breathe),
       {} as never,
       {} as never,
       () => undefined,
