@@ -11,7 +11,7 @@ import { ComposeFrame, type ComposeValue } from './context.tsx';
 import { FerretComposer } from './ferret-composer.tsx';
 import { ferretMessage } from './ferret-message.ts';
 import type { PendingEntry } from './pending.ts';
-import { type DiffRange, quoteOf, whereText, withQuote } from './quote.ts';
+import { type DiffRange, ferretQuoteOf, quoteOf, whereText, withQuote } from './quote.ts';
 import {
   clearSent,
   type Draft,
@@ -168,7 +168,10 @@ export function ComposeDock({
             if (start === '') return;
             setFerretDraft(current => ({
               // A second selection joins the message already being written, under it.
-              text: current === undefined ? start : withQuote(current.text, quoteOf(selected, range)),
+              text:
+                current === undefined
+                  ? start
+                  : withQuote(current.text, ferretQuoteOf(selected, { repo: repoName, number: address.number }, range)),
               kept: kept ?? current?.kept,
             }));
           },
@@ -194,7 +197,7 @@ export function ComposeDock({
   const quoteToChat = useCallback(
     (selected: string, range?: DiffRange) => {
       if (chat === undefined) return;
-      const text = quoteOf(selected, range, `${repoName}#${String(address.number)}`);
+      const text = ferretQuoteOf(selected, { repo: repoName, number: address.number }, range);
       if (text === '') return;
       const target = composerQuoteTarget(chat);
       if (target === null) {

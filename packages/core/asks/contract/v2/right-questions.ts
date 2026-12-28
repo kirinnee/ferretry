@@ -1,12 +1,14 @@
 import { AskForbiddenError, AskRefusedError } from './api.ts';
+import { isOwner } from './authority.ts';
 import type { AnswerInput } from './input.ts';
 
 /**
  * QUESTIONS WHOSE YES GIVES A RIGHT that cannot be taken back: a merge, a push to the default branch, a GitHub command that stands at Ask me, and a topic's "Keep going on its own" (its
  * lead then merges without asking). Such a yes is taken from a PAIRED DEVICE alone, which is the Ferretry app, on this computer too. `host` is not
- * enough: `fy` with the machine's own access, an approved Claude connector and a ferret that dropped its session key are all `host`. A question is
+ * enough: everything that acts with the machine's own access is `host`, not only the owner's `fy`. A question is
  * known by its stored raiser and raise key, never by its words. THE ONE LIST: a new question of this kind is one line here. It keeps its words
  * (`requireRaiserForRight`), and a yes names the version it was given to (`requireVersionForRight`).
+ * A line may say `who: 'owner'`: its yes lets nothing run or merge by itself, so the owner gives it from `fy` too. Everything else holds for it as well.
  * GAP (docs/security.md): no lock against a program of the same user that pairs itself as a device.
  */
 interface RightQuestion {
@@ -17,6 +19,8 @@ interface RightQuestion {
   readonly no: readonly string[];
   /** What the key starts with when the yes cannot be taken back: the page then draws the yes as a dangerous press. */
   readonly final?: string;
+  /** Who may say yes. Left out is `device`, the strict one: a word that was forgotten opens nothing. */
+  readonly who?: 'device' | 'owner';
 }
 
 /** What the key of a merge question and of a push question starts with. */
@@ -31,9 +35,12 @@ const RIGHT_QUESTIONS: readonly RightQuestion[] = [
   { raiser: 'git-accounts', key: MERGE_QUESTION_KEY, no: ['No', 'no'] },
   { raiser: 'git-accounts', key: GH_QUESTION_KEY, no: ['No'], final: GH_FINAL_QUESTION_KEY },
   { raiser: 'board', key: 'board.autonomy:', no: ['ask'] },
+  // The yes to a design (`board.design:<task>:v<version>`): the task goes to its spec, and the spec is asked about by its own rules.
+  { raiser: 'board', key: 'board.design:', no: ['change', 'not-now'], who: 'owner' },
 ];
 
 export const ANSWER_IN_APP = 'Answer this one in the Ferretry app.';
+export const OWNER_ANSWERS = 'Only the owner answers this one.';
 
 /** Whether an act came from a paired device: the name Gate gives a device's own credential, and nothing else. */
 export const isDevice = (by: string): boolean => /^device:./u.test(by);
@@ -77,13 +84,16 @@ export function answerTone(
   return right.no.includes(choice) ? 'calm' : 'danger';
 }
 
-/** Refuses an answer that would give a right and is no device's. Asked before anything of the answer is stored, whichever door it came by. */
+/** Refuses an answer that would give a right and comes from nobody who may give it: a paired device, or the owner where the line says so. Asked before anything of the answer is stored, whichever door it came by. */
 export function requireDeviceForRight(
   by: string,
   question: Asked,
   answer: Pick<AnswerInput, 'effect' | 'choice'>,
 ): void {
-  if (!isDevice(by) && givesRight(question, answer)) throw new AskForbiddenError(ANSWER_IN_APP);
+  if (!givesRight(question, answer)) return;
+  if (rightOf(question)?.who === 'owner') {
+    if (!isOwner(by)) throw new AskForbiddenError(OWNER_ANSWERS);
+  } else if (!isDevice(by)) throw new AskForbiddenError(ANSWER_IN_APP);
 }
 
 /** A yes that gives a right names the version of the words it was given to; the caller compares it with the version that stands. */

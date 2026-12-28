@@ -3,7 +3,7 @@
  * inside the job's own span (so the bar says what share of the job a step took, and where it sat).
  *
  * The header is a real button (`aria-expanded`); the "Logs on GitHub" link sits BESIDE it, never inside, so a tap on one
- * can never be a tap on the other. A failed job also offers "Show log" (`ci-log.tsx`), which reads its log on demand.
+ * can never be a tap on the other. Under an open job is its log (`ci-log.tsx`), above its steps.
  */
 import { ExternalLink, useMotionAllowed } from '@ferretry/app/ui';
 import { ChevronRight, Turtle } from 'lucide-react';
@@ -55,7 +55,7 @@ function StepRow({
   const moving = useMotionAllowed();
   return (
     <li
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-sm gap-y-0.5 py-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_4.5rem]"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-sm gap-y-0.5 py-1 [@container(min-width:560px)]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_4.5rem]"
       data-ci-step={step.number}
       data-ci-slowest={slowest ? 'true' : undefined}
     >
@@ -83,14 +83,17 @@ function StepRow({
         )}
       </span>
       <span
-        className="mono text-right text-cell tabular-nums text-fg-soft sm:order-3"
+        className="mono text-right text-cell tabular-nums text-fg-soft [@container(min-width:560px)]:order-3"
         data-ci-duration={live ? 'live' : 'done'}
       >
         {durationText(step, nowMs, ticking)}
         {live && <span className="ml-1 font-sans text-2xs text-accent">live</span>}
       </span>
       {/* The bar is a picture of the duration beside it; the number is the information. */}
-      <span aria-hidden="true" className="relative col-span-2 h-1.5 rounded-full bg-border sm:order-2 sm:col-span-1">
+      <span
+        aria-hidden="true"
+        className="relative col-span-2 h-1.5 rounded-full bg-border [@container(min-width:560px)]:order-2 [@container(min-width:560px)]:col-span-1"
+      >
         {drawn !== undefined && (
           <span
             className={`absolute inset-y-0 min-w-[3px] rounded-full ${STATUS_FILL[status]}${live && moving ? ' animate-pulse' : ''}`}
@@ -111,11 +114,13 @@ export interface CiJobViewProps {
   readonly onToggle: () => void;
   /** The step number that took longest in the whole run, when it is in this job. */
   readonly slowestStep: number | undefined;
-  /** What reads a log; with it, a failed job offers "Show log". Without it the job only links to GitHub. */
+  /** What reads a log; without it the job only links to GitHub. */
   readonly logs?: { readonly client: PullsClient; readonly scope: CiScope };
+  /** Its log is read when the job is drawn open; else on a press ("Show log"). */
+  readonly readLog?: boolean;
 }
 
-export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, logs }: CiJobViewProps) {
+export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, logs, readLog = false }: CiJobViewProps) {
   const bodyId = `ci-job-${job.id}`;
   // How many steps are drawn: a job may carry 500, so a page of them at first, then twice as many each time asked.
   const [limit, setLimit] = useState(STEPS_FIRST_PAGE);
@@ -160,8 +165,15 @@ export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, lo
       </div>
       {open && (
         <div id={bodyId} className="border-t border-border-soft px-control-x py-1">
-          {logs !== undefined && job.status === 'failed' && (
-            <JobLogView client={logs.client} scope={logs.scope} jobId={job.id} jobName={job.name} />
+          {logs !== undefined && job.status !== 'skipped' && (
+            <JobLogView
+              client={logs.client}
+              ended={jobSettled(job)}
+              jobId={job.id}
+              jobName={job.name}
+              read={readLog}
+              scope={logs.scope}
+            />
           )}
           {job.queuedMs > 0 && (
             <p className="m-0 py-0.5 text-meta text-muted" data-ci-queued={job.queuedMs}>
@@ -174,7 +186,7 @@ export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, lo
             </p>
           ) : (
             <>
-              <ol className="m-0 list-none divide-y divide-border-soft p-0">
+              <ol className="m-0 list-none divide-y divide-border-soft p-0 [container-type:inline-size]">
                 {drawnSteps.map(step => (
                   <StepRow
                     key={step.number}

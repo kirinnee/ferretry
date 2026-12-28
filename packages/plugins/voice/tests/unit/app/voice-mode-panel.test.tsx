@@ -14,6 +14,8 @@ import {
   VOICE_STREAM_ROUTE,
 } from '../../../app/lib/stream/voice-stream.ts';
 import { PANEL_CLASS, downUnit, micUnit, sentUnit, unitValue } from '../../support/app/stream-wire.ts';
+import { readReplySpeed } from '../../../app/lib/reply-speed-config.ts';
+import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
@@ -153,6 +155,37 @@ const start = async (r: ReturnType<typeof rig>): Promise<void> => {
 };
 
 const clockOf = pageClock();
+
+describe('two machines on one page', () => {
+  /** A machine's client that keeps its voice.yaml, and counts what is written to it. */
+  const machine = () => {
+    const file = { text: '', writes: 0 };
+    const r = rig(async (route, init) => {
+      if (route === 'GET /v1/config/file') return { text: file.text, etag: `e${file.writes}` };
+      if (route !== 'PUT /v1/config/file') return {};
+      file.text = (init as { body: { text: string } }).body.text;
+      file.writes += 1;
+      return { outcome: 'applied' };
+    });
+    return { r, file };
+  };
+
+  test('"faster" said in a call changes the machine the call runs on, not the one that was opened last', async () => {
+    const [first, last] = [machine(), machine()];
+    voiceSurfaces(first.r.client as never);
+    voiceSurfaces(last.r.client as never);
+    mounted = await mount(tree(first.r));
+    await start(first.r);
+    await interact(() =>
+      first.r.listeners().onFrame(unit({ turn: 1, last: { turn: 1, outcome: 'dropped', code: 'speed_faster' } })),
+    );
+    for (let turn = 0; turn < 10; turn += 1) await settle();
+    expect(readReplySpeed(first.file.text)).toBe(1.2);
+    expect(first.file.writes).toBe(1);
+    expect(last.file.writes).toBe(0);
+    expect(text('[data-voice-speed-note]')).toBe('Reply speed 1.2×. Not sent to the ferret.');
+  });
+});
 
 describe('voice mode in front of the composer', () => {
   test('off: the composer is drawn as it was and nothing opens', async () => {
@@ -624,8 +657,15 @@ describe('voice mode on a server render', () => {
   });
 });
 
-/** What the call does beside looking into a stopped ferret: the warm call and the fast-voice notice's two reads (`fast-voice.tsx`). */
-const NOT_ABOUT_STOPPED = new Set(['POST /v1/voice/warm', 'GET /v1/voice/engine', 'GET /v1/voice/reply-voice']);
+/** The reply's speed, read once by a call whose page drew the surfaces (another suite of this process may have). */
+const SPEED_READ = 'GET /v1/config/file';
+/** What the call does beside looking into a stopped ferret: the warm call, the speed and the fast-voice notice's two reads (`fast-voice.tsx`). */
+const NOT_ABOUT_STOPPED = new Set([
+  'POST /v1/voice/warm',
+  'GET /v1/voice/engine',
+  'GET /v1/voice/reply-voice',
+  SPEED_READ,
+]);
 
 describe('a ferret that is stopped', () => {
   const REFUSED = { turn: 1, outcome: 'failed', code: 'send_refused' } as const;
@@ -694,7 +734,7 @@ describe('a ferret that is stopped', () => {
     expect(text('[data-voice-mode-notice]')).toContain('This ferret is stopped');
     await interact(() => (q('[data-voice-mode-ferret-resume]') as HTMLButtonElement).click());
     await settle();
-    expect(m.calls.filter(call => call !== 'GET /v1/voice/reply-voice')).toEqual([
+    expect(m.calls.filter(call => call !== 'GET /v1/voice/reply-voice' && call !== SPEED_READ)).toEqual([
       'POST /v1/ferrets/:ferretId/resume',
       'GET /v1/ferrets/:ferretId',
       'GET /v1/voice/engine',

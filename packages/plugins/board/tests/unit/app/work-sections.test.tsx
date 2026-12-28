@@ -5,14 +5,15 @@ import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
+import { ApproveSpec } from '../../../app/views/detail/work-sections.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { CREATED, specState, specTask } from './work-detail-support.ts';
+import { CREATED, openTab, specState, specTask, tabsOf } from './work-detail-support.ts';
 
 ensureDom();
 
 /**
- * A WORK TASK'S DETAIL: the triage and the spec with its versions and the owner's yes. The yes is offered from the DAEMON's answer
- * about where it stands now, never from the history; the review rounds and the watch are Loops' own panel in the `card.detail` slot.
+ * THE SPEC AND THE TRIAGE OF A TASK'S PAGE, each its own tab: the spec with its versions and the owner's yes. The yes is offered from the
+ * DAEMON's answer about where it stands now, never from the history; the review rounds and the watch are Loops' own panel in the `card.detail` slot.
  */
 
 let view: Mounted | null = null;
@@ -39,9 +40,7 @@ const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort>
       now={NOW}
       onClose={() => undefined}
       onNavigate={() => undefined}
-      phone
       projectName={id => id}
-      siblings={[]}
       store={store}
       taskId={task.id}
     />,
@@ -69,18 +68,18 @@ const approveButtons = (root: ParentNode): HTMLButtonElement[] =>
 describe('a Work task’s detail', () => {
   it('draws the triage, and the spec with its versions, in shared badges', async () => {
     const root = await open(specTask());
-    expect(sections(root)).toEqual(expect.arrayContaining(['triage', 'spec']));
-    expect(sections(root)).not.toContain('rounds');
-    expect(sections(root)).not.toContain('watch');
-    expect(root.querySelector('[data-section="triage"] [data-list="questions"]')?.children.length).toBe(6);
-    expect(root.querySelector('[data-section="triage"] [data-answer="no"]')?.textContent).toContain('place to change');
+    expect(tabsOf(root).open).toBe('spec');
+    expect(sections(root)).not.toContain('triage');
     expect(root.querySelector('[data-section="spec"]')?.textContent).toContain('waiting for your yes');
     expect([...root.querySelectorAll('[data-list="versions"] li')].map(li => li.textContent)).toEqual([
       expect.stringContaining('v2 · current'),
       expect.stringContaining('replaced by version 2: cheaper please'),
     ]);
-    expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(8);
-    expect(root.querySelector('.fy-work-tag')).toBeNull();
+    await openTab(root, 'triage');
+    expect(sections(root)).not.toContain('spec');
+    expect(root.querySelector('[data-section="triage"] [data-list="questions"]')?.children.length).toBe(6);
+    expect(root.querySelector('[data-section="triage"] [data-answer="no"]')?.textContent).toContain('place to change');
+    expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(5);
   });
 
   it('draws none of it for a task with no work block, and asks the daemon nothing', async () => {
@@ -91,7 +90,7 @@ describe('a Work task’s detail', () => {
         return null;
       },
     });
-    expect(sections(root).some(name => ['triage', 'spec'].includes(name))).toBe(false);
+    expect(tabsOf(root).there.some(name => ['triage', 'spec'].includes(name))).toBe(false);
     expect(asked).toBe(0);
   });
 
@@ -102,6 +101,7 @@ describe('a Work task’s detail', () => {
     );
     const root = await open(task);
     expect(root.querySelector('[data-section="spec"]')?.textContent).toContain('is not on this read');
+    await openTab(root, 'triage');
     expect(root.querySelector('[data-section="triage"]')?.textContent).toContain('No assumptions were written down');
   });
 
@@ -174,6 +174,7 @@ describe('the owner’s yes on a spec', () => {
           reasons: [],
         }) as never,
     });
+    await openTab(root, 'spec');
     expect(approveButtons(root)).toEqual([]);
     expect(root.querySelector('[data-section="spec"]')?.textContent).toContain(
       'no yes is awaited (the task is at parked)',
@@ -229,7 +230,7 @@ describe('the owner’s yes on a spec', () => {
   });
 });
 
-it('puts the daemon’s reason below the state when a find-out waits for its lead', async () => {
+it('puts the daemon’s reason with the versions, under the text, when a find-out waits for its lead', async () => {
   const root = await open(specTask(), {
     specState: async () =>
       specState({
@@ -241,6 +242,41 @@ it('puts the daemon’s reason below the state when a find-out waits for its lea
   });
   const reasons = must(root.querySelector('[aria-label="Why approval is needed"]'), 'approval reasons');
   expect(reasons.textContent).toContain('The Bound is not in the Time: … form.');
-  expect(reasons.previousElementSibling?.className).toBe('fy-work-state');
+  expect(reasons.closest('[data-section="versions"]')).not.toBeNull();
   expect(approveButtons(root)).toHaveLength(0);
+});
+
+describe('the refusal under Approve', () => {
+  it('is brought into view when it appears, not at every drawing, and again for the refusal of a new press', async () => {
+    const seen: string[] = [];
+    const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value(this: Element) {
+        seen.push(this.getAttribute('role') ?? '');
+      },
+    });
+    try {
+      const scene = (note: string) => (
+        <ApproveSpec note={note} onApprove={() => Promise.reject(new Error('gone'))} version={2} waits={false} />
+      );
+      view = await mount(scene('one'));
+      const root = view.container as HTMLElement;
+      const press = async (): Promise<void> => {
+        await interact(() => must(root.querySelector('button'), 'Approve').click());
+        await flush();
+      };
+      await press();
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('did not answer');
+      expect(seen).toEqual(['alert']);
+      await view.render(scene('two'));
+      await view.render(scene('three'));
+      expect(seen).toEqual(['alert']);
+      await press();
+      expect(seen).toEqual(['alert', 'alert']);
+    } finally {
+      if (own === undefined) Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      else Object.defineProperty(Element.prototype, 'scrollIntoView', own);
+    }
+  });
 });

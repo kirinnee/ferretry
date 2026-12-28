@@ -119,7 +119,9 @@ function offsetAt(at: number, zone: string | undefined): number {
 const dayStart = (at: number, zone: string | undefined): number => {
   const offset = offsetAt(at, zone);
   const local = at + offset;
-  return local - (((local % DAY_MS) + DAY_MS) % DAY_MS) - offset;
+  const midnight = local - (((local % DAY_MS) + DAY_MS) % DAY_MS);
+  // On the day the clocks change, midnight has another offset than `at` has: ask again at the midnight that was found.
+  return midnight - offsetAt(midnight - offset, zone);
 };
 
 /** The start of the viewer's hour that holds `at`. Whole-hour zones and half-hour zones both land on their own hour. */
@@ -152,13 +154,25 @@ export function weightedRises(
 }
 
 /** The last 24 hours and the last 14 days of weighed climbs, in the viewer's zone, oldest first; the last bar is now's hour / today. */
+/** When each bar starts (oldest first): the 24 hours and the 14 days of the viewer's zone, the last being now's hour and today. */
+export function barStarts(
+  now: number,
+  zone?: string,
+): { readonly hours: readonly number[]; readonly days: readonly number[] } {
+  const thisHour = hourStart(now, zone);
+  // Days are counted back from the start of today by noon of each day, so a day that is 23 or 25 hours long is still one day.
+  const today = dayStart(now, zone);
+  return {
+    hours: Array.from({ length: 24 }, (_, back) => hourStart(thisHour + HOUR_MS / 2 - back * HOUR_MS, zone)).reverse(),
+    days: Array.from({ length: 14 }, (_, back) => dayStart(today + DAY_MS / 2 - back * DAY_MS, zone)).reverse(),
+  };
+}
+
 export function barsOf(rises: readonly Rise[], now: number, zone?: string): Pick<BurnBars, 'hours' | 'days'> {
   const hours = new Array<number>(24).fill(0);
   const days = new Array<number>(14).fill(0);
   const thisHour = hourStart(now, zone);
-  // Days are counted back from the start of today by noon of each day, so a day that is 23 or 25 hours long is still one day.
-  const today = dayStart(now, zone);
-  const starts = Array.from({ length: 14 }, (_, back) => dayStart(today + DAY_MS / 2 - back * DAY_MS, zone)).reverse();
+  const { days: starts } = barStarts(now, zone);
   for (const rise of rises) {
     if (rise.at > now) continue;
     const hourBack = Math.round((thisHour - hourStart(rise.at, zone)) / HOUR_MS);

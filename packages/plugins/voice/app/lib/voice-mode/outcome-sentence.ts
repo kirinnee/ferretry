@@ -1,4 +1,4 @@
-import type { TurnOutcome } from '../../../contract/index.ts';
+import { SPEED_CODES, type TurnOutcome } from '../../../contract/index.ts';
 
 /** What the machine says about a turn that ended badly. A good turn needs no sentence: the chat shows the message. */
 const OUTCOME_SENTENCE: Readonly<Record<string, string>> = {
@@ -14,6 +14,7 @@ const SILENT_CODES: ReadonlySet<string> = new Set([
   'echo',
   'other_speaker',
   'speaker_unsure',
+  ...Object.values(SPEED_CODES),
 ]);
 
 /** A turn the machine was too late with and gave up: what was said is NOT sent, and the person is asked out loud to say it again. */

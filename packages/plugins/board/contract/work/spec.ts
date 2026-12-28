@@ -14,6 +14,7 @@
  */
 import { ACT_STEPS_HINT } from './act-form.ts';
 import { BOUND_HINT } from './bound-form.ts';
+import { headingLine } from './heading-line.ts';
 import type { WorkKind } from './kinds.ts';
 import { depthAtLeast, type SpecDepth } from './triage.ts';
 import { FITS_HINT, FITS_SECTION } from './fits-words.ts';
@@ -188,9 +189,7 @@ export const indentOf = (line: string): number =>
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const HEADING = /^ {0,3}##[ \t]+(.+?)[ \t]*$/;
 const ANY_HEADING = /^ {0,3}#{1,2}(?:[ \t]|$)/;
-const CLOSING_HASHES = /[ \t]+#+$/;
 
 /**
  * One line of a section: the original source, its words outside comments, and whether it is a fence delimiter.
@@ -277,9 +276,9 @@ const scanSections = (
       put(raw, line, true, true);
       continue;
     }
-    const heading = HEADING.exec(line);
-    if (heading?.[1] !== undefined) {
-      current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
+    const heading = headingLine(line);
+    if (heading?.level === 2) {
+      current = heading.words.toLowerCase();
       if (!sections.has(current)) sections.set(current, []);
       counts.set(current, (counts.get(current) ?? 0) + 1);
       continue;

@@ -14,6 +14,7 @@ import { choiceSent, NOT_SURE, refusedLine, type Sent } from '../lib/answer-word
 import { type Correct, noteAnswered } from '../lib/answered-notice.ts';
 import type { AnswerBody } from '../lib/ask-answer.ts';
 import type { AnswerOutcome, PostedAnswer } from '../lib/ask-answers.ts';
+import { postNotNeeded } from '../lib/not-needed.ts';
 import { plainTitle } from '../lib/ask-view.ts';
 import { peekKept, putKept } from './use-kept.ts';
 
@@ -147,7 +148,8 @@ export function useGiveAnswer({
         deck.onSent(id, sent);
         return undefined;
       }
-      const correct = noteAnswered(title, sent);
+      // Not needed says its own line, with the Undo.
+      const correct = sent?.sent === 'closed' ? undefined : noteAnswered(title, sent);
       if (here.current) go?.();
       return correct;
     };
@@ -156,7 +158,7 @@ export function useGiveAnswer({
     try {
       const posted = await post();
       const landed = (outcome: AnswerOutcome): void => {
-        setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
+        setPhase(outcome === 'undone' ? { kind: 'idle' } : { kind: 'sent', maybe: outcome === 'maybe' });
         readAgain();
       };
       if (posted.kept) {
@@ -165,6 +167,7 @@ export function useGiveAnswer({
         // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
         posted.outcome.then(
           outcome => {
+            if (outcome === 'undone') deck?.onUndone?.(id);
             if (outcome === 'maybe') correct?.(refusedLine(title, NOT_SURE));
           },
           (failure: unknown) => correct?.(refusedLine(title, failureWords(failure))),
@@ -175,7 +178,8 @@ export function useGiveAnswer({
             // "Maybe" is told by the effect below, with the words still here.
             if (!here.current || outcome === 'maybe') return;
             landed(outcome);
-            words?.landed(said);
+            if (outcome === 'undone') words?.back();
+            else words?.landed(said);
           })
           .catch(() => undefined);
         return;
@@ -222,7 +226,15 @@ export function useGiveAnswer({
     if (deck?.onSending(id) === false) return;
     setPressed(key);
     taken?.();
-    await deliver(() => answers.post(daemon, subject, { route: 'act', body }, alongWith(keys, said)), said, sent);
+    const drafts = alongWith(keys, said);
+    await deliver(
+      () =>
+        body.action === 'dismiss'
+          ? postNotNeeded(runtime, subject, body, drafts)
+          : answers.post(daemon, subject, { route: 'act', body }, drafts),
+      said,
+      sent,
+    );
   };
   /** The reply to the round on screen, under that round's etag. `lockHeld`: the deck's lock was taken before this press. */
   const reply = async (
