@@ -1,0 +1,26 @@
+name: Try the task hook on a Mac
+on:
+  push:
+    branches: [try/172-mac]
+permissions:
+  contents: read
+jobs:
+  hook:
+    name: Task hook on macos-15
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: The shell a harness runs
+        env:
+          FY_MODEL_CATALOG: 'off'
+          FY_LOCAL_MODELS: 'off'
+          FY_RELAY_DIRECTORY_ORIGIN: 'off'
+          FY_UPDATE_CHECK: 'off'
+        run: |
+          uname -a; ls -l /bin/bash /bin/sh /bin/zsh /usr/bin/sed; /bin/bash --version | head -1
+          ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.int.toml --timeout 120000 packages/plugins/claude-code/tests/integration/task-hook.test.ts
