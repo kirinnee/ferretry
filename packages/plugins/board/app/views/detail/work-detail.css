@@ -132,6 +132,17 @@
   text-decoration: underline 2px var(--accent);
   text-underline-offset: 3px;
 }
+/* How much was read, beside the button for the yes. */
+.fy-work-doc__yes {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm) var(--gap-md);
+}
+.fy-work-doc__yes > p {
+  margin: 0;
+}
 .fy-work-doc__title {
   margin: 0 0 var(--gap-xs);
   font-size: var(--text-display);

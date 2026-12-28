@@ -14,6 +14,8 @@ export interface PageReads {
   readonly markOf: (page: string) => 'new' | 'changed' | undefined;
   /** The open page as it was last read, once it is here; absent for a page that did not change. */
   readonly was: { readonly text: string; readonly at: string } | undefined;
+  /** How many pages of this version were read to their end. */
+  readonly read: number;
   /** The end of a page's text was on the screen. */
   readonly onEnd: (page: string) => void;
 }
@@ -90,5 +92,6 @@ export const usePageReads = (
     [store, machine, task, shaOf, last],
   );
   const was = useMemo(() => (text === undefined || at === undefined ? undefined : { text, at }), [text, at]);
-  return { markOf, was, onEnd };
+  const read = pages.filter(page => last.get(page.id)?.sha === page.sha || done.has(page.sha)).length;
+  return { markOf, was, read, onEnd };
 };

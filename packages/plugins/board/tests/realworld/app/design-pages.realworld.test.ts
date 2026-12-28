@@ -1,4 +1,4 @@
-/** A design's pages in a real browser: the list as a panel from the left where the view is narrow, a column where it is wide. */
+/** A design's pages in a real browser: the list as a panel from the left where the view is narrow, a column where it is wide (`task test:realworld`). */
 import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 

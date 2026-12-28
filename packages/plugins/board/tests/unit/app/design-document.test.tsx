@@ -404,6 +404,7 @@ describe('what is new for the reader', () => {
     const w = world(design(3, { a: 'a', b: NEW, c: 'c' }, { reads }), ['a', OLD, NEW, 'c']);
     await show(w);
     expect(marks()).toEqual(['changed', 'new']);
+    expect(find('[data-read-count]').textContent).toBe('You have read 1 of 3 pages.');
     // The end of a page that was read before says nothing again.
     await eyes.end(true);
     expect(w.read).toEqual([]);
@@ -414,11 +415,15 @@ describe('what is new for the reader', () => {
     expect(w.read).toEqual([]);
     await eyes.end(true);
     expect(w.read).toEqual([`b:${NEW}`]);
+    expect(find('[data-read-count]').textContent).toBe('You have read 2 of 3 pages.');
+    expect(button('Approve version 3')).toBeDefined();
     expect(eyes.watching()).toBe(0);
     // Still open: what changed in it is still said.
     expect(marks()).toEqual(['changed', 'new']);
     await press(find('[data-step="Next"]'));
     expect(marks()).toEqual(['new']);
+    await eyes.end(true);
+    expect(find('[data-read-count]').textContent).toBe('You have read all 3 pages.');
   });
 
   it('is not taken for read while the app is behind, or when the computer did not hear it', async () => {

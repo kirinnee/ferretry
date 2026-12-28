@@ -185,7 +185,7 @@ function DesignReading({
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
   const found = useMemo(() => discoveryText(task), [task]);
   const open = place.page ?? (found === null ? pages[0]?.id : FOUND_PAGE);
-  const { markOf, was, onEnd } = usePageReads(store, machine, design, open);
+  const { markOf, was, read, onEnd } = usePageReads(store, machine, design, open);
   const words = useMemo(() => pages.find(page => page.id === open), [pages, open]);
   const changes = useMemo<ChangeReads | null>(() => {
     if (was === undefined || words?.markdown === undefined) return null;
@@ -269,17 +269,29 @@ function DesignReading({
   };
   const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
   const mine = approve === 'here';
+  const button =
+    !mine || !design.canApprove || now.version !== version ? null : settled ? (
+      <ApproveSpec onApprove={say} version={version} />
+    ) : (
+      <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
+    );
+  // Said beside the yes, whoever draws its button. It never holds the yes back.
+  const count =
+    design.state !== 'waits' || pages.length < 2 ? null : (
+      <p className="fy-board-detail__quiet" data-read-count={read}>
+        You have read {read === pages.length ? `all ${pages.length}` : `${read} of ${pages.length}`} pages.
+      </p>
+    );
   return (
     <div className="fy-item-work" data-design={design.state} data-task={task.id}>
       <WorkDocument
         actions={
-          mine && design.canApprove && now.version === version ? (
-            settled ? (
-              <ApproveSpec onApprove={say} version={version} />
-            ) : (
-              <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
-            )
-          ) : undefined
+          button === null && count === null ? undefined : (
+            <div className="fy-work-doc__yes">
+              {count}
+              {button}
+            </div>
+          )
         }
         before={place.before}
         headRef={line}
