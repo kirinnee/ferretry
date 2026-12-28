@@ -1,7 +1,4 @@
 import type { AnswerFlags } from './answer.ts';
-import type { BriefFlags } from './brief.ts';
-import type { CardFlag } from './card-flag.ts';
-import type { TabFlags } from './tab-flags.ts';
 
 /** Options every agenda command accepts. */
 export interface AgendaCommandOptions {
@@ -11,20 +8,9 @@ export interface AgendaCommandOptions {
   readonly json?: boolean;
 }
 
-/** Flags that describe a new agenda item, and where its JSON body is read from. */
-export interface AgendaAddOptions
-  extends AgendaCommandOptions,
-    Omit<BriefFlags, 'neededBy' | 'task'>,
-    CardFlag,
-    Pick<TabFlags, 'whereFile' | 'tabFile'> {
-  /** `--by`: when it is needed, as typed (ISO, "in 3h", "17:00"). */
-  readonly by?: string;
-  /** A JSON body with the same fields; `-` reads standard input. */
-  readonly jsonFile?: string;
-  /** A Markdown file for the body; `-` reads standard input. */
-  readonly bodyFile?: string;
-  /** `--offer-close`: the owner's tap may also close the task the item belongs to. */
-  readonly offerClose?: boolean;
+/** Flags of `add`: the item is the file. */
+export interface AgendaAddOptions {
+  readonly file?: string;
   /** `--new`: this is a different question from a near open item; needs `--reason`. */
   readonly newItem?: boolean;
   /** `--reason`: why it is different (with `--new`). */

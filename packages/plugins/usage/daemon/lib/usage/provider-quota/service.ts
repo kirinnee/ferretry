@@ -307,7 +307,9 @@ export class ProviderQuotaService {
       ...(fields.balance === undefined ? {} : { balance: fields.balance }),
       ...(fields.spend === undefined ? {} : { spend: fields.spend }),
       exhausted: fields.exhausted ?? false,
-      unverified: (fields.unverified ?? false) || unverifiedPreset,
+      // "Read from a source it does not document" is said only of a quota that WAS read from an endpoint: a cost counted from the
+      // transcripts, or nothing read at all, has no such source.
+      unverified: (fields.unverified ?? false) || (unverifiedPreset && via === 'endpoint'),
       ...(fields.note === undefined ? {} : { note: fields.note }),
       at: instantFromEpochMs(this.deps.clock.nowMs()),
     });

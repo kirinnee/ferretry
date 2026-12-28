@@ -16,6 +16,7 @@ import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { isQuick, quickDoneOwed, quickFinish } from './quick-path.ts';
+import { backAtWork } from './slot-wait.ts';
 import { stagedWork } from './stage-rules.ts';
 import { sinceStepBack } from './step-back.ts';
 
@@ -211,15 +212,16 @@ export const githubMoved = async (
   // The same dependency rule as a stage move applies: with a dependency still open nothing is built or finished here (the done stays
   // recorded, and it is finished when the dependency settles: `BoardService.afterWrite`, or this tick's next look).
   if (quickDoneOwed(current)) {
-    if (!mergedAll(current) && (await unseen?.(current)) === true) return applied;
-    let finished = current;
-    for (const step of quickFinish(current, context.now, true, await waiting(current)) ?? [])
+    const owed = backAtWork(current);
+    if (!mergedAll(owed) && (await unseen?.(owed)) === true) return applied;
+    let finished = owed;
+    for (const step of quickFinish(owed, context.now, true, await waiting(owed)) ?? [])
       finished = withEvent(
         { ...finished, work: step.work, laneId: step.lane },
         { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
         context,
       );
-    return finished === current ? applied : { ...applied, task: finished };
+    return finished === owed ? applied : { ...applied, task: finished };
   }
   if (!mayBeBuiltByMerge(current)) return applied;
   // A quick task has no spec: a green merge is its whole build check.

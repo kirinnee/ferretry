@@ -123,6 +123,7 @@ export const WATCH: WatchRow = {
   spec: spec(),
   stats: emptyStats(instantFromEpochMs(T0)),
   brokenReported: false,
+  messagesToday: 0,
   window: { state: 'running', canProve: false },
   recent: [],
 };

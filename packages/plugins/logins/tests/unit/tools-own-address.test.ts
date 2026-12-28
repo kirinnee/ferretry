@@ -140,6 +140,17 @@ describe('OpenCode starts on a login at its maker’s own address', () => {
       expect(at(rented), rented).toBe('other-address');
   });
 
+  test('Amazon’s own names for another address count at Amazon alone, for its models alone', () => {
+    const bedrock = made('amazon-bedrock-api-key');
+    for (const name of ['AWS_ENDPOINT_URL', 'AWS_ENDPOINT_URL_BEDROCK', 'AWS_ENDPOINT_URL_BEDROCK_RUNTIME']) {
+      expect(opencodeKeyAnswer(withAddress(bedrock, GATEWAY, name) as never).kind, name).toBe('other-address');
+      expect(holdsAddress(name, 'deepseek'), name).toBe(false);
+      expect(holdsAddress(name, undefined), name).toBe(false);
+    }
+    for (const name of ['AWS_ENDPOINT_URL_S3', 'AWS_ENDPOINT_URL_BEDROCK_AGENT', 'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS'])
+      expect(holdsAddress(name, 'amazon-bedrock-api-key'), name).toBe(false);
+  });
+
   test('a key of its own in the opencode half is the person’s choice, at any address', async () => {
     const chosen = { env: { DEEPSEEK_API_KEY: '${secret:MY_OWN_KEY}' } };
     expect(await envOf({ ...withAddress(made('deepseek'), GATEWAY), opencode: chosen }, 'opencode')).toEqual(

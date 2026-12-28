@@ -50,11 +50,11 @@ export const outgrownWiring = (needs: OutgrownNeeds) => {
     ...{ note: needs.note, warn: needs.warn },
   });
   /** To the task's lead: a helper triages nothing. It starts a ferret that ended with its done, for the answer is its next step. */
-  const say = async ({ task, words, quiet }: StillTiny): Promise<void> => {
+  const say = async ({ task, words, quiet }: StillTiny, wakes = true): Promise<void> => {
     if (quiet === true) return;
     // One key a sentence: the same one is one message, and the word about the commit is another one than the question.
     await needs
-      .tell(task.owner, words, `outgrown-${task.id}-${Bun.hash(words).toString(36)}`, { task: task.id, start: true })
+      .tell(task.owner, words, `outgrown-${task.id}-${Bun.hash(words).toString(36)}`, { task: task.id, start: wakes })
       .catch((error: unknown) =>
         needs.warn(`${task.owner} was not asked whether its task is still tiny: ${String(error)}`),
       );

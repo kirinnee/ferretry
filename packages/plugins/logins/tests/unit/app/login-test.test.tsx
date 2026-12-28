@@ -46,7 +46,7 @@ describe('LoginTest', () => {
     expect(view.container.textContent).toContain('Free read.');
     await click(view.container.querySelector('[data-login-test-run]'), 'Test');
     await until(() => view.container.querySelector('[data-login-test-result]') !== null, 'the result');
-    expect(view.container.querySelector('[data-login-test-result]')?.textContent).toBe('Test passed — nothing spent.');
+    expect(view.container.querySelector('[data-login-test-result]')?.textContent).toBe('Test passed Nothing spent.');
     expect(calls.map(call => call.body)).toEqual([{}]);
     await view.unmount();
   });

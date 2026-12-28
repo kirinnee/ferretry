@@ -1,0 +1,5 @@
+# What each row that left the program says instead (scripts/validate/surface.ts). One line per thing that goes, never deleted.
+# kind: verb | flag | route. id: as in config/surface.tsv. now: the WHOLE new command, ready to type, in the very words the refusal prints;
+# or "nothing: <one sentence why>" when something goes with nothing in its place. The sentence must stand in the program (not a test, not a doc),
+# and every removed verb and flag is typed through the real parser of fy: it must end not 0 and print it (scripts/validate/surface.test.ts).
+kind	id	now

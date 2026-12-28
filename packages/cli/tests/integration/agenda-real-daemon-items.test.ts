@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import should from 'should';
-import { type Board, bootAgendaDaemon, boardReader, type Item, raise } from './support/agenda-daemon.ts';
+import { type Board, bootAgendaDaemon, boardReader, type Item, olderItem } from './support/agenda-daemon.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
 
 /**
@@ -26,9 +26,9 @@ const { boardOf, openIds } = boardReader(() => daemon);
 
 describe('fy agenda: the item verbs change the board the daemon serves', () => {
   it('V-0036, V-0037, V-0035, V-0038, V-0050: should dismiss one item, then done another, each read back', async () => {
-    const one = await daemon.fy('f6', raise('Rename the relay'));
+    const one = await olderItem(daemon, 'f6', 'Rename the relay');
     expect(one.code, one.err + one.out).toBe(0);
-    const two = await daemon.fy('f6', raise('Cache sizing'));
+    const two = await olderItem(daemon, 'f6', 'Cache sizing');
     expect(
       two.code,
       `${two.err.slice(-300)} open=${JSON.stringify(await openIds('f6'))} resolved=${JSON.stringify(((await boardOf('f6')).resolved ?? []).map(item => item.id))}`,

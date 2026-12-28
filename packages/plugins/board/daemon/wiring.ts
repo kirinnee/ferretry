@@ -93,7 +93,7 @@ import {
   type TranscriptEvent,
   type AlertAbout,
 } from './lib/board/index.ts';
-import type { ArchivedBoards } from './lib/board/archived.ts';
+import { type ArchivedBoards, isArchivedBoard } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { sitrepLines } from './lib/board/sitrep-lines.ts';
 import { readCourse } from './lib/work/course.ts';
@@ -254,6 +254,8 @@ export interface BoardWorld {
   readonly ferretStarted: FerretLife['ferretStarted'];
   /** `ferret.done` (Ferrets): the done is recorded on the ferret's task. Never rejects. */
   readonly ferretDone: FerretLife['ferretDone'];
+  /** The dones the Board missed before this start: whoever gives a task away waits for the first look. */
+  readonly missed: FerretLife['missed'];
 }
 
 /**
@@ -765,7 +767,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const heldReady = new HeldReady({
     focusOf: async ferret => await focus.focusOf(ferret),
     get: async id => await store.get(id),
-    tail: tailEvents,
+    tail: async (ferret, limit) => {
+      const read = await messages.tail(ferret, limit);
+      return read.kind === 'read' ? read.events : undefined;
+    },
     write: async (id, next) => {
       const written = await service.write<Task | null>(
         id,
@@ -817,7 +822,20 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unreviewed: unreviewed.afterDone,
     outgrown,
   });
-  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
+  const { ferretStarted, ferretDone, missed } = ferretLife(
+    ferretTasks,
+    ferrets,
+    kernel,
+    {
+      focus,
+      // Enough of the story to see whether the done stands in it: a plain read carries the newest five notes only.
+      task: async id => await store.get(id, { tail: 100 }),
+      readOnly: async task => await isArchivedBoard(archived, task.projectId),
+      answered: async ferret => await heldReady.wasPlainAnswer(ferret),
+      lastRan: async () => (await sweepMemory.read()).sweptAt,
+    },
+    tellFerret,
+  );
 
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
@@ -1008,5 +1026,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     startDecide: async input => await admitNamedTask(ferretTasks, input),
     ferretStarted,
     ferretDone,
+    missed,
   };
 };

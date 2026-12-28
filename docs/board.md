@@ -464,6 +464,35 @@ The quick path, of a part and of a tiny task:
    removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
    the watcher's next tick after the dependency clears.
 
+### A done while the task waits for a slot
+
+In a full project the planner puts a task nobody works on into "waiting for a slot" (`stalled`, on its way back to `work`), and it may do that in the seconds
+between a ferret's end and its done. A done of the ferret that holds the task counts there as at work (`daemon/lib/work/slot-wait.ts`): the same write ends the
+wait, and then every rule of a done applies, the ones that hold it back too. The same goes for a done that was recorded while a pull request or another task held it.
+A task without a done goes on waiting, and one the owner holds is not touched by a done.
+
+### A done the Board missed
+
+The signal is answered first and the Board hears it a moment later, from memory only. A daemon that stops in between, or a write that fails, would leave the
+task at work for good (`daemon/lib/board/missed-done.ts`).
+
+- **A write that failed** because the Board could not be reached is tried again after 1, 5 and 30 seconds; a refusal is an answer and is not. Each try asks
+  again whether the done is still missing, so one that landed is not written twice. After the last one the log says it, and the next start makes it up.
+- **At a start** the Board looks once for ferrets that ended on their own word (`finishedAt`, or the end cause `completed`) and whose task has no done of theirs
+  since. Such a done goes the way a live one goes, with the words the ferret left. The planner and the sweep wait for this look, at most a minute, so no task
+  is given to another ferret whose done was only missed.
+- **A done that was only noted**, because the task waited for a slot and the Board did not hear a done there yet, is made up the same way: as long as the task
+  still waits and nobody touched it. Its note is not written twice.
+- **It starts no ferret.** What there is to say stands in the chat or on the task; an ended ferret reads it at its next turn.
+- **In doubt the task stays as it is**: assigned or dropped since, by anybody and by the daemon too; moved since by a person or a ferret; held by another ferret;
+  its story cannot be read back to the finish; its ferret was asked meanwhile whether the task is still tiny. "Since" goes by the order of the story where the
+  clock cannot be trusted. A done that wrote nothing on purpose (a plain answer, an archived board) is left alone at every start, quietly; a conversation that
+  cannot be read yet is looked at again after 1, 5 and 15 minutes.
+- **How far back**: 24 hours before the Board's last sweep (`sweptAt`), so a computer that was off for days loses nothing and old tasks stay quiet. With no such
+  sign it is 24 hours before now.
+- **Not covered**: a daemon that ends before the ferret's terminal is stopped. Ferrets itself does not know then that the ferret said done.
+  And a missed done whose task was asked meanwhile whether it is still tiny: it waits for its ferret or a person.
+
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
 
@@ -1360,7 +1389,15 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   archived task. A recorded Work hold whose holder is at a terminal stage holds nothing.
 - **A watch tells one thing once, and once a day while it goes on.** The wake names the way to say "I cured it, tell me again": `fy watch heard F12`
   (`POST /v1/watches/:task/heard`), for the lead it wakes or the owner. It forgets what was told and nothing else: no check is made, and the command, the approval and
-  the end of the watch stay. The next check that finds something is heard at once.
+  the end of the watch stay. The next check that finds something is heard at once, while messages are left today.
+- **A watch asks for its yes on the agenda, and speaks at most 10 times in 24 hours.** A watch that waits raises one item to the owner: first which
+  task and what for, in its ferret's own words and marked as such, then the whole command (or file) with its folder, or the address, how often, when it speaks and until when (the
+  rest under "More about this watch"), then Approve and Not needed (which stops that watch). Approve is bound to the digest that was shown: when another
+  command takes its place while the item is open, Approve goes, and the new one is drawn only after a press asks for it. The item closes by itself when the watch is
+  approved by the typed line (`fy watch approve`), is stopped or ends. Only a person's own device with the right to it approves (`mayApprove`).
+  The limit is what makes an easy yes safe: a broken probe counts, `fy watch heard` gives no new messages, and only a new start, which asks again, begins at none. What
+  is found beyond it stays in the Log and is never sent later; the next message says how many wait there. The word that a watch is over always comes. The count
+  is read from the Log's own lines (`TOLD`, `daemon/lib/watch/step.ts`), so a line that was a message outlives the Log's bound of 500 checks for a day.
 - **A quiet watch window proves a make task (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
   guards. When its window ends (the window passes, or somebody stops it) the loops daemon tells the board HOW it ended
   (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the BOARD decides
@@ -2195,10 +2232,9 @@ shipped)`, or `merge AcmeHarbor/zinc#12 first`) when it does; 2 when it cannot t
 
 ## Agenda and tasks
 
-An agenda item names the task it is about. `fy agenda add --task <id>` sets it, defaulting to the calling
-session's focus task ([agenda.md](agenda.md)). The task's view then derives `openAsks` (every open agenda that
+An agenda item names the task it is about: `links: {tasks: [F12]}` in its file ([agenda.md](agenda.md)). The task's view then derives `openAsks` (every open agenda that
 carries it), and a task whose agenda carries its open [task ask](#tasks-show-progress-their-asks-ride-the-agenda) is never stale. The link is optional
-in the agenda's schema, so an item raised with no focus task simply belongs to no task.
+in the agenda's schema, so an item that names none simply belongs to no task.
 
 ## Start a ferret on a task
 

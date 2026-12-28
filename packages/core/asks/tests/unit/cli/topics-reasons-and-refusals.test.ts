@@ -49,7 +49,7 @@ function rig(file: string, reply: (route: string) => unknown = () => ({ id: 'A13
 describe('--new and --reason, on the two verbs that make an agenda or an item', () => {
   const CASES = [
     { verb: 'topic agenda new', args: [] as string[], file: AGENDA_FILE, what: 'agenda', route: 'POST /v1/agendas' },
-    { verb: 'agenda add [ask...]', args: [], file: ITEM_FILE, what: 'question', route: 'POST /v1/agendas' },
+    { verb: 'agenda add', args: [], file: ITEM_FILE, what: 'question', route: 'POST /v1/agendas' },
   ];
   for (const { verb, args, file, what, route } of CASES) {
     test(`${verb}: --new without a reason is refused by name, and nothing is sent`, async () => {

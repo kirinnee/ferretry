@@ -9,7 +9,7 @@
  * (that is Logins' line), unless Logins cannot draw its own: then the notice stays. Logins' reminders are drawn: nobody else says them.
  */
 
-import { ferretOf } from './ask-answer.ts';
+import { boardOf, ferretOf } from './ask-answer.ts';
 import { summaryOf } from './ask-view.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { groupOf } from './group-asks.ts';
@@ -115,7 +115,7 @@ const signInLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] =>
         title: row.title,
         why: 'It runs out soon.',
         act: 'Look',
-        to: ferret === undefined ? { kind: 'agenda' } : { kind: 'ask', ferret, ask: row.id },
+        to: { kind: 'ask', ferret: ferret ?? boardOf(row), ask: row.id },
       };
     });
 
@@ -203,7 +203,8 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
     // A notice asks nothing: when its words only repeat the title it has no small line at all; a question keeps its filler.
     why: row.type === 'notice' ? summaryOf(row) : (summaryOf(row) ?? 'This computer is waiting for you.'),
     act: 'Look',
-    to: { kind: 'agenda' },
+    // The very item, on the machine's own board: a press that only opened the Inbox list was one more press to find it.
+    to: { kind: 'ask', ferret: boardOf(row), ask: row.id },
   }));
   const rest = own.length - shown.length;
   return rest <= 0

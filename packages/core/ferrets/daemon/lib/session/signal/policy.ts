@@ -1,3 +1,4 @@
+import { DONE_WITHOUT_WORDS } from '../../../../contract/index.ts';
 import { WAITING_BACKSTOP_MS } from '../peers/warden.ts';
 import { SignalRefused, type DeclaredWait, type DeclaredWork, type SignalTarget } from './types.ts';
 
@@ -9,7 +10,7 @@ import { SignalRefused, type DeclaredWait, type DeclaredWork, type SignalTarget 
  */
 
 /** The summary a completion writes when the teammate gave no message. Never an absent file. */
-export const DEFAULT_COMPLETION_SUMMARY = 'Task completed; inspect chat and repository diff.\n';
+export const DEFAULT_COMPLETION_SUMMARY = DONE_WITHOUT_WORDS;
 
 /** The `--until` argument is not a duration and not a date. Distinct so the route can answer `400`. */
 export class InvalidDeadlineRefused extends SignalRefused {

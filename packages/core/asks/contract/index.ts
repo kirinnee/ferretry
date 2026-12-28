@@ -16,7 +16,6 @@ export * from './snapshot/agenda-form.ts';
 export * from './snapshot/agenda-gate-wording.ts';
 export * from './snapshot/agenda-list.ts';
 export * from './snapshot/agenda-message.ts';
-export * from './snapshot/agenda-shape.ts';
 export * from './snapshot/agenda-stage.ts';
 export * from './snapshot/agenda-state.ts';
 export * from './snapshot/agenda-tabs.ts';

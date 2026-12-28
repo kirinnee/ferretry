@@ -104,7 +104,9 @@ describe('the board is opt-in', () => {
     // Assert
     should(error.code).equal('forbidden');
     should(error.message).startWith('The ferretry board is off, so this work needs no task');
-    should(error.message).containEql('fy agenda add -k yesno "Track this on the board?"');
+    should(error.message).containEql(
+      'fy agenda add --file - <<\'E\'\ntype: choice\nnewTopic: "Small questions"\ntitle: "Track this on the board?"\n',
+    );
     should(ports.store.cards.size).equal(0);
   });
 

@@ -1,16 +1,11 @@
 import {
   isAgendaHeader,
-  type AgendaActionRequest,
-  type AgendaId,
   type AgendaListSnapshot,
-  agendaBriefRequiredProblems,
   AskDocumentSchema,
   MAX_DOCUMENT_FILE_BYTES,
 } from '@ferretry/core-asks/contract';
 import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
-import { type BriefFile, composeAddRequest, linkFlagNotices, parseBriefFile } from './brief.ts';
-import { resolveCardFlag } from './card-flag.ts';
 import type { IAgendaBriefInput, IAgendaGateway, IAgendaOutput } from './ports.ts';
 import { agendaReference, parseAgendaReference } from './reference.ts';
 import {
@@ -20,29 +15,9 @@ import {
   renderAgendaMutation,
   wasWithdrawn,
 } from './item-render.ts';
-import { newItemTabs, tabFieldsOf, tabText } from './tab-flags.ts';
-import type {
-  AgendaAddOptions,
-  AgendaCommandOptions,
-  AgendaPutOptions,
-  AgendaResolveOptions,
-  AgendaSnoozeOptions,
-} from './options.ts';
-import { twoDecisionsWarning } from './two-decisions.ts';
+import { tabText } from './tab-text.ts';
+import type { AgendaCommandOptions, AgendaPutOptions, AgendaResolveOptions, AgendaSnoozeOptions } from './options.ts';
 import { parseNeededBy } from './when.ts';
-
-/**
- * Refuses a new item that does not say what is going on and the facts around it: the owner reads it cold, so the premise
- * and the context are required (the daemon refuses too).
- */
-const requireBrief = (request: Extract<AgendaActionRequest, { action: 'add' }>): void => {
-  const missing = agendaBriefRequiredProblems(request);
-  if (missing.length === 0) return;
-  const flags = missing.map(problem => (problem.startsWith('premise') ? '--premise' : '--context')).join(' and ');
-  throw new Error(
-    `agenda add needs ${flags}: ${missing.join('; ')}. The owner reads the item cold, so say --premise "<what is going on>" --context "<the facts around it>"`,
-  );
-};
 
 /** The HTTP status a refusal carried, when it carried one. */
 const statusOf = (error: unknown): number | undefined =>
@@ -51,9 +26,9 @@ const statusOf = (error: unknown): number | undefined =>
     : undefined;
 
 /**
- * Drives `fy agenda …` (and the deprecated `fy attention …`).
+ * Drives `fy agenda …`.
  *
- * Every verb defaults to the session the command runs inside, so an agent raising its own blocker
+ * Every verb defaults to the session the command runs inside, so an agent following its own item
  * needs no id; `--session` targets another board for a human working the fleet. The daemon still
  * decides who may mutate what — this default is a convenience, not authority.
  */
@@ -62,9 +37,9 @@ export class AsksController {
     private readonly gateway: IAgendaGateway,
     private readonly out: IAgendaOutput,
     private readonly ownSessionId: string | undefined,
-    /** Reads `--json-file`; absent where no command can name one. */
+    /** Reads the file `put` names; absent where no command can name one. */
     private readonly input?: IAgendaBriefInput,
-    /** The clock `--by` reads relative and clock times against; injected so it is testable. */
+    /** The clock `--until` reads relative and clock times against; injected so it is testable. */
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -176,50 +151,6 @@ export class AsksController {
     this.#report(snapshot, options, () => renderAgendaHistory(snapshot));
   }
 
-  async add(typed: readonly string[], given: AgendaAddOptions): Promise<void> {
-    const [file, body] = await this.#inputs(given.jsonFile, given.bodyFile);
-    const words = typed;
-    const options = given;
-    const flag = resolveCardFlag(words, options);
-    const tabbed = await tabFieldsOf(options, options.where, path => this.#read(path), stdinCount(options));
-    const tabs = newItemTabs(tabbed.tabEdits);
-    const written = composeAddRequest(
-      flag.words,
-      {
-        ...withoutBy(options),
-        task: flag.todo,
-        ...this.#neededBy(options.by),
-        ...(body === undefined ? {} : { body }),
-      },
-      file,
-    );
-    const composed = {
-      ...written,
-      ...(tabbed.whereWeAre === undefined ? {} : { whereWeAre: tabbed.whereWeAre }),
-      ...(tabs === undefined ? {} : { tabs: [...tabs] }),
-    };
-    requireBrief(composed);
-    const reason = text(options.reason);
-    if (options.newItem === true && reason === undefined)
-      throw new Error('--new needs --reason "<why this is a different question>"');
-    if (options.newItem !== true && reason !== undefined) throw new Error('--reason goes with --new');
-    for (const notice of linkFlagNotices(options.link)) this.out.diagnostic(notice);
-    const sessionId = this.#target(options);
-    // The board is read first so the item just raised can be named by identity rather than guessed at
-    // by matching its subject text — kteam's match reported the wrong id for two identical subjects.
-    const before = await this.gateway.snapshot(sessionId);
-    const warning = twoDecisionsWarning(composed);
-    if (warning !== undefined) this.out.diagnostic(warning);
-    const closing = options.offerClose === true ? { ...composed, offerClose: true as const } : composed;
-    const request = reason === undefined ? closing : { ...closing, newItem: { reason } };
-    const carded = flag.card === undefined ? request : { ...request, task: flag.card };
-    const after = await this.gateway.apply(sessionId, carded);
-
-    const raised = onlyNewId(before, after);
-    const verb = raised === undefined ? 'agenda item recorded' : `agenda ${agendaReference(raised)} recorded`;
-    this.#report(after, options, () => renderAgendaMutation(verb, undefined, after, raised));
-  }
-
   async resolve(reference: string, options: AgendaResolveOptions): Promise<void> {
     const id = parseAgendaReference(reference);
     const response = parseAnswer(options);
@@ -275,39 +206,10 @@ export class AsksController {
     this.#report(snapshot, options, () => renderAgendaMutation('dismissed', agendaReference(id), snapshot));
   }
 
-  /** The JSON body and the Markdown body the flags name, each read once: standard input serves only one. */
-  async #inputs(
-    jsonPath: string | undefined,
-    bodyPath: string | undefined,
-  ): Promise<[BriefFile | undefined, string | undefined]> {
-    if (text(jsonPath) === '-' && text(bodyPath) === '-') {
-      throw new Error('--json-file and --body-file cannot both read standard input; give one a file');
-    }
-    const file = await this.#briefFile(jsonPath);
-    const named = text(bodyPath);
-    if (named === undefined) return [file, undefined];
-    if (this.input === undefined) throw new Error('--body-file cannot be read here');
-    return [file, await this.input.read(named)];
-  }
-
   /** A file a flag names (`-` is standard input). */
   async #read(path: string): Promise<string> {
     if (this.input === undefined) throw new Error(`${path} cannot be read here`);
     return await this.input.read(path);
-  }
-
-  /** The JSON body `--json-file` names, or none. */
-  async #briefFile(path: string | undefined): Promise<BriefFile | undefined> {
-    const named = text(path);
-    if (named === undefined) return undefined;
-    if (this.input === undefined) throw new Error('--json-file cannot be read here');
-    return parseBriefFile(await this.input.read(named));
-  }
-
-  /** `--by` read against the clock, as the request's `neededBy`; nothing when it was not given. */
-  #neededBy(by: string | undefined): { neededBy?: string } {
-    const typed = text(by);
-    return typed === undefined ? {} : { neededBy: parseNeededBy(typed, this.now()) };
   }
 
   /** Which session this invocation acts on. */
@@ -324,26 +226,8 @@ export class AsksController {
   }
 }
 
-/** The options minus `--by`, which is read separately into `neededBy`. */
-function withoutBy<T extends { readonly by?: string }>(options: T): Omit<T, 'by'> {
-  const { by: _by, ...rest } = options;
-  return rest;
-}
-
 /** A trimmed flag value, or nothing when the flag was absent or blank. */
 function text(value: string | undefined): string | undefined {
   const trimmed = value?.trim() ?? '';
   return trimmed === '' ? undefined : trimmed;
 }
-
-/** The single id present after a write and absent before it, if the write produced exactly one. */
-function onlyNewId(before: AgendaListSnapshot, after: AgendaListSnapshot): AgendaId | undefined {
-  const known = new Set(before.items.map(item => item.id));
-  const added = after.items.filter(item => !known.has(item.id));
-  const [first] = added;
-  return added.length === 1 ? first?.id : undefined;
-}
-
-/** How many of a command's `--json-file` and `--body-file` read standard input: the tab files may take one more. */
-const stdinCount = (options: { readonly jsonFile?: string; readonly bodyFile?: string }): number =>
-  [options.jsonFile, options.bodyFile].filter(path => path?.trim() === '-').length;

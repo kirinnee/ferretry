@@ -25,8 +25,11 @@ export interface LinkModePort {
   linkMode(): LinkMode;
   /** The median of the newest carrier round trips in ms, or `undefined` where none is fresh (what the app's link class reads). */
   medianRttMs?(): number | undefined;
-  /** The carrier the newest ping or message of this device crossed (direct, WebRTC, tunnel or relay), or `undefined` before one has. The way a picture is paced for. */
-  carrierKind?(): CarrierKind | undefined;
+  /**
+   * The carrier the newest ping or message crossed (direct, WebRTC, tunnel or relay), or `undefined` before one has: of the named machine, or of
+   * the whole device when none is named. The way a picture is paced for is the way of the machine its tab belongs to, never another's.
+   */
+  carrierKind?(daemonId?: string): CarrierKind | undefined;
   /** Calls `listener` when the mode changes; the returned function stops it. */
   subscribe(listener: () => void): () => void;
 }
@@ -60,7 +63,7 @@ function attach(): void {
 const FOLLOWING: LinkModePort = Object.freeze({
   linkMode: (): LinkMode => published.linkMode(),
   medianRttMs: (): number | undefined => published.medianRttMs?.(),
-  carrierKind: (): CarrierKind | undefined => published.carrierKind?.(),
+  carrierKind: (daemonId?: string): CarrierKind | undefined => published.carrierKind?.(daemonId),
   subscribe: (listener: () => void): (() => void) => {
     readers.add(listener);
     if (attached === undefined) attach();

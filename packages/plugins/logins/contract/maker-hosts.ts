@@ -59,12 +59,23 @@ export const hasMaker = (preset: string | undefined): boolean => rowOf(preset) !
 const TOOL_WORDS: readonly string[] = ['ANTHROPIC', 'CLAUDE', 'OPENAI', 'CODEX', 'COPILOT'];
 
 /**
+ * Amazon's own names for another address: for every service, or for the one that answers a model (AWS SDK reference, "Service-specific
+ * endpoints"). One for another service (`AWS_ENDPOINT_URL_S3`) takes no model key.
+ */
+const AWS_ENDPOINT = /^AWS_ENDPOINT_URL(?:_BEDROCK(?:_RUNTIME)?)?$/u;
+
+/**
  * Whether a variable of a login holds an address its key is sent to. By its shape (`…BASE_URL`, `…API_BASE`), and at a maker of the
  * table also by its first word: only a name a tool or this maker reads counts, so a `DATABASE_URL` or a `JIRA_BASE_URL` for the commands
  * a ferret runs is none. A login of no maker says where it stands by any such name. A proxy or a telemetry address is never one.
  */
 export const holdsAddress = (name: string, preset: string | undefined): boolean => {
-  if (!isBaseAddressName(name) && !/API_BASE$/iu.test(name)) return false;
+  if (
+    !isBaseAddressName(name) &&
+    !/API_BASE$/iu.test(name) &&
+    !(rowOf(preset) !== undefined && AWS_ENDPOINT.test(name))
+  )
+    return false;
   const maker = rowOf(preset);
   const word = (name.split('_')[0] ?? '').toUpperCase();
   return maker === undefined || TOOL_WORDS.includes(word) || maker.words.includes(word);
@@ -90,14 +101,16 @@ export function loginAddressHosts(
 }
 
 /**
- * Whether a saved key is named after the maker of this preset (`DEEPSEEK_API_KEY_2`), so a page may offer it for that maker without a
- * word of warning. A maker with no words of its own in the table is asked by its name. No maker: nothing is.
+ * Whether a saved key is named after the maker of this preset (`DEEPSEEK_API_KEY_2`, and behind a tool's word
+ * `ANTHROPIC_FOUNDRY_API_KEY`), so a page may offer it for that maker without a word of warning. A maker with no words of its
+ * own in the table is asked by its name. No maker: nothing is.
  */
 export const namedAfterMaker = (name: string, preset: string | undefined): boolean => {
   const row = rowOf(preset);
   if (row === undefined) return false;
   const words = row.words.length > 0 ? row.words : [(row.maker.split(' ')[0] ?? '').toUpperCase()];
-  return words.includes((name.split('_')[0] ?? '').toUpperCase());
+  const [first = '', second = ''] = name.toUpperCase().split('_');
+  return words.includes(first) || (TOOL_WORDS.includes(first) && words.includes(second));
 };
 
 /** How a sentence names the maker of a preset. */
