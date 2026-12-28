@@ -31,7 +31,7 @@ describe('the first item', () => {
       mine(4, { urgency: 1 }),
     ];
     expect(oldestFirst(rows).map(each => String(each.id))).toEqual(['A3', 'A2', 'A4', 'A1']);
-    expect(firstItem(groupAsks(rows))?.id).toBe('A3');
+    expect(String(firstItem(groupAsks(rows))?.id)).toBe('A3');
     // The list and the first item can never disagree: the list draws exactly this order.
     expect(oldestFirst(groupAsks(rows)[0]?.rows ?? []).map(each => each.id)[0]).toBe(firstItem(groupAsks(rows))?.id);
   });
