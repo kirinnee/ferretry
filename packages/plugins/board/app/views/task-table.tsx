@@ -2,45 +2,13 @@
  * THE TABLE (`?view=table`): one line for each task that goes on, and three things on it: its name, its type and its status (the owner, 28 Dec
  * 2026: "<task name> <status> THATS ALL"). The whole line opens the task. What was asked for stands on the task.
  */
-import { RouteLink, SelectBox } from '@ferretry/app/ui';
+import { SelectBox } from '@ferretry/app/ui';
 import type { ReactElement } from 'react';
 import { kindWord, WORK_KINDS } from '../../contract/index.ts';
 import type { BoardModel } from '../lib/board-model.ts';
-import { WORK_KIND_HINT } from '../lib/board-work-lanes.ts';
-import {
-  NEEDS_YOU,
-  needsYouLeftOut,
-  TABLE_STATUSES,
-  type TableChoices,
-  type TableRow,
-  tableRows,
-} from '../lib/task-table.ts';
+import { needsYouLeftOut, TABLE_STATUSES, type TableChoices, tableRows } from '../lib/task-table.ts';
 import { type BoardTaskEnv, ShowMore } from './board-views.tsx';
-
-function Line({ line, env }: { readonly line: TableRow; readonly env: BoardTaskEnv }): ReactElement {
-  const { task } = line.row.card;
-  return (
-    <li className="fy-table__row" data-task={task.id}>
-      <RouteLink
-        className="fy-table__line"
-        onNavigate={env.onNavigate}
-        title={task.title}
-        to={env.hrefFor(line.row.card)}
-      >
-        <span className="fy-table__name">{task.title}</span>{' '}
-        <span className="fy-table__facts">
-          <span title={WORK_KIND_HINT[line.kind]}>{kindWord(line.kind)}</span>{' '}
-          <span aria-hidden="true" className="fy-table__dot">
-            ·
-          </span>{' '}
-          <span className="fy-table__status" data-needs-you={line.status === NEEDS_YOU ? '' : undefined}>
-            {line.words}
-          </span>
-        </span>
-      </RouteLink>
-    </li>
-  );
-}
+import { TaskLine } from './task-line.tsx';
 
 interface ChoiceProps {
   readonly choices: TableChoices;
@@ -149,8 +117,10 @@ export function TaskTable({
         </div>
       )}
       <ul className="fy-table__rows">
-        {rows.map(line => (
-          <Line env={env} key={line.row.card.key} line={line} />
+        {rows.map(({ row: { card } }) => (
+          <li className="fy-table__row" data-task={card.task.id} key={card.key}>
+            <TaskLine onNavigate={env.onNavigate} task={card.task} to={env.hrefFor(card)} />
+          </li>
         ))}
         {more && env.loadMoreAll !== undefined ? (
           <ShowMore onMore={env.loadMoreAll} variant="secondary" what="tasks" />
