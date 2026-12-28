@@ -346,7 +346,10 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
     expect(ran.out + ran.err).not.toMatch(/--loop|\bloops?\b|\brounds\b/iu);
     expect(ran.code).toBe(0);
   }
-  expect((await lead('--help')).out).not.toMatch(/^ +(?:round|loop|watch) \w+|task loop/mu);
+  const all = (await lead('--help')).out;
+  expect(all).not.toMatch(/^ +(?:round|loop) \w+|task loop/mu);
+  // Watches have a switch of their own and are on: their verbs are listed.
+  expect(all).toMatch(/^ +watch start\b/mu);
 
   // A small one: no answer is asked for, and one given all the same is left out with one line.
   const small = await wish('Kitchen clock', 'Make the kitchen clock green.');
