@@ -31,9 +31,9 @@ describe('the first item', () => {
       mine(4, { urgency: 1 }),
     ];
     expect(oldestFirst(rows).map(each => String(each.id))).toEqual(['A3', 'A2', 'A4', 'A1']);
-    expect(firstItem(groupAsks(rows))?.id).toBe('A3');
+    expect(String(firstItem(groupAsks(rows))?.id)).toBe('A3');
     // The list and the first item can never disagree: the list draws exactly this order.
-    expect(oldestFirst(groupAsks(rows)[0]?.rows ?? []).map(each => each.id)[0]).toBe(firstItem(groupAsks(rows))?.id);
+    expect(oldestFirst(groupAsks(rows)[0]?.rows ?? [])[0]?.id).toBe(firstItem(groupAsks(rows))?.id);
   });
 
   test('is nothing while nothing needs them: a new answer, a notice for information, Later and a wait on a ferret do not count', () => {
