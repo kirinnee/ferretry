@@ -197,7 +197,14 @@ export function parseEntries(bytes: Uint8Array, startByte = 0): readonly Transcr
   return entries;
 }
 
-/** What each assistant turn spent, from the usage record Claude writes on it. */
+/** The model Claude Code writes on a record of its own (an API error, a limit notice): no model spoke it. */
+const NO_MODEL = '<synthetic>';
+
+/**
+ * What each assistant turn spent, from the usage record Claude writes on it. A record Claude Code wrote itself with 0 tokens
+ * names no model: read as a second model, it would leave the whole ferret without a price. One that states tokens keeps
+ * the name as written, so those tokens are never charged at another model's rate.
+ */
 export function parseUsage(text: string): readonly TurnUsage[] {
   const turns: TurnUsage[] = [];
   for (const line of text.split('\n')) {
@@ -219,10 +226,12 @@ export function parseUsage(text: string): readonly TurnUsage[] {
     if (input === undefined || output === undefined) continue;
     const cacheRead = num(usage.cache_read_input_tokens);
     const cacheWrite = num(usage.cache_creation_input_tokens);
+    const spent = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0) > 0;
+    const model = message?.model === NO_MODEL && !spent ? undefined : message?.model;
     turns.push({
       turn: turns.length + 1,
       at,
-      ...(typeof message?.model === 'string' ? { model: message.model } : {}),
+      ...(typeof model === 'string' ? { model } : {}),
       inputTokens: input,
       outputTokens: output,
       ...(cacheRead === undefined ? {} : { cacheReadTokens: cacheRead }),
@@ -316,7 +325,7 @@ function loginLimitOf(
   record: Json,
   message: Json | undefined,
 ): { readonly code: string; readonly notice: string } | undefined {
-  if (message?.model !== '<synthetic>' || record.apiError !== 'usage_limit_reached') return undefined;
+  if (message?.model !== NO_MODEL || record.apiError !== 'usage_limit_reached') return undefined;
   const params = asObject(record.apiErrorParams);
   const info = asObject(params?.rate_limit_info);
   const window = typeof info?.rateLimitType === 'string' ? info.rateLimitType : '';
@@ -426,7 +435,7 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
         kind: 'message',
         role: 'assistant',
         ...when,
-        ...(message?.model === '<synthetic>' ? { inputSource: 'harness' as const } : {}),
+        ...(message?.model === NO_MODEL ? { inputSource: 'harness' as const } : {}),
       });
     else records.push({ kind: 'work', ...when });
     const usage = asObject(message?.usage);
