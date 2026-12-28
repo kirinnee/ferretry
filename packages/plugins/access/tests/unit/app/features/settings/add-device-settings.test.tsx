@@ -1334,3 +1334,26 @@ describe('AddDeviceSurface', () => {
     expect(text(renderer as ReactTestRenderer)).toContain('Reading which devices may reach this machine');
   });
 });
+
+describe('where a refusal stands on the Add a device card', () => {
+  it('stands right under the Add a device button, before the list of devices, so a press never seems to do nothing', () => {
+    const renderer = card({
+      failure: { message: 'This computer has 32 devices, the most it can hold.', code: 'pairing_not_possible' },
+    });
+    // Every marked node, in the order it is drawn: the button, then the sentence, then the devices list's own group.
+    const order = renderer.root
+      .findAll(
+        node =>
+          typeof node.type === 'string' &&
+          (node.props['data-pair-mint'] !== undefined ||
+            node.props['data-pair-failure'] !== undefined ||
+            node.props['data-pair-failure-place'] !== undefined),
+      )
+      .map(node => (node.props['data-pair-mint'] !== undefined ? 'button' : 'sentence'));
+    expect(order[0]).toBe('button');
+    expect(order.slice(1).every(each => each === 'sentence')).toBe(true);
+    const text = JSON.stringify(renderer.toJSON());
+    expect(text.indexOf('data-pair-failure')).toBeGreaterThan(text.indexOf('data-pair-mint'));
+    expect(text.indexOf('data-pair-failure')).toBeLessThan(text.indexOf('may reach this machine'));
+  });
+});
