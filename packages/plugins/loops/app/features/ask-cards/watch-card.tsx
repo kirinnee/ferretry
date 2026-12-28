@@ -90,9 +90,16 @@ function WatchUnreadable({ task, why }: { readonly task: string; readonly why: s
   );
 }
 
+/** A command and a file mean nothing without the folder they are looked for in: it stands under them. An address needs none. */
+const runsInFolder = (row: WatchRow): boolean => row.spec.probe.kind === 'command' || row.spec.probe.kind === 'file';
+
+function Folder({ row }: { readonly row: WatchRow }): ReactNode {
+  const folder = folderOf(row);
+  return folder === undefined ? 'Not readable: the lead’s folder cannot be read now.' : <VisibleText text={folder} />;
+}
+
 function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
   const { spec } = row;
-  const folder = folderOf(row);
   const until = spec.window === 'forever' ? undefined : spec.window.until;
   const wakes = wakeLines(spec);
   const messages = messageWords(row);
@@ -115,13 +122,11 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
       <details className="fy-ask-card__more" data-watch-more="">
         <summary>More about this watch</summary>
         <dl className="fy-ask-card__facts">
-          <Fact label="Folder">
-            {folder === undefined ? (
-              'Not readable: the lead’s folder cannot be read now.'
-            ) : (
-              <VisibleText text={folder} />
-            )}
-          </Fact>
+          {runsInFolder(row) ? null : (
+            <Fact label="Folder">
+              <Folder row={row} />
+            </Fact>
+          )}
           <Fact label="Time limit">Each check runs {limitWords(spec.probe.timeoutSec)}.</Fact>
           <Fact label="Started">{pacific(row.stats.startedAt)} Pacific</Fact>
           <Fact label="Woken (name written by the ferret)">
@@ -213,6 +218,11 @@ function WatchBody({
       <pre className="fy-ask-card__command" data-watch-target="">
         <VisibleText text={target} />
       </pre>
+      {runsInFolder(row) ? (
+        <p className="fy-ask-card__line fy-ask-card__folder" data-watch-folder="">
+          In folder: <Folder row={row} />
+        </p>
+      ) : null}
       {holdsHiddenCharacters(target) ? (
         <p className="fy-ask-card__line" data-hidden-note="">
           Some characters in it cannot be seen. They are written out like <code>\u202e</code>.
