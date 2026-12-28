@@ -180,8 +180,11 @@ export const isLong = (text: string): boolean => text.length > LONG_TEXT || text
 /** How much of a part is quoted into the composer: one line, enough to know which part is meant, and room left to write. */
 const QUOTE_AT = 90;
 
-/** Whether the words quote a part ("> Background: …", as Ask writes it): then they are a question to the ferret, never the answer. */
-export const quotesPart = (words: string): boolean => /^> \S/mu.test(words);
+/**
+ * Whether the words quote a part ("> Background: …", as Ask writes it) or marked words, which keep the spaces a line of code starts with:
+ * then they are a question to the ferret, never the answer.
+ */
+export const quotesPart = (words: string): boolean => /^>[ \t]+\S/mu.test(words);
 
 /** A part as the quote a question about it starts with: its label, then its first words without their Markdown marks, cut at a word. */
 export const sectionQuote = (label: string, text: string): string => {
