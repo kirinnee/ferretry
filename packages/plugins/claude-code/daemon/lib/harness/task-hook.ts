@@ -52,7 +52,10 @@ s/` + '\x01' + String.raw`/\\/g`;
 
 /** Shell text is tokenised, never evaluated. Quoted words become opaque; here-document bodies are skipped below. */
 const SHELL_QUOTES = String.raw`:all
-$!{N;b all;}
+$!{
+N
+b all
+}
 s/\\\n//g
 s/(<<-?[[:blank:]]*)'([A-Za-z_][A-Za-z_0-9]*)'/\1\2/g
 s/(<<-?[[:blank:]]*)"([A-Za-z_][A-Za-z_0-9]*)"/\1\2/g
@@ -71,9 +74,35 @@ a\
 N`;
 
 const LOOK = String.raw`
-state=start; candidate=; found=; skip=; docs=; body=; comment=
-finish() { [ -z "$candidate" ] || found=1; candidate=; state=start; skip=; }
+state=start; candidate=; found=; skip=; docs=; body=; comment=; git_folder=; uncertain=
+new_commit() (
+  [ -z "$uncertain" ] || exit 1
+  [ -z "$git_folder" ] || cd "$git_folder" || exit 1
+  directory=$(git rev-parse --absolute-git-dir) || exit 1
+  for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    [ ! -f "$directory/$marker" ] && [ ! -d "$directory/$marker" ] || exit 1
+  done
+)
+finish() {
+  case $candidate in
+    commit) new_commit && found=1 ;;
+    push|pr) found=1 ;;
+  esac
+  candidate=; state=start; skip=; git_folder=
+}
+begin() {
+  case $word in *=*|then|do|else|if|while|until|'!') state=start; return ;; esac
+  case \${word##*/} in
+    git) state=git ;; gh) state=gh ;;
+    cd) state=cd ;;
+    command) state=command ;; time|nohup|env) state=runner ;;
+    nice) state=nice ;; timeout) state=timeout ;;
+    direnv) state=direnv ;; nix) state=nix ;;
+    *) state=args ;;
+  esac
+}
 while IFS= read -r row; do
+  literal=
   case $row in
     L*)
       body=
@@ -91,42 +120,40 @@ while IFS= read -r row; do
       continue ;;
     N) comment=; [ -n "$body" ] || finish; continue ;;
     W*) ;;
+    V*) literal=1 ;;
     *) continue ;;
   esac
   [ -z "$body$comment" ] || continue
-  word=\${row#W}
+  word=\${row#?}
   if [ "$skip" = heredoc ]; then
     docs="$docs\${docs:+'
 '}$word"; skip=; continue
   fi
-  case $word in
+  if [ -z "$literal" ]; then case $word in
     '<<'|'<<-') skip=heredoc; continue ;;
     ';'|'&'|'|'|'('|')'|'{'|'}') finish; continue ;;
     \#*) comment=1; continue ;;
-  esac
+  esac; fi
+  if [ "$skip" = git_folder ]; then
+    case $word in *Q*) uncertain=1 ;; /*) git_folder=$word ;; *) git_folder="\${git_folder:+$git_folder/}$word" ;; esac
+    skip=; continue
+  fi
   if [ -n "$skip" ]; then skip=; continue; fi
   case $state in
-    start)
-      case $word in *=*) continue ;; then|do|else|if|while|until|'!') continue ;; esac
-      case \${word##*/} in
-        git) state=git ;;
-        gh) state=gh ;;
-        command|time|nohup|env) state=runner ;;
-        nice) state=nice ;;
-        timeout) state=timeout ;;
-        direnv) state=direnv ;;
-        nix) state=nix ;;
-        *) state=args ;;
-      esac ;;
+    start) begin ;;
+    cd) case $word in *Q*|-*) uncertain=1 ;; *) cd "$word" || uncertain=1 ;; esac; state=args ;;
+    command) case $word in -v|-V) state=args ;; -*) ;; *) begin ;; esac ;;
     runner)
-      case $word in -u|--unset|-C|--chdir) skip=1 ;; -*|*=*) ;; *) state=start; case \${word##*/} in git) state=git ;; gh) state=gh ;; timeout) state=timeout ;; nice) state=nice ;; direnv) state=direnv ;; nix) state=nix ;; *) state=args ;; esac ;; esac ;;
-    nice) case $word in -n|--adjustment) skip=1; state=start ;; -*) ;; *) state=start; case \${word##*/} in git) state=git ;; gh) state=gh ;; *) state=args ;; esac ;; esac ;;
+      case $word in -u|--unset|-C|--chdir) skip=1 ;; -*|*=*) ;; *) begin ;; esac ;;
+    nice) case $word in -n|--adjustment) skip=1; state=start ;; -*) ;; *) begin ;; esac ;;
     timeout) case $word in -k|-s|--kill-after|--signal) skip=1 ;; -*) ;; *) state=start ;; esac ;;
     direnv) [ "$word" = exec ] && { state=start; skip=1; } || state=args ;;
     nix) case $word in -c|--command) state=start ;; esac ;;
     git)
       case $word in
-        -C|-c|--git-dir|--work-tree|--namespace|--config-env) skip=1 ;;
+        -C) skip=git_folder ;;
+        --git-dir|--work-tree) uncertain=1; skip=1 ;;
+        -c|--namespace|--config-env) skip=1 ;;
         -*) ;;
         commit|push) candidate=$word; state=options ;;
         *) state=args ;;
@@ -149,8 +176,8 @@ const INSPECT = [
   // Legacy shell argv is either a direct program or [shell, -c/-lc, text]. Keep other argv words opaque.
   '  IFS= read -r first; IFS= read -r second',
   '  case $first:$second in',
-  `    '\"sh\":\"-c\"'|'\"bash\":\"-lc\"'|'\"bash\":\"-c\"'|'\"/bin/bash\":\"-lc\"'|'\"/bin/sh\":\"-c\"'|'\"zsh\":\"-c\"'|'\"/bin/zsh\":\"-lc\"') cat | LC_ALL=C sed ${quote(DECODE)} | LC_ALL=C sed -E ${quote(SHELL_QUOTES)} | LC_ALL=C sed -nE ${quote(SHELL_TOKENS)} ;;`,
-  `    *) { printf '%s\\n%s\\n' "$first" "$second"; cat; } | LC_ALL=C sed ${quote(DECODE + '\ns/^/W/')} ;;`,
+  `    '\"sh\":\"-c\"'|'\"bash\":\"-lc\"'|'\"bash\":\"-c\"'|'\"/bin/bash\":\"-lc\"'|'\"/bin/sh\":\"-c\"'|'\"zsh\":\"-c\"'|'\"/bin/zsh\":\"-lc\"') IFS= read -r script; cat >/dev/null; printf '%s\\n' "$script" | LC_ALL=C sed ${quote(DECODE)} | LC_ALL=C sed -E ${quote(SHELL_QUOTES)} | LC_ALL=C sed -nE ${quote(SHELL_TOKENS)} ;;`,
+  `    *) { printf '%s\\n%s\\n' "$first" "$second"; cat; } | LC_ALL=C sed ${quote(DECODE + '\ns/^/V/')} ;;`,
   '  esac',
   'else',
   `  LC_ALL=C sed ${quote(DECODE)} | LC_ALL=C sed -E ${quote(SHELL_QUOTES)} | LC_ALL=C sed -nE ${quote(SHELL_TOKENS)}`,
@@ -167,16 +194,15 @@ export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: strin
   'exec 2>/dev/null',
   ...(event === 'prompt'
     ? ['( : <&0 ) && [ ! -t 0 ] && { exec 3<&0; cat <&3 3<&- >/dev/null & }']
-    : [`look=$(${INSPECT})`, '[ "$look" = yes ] || exit 0']),
+    : ['input=$(cat)', '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0', 'case $input in *commit*|*push*|*create*) ;; *) exit 0 ;; esac', `look=$(printf '%s\\n' "$input" | ${INSPECT})`, '[ "$look" = yes ] || exit 0']),
   '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
   'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
   `away() { ${event === 'prompt' ? ':' : `printf '%s\\n' ${quote(AWAY)}`}; exit 0; }`,
-  '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || away',
+  '[ -n "$token" ] && [ -n "$home" ] || exit 0',
+  'command -v curl >/dev/null 2>&1 || away',
   'case "$token" in *[!A-Za-z0-9_-]*) away ;; esac',
   `answer=$({ printf 'header = "Authorization: Bearer %s"\\n' "$token" | curl --disable --config - --unix-socket "$home/run/fyd.sock" --url http://localhost/v1/ferrets/hook-ask --request POST --header 'Content-Type: application/json' --data '{"event":"${event}"}' --connect-timeout 1 --max-time 2 --silent --write-out '\\n%{http_code}'; }) || away`,
-  'case $answer in *\'
-200\') answer=${answer%\'
-200\'} ;; *) away ;; esac',
+  "case $answer in *'\n200') answer=${answer%'\n200'} ;; *) away ;; esac",
   'printf \'%s\\n\' "$answer"',
   'exit 0',
 ].join('\n');
