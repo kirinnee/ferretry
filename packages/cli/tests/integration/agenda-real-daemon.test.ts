@@ -53,7 +53,7 @@ describe('fy agenda: an unknown sub-verb after flags is refused, a known one is 
       'Two regions are near, the `touch ran-a` one is $(touch ran-b) cheaper and the "other" one isn\'t slow\nE\nfor the phones of the shop',
       '--blocking',
     ]);
-    should(ran.code).equal(1);
+    should(ran.code).equal(2);
     should(ran.err).containEql('nothing was written');
     should(ran.err).containEql('Not in it, an item has no such field: --blocking.');
     should(await openIds('f1')).deepEqual(before);

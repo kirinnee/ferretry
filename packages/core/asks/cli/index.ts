@@ -70,9 +70,14 @@ export default implementCli(manifest, {
     const docs = sentence(() => new AgendaDocController(client as never, terminal, 'agenda doc'));
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
+    // An old word ends with 2, the code every word that is gone has.
+    const gone = (sentence: string): number => {
+      refused(sentence);
+      return 2;
+    };
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
       const read = readVerb('put', invocation);
-      return refused(!read.ok && read.message.includes('unknown option') ? read.message : sentence);
+      return !read.ok && read.message.includes('unknown option') ? refused(read.message) : gone(sentence);
     };
     const failed = (message: string): number => {
       io.err(`${message}\n`);
@@ -159,7 +164,7 @@ export default implementCli(manifest, {
         'agenda add': async invocation => {
           // One form for every item: a file. The flags it had before are answered with the whole new command, and nothing is written.
           const raw = rawOf(invocation);
-          if (!namesFile(raw)) return refused(oldAddRefusal(raw));
+          if (!namesFile(raw)) return gone(oldAddRefusal(raw));
           const read = readVerb('add', invocation);
           if (!read.ok) return refused(read.message);
           const { file, newItem, reason, json } = read.flags;

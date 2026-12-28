@@ -334,7 +334,7 @@ const characters = (count: number): string => count.toLocaleString('en-US');
  * and the body keeps the current state.
  */
 const agendaTooLongMessage = (field: string, length: number, maximum: number): string =>
-  `${field} is ${characters(length)} characters; the most is ${characters(maximum)}. Do not trim it: put the full report in a file or artifact, add it with --link, and keep ${field} to the current state and the choice.`;
+  `${field} is ${characters(length)} characters; the most is ${characters(maximum)}. Do not trim it: put the full report in a file or artifact, add it as a link, and keep ${field} to the current state and the choice.`;
 
 /** Prose that, over `maximum`, is refused with `agendaTooLongMessage` rather than a bare "too big". */
 const longProse = (field: string, maximum: number) =>
@@ -384,7 +384,7 @@ export const agendaTabNameProblem = (name: string): string | undefined => {
       reserved => reserved.toLowerCase() === name.toLowerCase(),
     )
   )
-    return `"${name}" is a fixed tab: the main tab is --where-file, the full picture is --body-file`;
+    return `"${name}" is a fixed tab, with a field of its own`;
   return undefined;
 };
 
@@ -705,8 +705,8 @@ export const agendaFormProblems = (item: {
   readonly fields?: readonly AgendaFormField[] | undefined;
 }): string[] => {
   const fields = item.fields;
-  if (fields === undefined) return item.kind === 'form' ? ['a form needs at least one field (--field)'] : [];
-  if (item.kind !== undefined && item.kind !== 'form') return ['fields belong to a form (--kind form)'];
+  if (fields === undefined) return item.kind === 'form' ? ['a form needs at least one field'] : [];
+  if (item.kind !== undefined && item.kind !== 'form') return ['fields belong to a form'];
   const ids = fields.map(field => field.id);
   return [
     ...(new Set(ids).size === ids.length ? [] : ['every field needs its own id']),
@@ -744,7 +744,7 @@ export const agendaNoticeProblems = (value: {
 const AGENDA_FLAG_CLEARABLE_FIELDS = ['blockingNow', 'willBlock', 'neededBy', 'questionAnswer'] as const;
 
 /**
- * The agenda fields an edit can clear. An older PATCH's `null` (`agenda.patch.1`; 5.0's `fy agenda patch` writes a whole document instead, docs/agenda.md § Patch)
+ * The agenda fields an edit can clear. An older PATCH's `null` (`agenda.patch.1`; 5.0's `fy agenda put` writes a whole document instead, docs/agenda.md § Patch)
  * also clears the optional writing past {@link AGENDA_FLAG_CLEARABLE_FIELDS}; a daemon without that feature refuses
  * those as malformed, so a client sends them only to one that reports it. Never `title`, `subject`, `premise` or
  * `context` (a cold reader starts from them), nor the ask's shape (a new ask replaces it).
@@ -1753,7 +1753,7 @@ export const AgendaEditRequestSchema = z.strictObject({
   why: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   howToResolve: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   /**
-   * READ BEFORE WRITE (`agenda.patch.1`, the older patch; 5.0's `fy agenda patch` reads the document's `etag` instead): the item's revision (`agendaItemRevision`) as the writer
+   * READ BEFORE WRITE (`agenda.patch.1`, the older patch; 5.0's `fy agenda put` reads the document's `etag` instead): the item's revision (`agendaItemRevision`) as the writer
    * read it. When the item has changed since, the edit is refused `stale` and nothing is written: read it again.
    */
   revision: z

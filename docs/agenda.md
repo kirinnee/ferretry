@@ -1,7 +1,7 @@
 # Agenda
 
 The agenda is what the owner has to decide or do, and what each item blocks. It replaces "Attention"
-as the name of the feature (`fy attention …` still works, deprecated). A plain notification with
+as the name of the feature. A plain notification with
 nothing to decide is a **notice**, not an agenda item (see [Notices](#notices)).
 
 **An agenda is one channel of the owner's attention** ([One channel per topic](#one-channel-per-topic)): a ferret
@@ -15,13 +15,13 @@ task's agenda, and the owner's answer there moves the task ([board.md](board.md#
 
 **A question the owner asks is answered on the agenda too.** The owner reads the agenda, not every reply, so an answer
 given only in chat can be missed. When the owner asks a question ABOUT an open item ("[re ^A163 …] what is X?"), the
-ferret answers ON that item, in the same `put` that rewrites it (the answer in `where`, or in `why` for a `-k info` item, or in `context`, plus an `answer:` line, for an item without `type:`; `fy agenda put A163 --file f`), which brings it back to the owner's list, in its old place, with an "Answer to your
+ferret answers ON that item, in the same `put` that rewrites it (the answer in `where`, or, for an older item without `type:`, in `context`, plus an `answer:` line; `fy agenda put A163 --file f`), which brings it back to the owner's list, in its old place, with an "Answer to your
 question" block above its own options, which stay visible and answerable. **A question item keeps its own answer shape
 until the ferret closes it with `done`**: the owner's answer rests it, waiting on the ferret ([States](#states)), and
 never closes it. The owner's reply never turns
-it into a Got it; only the ferret finishing it does (`fy agenda done <id> --result "<what came out>"`: [Finished](#finished-is-a-got-it)). An answer is never a separate `--kind info` item standing in for it: tapping Got it on an info item
-resolves only that info item, never the question it was about. A question the owner asks about nothing in particular
-gets one `--kind info` item holding the answer (premise = the question, ask or body = the answer, readable with no chat
+it into a Got it; only the ferret finishing it does (`fy agenda done <id> --result "<what came out>"`: [Finished](#finished-is-a-got-it)). An answer is never a separate Got it standing in for it: tapping Got it on an item that only tells
+resolves only that item, never the question it was about. A question the owner asks about nothing in particular
+gets one `type: got-it` item holding the answer (`where` = the answer, `context` = what was asked, readable with no chat
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--result` (what came out) or `--reason`: with `--reason` the item reads as **withdrawn**, never as answered; with
 `--result` it becomes a Got it whose first line says `You did not answer this: <question>`.
@@ -144,7 +144,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   Until then the closing waits on this device (`features/outbox/held-answers.ts`): an Undo puts the item, its words and its picks back and the ferret never hears of it. A page that is
   hidden, left or closed before that sends it at once; what an ended page could not send any more goes with the next one, so it is never lost. Another device loses the item when the
   machine has it. A closing tells a stopped ferret only once it runs again: it never starts one.
-- **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
+- **The title is the item's `title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
 - **Words that quote a part are a question** (that is what "Ask about this" writes): Send sends them as a message and the item stays open, also where Send is
@@ -284,18 +284,15 @@ they would want to hear about in the same place, against the same background, an
 - **Chat discussion lands in the agenda.** When the owner discusses an agenda in the main chat, the ferret links the
   agenda from its chat reply and puts the owner's words, verbatim, on the item in a tab named `Conversation` through
   `put` (the owner's rule, ^A304; 5.0 has no `log` verb to copy them). Unsure which agenda: the closest, and say so.
-- **Two standing rules, in the prompt word for word.** "Bug batch: ONE agenda, line each + where tracked." and "Owner
-  Q: answer ON it, options stay; no item: ONE `-k info`." (an owner's question about an item is answered on that
-  item and its options stay; with no item to answer on, one `info` agenda carries the answer).
+- **Two standing rules.** Bugs reported together are ONE agenda, a line each and where it is tracked. An owner's question about an
+  item is answered ON that item and its options stay; with no item to answer on, one `type: got-it` item carries the answer.
 
 **Look first, then add.** `fy agenda ls` lists the open agendas (topics and the items on them are apart: `fy topic ls`); `fy agenda add` opens a new one and does not search
 for you. A ferret reads the list, and opens a new agenda only when none passes the test above. If one does, it puts
 the new ask there.
 
-- **Two decisions.** The add warns, and still opens, when the ask looks like two decisions: the one-line ask asks two
-  questions or more, or its `-q` questions are wanted at different paces (one "now", one "next week"). The warning
-  says both rules: independent decisions belong in two agendas, dependent ones share one. The heuristic is
-  `twoDecisionSignals` in `packages/core/asks/cli/lib/two-decisions.ts`.
+- **Two decisions** with different backgrounds belong in two agendas; dependent ones share one. The ferret decides that: a file has one
+  `need`, and nothing guesses at its words.
 
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
@@ -344,17 +341,14 @@ loosening, so it needs no `fy config confirm`. The whole contract is
 
 ## Every item belongs to a task
 
-An item names the board task it is about (`task`, board-design.md §2.6). `fy agenda add --task F18` names it;
-an add that names none takes the raising session's **focus task** (`config.focusTask`) — the CLI's, a harness
-question's and a Warden escalation's alike. A session with no focus task raises an item with no task. The task
+An item names the board task it is about (`task`, board-design.md §2.6). In an item's file that is `links: {tasks: [F18]}`.
+What the daemon raises for a session (a harness question, a Warden escalation) takes that session's **focus task** (`config.focusTask`);
+a session with no focus task raises an item with no task. The task
 only derives from the agenda: the open agendas that carry it are its asks, and while one carries its open
 [task ask](#task-asks) the task is never stale — nothing is written to the task. A task never shows "waiting on
 you": its ask is on the agenda. A notice is context, never an ask.
 
-The CLI sends `task` only to a daemon that reports `agenda.task.1`; an older one refuses the whole add over the
-field, so the item is raised without it and the CLI says so. A to-do is `--todo`, and its kind is
-named `--kind todo` — "task" means a board task. The wire value stays `task`, so a released daemon keeps accepting
-the add.
+A to-do is `type: todo`; "task" means a board task. An older item stores its kind as `task`, and still reads as a to-do.
 
 ### Done · closes &F12
 
@@ -362,10 +356,10 @@ An item tied to a task can offer the owner one extra answer, **Done · closes &F
 AND closes the task, through the same shared Done the board uses (the Closed lane, the task's history, and the
 plain message to its ferret — nothing here is a second path).
 
-- **Opt in**: the daemon offers it; `fy agenda add --offer-close` is not shown yet and is refused. It is **on by default**
-  for a to-do (`--kind todo`) or a review on a task that is in the board's to-test lane when the item is raised —
+- **The daemon offers it**; no command asks for it. It is **on by default**
+  for a to-do or a review on a task that is in the board's to-test lane when the item is raised —
   the lane `release.published` enters ("Released"), the one notion the board's lane facts already use. A
-  notice never offers it, and an add that names no task (and the session has no focus task) is refused the flag.
+  notice never offers it, and an add that names no task (and the session has no focus task) never has it.
 - **Where it sits**: one more answer in the one A/B/C row, in the → slot while the task gave fewer than three
   answers and in the full-width row otherwise. It is tap only: no swipe and no arrow reaches it, so a swipe
   can never close a task.
@@ -396,7 +390,7 @@ The owner is asked about one thing **once**:
 
 - **One agenda carries a task's ask.** The daemon puts it on the agenda that already carries the task rather than
   opening another (above), and a second open copy of the same ask is withdrawn.
-- **A second add is refused.** `fy agenda add --task <task>` by an agent, for a task whose ask is open, answers
+- **A second add is refused.** An add by an agent whose file links a task whose ask is open answers
   `invalid`, pointing to the agenda that carries the task: on the agent's own agenda `&F12 already asks the owner on ^A3,
 which carries the task: say yours there (fy agenda put A3 --file f, with `answer:`)`, else naming that agenda and
   `fy task note F12 "<text>"`. An add with no `--task` that would take the focus task while that task is asking is
@@ -483,8 +477,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
 ### Stage, the tabs, and the detail
 
 - **`stage`** is what the item needs from the owner right now — `explainer`, `question`, `plan`, `tracker`, `test`,
-  then `done` — separate from its state (a question can rest; a tracker can need the owner). A ferret sets it with
-  `--stage` on `add`; without one it is read from the kind (`agendaStageOfKind`: info is an explainer, a
+  then `done` — separate from its state (a question can rest; a tracker can need the owner). It is read from the kind (`agendaStageOfKind`: info is an explainer, a
   permission or review a plan, a to-do a test, the rest a question).
   Every stage the item entered is kept, oldest first, in `stages` (at most 64); closing it adds `done`.
 - **THE TABS ARE THE ITEM'S LIVE DOCUMENT (&F923).** The owner: _"allow agenda's body to have TABS so they can
@@ -494,14 +487,13 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   1. **"Where we are now" — the main tab**, always first and open by default; its name is fixed and it is never
      renamed, moved or removed. It holds, in this order: the ferret's **answer to the owner's question**
      (`questionAnswer`), **decided so far** (`decided`), **still open** (`stillOpen`), then **`whereWeAre`** — full
-     Markdown (an `fy-render` block stays code on the agenda), as long and as rich as it needs to be (200,000), no longer a short status. A ferret
-     writes it whole with `--where-file <file>` (`-` reads stdin), or as points with `--where` (repeat); both together
-     are refused.
-  2. **"The full picture"** (a review's **"Reasoning"**) — `body` (`--body-file`): the report, explainer or plan.
+     Markdown (an `fy-render` block stays code on the agenda), as long and as rich as it needs to be (200,000), no longer a short status. In an item's
+     file it is `where`.
+  2. **"The full picture"** (a review's **"Reasoning"**) — `body`: the report, explainer or plan.
      It is unchanged: the gate's How to test, a notice's task and older apps all keep reading `body`. A notice draws
      it in its ask and a task gate's body is its How to test, so for those it is not a tab.
   3. **The ferret's own tabs** — `tabs: [{ id, name, body }]`, at most 6 (8 tabs in all): one per KIND of content
-     (the rule below). `--tab-file "Name=file"` makes one on `add`. A tab's `id` is its name's
+     (the rule below). In an item's file they are `tabs`. A tab's `id` is its name's
      slug at creation and stays through renames. A name is 1–32 characters on one line, with no `=`, unique ignoring
      case, never a fixed tab's (nor `main` or `body`), and never another tab's id, so a name or an id always means one
      tab: a reference is read as a name first (ignoring case), then as an id. Their words share 200,000
@@ -511,12 +503,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
     by content type, unless there's no serial dependency. for example, a long continuous report should STILL be 1 tab.
     but steps, tracking, status etc or different type of results or wtv etc can be different tabs"_. So: - **Where we are now stays the main tab.** - **Each kind of content is a tab of the ferret's own, named for what it holds**: the work's Steps, Status,
     Tracking, Results, Decisions, Risks, a second kind of result. - **Serial content is never split**: a long continuous report, explainer or argument, where each part builds on
-    the last, stays ONE tab, "The full picture". Only parts with no serial dependency on each other are split. - **One kind of content is one tab**: a ferret never invents tabs to fill the row. - **With everything in tabs of its own, the body may stay empty** (an empty tab is not drawn). - **The daemon hints, never refuses**: `add` prints "the body has N sections in M characters: if they
-    are different kinds (steps, status, results…), give each its own tab with `agenda add --tab-file
-"Name=file"`; keep a continuous report, where each part builds on the last, as one tab" when the body is over
-    4,000 characters with 3 or more top-level (`#` or `##`) headings outside fenced code
-    (`AGENDA_MIXED_BODY_LENGTH`, `AGENDA_MIXED_BODY_SECTIONS`). Only the ferret knows whether its sections build on
-    each other, so the decision stays its own.
+    the last, stays ONE tab, "The full picture". Only parts with no serial dependency on each other are split. - **One kind of content is one tab**: a ferret never invents tabs to fill the row. - **With everything in tabs of its own, the body may stay empty** (an empty tab is not drawn). Whether two sections build on each other only the ferret knows, so the decision is its own.
   - **A tab with nothing in it is not drawn, and one tab draws no tab row**: an item with only a body reads as before.
   - **The brief previews the main tab**: the detail panel and the board's brief draw decided so far, still open, then
     **Where we are now** (`whereWeAre`), and one line **Also in the item: Decisions, Risks** naming the ferret's own
@@ -539,9 +526,8 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
     code in a tab, so use Durian's accordion part where Durian reads the tab.
     **GAP:** a fold written as a plain Markdown block (for example a fenced or directive fold block) is not built; it would
     take a remark plugin that turns that block into a `<details>` the agenda segment renders, with its own tests.
-  - `fy agenda --help` and `add --help` say this whole (`AGENDA_BODY_RULE`); the Agenda-mode prompt
-    says it in short.
-- **`detail`** (`--detail`) is the context explained from zero, for a reader new to the topic; the app draws it
+  - `fy agenda guide` shows a good item; the Agenda-mode prompt says the rule in short.
+- **`detail`** is the context explained from zero, for a reader new to the topic; the app draws it
   folded away.
 
 The app draws them in the item view ([The item view](#the-item-view)): the stage on the head's chip, the tabs under
@@ -626,7 +612,7 @@ fields. **A chat reply is not a turn at all: it rests the item** (stored as `par
 ## Handing it back
 
 On the ferret's turn there are two ways out. An item RESTING on the owner's reply or answer (see [States](#states))
-is off their list: a `fy agenda put` with the answer in `where` (a `-k info` item: `why`; an item without `type:`: in `context`, plus an `answer:` line) brings it back to its old place. **Neither way pings the owner.**
+is off their list: a `fy agenda put` with the answer in `where` (an older item without `type:`: in `context`, plus an `answer:` line) brings it back to its old place. **Neither way pings the owner.**
 
 - `fy agenda put <id> --file f` with `answer: <text>` in the file — answer the owner on it, and rewrite what changed in the same write: it is theirs again, in its old place.
 - `fy agenda done <id> --result "<what came out>"` — finish it: it becomes a Got it. `done <id>` on an item the owner answered and `dismiss <id>` close it, once nothing more is expected.
@@ -838,14 +824,13 @@ item); the rest stay closed. It is pure and idempotent
 
 Three optional fields say how much the owner's answer matters:
 
-| Field         | Flag                     | Meaning                                              |
-| ------------- | ------------------------ | ---------------------------------------------------- |
-| `blockingNow` | `--blocking`             | The ferret is stopped until this is answered         |
-| `willBlock`   | `--will-block "<thing>"` | What it will block ("the 14:00 deploy"), ≤ 200 chars |
-| `neededBy`    | `--by "<time>"`          | When the answer is needed (an instant)               |
+| Field         | Meaning                                              |
+| ------------- | ---------------------------------------------------- |
+| `blockingNow` | The ferret is stopped until this is answered         |
+| `willBlock`   | What it will block ("the 14:00 deploy"), ≤ 200 chars |
+| `neededBy`    | When the answer is needed (an instant)               |
 
-`--by` takes an ISO time (`2026-10-29T17:00:00Z`, local when it names no offset), a wait (`in 3h`, `in 90m`,
-`in 1d`, `in 1h 30m`) or a clock time (`17:00`, its next occurrence). Anything else is refused with these forms.
+What the daemon raises and older items carry them. An item's file has no such field: a ferret says in `after` what waits for the answer.
 
 `fy agenda ls` prints them as `blocking now`, `will block` and `needed by`, under the turn.
 
@@ -1027,9 +1012,18 @@ says that nothing the ferret runs confirms it. A ferret that needs the change as
 plain to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):
 
 ```
-fy agenda add "Please review the held change to warden.yaml" --kind todo --title "Held config change" \
-  --premise "I turned on the Jev price correction in warden.yaml; it is held for you" \
-  --context "It turns on the Jev price correction; the Warden overcharges every run until it is on"
+fy agenda add --file - <<'E'
+type: todo
+newTopic: "Small questions"
+title: "Held config change"
+about: not-needed
+where: not-needed
+need: "Look at the held change to warden.yaml: Confirm it or Discard it."
+context: "I turned on the Jev price correction in warden.yaml. It is held for you. The Warden overcharges every run until it is on."
+steps: [{id: look, text: "Open Settings, then Files, then warden.yaml"}]
+tabs: not-needed
+after: "I go on once it is confirmed."
+E
 ```
 
 ### The daemon asks the owner itself
@@ -1103,18 +1097,16 @@ and the entry in the app is the only sign.
 
 `fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
 
-| Verb                                     | Does                                                                                                                                                                                      |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `add`                                    | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Refused when it repeats an open item ([Near items](#near-items-are-refused)); `--new --reason "<why>"` passes. |
-| `add --offer-close`                      | With `--task`: the owner may close the task with the same tap that resolves it.                                                                                                           |
-| `add --task <task>`                      | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                                                                 |
-| `show <id> --yaml` / `put <id> --file f` | The item as one document to edit, and the edited document written back ([Put](#put-the-item-as-one-document)).                                                                            |
-| `snooze <id>`                            | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                                                                              |
-| `unsnooze <id>`                          | The owner's: bring a snoozed or resting item back to the list now.                                                                                                                        |
-| `done <id>`                              | `--result "<text>"`: finish it (a Got it). Otherwise close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item.                       |
-| `dismiss <id>`                           | Close without answering; agents only their own. Quiet on a resting item.                                                                                                                  |
-| `ls` / `show <id>` / `history`           | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones.                               |
-| `open`, `mode`, `clear`                  | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                                                |
+| Verb                                     | Does                                                                                                                                                                |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add --task <task>`                      | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                                           |
+| `show <id> --yaml` / `put <id> --file f` | The item as one document to edit, and the edited document written back ([Put](#put-the-item-as-one-document)).                                                      |
+| `snooze <id>`                            | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                                                        |
+| `unsnooze <id>`                          | The owner's: bring a snoozed or resting item back to the list now.                                                                                                  |
+| `done <id>`                              | `--result "<text>"`: finish it (a Got it). Otherwise close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item. |
+| `dismiss <id>`                           | Close without answering; agents only their own. Quiet on a resting item.                                                                                            |
+| `ls` / `show <id>` / `history`           | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones.         |
+| `open`, `mode`, `clear`                  | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                          |
 
 ## The item page: one door
 
@@ -1160,8 +1152,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
 - **Verbs.** `fy agenda add --file f` and `fy agenda put <id> --file f` take a file with `type:`; a file without it is today's document (`put`
   keeps working for every item without a page; `add` without `type` is told what a file needs). `fy agenda show <id> --yaml` prints today's
   document and, for an item with a page, the item file with his ticks as a comment. A `fy` talking to a daemon from before the page says
-  "update the daemon" instead of a schema error. Flag-only `add` still works; refusing it for the question kinds waits for the one change that
-  also rewrites every text that teaches it.
+  "update the daemon" instead of a schema error. The flags `add` had before (`kind`, `title`, `premise` …) are gone: such a
+  line writes nothing and is answered with the whole new command, the typed words already in the file, ready to paste. Items raised with
+  them are read, answered, rewritten (`put`) and closed as before.
 - **His ticks** are `PUT /v1/agendas/:id/ticks {round, step, text, done}`: the owner or a paired device only (never a ferret, its lead included),
   only while the item is open, only for the current round and a step the item has, and `text` is the step's words EXACTLY as he saw them: a
   step that says something else now (a rewrite came first), a round that is not the current one and a step that is gone are all refused 409
@@ -1187,7 +1180,7 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 (_"make sure the chat ALWAYS update their asks, their body"_), and a document makes that one step.
 
 - **The document** holds what a person writes and nothing derived: `etag`, `kind`, `title`, `why` (the ask),
-  `recommendation`, `howToResolve`, `context` (what `add` took as `--premise`, `--context`, decided and still-open, premise first), `options` or `fields`, and `tabs` (each a `name` and a `body`, in order). No
+  `recommendation`, `howToResolve`, `context` (premise, context, decided and still-open, premise first), `options` or `fields`, and `tabs` (each a `name` and a `body`, in order). No
   state, history or raiser; the item's urgency is its own and a put keeps it. Earlier rounds of an agenda are never in the file
   (a comment line says how many and how to read them: `fy agenda show <id>`). Its file is at most `MAX_DOCUMENT_FILE_BYTES`
   (`packages/core/asks/contract/v2/document.ts`), derived from the limits of `add`.
@@ -1244,7 +1237,7 @@ would read a refusal at night. A topic or item stored with a long header before 
 writes it back (`put`, also with `--still-true about`) is told to shorten it.
 
 The limit is held only where the start text sends a ferret: the item door and the topic routes. The older doors are **not held**, on purpose and
-measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
+measured: a notice, an older item rewritten without `type:`, and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
 ### The first tab is about 80 words
@@ -1389,14 +1382,11 @@ lineage from `config.parent` and marks the actor for the state machine (`overSub
 anyone else keeps `forbidden: an agent may change the agenda only in its own session`. The change is recorded as the
 lead's. Warden escalations are not the lead's to close.
 
-`fy attention …` runs the same handlers and prints one line to stderr first
-(its text says `fy attention` is now `fy agenda`). It is hidden from help and will be removed.
-
 ## Rules the writing keeps
 
 The item is read cold, so it must stand alone: a title of about 40 characters, an ask that is a short
-title-like line (about 80 characters at most, `AGENDA_ASK_TARGET_LENGTH`; the detail goes in the body, `--body-file`), the premise, context and what is decided or still open as short bullets, every term of art
-defined with `--term`, never a secret value. The daemon lints for this and answers with advice, never a
+title-like line (about 80 characters at most, `AGENDA_ASK_TARGET_LENGTH`; the detail goes in a tab), the premise, context and what is decided or still open as short bullets, every term of art
+said in plain words where it stands, never a secret value. The daemon lints for this and answers with advice, never a
 refusal — with one exception below. Agents close their own items as soon as the reason is gone: an open item
 whose blocker has cleared is a bug.
 
@@ -1412,9 +1402,7 @@ One that fits in no sentence is given beside the text: a label, a target and a p
 ones that no always-open part names (the ask, why, where we are, the recommendation) into the item's tab **Links**, and the page
 draws that tab open under where things stand, with name, address and meaning; the papers of an item file (`links.artifacts`) stand there the
 same way. A link that stands only in a folded place (the background, a further tab), or only where words are plain (a title, a recommendation, an
-answer), is listed too. One case stays: an item that already has six tabs and no "Where we are" gets them on its first tab, which is folded. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
-with meanings) and a bare target (the only form before) are read too, and the `--json-file` form takes
-`{"label", "target", "meaning"}`. The label is read only when it looks like one: a word or two without `/`, `?`, `&`
+answer), is listed too. One case stays: an item that already has six tabs and no "Where we are" gets them on its first tab, which is folded. A link is `{"label", "target", "meaning"}`; older items hold `label=target` and bare targets, which are read too. The label is read only when it looks like one: a word or two without `/`, `?`, `&`
 or `\`, so a bare target with an `=` of its own (`https://host/page?a=b`) stays a target. A target may hold an `=`
 too (a query, `docs/a=b.md`), and an address never holds a space while a meaning is a sentence: the meaning starts
 after the last `=` whose tail holds whitespace (`Run=https://ci/run?id=7=The failing run`), and an `=` inside a
@@ -1423,8 +1411,7 @@ With no sentence, the first `=` opens the meaning (`Docs=docs/a.md=Notes`, `PR=<
 belongs to the target: a `?` comes before it (`Run=https://ci/run?id=7`) or an address comes after it
 (`Docs=docs/a=b.md`); one trailing `=` is an empty meaning. A one-word meaning after a query target
 (`Run=https://ci/run?id=7=Failing`) is the case no rule can settle: it is read whole as the target. So whenever a
-labelled link keeps an `=` in its target and no meaning was read, the CLI says so on standard error ("read … as the whole target of …; if
-"Failing" is its meaning, give the link through --json-file"), and `--json-file` gives it unambiguously. The daemon lint warns, never refuses, for a link with no meaning ("say what it is, in
+labelled link keeps an `=` in its target and no meaning was read, the link reads without a meaning. The daemon lint warns, never refuses, for a link with no meaning ("say what it is, in
 plain words") and for an address that stands in the text with no words. An item raised before links were kept shows only those in its text. The daemon reports `agenda.link-meaning.1` on
 `GET /v1/health`; the CLI sends a meaning only to a daemon that lists it, and when the daemon lacks it (or its
 features cannot be read) sends each link as `label=target` and says it could not confirm the daemon takes link
@@ -1439,11 +1426,11 @@ idea per line. `fy agenda add` warns, never blocks, when a segment is a single p
 280 characters (`AGENDA_SEGMENT_PARAGRAPH_LENGTH` in `@ferretry/protocol`), saying to split it into short points
 or bold the answer first. Lists, tables, headings and fenced code are not counted as paragraphs.
 
-**No Markdown headings in the ask or a segment.** A `#` heading draws as a huge title inside an item (the "What I need from you" item read as one wall of H1s), so the ask and every segment — premise, context, decided, still-open, question answer, impact, recommendation and option details — are short points or a bold lead, never `# …` to `###### …`. `fy agenda add` warns, never blocks, when the ask is over about 80 characters (saying to move the detail to `--body-file` or `--context`) and when the ask or any of those segments holds a heading line (outside fenced code; `#812` is a reference, not a heading). `--body-file` is left alone: it is where longer instructions go.
+**No Markdown headings in the ask or a segment.** A `#` heading draws as a huge title inside an item (the "What I need from you" item read as one wall of H1s), so the ask and every segment — premise, context, decided, still-open, question answer, impact, recommendation and option details — are short points or a bold lead, never `# …` to `###### …`. `fy agenda add` warns, never blocks, when the ask is over about 80 characters (saying to move the detail away) and when the ask or any of those segments holds a heading line (outside fenced code; `#812` is a reference, not a heading). A tab's text is left alone: it is where longer instructions go.
 
-**A bunch of bugs or asks heard at once is not a pile of new items.** When the owner reports several bugs, or asks several things in one message, an interactive (Agenda-mode) ferret adds each to the agenda it belongs with, by the three-part test ([One channel per topic](#one-channel-per-topic)), and opens a new one only for what fits none. The prompt says it in one line — "Bug batch: ONE agenda, line each + where tracked." — a line per bug and where each is tracked. Sub-ferrets do not (Agenda mode is left out of their prompt) and report to their lead instead. The rule follows from the test the Agenda-mode instruction teaches (`AGENDA_INSTRUCTION`).
+**A bunch of bugs or asks heard at once is not a pile of new items.** When the owner reports several bugs, or asks several things in one message, an interactive (Agenda-mode) ferret adds each to the agenda it belongs with, by the three-part test ([One channel per topic](#one-channel-per-topic)), and opens a new one only for what fits none. The item holds a line per bug and where each is tracked. Sub-ferrets do not (Agenda mode is left out of their prompt) and report to their lead instead. The rule follows from the test the Agenda-mode instruction teaches (`AGENDA_INSTRUCTION`).
 
-**A body over 200,000 characters is refused, never trimmed.** `body`, `questionAnswer`, `whereWeAre` and `detail` take at most `MAX_AGENDA_BODY_LENGTH`, `MAX_AGENDA_WHERE_LENGTH` and `MAX_AGENDA_FOLDED_DETAIL_LENGTH` (200,000 each), and a step at most `MAX_AGENDA_STEP_LENGTH` (16,000); the ferret's own tabs (&F923) at most `MAX_AGENDA_TABS_LENGTH` (200,000) together, refused "the tabs together" the same way. One schema (`longProse`, `packages/protocol/src/lib/agenda.ts`) enforces it for every path that takes one — `agenda add`, `agenda patch`, `--body-file`, `--json-file` and the daemon's own check — so the CLI refuses before it sends and the daemon refuses with the same words: _the body is 200,001 characters; the most is 200,000. Do not trim it: put the full report in a file or artifact, add it with --link, and keep the body to the current state and the choice._ Nothing is ever cut to fit: a trimmed report loses its sections. The body is the live document of the current state, not an archive: what no longer bears on the item moves behind a link. The same holds for a gate item's body (the item's _How to test_): over the cap, the body says how long it is and points at the item instead of showing a cut-off copy. The Agenda-mode instruction carries the one-line version.
+**A body over 200,000 characters is refused, never trimmed.** `body`, `questionAnswer`, `whereWeAre` and `detail` take at most `MAX_AGENDA_BODY_LENGTH`, `MAX_AGENDA_WHERE_LENGTH` and `MAX_AGENDA_FOLDED_DETAIL_LENGTH` (200,000 each), and a step at most `MAX_AGENDA_STEP_LENGTH` (16,000); the ferret's own tabs (&F923) at most `MAX_AGENDA_TABS_LENGTH` (200,000) together, refused "the tabs together" the same way. One schema (`longProse`, `packages/protocol/src/lib/agenda.ts`) enforces it for every path that takes one — `agenda add`, `agenda put` and the daemon's own check — so the CLI refuses before it sends and the daemon refuses with the same words: _the body is 200,001 characters; the most is 200,000. Do not trim it: put the full report in a file or artifact, add it as a link, and keep the body to the current state and the choice._ Nothing is ever cut to fit: a trimmed report loses its sections. The body is the live document of the current state, not an archive: what no longer bears on the item moves behind a link. The same holds for a gate item's body (the item's _How to test_): over the cap, the body says how long it is and points at the item instead of showing a cut-off copy. The Agenda-mode instruction carries the one-line version.
 
 **A segment never draws a heading.** A Markdown heading (`#` … `######`) a ferret writes inside any segment is drawn
 as bold text at the segment's own size, never an h1–h6: the item's own labels (Premise, Context, **What I need from
@@ -1458,13 +1445,11 @@ does every other item head (an item to test in the Inbox). List rows keep their 
 ("ferret · task · item · machine") puts a dot only between parts that have words (`joinMeta`): a missing part leaves no
 leading, trailing or doubled dot.
 
-**The premise and the context are required.** They are what a cold reader starts from — what is going on, and
-the facts around it — so every NEW item a ferret raises must carry both:
+**The context is required.** It is what a cold reader starts from: what is going on, and
+the facts around it. So every NEW item that asks must carry it:
 
-- `fy agenda add` refuses without `--premise` and `--context` (or the same fields in `--json-file`), naming
-  the flag that is missing, before anything is sent. A blank one counts as missing.
-- The daemon refuses the same raise from a ferret (`invalid`, naming the missing field), so a client that
-  skips the CLI cannot skip the rule (`agendaBriefRequiredProblems` in `@ferretry/protocol`).
+- The daemon refuses an item file without it once, saying what to write (`packages/core/asks/daemon/lib/topics/context-needed.ts`).
+- `fy agenda add` refuses a file with a part still marked `FILL IN:`, naming it, before anything is sent.
 - **Exempt:** a notice (`fy notify`, read rather than answered); an item the daemon or the Warden raises (a
   lane proposal, a harness prompt, a handover, a Warden escalation), which writes its own words; an item the
   owner raises in the app, which is only warned about.
@@ -1478,7 +1463,7 @@ Every item wears one chip that says what the OWNER does with it, in plain words.
 Inbox chip, the item header and the row's meta line read it; the app keeps only the tone. The open item's head says
 its STAGE instead ([The item view](#the-item-view)), which is what it needs from the owner right now.
 
-| Kind (`--kind`)   | Chip     | The owner…                                      |
+| Kind              | Chip     | The owner…                                      |
 | ----------------- | -------- | ----------------------------------------------- |
 | `reply`           | Question | answers in words                                |
 | `choice`, `yesno` | Decision | picks an option                                 |
@@ -1644,17 +1629,17 @@ from you**. It holds exactly the ask and
 ends with one plain instruction, so the owner always knows what to do. The ask itself is a short **bold line at body size** — never heading-sized, however long it is; a long ask wraps
 and the item stays the item:
 
-| Kind (`--kind`)                     | The segment shows                                   | The buttons                                                         |
-| ----------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------- |
-| `choice`                            | ONE question, then each option with what it means   | the options (three on the row), recommended tagged                  |
-| `yesno`                             | one yes-or-no question                              | No · Yes (always: No ←, Yes →)                                      |
-| `permission`                        | what is being approved, and its effect (`--impact`) | Approve · Deny                                                      |
-| `review`                            | what to review (`--link`)                           | Approve · Request changes                                           |
-| `reply`, one question               | the question                                        | none: "Type your answer below."                                     |
-| `reply`, several questions or a mix | a numbered list of each answer wanted               | none: "Reply with your answers below, numbered. Skip any you like." |
-| `form`                              | numbered fields, each answered where it is asked    | none: the item's fields, the reply box, one Send                    |
-| `todo`                              | the steps, numbered, each ticked                    | Mark as done                                                        |
-| `info`, and a notice                | the message                                         | Got it (quiet: a bare Got it does not wake the ferret)              |
+| Kind                                | The segment shows                                 | The buttons                                                         |
+| ----------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------- |
+| `choice`                            | ONE question, then each option with what it means | the options (three on the row), recommended tagged                  |
+| `yesno`                             | one yes-or-no question                            | No · Yes (always: No ←, Yes →)                                      |
+| `permission`                        | what is being approved, and its effect            | Approve · Deny                                                      |
+| `review`                            | what to review                                    | Approve · Request changes                                           |
+| `reply`, one question               | the question                                      | none: "Type your answer below."                                     |
+| `reply`, several questions or a mix | a numbered list of each answer wanted             | none: "Reply with your answers below, numbered. Skip any you like." |
+| `form`                              | numbered fields, each answered where it is asked  | none: the item's fields, the reply box, one Send                    |
+| `todo`                              | the steps, numbered, each ticked                  | Mark as done                                                        |
+| `info`, and a notice                | the message                                       | Got it (quiet: a bare Got it does not wake the ferret)              |
 
 - **A button says its option's short label** ("No", "Only blockers"): never its description, never a bare letter.
   Markdown in a label is read as plain words. A label longer than 24 characters (20 on a row of three) is cut at a
@@ -1665,7 +1650,7 @@ and the item stays the item:
   hints and `fy agenda list` say the same words, through one function. The options list may name long options by
   letter; the buttons never do.
 - **Options are only for a choice; steps only for a to-do.** Several questions, or a question mixed with anything
-  else, are `--kind reply` with one `--question` each: never option buttons. The owner answers them in one reply, by
+  else, are a form with one field each: never option buttons. The owner answers them in one reply, by
   number, and may skip any (&F922). When the questions are a ferret's own question form (a harness prompt), the
   daemon reads a plain numbered reply (`1. EU`, then `3. yes`; a number with nothing, `skip` or `skipped` after it
   counts as skipped) as well as the board's own `1. <question>` then `→ <answer>` shape, and fills a skipped question in the
@@ -1675,35 +1660,28 @@ and the item stays the item:
   the owner in the composer when it is empty. Where no composer is at hand (the Sessions page's compact item), the
   item says to type the changes in the message box instead.
 - **Swipes are the visible buttons only.** An item answered in words swipes nowhere except ↓ Skip.
-- **It is enforced where an item is raised.** `fy agenda add` refuses a raise that mixes shapes before anything is
-  sent, and the daemon refuses the same raise from a ferret (`invalid`), each naming the shape to write instead —
-  "several questions → write them as a numbered list for the owner to answer in the reply: one --question each,
-  --kind reply; no --option". Only a to-do takes steps. The daemon's and the
+- **It holds where an item is written.** An item's file has one `type`, and the schema takes only what that type has: options for a choice,
+  fields for a form, steps for a to-do. The daemon's and the
   Warden's own raises keep their fixed shapes, and a notice and a confirmation have theirs.
 - **An item already on the board reads in its shape too**, from its stored fields (`agendaShape`): an old item with
   several questions loses its per-question pickers (any options it had are said in words), an old to-do keeps only
   Mark as done (and a Skip its ferret added), and an old choice that also had steps is a mix, answered in words.
-- **One source of truth.** The rules and their words live in `packages/protocol/src/lib/agenda-shape.ts`: the line
-  every ferret's prompt carries (`AGENDA_SHAPE_LINE`, inside `AGENDA_INSTRUCTION`), the `fy agenda add --help` table
-  with an example per kind (`agendaShapeHelp`), the refusals (`AGENDA_SHAPE_ERRORS`, `agendaShapeProblems`) and the
-  owner's instruction lines (`AGENDA_SHAPE_LEADS`). Change the wording there, never at a surface.
+- **One source of truth.** The shapes are `ItemCreateSchema` (`packages/core/asks/contract/v2`), and `fy agenda guide` shows one of each.
 
 ### Forms
 
-A **form** (`--kind form`) is several structured answers at once. Its `fields` are an ordered list, one per question:
+A **form** is several structured answers at once. Its `fields` are an ordered list, one per question:
 
-| Field type (`--field`)                 | Drawn as                               | Answer                       |
+| Field type                             | Drawn as                               | Answer                       |
 | -------------------------------------- | -------------------------------------- | ---------------------------- |
 | `one` (options `Label: meaning`, 2–12) | radio buttons, each with what it means | the chosen label             |
 | `many` (options as above)              | checkboxes                             | the chosen labels            |
 | `yesno`                                | a No \| Yes segment                    | `Yes` or `No`                |
 | `text`                                 | "Type it below."                       | whatever the reply box holds |
 
-Write a field as `--field "id|type|Question|option|option…"`, one flag per field, in order: `--field "1|one|Which region?|EU: data
-stays in Europe|*US: cheapest"` is a pick-one with two options. A leading `*` on an option (or `*Yes` / `*No` on a yes/no) marks the
-recommended value; a trailing `optional` segment is still accepted (every field may stay empty); `Name~Question` sets the short word the numbered
-answer uses (`Region~Which region?` → "1. Region: EU"). The same list can be the `fields` of a `--json-file`. Ids are short and
-unique (`1`, `region`); a pick-one or pick-many needs 2–12 options, a text field none.
+In an item's file a field is `{id, type, label, options: [{label, description}]}`. An id begins with a letter and is unique in the form; a pick-one or
+pick-many needs 2–12 options, a text field none. An older form may hold a recommended value and a short name for a field (`Region~Which region?` →
+"1. Region: EU"); both still read.
 
 - **One Send.** The item's fields and the reply box are one answer. Send combines them — "1. Region: EU · 2. Alerts: Page, Mail · 3. Restart: Yes · 4. <typed text>" — and delivers that to the ferret as the answer to the item. A form that has no `text`
   field sends the typed words as a note instead.
@@ -2083,7 +2061,7 @@ names one that has no test in this tree. The items the app shows are proved by t
 
 | #   | The claim (the spec's words)                                                                                                                                                                                                                                                                                                                                                                                                         | Proved by                                                                                                                                                                                                                                                                                                                     |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | A ferret only opens an agenda when no open one passes the 3-part test. Otherwise it adds to the closest.                                                                                                                                                                                                                                                                                                                             | The prompt teaches it (`packages/plugins/runtimes/tests/unit/lib/account-fixed-layer.test.ts`); the two-decisions warning: `packages/core/asks/tests/unit/cli/two-decisions.test.ts`. **GAP:** the search-first choice is taught, not enforced.                                                                               |
+| 1   | A ferret only opens an agenda when no open one passes the 3-part test. Otherwise it adds to the closest.                                                                                                                                                                                                                                                                                                                             | The prompt teaches it (`packages/plugins/runtimes/tests/unit/lib/account-fixed-layer.test.ts`); **GAP:** the search-first choice is taught, not enforced.                                                                                                                                                                     |
 | 2   | Things that depend on each other are always in one agenda.                                                                                                                                                                                                                                                                                                                                                                           | `packages/core/asks/tests/unit/daemon/protocol/agenda-task-asks.test.ts` (a task that already asks points the second ask at its agenda); `packages/plugins/board/tests/unit/board/gate-edges.test.ts`                                                                                                                         |
 | 3   | A Needs you item notifies you and opens straight at its ask. A Resting item never buzzes you.                                                                                                                                                                                                                                                                                                                                        | `packages/plugins/agenda/tests/unit/daemon/buzz.test.ts` (one push, blockers first; none for Resting or snoozed); the queue: `packages/core/asks/tests/unit/daemon/protocol/agenda-state.test.ts`                                                                                                                             |
 | 4   | Any reply or answer from you moves the item to Resting ("waiting on <ferret>") and out of Needs you. It comes back only when the ferret asks something NEW on it (an answered item object, [Finished](#finished-is-a-got-it)); a question you asked on an old-kind item comes back with the ferret's answer. About 30 minutes of ferret silence gets a Warden nudge. Needs you never lists an agenda twice, and puts blockers first. | `packages/core/asks/tests/unit/daemon/protocol/agenda-state.test.ts` (reply and owner answer rest it; the ferret's answer returns it); `packages/core/asks/tests/unit/daemon/topics/stays-asleep.test.ts` (what wakes an answered item); `packages/plugins/agenda/tests/unit/daemon/rest-nudge.test.ts` (the 30-minute nudge) |
@@ -2097,10 +2075,8 @@ names one that has no test in this tree. The items the app shows are proved by t
 | 12  | The board shows public tasks by default, each linked to its PRs and approvals.                                                                                                                                                                                                                                                                                                                                                       | **GAP:** each linked to its PRs and approvals has no test here; the board: `packages/plugins/board/tests/unit/app/board-human.test.ts`                                                                                                                                                                                        |
 | 13  | One agenda can go from explainer to question to plan to tracker to test, with its type showing the current stage, and the history keeps each stage.                                                                                                                                                                                                                                                                                  | **GAP:** a patch keeps the kind, so the stage shown does not move; each patch is a version row, `packages/core/asks/tests/unit/daemon/routes/agenda-patch.test.ts`. The stage chain: `packages/core/asks/tests/unit/daemon/protocol/agenda-state.test.ts`                                                                     |
 
-**A long report reaches the item through `add`.** The main tab, "Where we are now", is written whole from a file
-(`fy agenda add --where-file`, up to 200,000 characters), the report is "The full picture" (`--body-file`, item 8),
-and a part that changes on its own is a tab of the ferret's own (`--tab-file "Name=file"`); every one is read back
-whole with `fy agenda show <id> --tab <name>`. (&F923)
+**A long report reaches the item through its tabs.** `where` is short; a report, and a part that changes on its own, is a tab of the item's file
+(`tabs: [{id, title, body}]`); every one is read back whole with `fy agenda show <id> --tab <name>`. (&F923)
 
 The teaching that makes a ferret follow these rules is pinned by
 `packages/plugins/runtimes/tests/unit/lib/account-fixed-layer.test.ts`.
@@ -2121,8 +2097,7 @@ before reads every item. The request fields are refused as malformed by a daemon
 checks it first and says the daemon needs an update: `stage`, `whereWeAre` and `detail` need
 `agenda.channel.1`; an answer's `askVersion`, and a Done or Skip's, need
 `agenda.asks.1`; a link's `meaning` needs `agenda.link-meaning.1`; an item's
-`tabs` need `agenda.tabs.1` (`--where-file` only writes `whereWeAre`, so it needs nothing more
-than the channel).
+`tabs` need `agenda.tabs.1`.
 
 ### The channel header
 

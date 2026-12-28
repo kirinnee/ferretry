@@ -3,8 +3,8 @@ import { agendaReference } from './reference.ts';
 
 /**
  * `fy agenda show <id> --tab <name>`: one tab's words exactly as written, so a ferret can change them and write the tab
- * back whole. `main` (or its name) is what `--where-file` wrote; `body` (or its name) is the `--body-file`; any other
- * name or id is a tab of the ferret's own.
+ * back whole. `main` (or its name) is where the item stands now; `body` (or its name) is the full picture of an older item; any
+ * other name or id is a tab of the ferret's own.
  */
 export const tabText = (item: AgendaItem, ref: string): string => {
   const tabs = agendaTabs(item);

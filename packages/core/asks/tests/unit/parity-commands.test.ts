@@ -63,7 +63,7 @@ describe('the verbs Agenda owns for the items on a board', () => {
 
   test('V-0032 fy agenda answer is gone: it says to put the answer in the rewritten item', async () => {
     const t = run();
-    expect(await t.verb('agenda answer <id> <text...>', ['A3', 'It', 'is', 'eu-west'])).toBe(1);
+    expect(await t.verb('agenda answer <id> <text...>', ['A3', 'It', 'is', 'eu-west'])).toBe(2);
     expect(t.err.join('')).toContain('fy agenda put <id> --file f');
     expect(t.posted()).toEqual([]);
   });

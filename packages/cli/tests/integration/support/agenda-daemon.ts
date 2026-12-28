@@ -31,7 +31,7 @@ export interface Board {
  * An item as the versions before stored it (a `reply`, raised with flags): `fy agenda add` writes none any more, but a home that was updated
  * holds them, so they are still read, answered and closed. Sent as the ferret, over the road the old command took.
  */
-export const olderItem = async (daemon: RealDaemon, ferret: string, title: string) => {
+export const olderItem = async (daemon: RealDaemon, ferret: string, title: string, asked: object = {}) => {
   const sent = await daemon.call(
     'POST',
     `/v1/ferrets/${ferret}/agenda`,
@@ -47,6 +47,7 @@ export const olderItem = async (daemon: RealDaemon, ferret: string, title: strin
       context: 'Two regions are near',
       howToResolve: 'Answer this item on the agenda (it records who answered).',
       ask: { kind: 'open-question' },
+      ...asked,
     },
     { authorization: `Bearer ${daemon.tokenOf(ferret)}`, 'x-fy-request-id': crypto.randomUUID() },
   );

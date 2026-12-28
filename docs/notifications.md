@@ -23,7 +23,6 @@ nobody's turn. The summary is the whole notification; `--body` is the longer rea
 - A notice only moves the **Inbox badge**. It clears when the owner reads it.
 - `--ping` ALSO buzzes the phone, once. It is for the rare notice that cannot wait for the Inbox.
 - Progress and finishing are never notices. A ferret that is only waiting, or has just finished, tells nobody.
-- `fy attention notify` is the same command under its old name (deprecated, like the rest of `fy attention`).
 - A notice's summary cannot be exactly `agenda`: `fy notify agenda` is the mode switch below.
 
 A lead is told this rule only while the Agenda plugin is off (`packages/core/asks/instructions/notify.md`, quoted verbatim). With the agenda on no notice is

@@ -65,8 +65,15 @@ describe('fy agenda item verbs', () => {
     const [first, ...rest] = TRACK_ASK_COMMAND.split('\n');
     should(first).equal("fy agenda add --file - <<'E'");
     should(rest.at(-1)).equal('E');
+    const item = rest.slice(0, -1).join('\n');
+    // Pasted unread it is refused by its first gap: the owner never reads a hole.
+    const unread = world();
+    unread.world.host.readText = async () => item;
+    should(await runFy(['agenda', 'add', '--file', '-'], unread.world)).equal(1);
+    should(unread.io.stderr()).containEql('write where first: "FILL IN:" still stands there');
+    should(unread.transport.sent.filter(request => request.method === 'POST')).deepEqual([]);
     const { world: w, io, transport } = world();
-    w.host.readText = async () => rest.slice(0, -1).join('\n');
+    w.host.readText = async () => item.replaceAll('FILL IN: ', '');
     await runFy(['agenda', 'add', '--file', '-'], w);
     // Nothing of it is refused on the way: it is sent as an item (what this stand-in answers does not count).
     should(io.stderr()).not.match(/unknown option|does not parse|is not|missing/u);
@@ -89,7 +96,7 @@ describe('fy agenda item verbs', () => {
       ],
       w,
     );
-    should(code).equal(1);
+    should(code).equal(2);
     should(io.stderr()).containEql('title: "Pick a colour"');
     should(io.stderr()).containEql('need: "Which colour?"');
     should(io.stderr()).containEql('context: "The badge is plain. It ships Friday."');

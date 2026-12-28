@@ -137,10 +137,12 @@ const TYPED: readonly (readonly [name: string, raw: readonly string[], item: Rec
         {
           id: 'q1',
           type: 'one',
+          name: 'Region',
           label: 'Which region?',
           options: [{ label: 'EU', description: 'stays here' }, { label: 'US' }],
+          recommended: ['EU'],
         },
-        { id: 'restart', type: 'yesno', label: 'OK to restart?' },
+        { id: 'restart', type: 'yesno', label: 'OK to restart?', recommended: ['Yes'] },
         { id: 'more', type: 'text', label: 'Anything else?' },
       ],
     },
@@ -148,7 +150,13 @@ const TYPED: readonly (readonly [name: string, raw: readonly string[], item: Rec
   [
     'a word that only tells',
     ['The badge is blue now', '-k', 'info', '-t', 'Badge'],
-    { type: 'got-it', where: 'The badge is blue now', need: 'Press Got it.', after: 'Nothing more.' },
+    {
+      type: 'got-it',
+      where: 'The badge is blue now',
+      need: 'Press Got it.',
+      context: 'not-needed',
+      after: 'Nothing more.',
+    },
   ],
 ];
 
@@ -162,9 +170,8 @@ describe('fy agenda add with the flags it had before', () => {
       expect(said.command).toBe("fy agenda add --file - <<'E'");
       expect(said.item).toMatchObject(item);
       expect(said.after).toBe('');
-      const gaps = said.item.type === 'got-it' ? ['context'] : [];
-      const open = Object.entries(said.item).filter(([, value]) => JSON.stringify(value).includes(FILL_IN));
-      expect(open.map(([key]) => key)).toEqual(gaps);
+      expect(JSON.stringify(said.item)).not.toContain(FILL_IN);
+      expect(said.item.tabs).toBe('not-needed');
       // What the daemon asks of an item: its schema, a context, and a short first tab.
       const parsed = ItemCreateSchema.parse({ item: said.item });
       expect(contextProblem(parsed.item as never)).toBeUndefined();
@@ -207,19 +214,116 @@ describe('fy agenda add with the flags it had before', () => {
     const long = 'The badge has a story of its own that goes on. '.repeat(20).trim();
     const { item } = answered('Which colour?', '-t', 'Badge', '--premise', 'The badge is plain', '-c', long);
     expect(item.context).toStartWith(FILL_IN);
-    expect(item.tabs).toEqual([{ id: 'more', title: 'More', body: `The badge is plain\n\n${long}` }]);
-    const step = 'Turn the key slowly to the left. '.repeat(6).trim();
-    expect(answered('Open it', '--step', step).item.steps).toEqual([
-      { id: 's1', text: `${step.slice(0, 119)}…`, detail: step },
+    expect(item.tabs).toEqual([
+      { id: 'more', title: 'More', body: `What is so: The badge is plain\n\nContext: ${long}` },
     ]);
+    const step = 'Turn the key slowly to the left. '.repeat(6).trim();
+    const todo = answered('Open it', '--step', step).item;
+    expect(todo.steps).toEqual([{ id: 's1', text: `${step.slice(0, 119)}…` }]);
+    expect(todo.tabs).toEqual([{ id: 'more', title: 'More', body: `Step: ${step}` }]);
   });
 
   test('what an item has no field for is named, never dropped in silence', () => {
     const said = answered('Which?', '--blocking', '--by', 'in 3h', '--body-file', 'b.md', '-s', 'f2', ...BRIEF);
     expect(said.after).toBe(
-      'Not in it, an item has no such field: --blocking, --by, --body-file, --session. Say in the item what they still need of it.',
+      'Not in it, an item has no such field: --blocking, --by "in 3h", --body-file "b.md", --session "f2". Say in the item what they still need of it.',
     );
     expect(said.item.need).toBe('Which?');
+    expect(answered('Which?', '-k', 'legal', '--task', 'later', '--reason', 'new one', ...BRIEF).after).toContain(
+      '--kind "legal", --task "later", --reason "new one"',
+    );
+  });
+
+  /** Every way words were lost unsaid in the first version: each typed word is read back out of the printed item. */
+  const long = (words: string): string => `${words} ${'and so on, for the shop by the river '.repeat(12)}the end`;
+  const LOST: readonly (readonly [name: string, raw: readonly string[], texts: readonly string[]])[] = [
+    [
+      'free words beside --ask',
+      ['Release of Friday', '--ask', 'Say if it goes out'],
+      ['Release of Friday', 'Say if it goes out'],
+    ],
+    [
+      'free words beside --title and --ask',
+      ['It is the second try', '-t', 'Release', '--ask', 'Say if it goes out'],
+      ['It is the second try', 'Release', 'Say if it goes out'],
+    ],
+    [
+      'a summary beside an ask',
+      ['--summary', 'The old lamp is broken', '--ask', 'Say if I buy one'],
+      ['The old lamp is broken', 'Say if I buy one'],
+    ],
+    ['a long ask', [long('Which colour'), '-t', 'Badge', ...BRIEF], [long('Which colour')]],
+    [
+      'a long word that only tells',
+      [long('The badge is blue'), '-k', 'info', '-t', 'Badge'],
+      [long('The badge is blue')],
+    ],
+    ['a long title', ['Which?', '-t', long('Badge')], [long('Badge')]],
+    [
+      'more than twelve steps',
+      ['Move house', ...Array.from({ length: 15 }, (_, at) => ['--step', `Carry box number ${at + 1} up`]).flat()],
+      Array.from({ length: 15 }, (_, at) => `Carry box number ${at + 1} up`),
+    ],
+    [
+      'a long reason of an option',
+      ['Which?', '-o', `Blue: ${long('calm')}`, '-o', 'Red'],
+      [long('calm'), 'Blue', 'Red'],
+    ],
+    [
+      'a long reason under a long label',
+      ['Which?', '-o', `The light blue one: ${'calm sea '.repeat(26).trim()}`, '-o', 'Red'],
+      ['The light blue one', 'calm sea '.repeat(26).trim()],
+    ],
+    ['questions beside options', ['Which?', '-o', 'Blue', '-o', 'Red', '-q', 'How wide is it?'], ['How wide is it?']],
+    ['questions beside steps', ['Do it', '--step', 'Open it', '-q', 'How wide is it?'], ['How wide is it?']],
+    [
+      'more questions than a form holds',
+      ['Tell', ...Array.from({ length: 13 }, (_, at) => ['-q', `Is box ${at + 1} up?`]).flat()],
+      ['Is box 13 up?'],
+    ],
+    [
+      'a pick that is no option',
+      ['Which?', '-o', 'Blue', '-o', 'Red', '--recommend', 'Green', '--recommend-why', 'It fits'],
+      ['Green', 'It fits'],
+    ],
+    [
+      'a pick among four options',
+      ['Which?', '-o', 'A', '-o', 'B', '-o', 'C', '-o', 'D', '--recommend', 'B', '--recommend-why', 'B is near'],
+      ['B is near'],
+    ],
+    ['a field with one option', ['Tell', '--field', 'x|one|Which region?|EU: stays here'], ['EU', 'stays here']],
+    [
+      'the same flag twice',
+      ['--ask', 'The first ask', '--ask', 'The second ask', '-t', 'One', '-t', 'Two'],
+      ['The first ask', 'One'],
+    ],
+  ];
+  for (const [name, raw, texts] of LOST)
+    test(`no word is lost unsaid: ${name}`, () => {
+      const said = answered(...raw);
+      const all: string[] = [];
+      JSON.stringify(said.item, (_, value: unknown) => {
+        if (typeof value === 'string') all.push(value.replaceAll(/\s+/gu, ' '));
+        return value;
+      });
+      for (const text of texts) expect(all.join('\n')).toContain(text.replaceAll(/\s+/gu, ' '));
+      if (said.item.tabs !== 'not-needed')
+        expect(said.after).toStartWith('The tab "More" holds whole what had no short place');
+      // It is still an item, and what is cut or missing is marked: such a file is refused by `add` until the ferret wrote it.
+      expect(ItemCreateSchema.safeParse({ item: said.item }).error).toBeUndefined();
+    });
+
+  test('a long ask is never sent cut: the item waits for a short one, also one that only tells', () => {
+    for (const [kind, field] of [
+      ['reply', 'need'],
+      ['info', 'where'],
+    ] as const)
+      expect(answered(long('The badge is blue'), '-k', kind, '-t', 'Badge').item[field]).toStartWith(FILL_IN);
+  });
+
+  test('words longer than one tab go on in the next', () => {
+    const { item } = answered('Which?', '-c', 'word '.repeat(9_000).trim());
+    expect((item.tabs as { id: string }[]).map(tab => tab.id)).toEqual(['more', 'more-2', 'more-3']);
   });
 
   test('--new keeps its reason, safe in a shell; words that look like flags stand behind --', () => {

@@ -67,10 +67,10 @@ describe('fy agenda put: a stored item of today, rewritten whole', () => {
 
     // 6. The removed verbs say what to run, and change nothing.
     const answer = await daemon.fy(FERRET, ['agenda', 'answer', id, 'hello']);
-    should(answer.code).equal(1);
+    should(answer.code).equal(2);
     should(answer.err).containEql('fy agenda put <id> --file f');
     const patch = await daemon.fy(FERRET, ['agenda', 'patch', id, '--file', file]);
-    should(patch.code).equal(1);
+    should(patch.code).equal(2);
     should(patch.err).containEql('fy agenda put');
     should(await openIds(FERRET)).containEql(id);
   });
