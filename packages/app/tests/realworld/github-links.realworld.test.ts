@@ -247,9 +247,16 @@ describe('the text of a pull request and of an issue', () => {
         await sides.nth(0).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
         for (const side of [sides.nth(0), sides.nth(1)]) {
           expect(await side.locator('img, iframe, a[data-fy-reference]').count()).toBe(0);
-          expect(await side.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual([
-            'https://example.com/pump-book',
-          ]);
+          // One link leads out; the only others are the headings' own, to a place in this same text.
+          const leads = await side.evaluate(root =>
+            [...root.querySelectorAll('a')].map(link => {
+              const to = link.getAttribute('href') ?? '';
+              return to.startsWith('#') && root.querySelector(`[id="${to.slice(1)}"]`) !== null
+                ? 'its own heading'
+                : to;
+            }),
+          );
+          expect(leads).toEqual(['its own heading', 'https://example.com/pump-book']);
           const said = await side.innerText();
           for (const words of [
             '(https://example.com/pump-book)',
