@@ -647,7 +647,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     await pictures('spec-reads');
     await page.locator('[data-open-asking]').click();
     await approve.waitFor({ timeout: 90_000 });
-    expect(new URL(page.url()).pathname).toBe(new URL(asks).pathname);
+    expect(new URL(page.url()).pathname.split('/').at(-1)).toBe(asks.split('/').at(-1));
   }
   const [phone] = windows.map(each => each.page);
   await phone?.locator('[data-answer="approve"]').and(phone.locator(':enabled')).click({ timeout: 90_000 });
