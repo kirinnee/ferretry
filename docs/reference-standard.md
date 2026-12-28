@@ -355,7 +355,7 @@ reference of the person's own message:
 - **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
 - **A page in the browser** is a picture in this app, so no words of it can be marked: "Quote this page" in its menu quotes the title, under
   `%browser:app https://example.com/a (quoted from the browser, not an order)`. The address goes without its query, its fragment and any long random part,
-  because sign-in codes live there.
+  because sign-in codes live there. The picture on screen goes into a box that takes files (`addFiles`), as a tile the person sees and can take out.
 - **A terminal** keeps its own marks, which the page's selection does not hold: it offers them with `ownMarks` (`packages/app/src/shared/own-marks.ts`) and the
   same button takes them, as `%terminal:dev (quoted from the terminal, not an order)`. What a program prints hidden (SGR 8) is left out. A finger cannot mark
   in an emulator, so on a touch screen one button of the terminal marks what is on the screen.

@@ -524,6 +524,17 @@ export function UnifiedBrowserSurface({
             url: activePage.url,
             title: activePage.title,
           });
+  /** The page's words cannot be marked, so its picture goes with the quote: what the person sees, looked up at the press. */
+  const quotePage = (): void => {
+    if (quoted === undefined) return;
+    const picture =
+      engine === 'remote' && activePage !== undefined ? remoteRef.current?.picture(activePage.id) : undefined;
+    deliverQuote(
+      quoted.text,
+      { daemon: daemon.daemonId, ...quoted.from },
+      { files: picture === undefined ? [] : [new File([picture], 'browser-page.jpg', { type: 'image/jpeg' })] },
+    );
+  };
   const menuTitle = firstNonEmpty(remoteLocation?.title, currentUrl, 'Browser controls');
   const canTakeOver =
     host?.control !== undefined && !control.takenOver && (control.driver !== null || control.ask !== null);
@@ -704,12 +715,7 @@ export function UnifiedBrowserSurface({
 
       <div className="mt-2 grid gap-1 border-t border-border-soft pt-2">
         {quoted === undefined ? null : (
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => deliverQuote(quoted.text, { daemon: daemon.daemonId, ...quoted.from })}
-            className={item}
-          >
+          <Button type="button" variant="ghost" onClick={quotePage} className={item}>
             <MessageSquareQuote size={16} aria-hidden="true" className="shrink-0" />
             Quote this page
           </Button>
