@@ -91,7 +91,7 @@ describe('the words of Loops that are gone', () => {
     should(goneWord('fy', ['task', 'triage', 'F7', '--loop=no'])).startWith('fy: `--loop`');
     should(goneWord('fy', ['task', 'triage', 'F7', '--kind', 'make'])).be.undefined();
     should(goneWord('fy', ['task', 'loop', '&F7', 'yes', '--why', 'x'])).equal(
-      'fy: `fy task loop` is gone. A task knows no loop any more, so there is nothing to answer. Whoever wants a loop starts one with `fy round start`, which starts paid ferrets: it is not pasted here. Type: fy task show &F7',
+      'fy: `fy task loop` is gone. A task knows no loop any more, so there is nothing to answer. Whoever wants a loop starts one with `fy round start`, which starts paid ferrets: it is not pasted here. Type: fy task show F7',
     );
     should(goneWord('fy', ['task', 'loop'])).endWith('Type: fy task show <task>');
   });
