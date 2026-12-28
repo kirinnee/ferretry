@@ -142,7 +142,7 @@ import { OVERVIEW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { MergeCardsHere } from './merge-cards-here.tsx';
-import { useMergeQuestion } from './merge-question.tsx';
+import { mergeWordsBeside, useMergeQuestion } from './merge-question.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
 import { PlanNewer, PlanUnseen } from './plan-newer.tsx';
@@ -953,13 +953,15 @@ export function AskPage({
   // never pose as the need of a permission or a merge. The type comes from the subject (the row this device holds), not from the whole read.
   // A notice asks nothing, unless it carries words of what to do ("Sign in again on Settings, then press Got it"): then those words are its ask.
   const asks = readWhole && subject.type !== 'topic' && (subject.type !== 'notice' || need !== undefined);
+  // The card below shows the pull request, so beside it stands who asks and how far a yes goes; Git accounts' own words stay whole under Details.
+  const besideCard = mergeQuestion.tells ? mergeWordsBeside(subject.title, shown?.why) : undefined;
   const once = saidOnce(
     title,
     readyRound !== undefined
       ? { ...roundWords(readyRound, askWords), asks }
       : {
           // The merge card says all of it, read from GitHub now: the ferret's name stands in the title.
-          about: cardHere || closedEntry || mergeQuestion.holdsYes ? undefined : shown?.why,
+          about: cardHere || closedEntry || mergeQuestion.holdsYes ? undefined : (besideCard?.line ?? shown?.why),
           need: askWords,
           where: where[0]?.body,
           background,
@@ -1520,6 +1522,12 @@ export function AskPage({
                     ? {}
                     : { postProcessing: descriptionTextTarget(shown.type) })}
                 />
+                {besideCard === undefined ? null : (
+                  <details className="fy-ask-need__more" data-ask-merge-details="">
+                    <summary>Details</summary>
+                    <WorkProse docKey={`agenda:${id}:details`} text={besideCard.details} />
+                  </details>
+                )}
               </div>
             ) : null}
             {program &&

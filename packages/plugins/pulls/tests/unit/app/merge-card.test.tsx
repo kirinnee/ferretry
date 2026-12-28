@@ -65,7 +65,7 @@ async function open(
     merge?: () => unknown;
     repo?: string;
     copies?: number;
-    onStands?: (stands: boolean) => void;
+    onStands?: (stands: boolean, tells: boolean) => void;
     authority?: Authority;
   } = {},
 ) {
@@ -318,6 +318,18 @@ describe('a merge card', () => {
     });
     await w.shows(NOT_THIS_DEVICE);
     expect(stands).toEqual([false]);
+  });
+
+  it('says that it shows the pull request only while GitHub answers', async () => {
+    const told: boolean[] = [];
+    const w = await open(card({ stand: 'checks-running' }), { onStands: (_, tells) => told.push(tells) });
+    await w.shows('Sort the baskets');
+    expect(told).toEqual([true]);
+    w.now.answers = Promise.reject(new Error('no answer'));
+    w.now.answers.catch(() => undefined);
+    await interact(() => w.now.changed({ project: PROJECT }));
+    await w.shows('could not read it again');
+    expect(told).toEqual([true, false]);
   });
 
   it('with the switch on Never there is no Merge, only where to change it', async () => {

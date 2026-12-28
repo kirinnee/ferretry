@@ -38,15 +38,16 @@ const NOT_READ_NOW = 'Ferretry could not read it again just now.';
 const Named = z.object({ repo: z.string(), number: z.number().int().positive() });
 
 /** Says whether the card offers the merge, or says it is done: `false` whenever it does not, for whatever reason, so another way must stand. */
-type OnStands = (stands: boolean) => void;
+/** `stands`: the box offers the merge, or it is done. `tells`: it shows the pull request, read from GitHub, so nobody has to say it again. */
+type OnStands = (stands: boolean, tells: boolean) => void;
 const standsOf = (value: unknown): OnStands | undefined => {
   const given = (value as { readonly onStands?: unknown } | null)?.onStands;
   return typeof given === 'function' ? (given as OnStands) : undefined;
 };
-function useSaidStands(onStands: OnStands | undefined, stands: boolean | undefined): void {
+function useSaidStands(onStands: OnStands | undefined, stands: boolean | undefined, tells = false): void {
   useEffect(() => {
-    if (stands !== undefined) onStands?.(stands);
-  }, [onStands, stands]);
+    if (stands !== undefined) onStands?.(stands, tells);
+  }, [onStands, stands, tells]);
 }
 
 /** When any card was last pressed: one finger, one merge. */
@@ -122,6 +123,7 @@ function OpenCard({
     value === undefined && error === undefined
       ? undefined
       : value?.stand === 'merged' || (value?.stand === 'ready' && error === undefined && !refused),
+    value !== undefined && error === undefined,
   );
 
   const box = useRef<HTMLDivElement | null>(null);

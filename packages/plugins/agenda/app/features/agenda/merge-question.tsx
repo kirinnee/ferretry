@@ -19,6 +19,20 @@ export const YES_SETTLE_MS = 500;
 /** The line Git accounts writes of the pull request (`merge-consent/resolver.ts`, `askOf`). A title stands in quotes on lines of its own. */
 const PULL_LINE = /^- Pull request: ([^\s/]+\/[^\s#]+)#([1-9][0-9]{0,8})$/mu;
 
+/** The title Git accounts writes (`askOf`): who asks stands before these words. */
+const WHO_ASKS = /^(\S.{0,79}?) wants to merge /u;
+
+/** What the page says beside a card that shows the pull request: one line, and the rest of Git accounts' own words, whole, under Details. */
+export function mergeWordsBeside(
+  title: string | undefined,
+  why: string | undefined,
+): { readonly line: string; readonly details: string } | undefined {
+  const who = WHO_ASKS.exec(title ?? '')?.[1];
+  return who === undefined || why === undefined
+    ? undefined
+    : { line: `${who} wants to merge this. Only this one merge goes through.`, details: why };
+}
+
 export interface MergeQuestion {
   readonly repo: string;
   readonly number: number;
@@ -43,6 +57,8 @@ export function useMergeQuestion(
   readonly holdsYes: boolean;
   /** Yes has only just come up. */
   readonly yesWaits: boolean;
+  /** The card shows the pull request, read from GitHub: the page does not say it all again. */
+  readonly tells: boolean;
 } {
   const asked = open ? mergeQuestionOf(ask) : undefined;
   const repo = asked?.repo;
@@ -51,10 +67,19 @@ export function useMergeQuestion(
   const of = ask?.id;
   // Each of one question: another one starts anew.
   const [offered, setOffered] = useState<string>();
+  const [told, setTold] = useState<string>();
   const [yes, setYes] = useState<{ readonly of: string | undefined; readonly settled: boolean }>();
   const bringYes = useCallback(() => setYes(now => (now?.of === of ? now : { of, settled: false })), [of]);
   const value = useMemo(
-    () => ({ repo, number, onStands: (stands: boolean) => (stands ? setOffered(of) : bringYes()) }),
+    () => ({
+      repo,
+      number,
+      onStands: (stands: boolean, tells?: boolean) => {
+        setTold(tells === true ? of : undefined);
+        if (stands) setOffered(of);
+        else bringYes();
+      },
+    }),
     [repo, number, of, bringYes],
   );
   const drawn = repo !== undefined && draws;
@@ -71,10 +96,11 @@ export function useMergeQuestion(
     const settled = setTimeout(() => setYes({ of, settled: true }), YES_SETTLE_MS);
     return () => clearTimeout(settled);
   }, [yesWaits, of]);
-  if (!drawn) return { holdsYes: false, yesWaits: false };
+  if (!drawn) return { holdsYes: false, yesWaits: false, tells: false };
   return {
     card: <RendererView daemon={daemon} key={of} rendererKey={CARD_RENDERER} value={value} />,
     holdsYes: !stands,
     yesWaits,
+    tells: told !== undefined && told === of,
   };
 }
