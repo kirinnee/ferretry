@@ -118,6 +118,53 @@ describe('what a list is told', () => {
   });
 });
 
+describe('after a sign-in that ended well, maybe with another account', () => {
+  test('nothing of the account before is said again, also when agy does not answer, and the next look asks at once', async () => {
+    const { log, reader } = made();
+    await reader.left();
+    reader.forget();
+    expect(reader.held()).toEqual({});
+    log.says = undefined;
+    expect(await reader.left()).toEqual({});
+    expect(log.runs).toBe(2);
+    log.now += MINUTE;
+    log.says = printed(0.9, 0.95);
+    expect(windows(await reader.left())).toEqual([
+      ['5h', 0.9],
+      ['weekly', 0.95],
+    ]);
+  });
+
+  test('a look that began before it brings the old numbers to nobody, however late it ends', async () => {
+    const waits: ((text: string) => void)[] = [];
+    const reader = new AntigravityUsageReader({
+      program: async () => ({ binary: '/made-up/agy' }),
+      run: () => new Promise(resolve => waits.push(resolve)),
+      nowMs: () => START,
+    });
+    const settle = async (): Promise<void> => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    };
+    const before = reader.left();
+    await settle();
+    reader.forget();
+    const after = reader.left();
+    await settle();
+    expect(waits).toHaveLength(2);
+    waits[0]?.(printed(0.1, 0.1));
+    await settle();
+    expect(reader.held()).toEqual({});
+    waits[1]?.(printed(0.9, 0.95));
+    const all = await Promise.all([before, after]);
+    for (const told of [...all, reader.held()])
+      expect(windows(told)).toEqual([
+        ['5h', 0.9],
+        ['weekly', 0.95],
+      ]);
+    expect(waits).toHaveLength(2);
+  });
+});
+
 describe('the route, asked by a list', () => {
   /** The call as the kernel makes it, with no cast: what a handler is given is held by its type. */
   const ask = (look?: string): Parameters<RouteHandler>[0] => ({

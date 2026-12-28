@@ -16,6 +16,7 @@ function fixture(
   const written: string[] = [];
   let spawned = 0;
   let killed = 0;
+  let signedIn = 0;
   let print: (chunk: string) => void = () => undefined;
   let exit: (code: number) => void = () => undefined;
   const flow = new AntigravitySignInFlow({
@@ -50,6 +51,9 @@ function fixture(
         timer.live = false;
       };
     },
+    onSignedIn: () => {
+      signedIn += 1;
+    },
   });
   return {
     flow,
@@ -62,6 +66,9 @@ function fixture(
     },
     get killed() {
       return killed;
+    },
+    get signedIn() {
+      return signedIn;
     },
     fire: (ms: number) => timers.find(timer => timer.live && timer.ms === ms)?.run(),
   };
@@ -98,6 +105,24 @@ describe('Antigravity sign-in flow (fake agy printing the 1.5.32 screens)', () =
     f.print('Describe your next engineering task here...');
     expect(f.flow.view()).toEqual({ state: 'signed-in' });
     expect(f.written).toEqual([]);
+  });
+  test('a sign-in that ended well is told once, whatever agy prints or does after it; one that was given up or failed is not', async () => {
+    const well = fixture();
+    await well.flow.start();
+    expect(well.signedIn).toBe(0);
+    well.print('Describe your next engineering task here...');
+    well.print('Describe your next engineering task here...');
+    await settle();
+    expect(well.signedIn).toBe(1);
+    const givenUp = fixture();
+    await givenUp.flow.start();
+    givenUp.flow.cancel();
+    const failed = fixture();
+    await failed.flow.start();
+    failed.exit(1);
+    await settle();
+    expect(failed.flow.view().state).toBe('failed');
+    expect([givenUp.signedIn, failed.signedIn]).toEqual([0, 0]);
   });
   test('a version other than the one whose screens were read fails closed and starts nothing', async () => {
     const f = fixture({ version: '1.5.27' });
