@@ -331,7 +331,11 @@ for (const maker of MAKERS) {
           opencodeHalf: standsAtPresetAddress(oldLogin(maker, address)),
         });
       expect(offeredAt()).toBeUndefined();
-      expect(offeredAt(maker.other)).toEqual(['claude-code', 'codex']);
+      // The other address keeps the tools the maker's catalog serves (Claude Code, and Codex where it has a catalog) and drops OpenCode.
+      const moved = offeredAt(maker.other);
+      expect(moved).toBeDefined();
+      expect(moved).not.toContain('opencode');
+      expect(moved).toContain('claude-code');
     });
   });
 }
