@@ -24,7 +24,7 @@ import { owner, testArrival } from '@ferretry/kernel/testing';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import toolsDaemon from '../../daemon/index.ts';
 import { manifest, skill } from '../unit/support.ts';
-import { asksStandIn, ferretsStandIn, vaultStandIn } from './stand-ins.ts';
+import { asksStandIn, ferretsStandIn, optionsRaised, vaultStandIn } from './stand-ins.ts';
 
 /**
  * The check of a ferret's command of a tool with a login, ALL THE WAY on a REAL kernel host (real state folder with its declared files, real
@@ -245,9 +245,10 @@ describe('a ferret runs kubectl on a real host', () => {
     expect(question.ask.title).toContain('change something with kubectl');
     expect(question.ask.why).toContain('`https://prod.example:6443`');
     expect(question.ask.why).toContain('namespace `garden`');
-    const labels = (question.ask.options ?? []).map(option => option.label);
+    const options = optionsRaised.get(question.id) ?? [];
+    const labels = options.map(option => option.label);
     expect(labels.slice(0, 2)).toEqual(['Allow once', 'No']);
-    expect((question.ask.options ?? []).slice(2).every(option => option.group === 'Allow for longer')).toBe(true);
+    expect(options.slice(2).every(option => option.group === 'Allow for longer')).toBe(true);
     expect(await readFile(ran, 'utf8')).toBe('get pods\n');
     await press(store, question.id, 'Allow once');
     expect((await change).stdout).toBe('ran scale deploy/pump --replicas=2\n');
@@ -276,7 +277,7 @@ describe('a ferret runs kubectl on a real host', () => {
     await whenBuilt(host, 'get', 'pods');
     const first = kubectl(host, 'scale', 'deploy/pump', '--replicas=2');
     const question = await openQuestion(store);
-    const three = (question.ask.options ?? []).find(
+    const three = (optionsRaised.get(question.id) ?? []).find(
       option => option.pick?.[0] === 'this ferret' && option.pick?.[1] === '3 times',
     );
     expect(three?.label).toBe('Allow kubectl changes on garden (prod.example:6443) for 3 times, this ferret');

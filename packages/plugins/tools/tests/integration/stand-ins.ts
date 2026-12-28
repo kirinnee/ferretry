@@ -2,7 +2,7 @@
  * The two core plugins Tools needs, as stand-ins for a real kernel host: Ferrets (who works in which folder, and the launch
  * hook) and the Vault (an in-memory store, its masking and the handle the kernel opens). Fake values only.
  */
-import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { AsksPortV2, type RaiseInput } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FerretsPort, LaunchParts, WorkFoldersPort } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, FakeWorkFolders, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -73,5 +73,22 @@ const asksManifest = definePlugin({
 
 /** The owner's agenda (the stub store the contract ships): what Tools raises, and the owner's answer, are real calls on it. */
 export function asksStandIn(store: StubAsksV2Store) {
-  return implementDaemon(asksManifest, { build: () => ({ provides: { asks: store.view('tools') } }) });
+  const view = store.view('tools');
+  // The stub keeps the words of a question but not its options, so the options each raise carried are noted here, by the ask's id.
+  const api = new Proxy(view, {
+    get: (target, name) => {
+      if (name === 'raise')
+        return async (input: Parameters<typeof view.raise>[0], meta: Parameters<typeof view.raise>[1]) => {
+          const ref = await view.raise(input, meta);
+          optionsRaised.set(String(ref), input.options ?? []);
+          return ref;
+        };
+      const member: unknown = Reflect.get(target, name, target);
+      return typeof member === 'function' ? member.bind(target) : member;
+    },
+  });
+  return implementDaemon(asksManifest, { build: () => ({ provides: { asks: api } }) });
 }
+
+/** The options every question raised through {@link asksStandIn} carried, by the ask's id. */
+export const optionsRaised = new Map<string, NonNullable<RaiseInput['options']>>();

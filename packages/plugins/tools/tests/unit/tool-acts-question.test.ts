@@ -29,7 +29,7 @@ const facts = (over: Partial<Parameters<typeof raiseOf>[0]> = {}) => ({
 describe('the words of the question', () => {
   test('says what, where whole, and the buttons: once, no, and the group of long ones', () => {
     const raise = raiseOf(facts());
-    expect(raise.title).toBe('gardener wants to change something with kubectl');
+    expect(raise.title).toBe('Gardener wants to change something with kubectl');
     expect(raise.why).toContain('`https://prod.example:6443`');
     expect(raise.why).toContain('namespace `garden`');
     const options = raise.options ?? [];

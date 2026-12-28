@@ -36,8 +36,8 @@ export function noticeWords(
   return {
     title:
       projects.length === 1
-        ? `${named} in ${where}: you are asked before a ferret changes things`
-        : `${named} in ${String(projects.length)} projects: you are asked before a ferret changes things`,
+        ? `${named} in ${where}: a ferret now asks first`
+        : `${named} in ${String(projects.length)} projects: a ferret now asks first`,
     why: `A ferret now asks you before it changes things, reads passwords or keys, deletes things or runs a word nobody knows with ${named}. Looking at things runs by itself. This applies from now on, in: ${where}.`,
     howToResolve: 'Change a rule in Settings › Tools, or press Done to leave it as it is.',
   };

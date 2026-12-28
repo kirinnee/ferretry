@@ -1,4 +1,4 @@
-import type { RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, ferretInTitle, NOTICE_TITLE_LENGTH, type RaiseInput } from '@ferretry/core-asks/contract/v2';
 import { type LongerChoice, TOOL_NO, TOOL_ONCE } from './choices.ts';
 import type { ActKind } from './kinds.ts';
 import { argText, block, code } from './shown.ts';
@@ -37,7 +37,14 @@ const DEED: Readonly<Record<ActKind, string>> = {
   unknown: 'run a command Ferretry does not know',
 };
 
-const TITLE_CHARS = 60;
+/** What a title says a ferret wants: short, so the whole title stays within what a notice's title may say. */
+const TITLE_DEED: Readonly<Record<ActKind, string>> = {
+  look: 'look at something',
+  change: 'change something',
+  keys: 'read a key or password',
+  delete: 'delete something',
+  unknown: 'run a new command',
+};
 
 /** Tabs a question may hold beyond the command (Asks takes 6). */
 const FILE_TABS = 5;
@@ -118,7 +125,10 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
   const longer = facts.longer ?? [];
   return {
     kind: 'choice',
-    title: clip(`${who} wants to ${DEED[facts.kind]} with ${facts.program}`, TITLE_CHARS + 20),
+    title: clipAtWord(
+      `${ferretInTitle(facts.ferretName)} wants to ${TITLE_DEED[facts.kind]} with ${facts.program}`,
+      NOTICE_TITLE_LENGTH,
+    ),
     why: clip(lines.join('\n'), 2_000),
     tabs,
     options: [

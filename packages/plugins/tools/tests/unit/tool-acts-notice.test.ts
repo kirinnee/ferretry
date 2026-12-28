@@ -45,7 +45,7 @@ describe('the one notice of a project', () => {
     await notice.pass();
     await notice.pass();
     expect(raised).toHaveLength(1);
-    expect(raised[0]?.title).toBe('kubectl in garden: you are asked before a ferret changes things');
+    expect(raised[0]?.title).toBe('kubectl in garden: a ferret now asks first');
     expect(raised[0]?.why).toContain('Looking at things runs by itself');
     expect(raised[0]?.key).toBe('tools.acts-notice:computer');
     expect(raised[0]?.why).toContain('in: garden.');
@@ -65,7 +65,7 @@ describe('the one notice of a project', () => {
     );
     await notice.pass();
     expect(raised).toHaveLength(1);
-    expect(raised[0]?.title).toBe('kubectl in 3 projects: you are asked before a ferret changes things');
+    expect(raised[0]?.title).toBe('kubectl in 3 projects: a ferret now asks first');
     expect(raised[0]?.why).toContain('garden, orchard, meadow');
     expect(told().sort()).toEqual(['p1', 'p3', 'p4']);
   });
@@ -101,7 +101,7 @@ describe('the one notice of a project', () => {
 
   test('the words name every program once, in order', () => {
     expect(noticeWords(['argocd', 'kubectl'], ['garden']).title).toBe(
-      'argocd, kubectl in garden: you are asked before a ferret changes things',
+      'argocd, kubectl in garden: a ferret now asks first',
     );
     const many = noticeWords(
       ['kubectl'],
