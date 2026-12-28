@@ -8165,6 +8165,7 @@ scripts	0.0	scripts/train/regressions.test.ts
 scripts	0.0	scripts/train/round2.test.ts
 scripts	0.1	scripts/train/train.test.ts
 scripts	0.1	scripts/validate/after-merge.test.ts
+scripts	0.5	scripts/validate/browser-keys.test.ts
 scripts	5.2	scripts/validate/bun-deps-hash.test.ts
 scripts	0.6	scripts/validate/conflict-markers.test.ts
 scripts	0.1	scripts/validate/doc-paths.test.ts
@@ -8196,6 +8197,7 @@ scripts	0.0	scripts/validate/security-index.test.ts
 scripts	0.2	scripts/validate/settle-before-match.test.ts
 scripts	4.0	scripts/validate/settings-files.test.ts
 scripts	0.5	scripts/validate/store-schemas.test.ts
+scripts	0.5	scripts/validate/stored-files.test.ts
 scripts	1.5	scripts/validate/surface.test.ts
 scripts	0.5	scripts/validate/try-instance.test.ts
 scripts	0.5	scripts/validate/unit-budgets.test.ts

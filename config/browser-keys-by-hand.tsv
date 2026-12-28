@@ -1,0 +1,9 @@
+# Browser names that reach the store through a wrapper or a template, so the scan cannot follow them (scripts/validate/browser-keys.ts).
+# key: the name (a prefix where a daemon id or a scope follows). file: the source that must still spell it. how: how it reaches the store.
+key	file	how
+fy-machine-rtt	packages/plugins/connections/app/lib/machine-rtt.ts	exported constant MACHINE_RTT_KEY handed to the store by the rtt memory
+fy.topic.pages-read	packages/plugins/topics/app/lib/topic-page-reads.ts	template `fy.topic.pages-read:<daemon>:<topic>` in keyOf
+fy.pulls.viewed	packages/plugins/pulls/app/features/diff/viewed.ts	template `fy.pulls.viewed.<scope>` in tickStorageKey
+fy.projects.first-ferret	packages/plugins/projects/app/views/first-ferret-model.ts	template `fy.projects.first-ferret.<daemon>` in attemptKey
+fy.agenda.topic-seen	packages/plugins/agenda/app/hooks/use-places.ts	template `fy.agenda.topic-seen.<daemon>` handed to TopicSeen
+fy:onboarding:express	packages/plugins/onboarding/app/features/express/express-flow.tsx	template `fy:onboarding:express:<daemon>` in placeKey (and :tries in express-tidy.ts)
