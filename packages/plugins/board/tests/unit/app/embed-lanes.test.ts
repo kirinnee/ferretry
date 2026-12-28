@@ -33,7 +33,7 @@ describe('groupEmbedLanes: the lanes of a mini board', () => {
       { task: boardTask('F4', { laneId: 'built', lane: 'built' }) },
     ]);
     expect(grouped.map(lane => [lane.name, lane.cards.map(entry => entry.task.id)])).toEqual([
-      ['New', ['F2']],
+      ['Triage', ['F2']],
       ['Built', ['F1', 'F4']],
     ]);
     expect(grouped.map(lane => lane.category)).toEqual(['backlog', 'shipped']);
@@ -45,7 +45,7 @@ describe('groupEmbedLanes: the lanes of a mini board', () => {
       { task: boardTask('F2', { laneId: 'new', lane: 'new', projectId: OTHER_PROJECT }) },
       { task: boardTask('F3', { laneId: 'new', lane: 'new' }) },
     ]);
-    expect(grouped.map(lane => lane.name)).toEqual(['New', 'Built', 'New']);
+    expect(grouped.map(lane => lane.name)).toEqual(['Triage', 'Built', 'Triage']);
   });
 
   it('names a card by this machine, never by what an author typed', () => {

@@ -18,6 +18,7 @@ describe('what a device remembers', () => {
   it('reads the two halves and takes anything else as "never chosen"', () => {
     expect(parseBoardBase('list')).toBe('list');
     expect(parseBoardBase('kanban')).toBe('kanban');
+    expect(parseBoardBase('table')).toBe('table');
     expect(parseBoardBase('tree')).toBeNull();
     expect(parseBoardBase('LIST')).toBeNull();
     expect(parseBoardBase(null)).toBeNull();

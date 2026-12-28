@@ -291,9 +291,9 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).containEql('fy task answer F7 --text "<what you found>"');
 
     for (const kind of ['watch', 'make'] as const) {
-      gateway.reply = moveOf({ kind, stage: 'triage' }, { route: 'spec', next: '&F7 is tiny and waits in New.' });
+      gateway.reply = moveOf({ kind, stage: 'triage' }, { route: 'spec', next: '&F7 is tiny and waits in Triage.' });
       await work.triage('F7', { ...FLAGS, kind, size: 'tiny' });
-      should(output.lines.at(-1)).equal('&F7 triaged. &F7 is tiny and waits in New.');
+      should(output.lines.at(-1)).equal('&F7 triaged. &F7 is tiny and waits in Triage.');
     }
   });
 

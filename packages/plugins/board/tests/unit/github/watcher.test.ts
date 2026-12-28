@@ -729,7 +729,7 @@ describe('GitHubWatcher: nudges and refiling', () => {
     should(failing.warnings).deepEqual(['GitHub watcher: could not nudge anyone about &F1: session gone']);
   });
 
-  it('should nudge when a PR merges on a task that is still in New and never triaged (never silent), whoever asked for it', async () => {
+  it('should nudge when a PR merges on a task that is still in Triage and never triaged (never silent), whoever asked for it', async () => {
     const merged = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] });
     const his = rig({
       cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'new' })],

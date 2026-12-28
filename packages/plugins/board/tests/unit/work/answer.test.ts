@@ -316,12 +316,12 @@ describe('what the answers of a triage come to', () => {
     expect(moved.route).toBe('spec');
   });
 
-  it('should let a tiny sub-task wait in New until the task above it is at work, and begin with it', async () => {
+  it('should let a tiny sub-task wait in Triage until the task above it is at work, and begin with it', async () => {
     const above = boardTask({ id: 'F1', work: { kind: 'make', stage: 'spec', triage: triage() } });
     const world = workWorld([above, boardTask({ id: 'F2', ask: AGENT_ASK, assignee: 'lead', parent: { id: 'F1' } })]);
     const F2 = 'F2' as TaskId;
     const moved = await world.work.triage(F2, { triage: triage({ size: 'tiny' }) }, LEAD);
-    expect(moved.next).toContain('waits in New');
+    expect(moved.next).toContain('waits in Triage');
     expect(stored(world, 'F2').work.stage).toBe('triage');
     expect(await refusal(world.work.move(F2, { stage: 'work' }, LEAD))).toContain('is not at work yet');
 
