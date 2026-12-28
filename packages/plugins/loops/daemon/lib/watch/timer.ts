@@ -399,7 +399,7 @@ export class WatchTimer {
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
       told: (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
-      owed: await this.deps.store.owes(row.task),
+      owed: await this.deps.store.owes(row.task, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS),
       last: (await this.deps.store.recent(row.task, 1))[0]?.reason,
       format: pacificTime,
     });

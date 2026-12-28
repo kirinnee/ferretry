@@ -17,6 +17,8 @@ const WATCH_KEY = new RegExp(`^loops\\.watch:(${TASK_ID_BODY}):([0-9a-f]{64})(?:
 const HELD_KEY = new RegExp(`^loops\\.held:(${TASK_ID_BODY}):g([1-9][0-9]*):(0|[1-9][0-9]*)$`, 'u');
 
 export const WATCH_ASK_PREFIX = 'loops.watch:';
+/** What the title of a watch's item starts with; the task's title follows. */
+export const WATCH_ITEM_HEAD = 'Approve a watch: ';
 export const HELD_ASK_PREFIX = 'loops.held:';
 /** The key the stopped-loop item had before the owner's buttons moved onto it; closed (superseded) and never raised again. */
 export const OLD_TRIP_ASK_PREFIX = 'loops.trip:';
