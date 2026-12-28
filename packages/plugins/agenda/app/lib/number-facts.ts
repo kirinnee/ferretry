@@ -24,3 +24,8 @@ export const askNumberFacts = (
 export const requestNumberFacts = (
   row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs'>,
 ): ItemNumberFacts => (row.state === 'open' && row.waiting === 'owner' ? { needsYou: true } : askNumberFacts(row));
+
+/** THE CARD ON THE NUMBER IN AN OPEN ITEM'S HEAD: the list's own reading, so a row and its page never say two things (a Request is the row the machine marked). */
+export const openNumberFacts = (
+  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs' | 'request'>,
+): ItemNumberFacts => (row.request === undefined ? askNumberFacts(row) : requestNumberFacts(row));

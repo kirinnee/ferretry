@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { askNumberFacts, requestNumberFacts } from '../../../app/lib/number-facts.ts';
+import { askNumberFacts, openNumberFacts, requestNumberFacts } from '../../../app/lib/number-facts.ts';
 
 const open = { state: 'open', type: 'agenda', waiting: 'owner' } as const;
 
@@ -32,6 +32,15 @@ describe('what the small card on an agenda item’s number says', () => {
   it('says a Request the owner put off stands later and does not need them now', () => {
     expect(requestNumberFacts({ ...open, type: 'input', waiting: 'snoozed' })).toEqual({
       stands: 'Later',
+      needsYou: false,
+    });
+  });
+
+  it('reads an open Request the same on its own page as in the list, and any other item as an item', () => {
+    const request = { ...open, type: 'notice', noticeAs: 'told', request: 'own' } as const;
+    expect(openNumberFacts(request)).toEqual({ needsYou: true });
+    expect(openNumberFacts({ ...open, type: 'notice', noticeAs: 'told' })).toEqual({
+      stands: 'To read',
       needsYou: false,
     });
   });
