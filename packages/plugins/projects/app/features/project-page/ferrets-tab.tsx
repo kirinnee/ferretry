@@ -1,7 +1,7 @@
 import { RouteLink, Loading } from '@ferretry/app/ui';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import type { FerretRow } from '../../lib/ferrets.ts';
+import { type FerretRow, ferretNames, waitLine } from '../../lib/ferrets.ts';
 import { ferretPath } from '../../lib/paths.ts';
 import { ProjectWorktrees } from '../worktrees/project-worktrees.tsx';
 
@@ -61,10 +61,16 @@ export function FerretsTab({
                     key={ferret.id}
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-ui font-medium text-fg">{ferret.name}</span>
+                      <span className="block truncate text-ui font-medium text-fg">{ferretNames(ferret).title}</span>
                       <span className="mono block truncate text-2xs text-muted">
+                        {ferretNames(ferret).ferret === null ? '' : `${ferretNames(ferret).ferret} · `}
                         {ferret.harness} · {ferret.state}
                       </span>
+                      {waitLine(ferret) !== null && (
+                        <span className="block truncate text-meta text-muted" data-project-agent-waits={ferret.id}>
+                          {waitLine(ferret)}
+                        </span>
+                      )}
                     </span>
                     <RouteLink
                       className="kt-btn kt-btn--sm min-h-[44px] shrink-0"
@@ -83,7 +89,7 @@ export function FerretsTab({
       <section className="kt-panel grid gap-sm p-panel" aria-label="Branches & worktrees">
         <h2 className="m-0 text-title font-semibold text-fg">Branches & worktrees</h2>
         {/* Keyed by project: same-daemon navigation reuses this tree. */}
-        <ProjectWorktrees key={project.id} client={client} project={project} />
+        <ProjectWorktrees key={project.id} client={client} project={project} start={phase !== 'unread'} />
       </section>
     </>
   );
