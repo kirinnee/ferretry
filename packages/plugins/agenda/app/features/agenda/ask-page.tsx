@@ -1177,6 +1177,18 @@ export function AskPage({
    */
   const lookedUp = readyRound !== undefined && !program && match === undefined;
   const afterHere = lookedUp ? undefined : after;
+  /**
+   * WHAT A YES DOES, ABOVE THE BUTTONS where it matters (owner, 2026-12-28): an item whose answers delete, cost money or go public says it in one line on
+   * the first tab, whole, and not under "More". The same rule (`saysHeavy`) that keeps such a question out of the chat decides; every other item keeps
+   * what happens after under "More".
+   */
+  const yesSaid = ((): string | undefined => {
+    if (!lookedUp || !open || heldChange || !saysHeavy([after, ...choices.map(choice => choice.detail)]))
+      return undefined;
+    if (after !== undefined) return `On a yes: ${after.replace(/^Then: /u, '')}`;
+    const named = choices.find(choice => saysHeavy([choice.detail]));
+    return named?.detail === undefined ? undefined : `${named.label}: ${named.detail}`;
+  })();
   const basisInMore = lookedUp && !basisFirst && once.basis !== undefined;
   const moreTab =
     basisInMore || (lookedUp && after !== undefined) ? (
@@ -1440,6 +1452,7 @@ export function AskPage({
         answersId={answersId}
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
         after={itemAnswers ? undefined : afterHere}
+        yes={itemAnswers ? undefined : yesSaid}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={asksNothingNow}
         // A Got it's own words (the need that says more than the title) stand once, over its button.
