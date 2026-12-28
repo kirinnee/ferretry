@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallStanding } from '@ferretry/kernel/contract';
+import { config } from '@ferretry/kernel/host';
 import { STEP_UP_ACTS, stepUpRidesMinute } from '../../../../contract/index.ts';
 import { judgeConfigAccess, NEVER_ON_THE_MINUTE_FILES } from '../../../../daemon/lib/policy/config-access.ts';
 
@@ -45,7 +46,9 @@ describe('which config confirms may ride the minute', () => {
     const claims: Claim[] = [];
     judge('gate.yaml', 'confirm', claims);
     expect(claims[0]?.minute).toBe(false);
-    expect([...NEVER_ON_THE_MINUTE_FILES]).toEqual(['gate.yaml']);
+    expect([...NEVER_ON_THE_MINUTE_FILES].sort()).toEqual(['accounts.yaml', 'gate.yaml']);
+    // the kernel's "alone" files are the same two: a list never opens an act for them
+    expect([...config.ALONE_FILES].sort()).toEqual([...NEVER_ON_THE_MINUTE_FILES].sort());
   });
 
   test('a plain save, whatever the file, never does', () => {

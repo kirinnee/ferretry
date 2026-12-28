@@ -40,10 +40,11 @@ const spent = new WeakSet<object>();
  * one gets `true`. A standing that already used its proof (here, or an owner-only act) gets `false`; a standing
  * whose proof an owner-only act claimed for THIS request is accepted once without a second claim.
  */
-export function claimLooseningProof(standing: CallStanding, minute = false): boolean {
+export function claimLooseningProof(standing: CallStanding, minute = false, actCovers_ = true): boolean {
   // Inside ONE loosening act (`openLooseningAct`: an import, a clone) the proof claimed for the act covers each of its
   // loosenings until the act ends; the grants were asked above, per file, as always.
-  if (actCovers(standing.claimFreshStepUp)) return true;
+  // A file that always asks (`NEVER_ON_THE_MINUTE_FILES`) takes no cover from an act opened for something else: its own proof only.
+  if (actCovers_ && actCovers(standing.claimFreshStepUp)) return true;
   if (spent.has(standing) || (standing.claimFreshStepUp !== undefined && spent.has(standing.claimFreshStepUp)))
     return false;
   // The proof is claimed by the act it is STAMPED with: `POST /v1/config/confirm` refuses naming `loosen-config`, so the
