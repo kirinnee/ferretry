@@ -9,6 +9,8 @@
  *  - A host that says the yes itself (`approve: 'host'`, an item whose buttons are the approval) gets no button here and is told what is on
  *    screen (`onDesign`).
  */
+import { type ChangeReads, ChangesSince } from '@ferretry/app';
+import { diffBlocks } from '@ferretry/core-asks/contract/v2';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type BoardResult,
@@ -20,6 +22,7 @@ import {
 } from '../../contract/index.ts';
 import { useDesign, useDesignPages } from '../hooks/use-design.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
+import { usePageReads } from '../hooks/use-page-reads.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
@@ -33,18 +36,18 @@ import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
 export const FOUND_PAGE = '_found';
 
 const STATE_WORDS: Readonly<Record<DesignState, string>> = {
-  draft: 'a draft. Its ferret has not asked for your yes yet.',
-  waits: 'waiting for your yes',
-  approved: 'approved',
-  changes: 'you asked for a change',
-  older: 'a later version took its place',
-  withdrawn: 'its ferret took it back',
+  draft: 'is a draft. Its ferret has not asked for your yes yet.',
+  waits: 'waits for your yes',
+  approved: 'is approved',
+  changes: 'goes back: you asked for a change',
+  older: 'is older: a later version took its place',
+  withdrawn: 'was taken back by its ferret',
 };
 
-/** What stands after the version: where its yes is, and what was written about it. */
+/** How the sentence that begins with the version goes on: where its yes is, and what was written about it. */
 export const designWords = (design: Pick<DesignView, 'state' | 'approver' | 'words'>): string =>
   [
-    design.state === 'waits' && design.approver === 'none' ? 'it needs no yes' : STATE_WORDS[design.state],
+    design.state === 'waits' && design.approver === 'none' ? 'needs no yes' : STATE_WORDS[design.state],
     ...(design.words === undefined ? [] : [`“${design.words}”`]),
   ].join(': ');
 
@@ -72,6 +75,8 @@ export interface DesignDocumentProps {
   readonly onDesign?: ((seen: SpecSeen | null) => void) | undefined;
   /** The document has the screen to itself: the open page stands in the address. */
   readonly inAddress?: boolean;
+  /** The host has the task's title right above: it is not said twice. */
+  readonly titled?: boolean;
   /** Drawn when the task has no design. */
   readonly none: ReactNode;
 }
@@ -85,6 +90,7 @@ export function DesignDocument({
   approve = 'here',
   onDesign,
   inAddress = false,
+  titled = false,
   none,
 }: DesignDocumentProps): ReactNode {
   // Moves after a refused yes and on Try again: the daemon is asked once more.
@@ -138,9 +144,12 @@ export function DesignDocument({
       }}
       store={store}
       task={task}
+      title={titled ? null : task.title}
     />
   );
 }
+
+const marked = (mark: WorkDocumentPage['mark']): Pick<WorkDocumentPage, 'mark'> => (mark === undefined ? {} : { mark });
 
 /** One version on screen. */
 function DesignReading({
@@ -152,6 +161,7 @@ function DesignReading({
   other,
   approve,
   inAddress,
+  title,
   onDesign,
   onRead,
   onRefused,
@@ -166,6 +176,7 @@ function DesignReading({
   readonly other: number | null;
   readonly approve: 'here' | 'host';
   readonly inAddress: boolean;
+  readonly title: string | null;
   readonly onDesign: ((seen: SpecSeen | null) => void) | undefined;
   readonly onRead: (design: DesignView) => void;
   readonly onRefused: () => void;
@@ -173,12 +184,25 @@ function DesignReading({
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
   const found = useMemo(() => discoveryText(task), [task]);
+  const open = place.page ?? (found === null ? pages[0]?.id : FOUND_PAGE);
+  const { markOf, was, onEnd } = usePageReads(store, machine, design, open);
+  const words = useMemo(() => pages.find(page => page.id === open), [pages, open]);
+  const changes = useMemo<ChangeReads | null>(() => {
+    if (was === undefined || words?.markdown === undefined) return null;
+    const { at } = was;
+    const change = { key: words.id, label: words.title, before: was.text, after: words.markdown };
+    return { previous: () => Promise.resolve({ at }), changes: () => Promise.resolve({ at, changes: [change] }) };
+  }, [was, words]);
   const all = useMemo<readonly WorkDocumentPage[]>(
     () => [
       ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found }]),
       ...pages.map(({ failed, ...page }) =>
         failed === undefined
-          ? page
+          ? {
+              ...page,
+              ...marked(markOf(page.id)),
+              ...(page.id === open && was !== undefined ? { was: was.text } : {}),
+            }
           : {
               ...page,
               body: (
@@ -192,7 +216,7 @@ function DesignReading({
             },
       ),
     ],
-    [found, pages, retry],
+    [found, pages, retry, markOf, open, was],
   );
   // After a newer version was opened its Approve waits a moment, so a second tap meant for Read never lands on it.
   const [settled, setSettled] = useState(true);
@@ -261,14 +285,26 @@ function DesignReading({
         headRef={line}
         onPage={place.open}
         page={place.page}
+        onEnd={onEnd}
         pageHref={href}
         pages={all}
         state={design.state === 'approved' ? 'approved' : design.state === 'waits' ? 'waits' : 'draft'}
         stateText={mine || design.state !== 'waits' ? designWords(design) : undefined}
         task={task.id}
         terms={task.terms}
+        title={title}
         version={version}
-      />
+      >
+        {changes === null || open === undefined ? null : (
+          <ChangesSince
+            compare={diffBlocks}
+            id={`${task.id}-${open}`}
+            reads={changes}
+            subject={`design:${task.id}:${open}`}
+            version={String(version)}
+          />
+        )}
+      </WorkDocument>
       {other === null ? null : (
         <p className="fy-item-work__newer" data-newer={other} role="status">
           {otherWords(other, version, now.version)} {failed === null ? null : `It could not be read: ${failed} `}
