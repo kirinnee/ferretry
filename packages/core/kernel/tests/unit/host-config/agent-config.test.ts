@@ -363,7 +363,8 @@ describe('config_read / config_validate / config_write', () => {
     expect(answer.summary).toContain(
       '(a sub-ferret tells its lead instead):\nfy agenda add --file - <<\'E\'\ntype: todo\nnewTopic: "Small questions"\ntitle: "Held config change"\n',
     );
-    expect(answer.summary).toContain('\nneed: "Look at the held change to voice.yaml."\n');
+    expect(answer.summary).toContain('\noverview: [{label: "Now", text: "A change I made is held for you"}]\n');
+    expect(answer.summary).toContain('\\n\\nLook at the held change to voice.yaml."\n');
     expect(answer.summary.endsWith('\nE')).toBe(true);
     expect(answer.summary).not.toMatch(/--(?:kind|title|premise|context)\b/u);
     expect(answer.summary).toContain('steps: [{id: look, text: "Confirm or discard voice.yaml in Settings › Files"}]');
@@ -475,7 +476,7 @@ describe('config_read / config_validate / config_write', () => {
       ferretStanding,
     );
     expect(answer.summary).toContain('Only the owner confirms it');
-    expect(answer.summary).toContain('need: "Look at the held change to voice.yaml."');
+    expect(answer.summary).toContain('\\n\\nLook at the held change to voice.yaml."\n');
     expect(answer.summary).not.toContain('--confirms');
     const throwing = agentConfig({
       ...sources,

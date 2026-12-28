@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
@@ -52,7 +53,7 @@ const posted = async (path: string, body: object): Promise<string> => {
 const raised = async (low: object = {}, after = 'I build it so.'): Promise<string> => {
   const title = NAMES[made++] ?? '';
   return await posted('/v1/agendas', {
-    item: {
+    item: itemFile({
       type: 'choice',
       newTopic: title,
       title,
@@ -65,7 +66,7 @@ const raised = async (low: object = {}, after = 'I build it so.'): Promise<strin
       recommended: 'Low',
       why: 'It is the calm one.',
       after,
-    },
+    }),
   });
 };
 /** A Request it makes: other work waits for the yes. */

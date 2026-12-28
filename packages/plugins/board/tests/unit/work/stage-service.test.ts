@@ -1838,3 +1838,36 @@ describe('the waits a parent holds on what its triage and discovery made', () =>
     should(after.dangling).deepEqual([]);
   });
 });
+
+describe('a triage that calls for a plan', () => {
+  const small = { triage: triage() };
+
+  it('should stand where it is while its design is not agreed: the triage is kept, nothing moves it', async () => {
+    const asked: string[] = [];
+    const world = workWorld([boardTask({ id: F1 })], {
+      designGo: async (_task, to) => {
+        asked.push(to);
+        throw new BoardError('blocked-by', 'the design is not agreed yet');
+      },
+    });
+
+    const answer = await world.work.triage(F1, small, LEAD);
+
+    should(asked).eql(['spec']);
+    should(answer.card.work.stage).equal('triage');
+    should(stored(world, F1).work.triage?.size).equal('small');
+    should(stored(world, F1).history.map(event => event.type)).eql(['created', 'triaged']);
+  });
+
+  it('should answer a ferret that says the spec stage by hand after it that it stands there already, and write nothing', async () => {
+    const world = workWorld([boardTask({ id: F1 })]);
+    await world.work.triage(F1, small, LEAD);
+    const before = stored(world, F1);
+
+    const answer = await world.work.move(F1, { stage: 'spec', reason: 'it is clear' }, LEAD);
+
+    should(answer.next).equal('&F1 stands at its spec already: write its plan.');
+    should(answer.card.work.stage).equal('spec');
+    should(stored(world, F1)).eql(before);
+  });
+});

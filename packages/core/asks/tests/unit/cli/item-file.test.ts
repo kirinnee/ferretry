@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import cli from '../../../cli/index.ts';
@@ -8,9 +9,12 @@ import manifest from '../../../manifest.ts';
 const FILE = `topic: T12
 title: Three jobs on the frame
 type: todo
-about: The frame needs three jobs.
-where: The base is level.
-need: Tick them as you finish.
+overview:
+  - {label: You wanted, text: Three jobs on the frame}
+now: |
+  The frame needs three jobs. The base is level.
+
+  Tick them as you finish.
 tabs: not-needed
 steps:
   - id: level
@@ -69,7 +73,8 @@ describe('fy agenda add --file (one door)', () => {
     // An item names no topic of necessity (with topics off there is none): the refusal sends no ferret after one.
     expect(t.err.join('')).not.toContain('newTopic');
     expect(t.err.join('')).not.toContain('topic: T12');
-    expect(t.err.join('')).toContain('under 45 characters');
+    expect(t.err.join('')).toContain('overview is 1 to 3 lines');
+    expect(t.err.join('')).toContain('now is about 80 words');
     expect(t.calls).toEqual([]);
   });
 
@@ -81,7 +86,7 @@ describe('fy agenda add --file (one door)', () => {
   });
 
   test('a file that does not parse is refused with the line of the first fault, and nothing is sent', async () => {
-    const t = rig({ file: 'title: fine\nabout: "never closed\n' });
+    const t = rig({ file: 'title: fine\nafter: "never closed\n' });
     expect(await t.verb('agenda add', [], { file: 'bad.yaml' })).toBe(1);
     expect(t.err.join('')).toMatch(/bad\.yaml does not parse: line \d+: /u);
     expect(t.calls).toEqual([]);
@@ -119,9 +124,9 @@ describe('fy agenda add --file (one door)', () => {
   });
 
   test('a gap the refusal of the old flags left open is named, and never reaches the owner', async () => {
-    const t = rig({ file: FILE.replace('The base is level.', '"FILL IN: how far it is"') });
+    const t = rig({ file: FILE.replace('The base is level.', 'FILL IN: how far it is') });
     expect(await t.verb('agenda add', [], { file: 'f.yaml' })).toBe(1);
-    expect(t.err.join('')).toContain('write where first: "FILL IN:" still stands there');
+    expect(t.err.join('')).toContain('write now first: "FILL IN:" still stands there');
     expect(t.calls).toEqual([]);
   });
 
@@ -166,20 +171,22 @@ describe('ticks as a comment', () => {
 });
 
 describe('fy agenda show --yaml of an item', () => {
-  const item = ItemDocumentSchema.parse({
-    topic: 'A12',
-    title: 'Three jobs on the frame',
-    type: 'todo',
-    about: 'The frame needs three jobs.',
-    where: 'The base is level.',
-    need: 'Tick them as you finish.',
-    tabs: 'not-needed',
-    steps: [
-      { id: 'level', text: 'Check the base' },
-      { id: 'brace', text: 'Fit the braces' },
-    ],
-    after: 'Then the roof.',
-  });
+  const item = ItemDocumentSchema.parse(
+    itemFile({
+      topic: 'A12',
+      title: 'Three jobs on the frame',
+      type: 'todo',
+      about: 'The frame needs three jobs.',
+      where: 'The base is level.',
+      need: 'Tick them as you finish.',
+      tabs: 'not-needed',
+      steps: [
+        { id: 'level', text: 'Check the base' },
+        { id: 'brace', text: 'Fit the braces' },
+      ],
+      after: 'Then the roof.',
+    }),
+  );
   const projection = projectItem(item, { topic: 'A12', tabTitles: {} });
   const AT = '2026-12-23T12:00:00.000Z';
   const read = {
@@ -278,9 +285,9 @@ describe('a topic in an item’s file', () => {
   });
 
   test('words behind a bare #T3 would be lost: the file is refused with its line, on add and on put, and nothing is sent', async () => {
-    const t = rig({ file: FILE.replace('The base is level.', 'The base is level, see #T3 for the plan.') });
+    const t = rig({ file: FILE.replace('is ordered.', 'is ordered, see #T3 for the plan.') });
     expect(await t.verb('agenda add', [], { file: 'f.yaml' })).toBe(1);
-    expect(t.err.join('')).toContain('f.yaml, line 5: YAML reads #T3 as a comment');
+    expect(t.err.join('')).toContain('f.yaml, line 14: YAML reads #T3 as a comment');
     expect(await t.verb('agenda put <id>', ['A13'], { file: 'f.yaml' })).toBe(1);
     expect(t.calls).toEqual([]);
   });

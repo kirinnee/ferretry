@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -35,18 +36,19 @@ const STEPS = [
   { id: 'two', text: 'Do the second job' },
   { id: 'three', text: 'Do the third job' },
 ];
-const todo = (topic: string, over: Record<string, unknown>) => ({
-  topic,
-  title: 'Three jobs',
-  type: 'todo',
-  about: 'Why it matters.',
-  where: 'Where it stands.',
-  need: 'Please do these.',
-  tabs: 'not-needed',
-  steps: STEPS,
-  after: 'It will be done.',
-  ...over,
-});
+const todo = (topic: string, over: Record<string, unknown>) =>
+  itemFile({
+    topic,
+    title: 'Three jobs',
+    type: 'todo',
+    about: 'Why it matters.',
+    where: 'Where it stands.',
+    need: 'Please do these.',
+    tabs: 'not-needed',
+    steps: STEPS,
+    after: 'It will be done.',
+    ...over,
+  });
 
 /** A to-do with three steps, all three done and sent: the owner answered it. */
 const answeredList = async (who: string) => {

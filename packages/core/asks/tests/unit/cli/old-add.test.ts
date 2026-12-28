@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readConfigText } from '@ferretry/std/yaml';
 import { FILL_IN, namesFile, oldAddRefusal } from '../../../cli/lib/old-add.ts';
-import { ItemCreateSchema } from '../../../contract/v2/index.ts';
-import { contextProblem } from '../../../daemon/lib/topics/context-needed.ts';
+import { ItemCreateSchema, needOf, paragraphs } from '../../../contract/v2/index.ts';
 import { firstTabProblem } from '../../../daemon/lib/topics/first-tab-words.ts';
 
 /** The refusal in its three parts: the sentence, the command with the item under it, and what has no place in an item. */
@@ -29,8 +28,8 @@ const TYPED: readonly (readonly [name: string, raw: readonly string[], item: Rec
     {
       type: 'form',
       title: 'Colour of the badge',
-      need: 'Which colour?',
-      context: 'The badge is plain. It ships Friday, with the new sign.',
+      overview: [{ label: 'About', text: 'Colour of the badge' }],
+      now: 'The badge is plain. It ships Friday, with the new sign.\n\nWhich colour?',
       fields: [{ id: 'q1', type: 'text', label: 'Which colour?' }],
     },
   ],
@@ -150,13 +149,7 @@ const TYPED: readonly (readonly [name: string, raw: readonly string[], item: Rec
   [
     'a word that only tells',
     ['The badge is blue now', '-k', 'info', '-t', 'Badge'],
-    {
-      type: 'got-it',
-      where: 'The badge is blue now',
-      need: 'Press Got it.',
-      context: 'not-needed',
-      after: 'Nothing more.',
-    },
+    { type: 'got-it', now: 'The badge is blue now', after: 'Nothing more.' },
   ],
 ];
 
@@ -172,9 +165,8 @@ describe('fy agenda add with the flags it had before', () => {
       expect(said.after).toBe('');
       expect(JSON.stringify(said.item)).not.toContain(FILL_IN);
       expect(said.item.tabs).toBe('not-needed');
-      // What the daemon asks of an item: its schema, a context, and a short first tab.
+      // What the daemon asks of an item: its schema, and a short first tab.
       const parsed = ItemCreateSchema.parse({ item: said.item });
-      expect(contextProblem(parsed.item as never)).toBeUndefined();
       expect(firstTabProblem(parsed.item as never)).toBeUndefined();
     });
 
@@ -193,8 +185,9 @@ describe('fy agenda add with the flags it had before', () => {
     for (const raw of [[], ['--json'], ['--file'], ['--file', '--']]) {
       const { item } = answered(...raw);
       expect(item.title).toBe(`${FILL_IN}what this is about`);
-      expect(item.need).toBe(`${FILL_IN}the one thing they do now`);
-      expect(item.context).toStartWith(FILL_IN);
+      const [what, doing] = paragraphs(item.now as string);
+      expect(what).toStartWith(FILL_IN);
+      expect(doing).toBe(`${FILL_IN}the one thing they do now`);
       expect(ItemCreateSchema.safeParse({ item }).success).toBe(true);
     }
   });
@@ -213,7 +206,8 @@ describe('fy agenda add with the flags it had before', () => {
   test('a long background stands whole in a tab, and the short context is asked for', () => {
     const long = 'The badge has a story of its own that goes on. '.repeat(20).trim();
     const { item } = answered('Which colour?', '-t', 'Badge', '--premise', 'The badge is plain', '-c', long);
-    expect(item.context).toStartWith(FILL_IN);
+    expect(item.now).toStartWith(FILL_IN);
+    expect(needOf(item.now as string)).toBe('Which colour?');
     expect(item.tabs).toEqual([
       { id: 'more', title: 'More', body: `What is so: The badge is plain\n\nContext: ${long}` },
     ]);
@@ -228,7 +222,7 @@ describe('fy agenda add with the flags it had before', () => {
     expect(said.after).toBe(
       'Not in it, an item has no such field: --blocking, --by "in 3h", --body-file "b.md", --session "f2". Say in the item what they still need of it.',
     );
-    expect(said.item.need).toBe('Which?');
+    expect(needOf(said.item.now as string)).toBe('Which?');
     expect(answered('Which?', '-k', 'legal', '--task', 'later', '--reason', 'new one', ...BRIEF).after).toContain(
       '--kind "legal", --task "later", --reason "new one"',
     );
@@ -320,18 +314,17 @@ describe('fy agenda add with the flags it had before', () => {
     expect(JSON.stringify(answered('Bring the party in', '--step', 'Open it', '-q', 'art').item.tabs)).toContain(
       'Question: art',
     );
-    expect(answered('It is the second try', '-t', 'Release', '--ask', 'Say if it goes out').item.context).toBe(
-      'It is the second try.',
+    expect(answered('It is the second try', '-t', 'Release', '--ask', 'Say if it goes out').item.now).toBe(
+      'It is the second try.\n\nSay if it goes out',
     );
-    expect(answered('--json', 'Which?', '-t', 'Badge').item.need).toBe('Which?');
+    expect(needOf(answered('--json', 'Which?', '-t', 'Badge').item.now as string)).toBe('Which?');
   });
 
   test('a long ask is never sent cut: the item waits for a short one, also one that only tells', () => {
-    for (const [kind, field] of [
-      ['reply', 'need'],
-      ['info', 'where'],
-    ] as const)
-      expect(answered(long('The badge is blue'), '-k', kind, '-t', 'Badge').item[field]).toStartWith(FILL_IN);
+    for (const kind of ['reply', 'info'])
+      expect(needOf(answered(long('The badge is blue'), '-k', kind, '-t', 'Badge').item.now as string)).toStartWith(
+        FILL_IN,
+      );
   });
 
   test('words longer than one tab go on in the next', () => {
@@ -344,7 +337,7 @@ describe('fy agenda add with the flags it had before', () => {
       `fy agenda add --new --reason 'it'\\''s another one' --file - <<'E'`,
     );
     expect(answered('Which?', '--new').command).toContain(`--reason '${FILL_IN}why it is different'`);
-    expect(answered('--', '--json', 'is', 'what?').item.need).toBe('--json is what?');
+    expect(needOf(answered('--', '--json', 'is', 'what?').item.now as string)).toBe('--json is what?');
   });
 
   test('it goes on a topic of its own title; one of that title that is open already is named instead of a second', () => {
