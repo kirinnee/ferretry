@@ -158,15 +158,16 @@ describe('project setup, one device walked from a fresh open to the first ferret
     expect(await reach_('http://93.184.216.34/'), 'a foreign address by number is refused').toBe(false);
 
     await intoProjectSetup(fresh);
-    // The words as a person sees them: the first job's box is the shared message box (the chat's own editor, a textarea or a live editor), or today's plain textarea while none is offered.
-    const seen = await fresh
-      .locator('[data-first-ferret-job]')
-      .first()
-      .evaluate(job => {
-        const field = job.querySelector<HTMLElement>('textarea, [contenteditable="true"]');
-        return field instanceof HTMLTextAreaElement ? field.value : (field?.innerText ?? '');
-      });
-    expect(seen, '(d) the first job is prefilled').toContain('five bullets');
+    // The words as a person sees them. The first job's box is the shared message box (the chat's own live editor), drawn a moment after
+    // the step stands, or today's plain textarea while none is offered: wait for the field, then for its words, and say how long each took.
+    const field = fresh.locator('[data-first-ferret-job] [data-live-editor], [data-first-ferret-job] textarea').first();
+    const asked = Date.now();
+    await field.waitFor({ state: 'visible', timeout: 30_000 });
+    const fieldMs = Date.now() - asked;
+    const read = async (): Promise<string> =>
+      await field.evaluate(box => (box instanceof HTMLTextAreaElement ? box.value : box.innerText));
+    expect(fieldMs, '(d) the box stands within a moment of the step').toBeLessThan(10_000);
+    expect(await read(), '(d) the first job is prefilled').toContain('five bullets');
     expect(
       await fresh.locator('[data-first-ferret-chip][aria-pressed="true"]').count(),
       '(d) one chip is pressed',
@@ -179,7 +180,9 @@ describe('project setup, one device walked from a fresh open to the first ferret
       .evaluateAll(buttons =>
         buttons.map(button => button.getAttribute('aria-label') ?? button.textContent?.trim() ?? ''),
       );
-    console.log('##BOXBUTTONS', JSON.stringify(boxButtons));
+    expect(boxButtons, "(d) the box's small buttons include its Add a photo, file or location").toContain(
+      'Add a photo, file or location',
+    );
     expect(
       boxButtons.filter(name => /^(start|send)/iu.test(name)),
       '(d) no second Start or Send in the box',
