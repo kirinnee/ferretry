@@ -216,7 +216,8 @@ describe('the Requests modal', () => {
       await click(document.body.querySelector('[data-requests-next]'));
       await settle();
       expect(shown()).toBe('a');
-      expect(document.body.querySelector('[data-requests-more]')).toBeNull();
+      // The last card still says where it stands in the batch.
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('3 of 3');
 
       await click(document.body.querySelector('[data-fake-done]'));
       await click(document.body.querySelector('[data-requests-next]'));
