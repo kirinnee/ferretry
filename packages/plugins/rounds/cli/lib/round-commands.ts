@@ -196,8 +196,7 @@ const readRound = async (
 };
 
 /**
- * `fy round …` (E9): what a reviewer ferret uses to give its findings and verdict, and what anyone uses to read a round. It replaces
- * the `fy loop report` the templates once mentioned. Each write mints ONE request id, so a retry is the same request.
+ * `fy round …` (E9): what a reviewer ferret uses to give its findings and verdict, and what anyone uses to read a round. Each write mints ONE request id, so a retry is the same request.
  */
 export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<RoundVerb, VerbHandler> {
   const api = endpointsClient(LoopsEndpoints, client);
