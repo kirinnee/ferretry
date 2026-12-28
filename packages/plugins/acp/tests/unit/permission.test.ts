@@ -88,7 +88,7 @@ describe('why Auto asks', () => {
   });
 
   test('stands on a card that can only be denied', () => {
-    const long = view({ title: 'Run', kind: 'execute', rawInput: 'x'.repeat(600) });
+    const long = view({ title: 'Run', kind: 'execute', rawInput: 'x'.repeat(16_001) });
     expect(long).toMatchObject({ action: 'other', detail: WHY });
   });
 

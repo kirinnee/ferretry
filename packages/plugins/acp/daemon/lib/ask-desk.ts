@@ -5,7 +5,7 @@ import { EXTENSION_ASK_PREFIX } from './extension.ts';
 import { type AskMode, type AutoSays, PermissionParamsSchema, type PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
 import { type AskLine, askLine, fitsRun } from './ask-line.ts';
-import { allowOnce, choiceOf, type HeldRequest, outcomeOf } from './permission.ts';
+import { allowOnce, answerTo, choiceOf, type HeldRequest } from './permission.ts';
 import type { SessionEvent } from './session.ts';
 
 /**
@@ -317,7 +317,7 @@ export class AskDesk {
     const still = this.#line.head;
     if (still === undefined || still.request.requestId !== requestId || !still.answering) return 'gone';
     // Only a WRITTEN answer settles the card: after a detach nothing was written, so "answering" stays saved and the join says "not sure".
-    if (!this.ports.respond(head.rpcId, outcomeOf(choice))) {
+    if (!this.ports.respond(head.rpcId, answerTo(head, choice))) {
       // Surely not written (the agent is gone or the daemon is letting go): in memory the card can be tapped again; what is saved still
       // says "answering", so a join says "not sure your answer arrived".
       if (this.#line.head?.request.requestId === requestId) this.#line = this.#line.reopen();

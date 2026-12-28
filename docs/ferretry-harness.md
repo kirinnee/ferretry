@@ -118,6 +118,7 @@ An agent that was started before Auto was there sends no finding: under `auto` i
 A tool call an agent asks about is shown **whole, or it can only be denied**. A command stands bare, exactly as it runs; other short
 fields of the call (`workdir`) are named beside it. The request carries up to 16,000 characters (`REQUEST_SHOWN_LIMIT`). A long one
 stands in a box that scrolls, Allow waits until its end was in sight, and Deny never waits. A longer one can only be denied, and says so.
+A question that is open stands in the ferret's `state.json` too, which is why that file is at format 2.
 
 ## MCP Apps
 

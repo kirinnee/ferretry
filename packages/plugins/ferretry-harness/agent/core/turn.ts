@@ -34,7 +34,7 @@ import type {
   Usage,
   AutoMeta,
 } from '../../contract/index.ts';
-import { AUTO_RULES, metaOf } from '../../contract/index.ts';
+import { AUTO_RULES, metaOf, readMeta, RefusedMetaSchema } from '../../contract/index.ts';
 
 type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 
@@ -72,9 +72,12 @@ const FLUSH_MS = 100;
 const TOOL_CANCELLED = 'cancelled before it ran';
 const TURN_CANCELLED = 'not run — the turn was cancelled first';
 const REJECTED = 'the person did not allow this tool call';
-/** What the model reads after a no: with the sentence of the rule, so it can go on another way. */
-const rejected = (auto: AutoMeta['auto'] | undefined): string =>
-  auto !== undefined && 'asks' in auto ? `${REJECTED}. ${AUTO_RULES[auto.asks]}` : REJECTED;
+/** What the model reads after a no: why the person had no other choice, else the sentence of Auto's rule, so it can go on another way. */
+const rejected = (result: unknown, auto: AutoMeta['auto'] | undefined): string => {
+  const refused = readMeta((result as { _meta?: unknown } | null | undefined)?._meta, RefusedMetaSchema)?.refused;
+  const why = refused ?? (auto !== undefined && 'asks' in auto ? AUTO_RULES[auto.asks] : undefined);
+  return why === undefined ? REJECTED : `${REJECTED}. ${why}`;
+};
 
 /** `opened` is what the model is given instead of `prompt` (`openHandoff`); the chat and the runner's record keep the prompt as sent. */
 export async function runTurn(
@@ -439,7 +442,7 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
       signal,
     );
     if (answer === 'cancelled' || signal.aborted) return finish(false, TOOL_CANCELLED);
-    if (answer.error !== undefined || !allowed(answer.result)) return finish(false, rejected(auto));
+    if (answer.error !== undefined || !allowed(answer.result)) return finish(false, rejected(answer.result, auto));
   }
   // From here on the tool may have an effect: this line is on disk before it runs.
   log.emit({ kind: 'tool-start', id: call.id }, true);

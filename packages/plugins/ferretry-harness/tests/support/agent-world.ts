@@ -158,6 +158,8 @@ export function world(options: {
   readonly openTools?: AgentDeps['openTools'];
   /** Which option to pick when the agent asks; default allow. */
   readonly permission?: (frame: Frame) => 'allow_once' | 'reject_once' | 'hold';
+  /** The `_meta` the runner's answer carries (why a request could only be denied). */
+  readonly answerMeta?: unknown;
 }): World {
   const home = options.home ?? mkdtempSync(join(tmpdir(), 'fyh-core-'));
   const pipe = new Pipe();
@@ -193,7 +195,10 @@ export function world(options: {
       const choice = options.permission?.(frame) ?? 'allow_once';
       if (choice !== 'hold')
         queueMicrotask(() =>
-          pipe.feed({ id: frame.id, result: { outcome: { outcome: 'selected', optionId: choice } } }),
+          pipe.feed({
+            id: frame.id,
+            result: { outcome: { outcome: 'selected', optionId: choice }, _meta: options.answerMeta },
+          }),
         );
     } else if (frame.id !== undefined && frame.method === undefined) waiting.get(frame.id)?.(frame);
   };

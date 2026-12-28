@@ -388,10 +388,10 @@ describe('ferret documents parity (the v4 session folder is state/ferrets/<ferre
     await h.stop();
   });
 
-  test('F-0334 the session state is state/ferrets/{ferret}/state.json, a strict format-1 document, and a finished ferret says stopped', async () => {
+  test('F-0334 the session state is state/ferrets/{ferret}/state.json, a strict format-2 document, and a finished ferret says stopped', async () => {
     const { h, id } = await finished();
     const stored = asDocument(h.state('ferrets').files.get(`${id}/state.json`));
-    expect(stored.format).toBe(1);
+    expect(stored.format).toBe(2);
     expect(stored.firstKey).toBe('format');
     expect(FerretStateDocumentSchema.parse(stored.body)).toMatchObject({ id, status: 'stopped', turn: 0 });
     expect(FerretStateFile.mode).toBe(0o600);
@@ -466,12 +466,16 @@ describe('ferret documents parity (the v4 session folder is state/ferrets/<ferre
     const files = h.state('ferrets').files;
     const documents = [...files.entries()].filter(([key]) => !key.endsWith('.jsonl'));
     expect(documents.length).toBeGreaterThan(5);
-    for (const [key, text] of documents) expect([key, text.startsWith('{"format":1')]).toEqual([key, true]);
+    // `state.json` moved to 2 when its open question might be longer (`ferret-state.upgrade.ts`).
+    for (const [key, text] of documents)
+      expect([key, text.startsWith(`{"format":${key.endsWith('/state.json') ? 2 : 1}`)]).toEqual([key, true]);
     const everyFile = [...files.keys(), ...h.state('ferrets').bytes.keys()];
     expect(everyFile.some(key => key.includes('session-version'))).toBe(false);
     expect(everyFile).toContain(`${id}/config.json`);
     // The index is a rebuilt cache, not a document: its format moves when its columns do (3 holds each event pointer's byte offset and length).
-    expect(manifest.data.state.every(file => file.format === (file.store === 'sqlite-cache' ? 3 : 1))).toBe(true);
+    const formatOf = (file: { readonly store: string; readonly path: string }) =>
+      file.store === 'sqlite-cache' ? 3 : file.path === '*/state.json' ? 2 : 1;
+    expect(manifest.data.state.filter(file => file.format !== formatOf(file))).toEqual([]);
     await h.stop();
   });
 });

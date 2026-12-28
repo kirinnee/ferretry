@@ -322,6 +322,40 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
   });
 });
 
+describe('a command longer than a person can be shown (SIT)', () => {
+  it('stands as a question with its reason and only a no; the ferret reads why and goes on by itself', async () => {
+    shell = `echo ${'a'.repeat(16_000)}`;
+    const from = asked.length;
+    const started = await post(
+      '/v1/ferrets',
+      { folder: daemon.project, mode: 'auto', prompt: 'Say something long.', runtime: await runtimeOf('strict') },
+      201,
+    );
+    const at = `/v1/ferrets/${started.id as string}`;
+    const until = Date.now() + 45_000;
+    const heldNow = async () => (await daemon.call('GET', `${at}/prompt`)).json?.permissionRequest;
+    let held = await heldNow();
+    while (Date.now() < until && held == null) {
+      await Bun.sleep(200);
+      held = await heldNow();
+    }
+    expect(held?.question).toContain('too long to show here');
+    expect(new Set(held.options.map((option: { kind: string }) => option.kind))).toEqual(new Set(['deny']));
+    await daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: held.id, number: 1 });
+    const told = () =>
+      wordsOf(
+        asked
+          .slice(from + 1)
+          .at(-1)
+          ?.messages.at(-1),
+      );
+    while (Date.now() < until && !told().includes('did not allow')) await Bun.sleep(200);
+    expect(told()).toContain('put it into a file');
+    while (Date.now() < until && (await heldNow()) != null) await Bun.sleep(200);
+    expect(await heldNow()).toBeUndefined();
+  });
+});
+
 describe('what a strict ferret may read with its tools (SIT)', () => {
   it('its own turns, and neither its own launch files nor another ferret’s turns', async () => {
     const runtime = await runtimeOf('strict');

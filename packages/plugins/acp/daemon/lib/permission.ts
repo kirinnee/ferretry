@@ -1,5 +1,6 @@
 import type { JsonValue } from '@ferretry/std';
 import { hasHidden, REQUEST_SHOWN_LIMIT, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
+import { refusedMeta } from './meta.ts';
 import type { PermissionParams } from '../../contract/index.ts';
 
 /**
@@ -424,6 +425,13 @@ export const outcomeOf = (choice: Choice): JsonValue =>
   choice.kind === 'option'
     ? { outcome: { outcome: 'selected', optionId: choice.optionId } }
     : { outcome: { outcome: 'cancelled' } };
+
+/** The same for the question it answers: where the card could only be denied, the no says why, in the words the person read. */
+export function answerTo(held: HeldRequest, choice: Choice): JsonValue {
+  const answer = outcomeOf(choice) as { readonly outcome: JsonValue };
+  const said = (held.view as { readonly question?: JsonValue } | null)?.question;
+  return held.denyOnly && typeof said === 'string' ? { ...answer, ...refusedMeta(said) } : answer;
+}
 
 /** The agent's one-time allow, for a launch that took `allow-once`: never an `always`. `undefined` when it offered none. */
 export const allowOnce = (params: PermissionParams): string | undefined =>
