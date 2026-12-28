@@ -44,11 +44,19 @@ describe('the composer quota: three rings', () => {
     expect(ringOf(tree, 'week')?.props['aria-label']).toBe('1w 92%');
   });
 
-  test('a window with no number is an empty ring marked unknown, never 0', () => {
-    for (const quota of [null, {}, { fiveHourPercent: Number.NaN }]) {
+  test('a window with no number, beside one that has, is an empty ring marked unknown, never 0', () => {
+    for (const quota of [{ weeklyPercent: 40 }, { weeklyPercent: 40, fiveHourPercent: Number.NaN }]) {
       const tree = render(<ComposerQuota now={NOW} quota={quota} />);
       expect(ringOf(tree, '5h')?.props['data-unknown']).toBe('');
-      expect(ringOf(tree, 'week')?.props['aria-label']).toBe('1w unknown');
+      expect(ringOf(tree, '5h')?.props['aria-label']).toBe('5h unknown');
+      expect(ringOf(tree, 'week')?.props['aria-label']).toBe('1w 40%');
+    }
+  });
+
+  test('no usage data at all: neither window is drawn, never two empty rings', () => {
+    for (const quota of [null, {}, { fiveHourPercent: Number.NaN }]) {
+      const tree = render(<ComposerQuota now={NOW} quota={quota} />);
+      expect(rings(tree)).toEqual([]);
     }
   });
 
@@ -63,7 +71,7 @@ describe('the composer quota: three rings', () => {
     expect(JSON.stringify(render(<ComposerQuota now={NOW} pending quota={null} />).toJSON())).not.toContain(
       'no usage data',
     );
-    expect(rings(render(<ComposerQuota now={NOW} pending quota={null} />))).toHaveLength(2);
+    expect(rings(render(<ComposerQuota now={NOW} pending quota={null} />))).toHaveLength(0);
   });
 
   test('a login with only money keeps it in the row', () => {
