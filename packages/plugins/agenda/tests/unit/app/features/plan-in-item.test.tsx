@@ -45,7 +45,7 @@ const COPY = [
   { id: 'plan', title: 'Plan', body: 'Paint the shed green.' },
   { id: 'plan-2', title: 'Plan, part 2', body: 'Then the fence.' },
 ];
-const roundOf = (tabs: unknown[], over: Record<string, unknown> = {}) => ({
+const roundOf = (tabs: readonly unknown[], over: Record<string, unknown> = {}) => ({
   id: 'A9',
   etag: 'etag-1',
   state: 'open',
@@ -90,7 +90,7 @@ const open = async (
   options: {
     readonly says?: SpecSeen | null | 'nothing';
     readonly panel?: boolean;
-    readonly tabs?: unknown[];
+    readonly tabs?: readonly unknown[];
     readonly closed?: boolean;
     readonly next?: boolean;
     /** The Board's own item for the yes to version 4 is open, as A10. */
