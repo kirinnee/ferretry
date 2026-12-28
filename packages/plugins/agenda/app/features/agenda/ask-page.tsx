@@ -1448,7 +1448,10 @@ export function AskPage({
     shown === undefined ? null : (
       <AskNeed
         after={itemAnswers ? undefined : after}
-        asksNothing={shown.type === 'notice'}
+        // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
+        asksNothing={shown.type === 'notice' || itemPage?.type === 'got-it'}
+        // No words of an ask (never the title again, never made up): no card; the answers stand by themselves.
+        hasAsk={once.need !== undefined || factsInside || owned}
         afterInside={program}
         becausePrefix={!program}
         // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.

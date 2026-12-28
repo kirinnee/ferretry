@@ -91,9 +91,11 @@ export interface DrawnWords extends PageWords {
 export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>
     text === undefined || repeats(text, said) ? undefined : text;
-  const ownNeed = words.need !== undefined && bare(words.need) !== '' ? words.need : undefined;
-  // What is asked of him: his words, or else the title (an open item always has one; a closed one none).
-  const need = words.asks === false ? undefined : (ownNeed ?? title);
+  // What is asked of him: the ferret's own words, and only when they say more than the title does. NEVER filled from the title (owner, 27 Dec 2026, 3:52 PM:
+  // "what i need from you doesn't make sense at all"): no ask, no card.
+  const ownNeed =
+    words.need !== undefined && bare(words.need) !== '' && !repeats(words.need, [title]) ? words.need : undefined;
+  const need = words.asks === false ? undefined : ownNeed;
   // The ferret's own idea keeps its part even when the words repeat the title: it is the only place that says nobody asked for it.
   const about = words.idea === true && words.about !== undefined ? words.about : once(words.about, [title, need]);
   // Whether the need stands in words of its own that are not the about words (the old rule: a long about part may then be folded to its first lines).

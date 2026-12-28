@@ -66,6 +66,11 @@ export interface AskNeedProps {
   readonly note?: ReactNode;
   /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
   readonly asksNothing?: boolean;
+  /**
+   * Whether there are words of an ask to put in the card (the ferret's own, or a program's facts). Without them there is NO card: the answers stand by
+   * themselves under the parts above (owner, 27 Dec 2026: "what i need from you" over the title again says nothing). Default: there are.
+   */
+  readonly hasAsk?: boolean;
   /** A program asks: what follows the answer stands INSIDE this card, before any form and button (the page puts it in the children after the facts), not under the card. */
   readonly afterInside?: boolean;
   /** "Because" stands before the reason of a pick only where a FERRET gave it as a reason; a program's sentence is no reason and stands as written. */
@@ -146,6 +151,7 @@ export function AskNeed({
   note,
   titled = true,
   asksNothing = false,
+  hasAsk = true,
   afterInside = false,
   becausePrefix = true,
 }: AskNeedProps) {
@@ -168,7 +174,7 @@ export function AskNeed({
       ? undefined
       : reason;
   const picked = whyLabel === 'Why:' && why !== undefined ? recommended : undefined;
-  const card = titled && !asksNothing;
+  const card = titled && !asksNothing && hasAsk;
   const choicesCard = card && said;
   const choicesList = said ? (
     <ul className="fy-ask-said" data-ask-said="">
@@ -198,6 +204,11 @@ export function AskNeed({
         {...(card ? { 'data-seg': 'need' } : {})}
       >
         <NeedFrame card={card}>
+          {asksNothing && choices.length > 0 ? (
+            <p className="fy-ask-need__know" data-ask-know="">
+              For you to know
+            </p>
+          ) : null}
           {children}
           {owned}
           {choicesCard ? null : choicesList}
