@@ -1,0 +1,69 @@
+{
+ "name": "The way back after an older updater, one try",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/round-arm"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read",
+  "actions": "read"
+ },
+ "jobs": {
+  "w": {
+   "uses": "./.github/workflows/walk-files.yaml",
+   "with": {
+    "sha": "0f315bc9ebbf09f68f0d7e69d6059390c71ee8a0"
+   }
+  },
+  "try": {
+   "needs": [
+    "w"
+   ],
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "on": [
+      "ubuntu-24.04-arm"
+     ],
+     "from": [
+      "cfb055d8a6",
+      "live"
+     ]
+    }
+   },
+   "name": "From ${{ matrix.from }} on ${{ matrix.on }}",
+   "runs-on": "${{ matrix.on }}",
+   "timeout-minutes": 40,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off",
+    "W": "0f315bc9ebbf09f68f0d7e69d6059390c71ee8a0",
+    "FROM": "${{ matrix.from }}",
+    "SITE": "https://github.com/kirinnee/ferretry/releases/download/v5-preview"
+   },
+   "steps": [
+    {
+     "name": "A user service manager, the relay off",
+     "run": "uname -m\nsudo loginctl enable-linger \"$USER\"\nsleep 3\necho \"XDG_RUNTIME_DIR=/run/user/$(id -u)\" >>\"$GITHUB_ENV\"\necho \"$HOME/.local/bin\" >>\"$GITHUB_PATH\"\nexport XDG_RUNTIME_DIR=/run/user/$(id -u)\nmkdir -p ~/.config/environment.d\necho 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf\nsystemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off\nsystemctl --user show-environment | grep FY_RELAY\n"
+    },
+    {
+     "name": "The files",
+     "env": {
+      "GH_TOKEN": "${{ github.token }}"
+     },
+     "run": "command -v tmux || { sudo apt-get update -qq; sudo apt-get install -y -qq tmux >/dev/null; }\ngh run download \"$GITHUB_RUN_ID\" -R kirinnee/ferretry -n \"files-$W\" -D /tmp/w\ncase \"$FROM\" in cfb055d8a6) r=51991886579 ;; *) r=52332477731; an=files-76760c583e771e4bf4cb05b3662fc8cf58295980 ;; esac\ngh run download $r -R kirinnee/ferretry -n \"${an:-rolling-preview}\" -D /tmp/o\ncat /tmp/o/preview.txt /tmp/w/preview.txt\nln -sfn /tmp/o /tmp/now\n"
+    },
+    {
+     "name": "A stand-in for the download page, only on this throwaway computer",
+     "run": "mkdir -p /tmp/ca && cd /tmp/ca\nopenssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -subj '/CN=walk test CA' 2>/dev/null\nopenssl req -newkey rsa:2048 -nodes -keyout s.key -out s.csr -subj '/CN=github.com' 2>/dev/null\nprintf 'subjectAltName=DNS:github.com' >ext.txt\nopenssl x509 -req -in s.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext.txt -out s.crt 2>/dev/null\nsudo cp ca.crt /usr/local/share/ca-certificates/walk.crt && sudo update-ca-certificates 2>&1 | tail -1\ncat >srv.mjs <<'JS'\nimport { createServer } from 'node:https';\nimport { createReadStream, existsSync, readFileSync, statSync, appendFileSync } from 'node:fs';\nconst base = '/kirinnee/ferretry/releases/download/v5-preview/';\ncreateServer({ key: readFileSync('/tmp/ca/s.key'), cert: readFileSync('/tmp/ca/s.crt') }, (q, r) => {\n  const path = new URL(q.url, 'https://github.com').pathname, name = path.slice(base.length), file = '/tmp/now/' + name;\n  const ok = path.startsWith(base) && /^[A-Za-z0-9_.-]+$/.test(name) && existsSync(file);\n  appendFileSync('/tmp/ca/seen.txt', q.method + ' ' + path + ' ' + (ok ? 200 : 404) + '\\n');\n  if (!ok) { r.writeHead(404); r.end(); return; }\n  r.writeHead(200, { 'content-length': statSync(file).size }); createReadStream(file).pipe(r);\n}).listen(443, '127.0.0.1');\nJS\nsudo nohup \"$(command -v node)\" srv.mjs >/tmp/ca/log.txt 2>&1 &\nfor i in $(seq 1 30); do curl -sk --max-time 2 https://127.0.0.1/ >/dev/null && break; sleep 1; done\necho '127.0.0.1 github.com' | sudo tee -a /etc/hosts\ncurl -fsS https://github.com/kirinnee/ferretry/releases/download/v5-preview/preview.txt\nsystemctl --user set-environment NODE_EXTRA_CA_CERTS=/tmp/ca/ca.crt\n"
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\ncurl -fsSL --max-time 60 \"$SITE/install.sh\" | CHANNEL=preview FY_INSTALL_PAIR=0 bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -3\ncase \"$(uname -m)\" in aarch64) A=arm64 ;; *) A=amd64 ;; esac\nfor v in o w; do mkdir -p /tmp/p$v; tar -xzf /tmp/$v/fy_linux_$A.tar.gz -C /tmp/p$v; done\nexport NODE_EXTRA_CA_CERTS=/tmp/ca/ca.crt; bad=0\non() { r=other; cmp -s ~/.local/bin/fyd /tmp/po/fyd && r=OLD; cmp -s ~/.local/bin/fyd /tmp/pw/fyd && r=NEW; p=$(systemctl --user show -p MainPID --value fyd); echo \"WALK on $r, $(fy daemon status 2>&1 | head -1), $(readlink /proc/$p/exe), data: $(grep -o -E 'terminals|browsers' ~/.ferretry/config/limits.yaml | tr '\\n' ' '), $(fy config check | tail -1)\"; echo \"WALK folders: $(cd ~ && ls -d .ferretry* | tr '\\n' ' ') bin: $(ls -A ~/.local/bin | tr '\\n' ' ')\"; [ \"$r\" = \"$1\" ] || { echo \"WALK WRONG: expected $1\"; bad=1; }; grep -q \"$2\" ~/.ferretry/config/limits.yaml || { echo \"WALK WRONG DATA: expected $2\"; bad=1; }; }\nsec() { printf 'agentControl:\\n  %s: true\\n' $1 | fy config write limits.yaml 2>&1 | tail -1; }\nkept() { ls -d ~/.ferretry-before-*.kept* 2>/dev/null; }\nln -sfn /tmp/w /tmp/now; fy daemon restart >/dev/null 2>&1; sleep 6; sec terminals; on OLD terminals\nT=$(find ~/.ferretry -maxdepth 3 -name 'admin-token*' | head -1); door() { curl -sS --max-time 90 -X \"$1\" -H \"Authorization: Bearer $(cat \"$T\")\" -H 'content-type: application/json' ${2:+-d \"$2\"} http://127.0.0.1:7457/v1/update-door 2>&1; }\napi() { curl -sS --max-time 60 -X \"$1\" -H \"Authorization: Bearer $(cat \"$T\")\" -H \"x-fy-request-id: $(cat /proc/sys/kernel/random/uuid)\" -H 'x-ferretry-client: cli' -H 'content-type: application/json' ${3:+-d \"$3\"} \"http://127.0.0.1:7457$2\" 2>&1; }\nown() { FP=$(api GET /v1/usage/pricing | jq -r .catalogFingerprint); N=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); echo \"WALK typed $1: $(api PATCH /v1/usage/pricing \"$(jq -nc --arg k \"$1\" --arg n \"$N\" --arg fp \"$FP\" '{expectedCatalogFingerprint:$fp,operations:[{op:\"upsert\",rate:{pricingKey:$k,modelId:$k,aliases:[],provider:\"openai\",currency:\"USD\",rates:{input:5000000,output:7000000,cachedInput:1000000,cacheWrite:null,cacheWrite5m:null,cacheWrite1h:null,reasoning:null,image:null,tool:null},source:{kind:\"manual\"},validFrom:\"2026-01-01T00:00:00.000Z\",validThrough:null,verifiedAt:$n,lastSyncedAt:null}}]}')\" | jq -c '[.catalog[]?.pricingKey] , .error // empty' | tr '\\n' ' ')\"; }\nprices() { L=$(api GET /v1/usage/pricing | jq -c '[(.catalog[]? | .pricingKey + \" \" + (.rates.input|tostring)), (.error // empty)]'); echo \"WALK PRICES $1: $L | insights: $(api GET '/v1/usage/insights?q=sum%20by%20(day)' | jq -c '.error // (\"answers, \" + (.kind|tostring))') | cost: $(api GET /v1/usage/cost | jq -c '.error // \"answers\"') | file format $(jq -c '.format' ~/.ferretry/state/usage/pricing.json 2>&1 | cut -c1-80)\"; for k in $2; do case \"$L\" in *\"$k 5000000\"*) ;; *) echo \"WALK WRONG: no $k $1\"; bad=1 ;; esac; done; }\nown walk-18; prices \"typed on the old one\" walk-18\nfor i in 1 2 3 4; do case \"$(door GET)\" in *'\"behind\":true'*) break ;; esac; sleep 65; done; echo \"WALK door $(door GET)\"; echo \"WALK press $(door POST '{}')\"; for i in $(seq 1 100); do sleep 2; G=$(door GET); case \"$G\" in '{\"door\"'*'\"running\":false'*) break ;; esac; done; echo \"WALK door $G\"; jq -r '\"WALK report \"+.outcome+\": \"+.message' \"$(find ~/.ferretry/state -name report.json | head -1)\"; on NEW terminals\nprices \"after the press, new\" walk-18; own walk-19; prices \"a second one typed on the new\" \"walk-18 walk-19\"\necho \"WALK kept after the press: $(kept | tr '\\n' ' ')\"; [ -n \"$(kept)\" ] || [ \"$FROM\" = live ] || { echo \"WALK WRONG: nothing kept\"; bad=1; }\nsec browsers; for i in 1 2 3; do curl -fsSL --max-time 60 \"https://raw.githubusercontent.com/kirinnee/ferretry/$W/scripts/release/update.sh\" -o /tmp/line.sh && break; sleep 5; done; [ -s /tmp/line.sh ] || { echo \"WALK WRONG: no line\"; bad=1; }\nprintf '\\n' | bash /tmp/line.sh back >/tmp/o.txt 2>&1; echo \"WALK back exit $?: $(grep -v '^ *$' /tmp/o.txt | tail -1)\"; on OLD terminals; [ -z \"$(kept)\" ] || { echo \"WALK WRONG: left over $(kept)\"; bad=1; }\nprices \"after the way back, old\" walk-18\nbash /tmp/line.sh >/tmp/o.txt 2>&1 </dev/null; echo \"WALK forward by the line, exit $?: $(grep -v '^ *$' /tmp/o.txt | tail -1)\"; on NEW terminals; [ -z \"$(kept)\" ] || { echo \"WALK WRONG: left over $(kept)\"; bad=1; }\nprices \"forward again, new\" walk-18\nprintf '\\n' | bash /tmp/line.sh back >/tmp/o.txt 2>&1; echo \"WALK back again, exit $?: $(grep -v '^ *$' /tmp/o.txt | tail -1)\"; on OLD terminals\nprices \"back again, old\" walk-18\necho \"WALK END bad=$bad\"; exit $bad\n"
+    }
+   ]
+  }
+ }
+}
