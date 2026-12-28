@@ -8,9 +8,9 @@ describe('what the small card on an agenda item’s number says', () => {
     expect(askNumberFacts(open)).toEqual({ needsYou: true });
   });
 
-  it('names where an item still being talked through stands, and says it does not need the owner', () => {
-    expect(askNumberFacts({ ...open, waiting: 'discussion' }, 'nova')).toEqual({
-      stands: 'With nova',
+  it('says a notice that waits on its ferret is to read, and does not need the owner', () => {
+    expect(askNumberFacts({ ...open, type: 'notice', waiting: 'ferret' })).toEqual({
+      stands: 'To read',
       needsYou: false,
     });
   });
