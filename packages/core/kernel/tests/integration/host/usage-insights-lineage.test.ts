@@ -240,6 +240,29 @@ test('M4 an unscoped raw query by a ferret is narrowed to its own lineage (no vi
   }
 });
 
+test('M4 questions that come together share one read of the index, and each caller still sees its own rows only', async () => {
+  const { host, victim, lead, helper, grandHelper, insights } = await world();
+  try {
+    const idsOf = (response: { json<T>(): T }) =>
+      response
+        .json<Raw>()
+        .results.map(row => row.id)
+        .toSorted();
+    const everyone = [lead, helper, grandHelper, victim].toSorted();
+    for (const order of [0, 1]) {
+      const callers = order === 0 ? [undefined, lead, 'unrelated', victim] : [victim, 'unrelated', lead, undefined];
+      const seen = new Map<string | undefined, readonly string[]>();
+      await Promise.all(callers.map(async caller => seen.set(caller, idsOf(await insights(caller, { q: '{}' })))));
+      expect(seen.get(undefined)).toEqual(everyone);
+      expect(seen.get(lead)).toEqual([lead, helper, grandHelper].toSorted());
+      expect(seen.get(victim)).toEqual([victim]);
+      expect(seen.get('unrelated')).toEqual([]);
+    }
+  } finally {
+    await host.stop();
+  }
+});
+
 test('M4 an aggregate by a ferret sums only its own lineage; a helper never sees its lead', async () => {
   const { host, lead, helper, insights } = await world();
   try {

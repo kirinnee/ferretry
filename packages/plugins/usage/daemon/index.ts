@@ -213,6 +213,9 @@ export default implementDaemon(manifest, {
         nudge: delayMs => {
           kernel.clock.after(milliseconds(delayMs), () => ingestSoon?.());
         },
+        after: (delayMs, fire) => {
+          kernel.clock.after(milliseconds(delayMs), fire);
+        },
       },
     });
 

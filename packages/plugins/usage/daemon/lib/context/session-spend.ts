@@ -177,7 +177,10 @@ export class SessionSpendReader {
     if (await otherwise()) this.deps.reads.forget(session);
     const read = await this.#toItsEnd(session, catalog);
     // Another reader was in the middle of this ferret with another list: no figure this time, never one signed with the wrong list.
-    return (await otherwise())
+    const mixed = await otherwise();
+    // Its row is made of this one answer and nobody asks this reader again: nothing of a counted ferret is kept.
+    this.deps.reads.forget(session);
+    return mixed
       ? { spend: { status: 'unreadable', note: 'The price list changed while it was read.' }, model: undefined }
       : read;
   }
