@@ -38,16 +38,17 @@ const file = async (name: string, text: string): Promise<string> => {
 };
 const idOf = (out: string): string => /\b(A[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
 
-/** The example of the text, between its ```text fence: the first message's file, word for word. */
+/** The example of the text, between its ```text fence and there between the first line, the command, and the last, its end mark: the item, word for word. */
 const exampleOf = (rule: string): string => {
   const start = rule.indexOf('```text');
   const end = rule.indexOf('```', start + 7);
-  return rule
+  const lines = rule
     .slice(start + 7, end)
+    .trim()
     .split('\n')
-    .map(line => line.replace(/^ {2}/u, ''))
-    .join('\n')
-    .trim();
+    .map(line => line.replace(/^ {2}/u, ''));
+  expect([lines[0], lines.at(-1)]).toEqual(["fy agenda add --file - <<'E'", 'E']);
+  return lines.slice(1, -1).join('\n');
 };
 
 const item = (topic: string, title: string, about: string, where: string) => `type: got-it

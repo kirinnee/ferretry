@@ -3,7 +3,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { echoMask } from '@ferretry/core-vault/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { MergeClaimsState, MergeRequestsState, START_RULES } from '../../contract/index.ts';
-import { maskAnswer } from '../../daemon/adapters/file-mask.ts';
+import { FILE_MASK_LIMITS, maskAnswer } from '../../daemon/adapters/file-mask.ts';
 import type { Lineage } from '../../daemon/features/merge-consent/grants.ts';
 import { MergeClaims } from '../../daemon/features/merge-consent/claims.ts';
 import { immediateMergeArgs } from '../../daemon/features/merge-consent/target.ts';
@@ -11,6 +11,7 @@ import type { GitApiAnswer, GitApiCall } from '../../contract/index.ts';
 import type { MergeHold } from '@ferretry/plugin-pulls/contract';
 import { GhRunner, WAITS_UNREADABLE } from '../../daemon/features/gh-run/gh-runner.ts';
 import { mergeOrderVia } from '../../daemon/features/gh-run/merge-order.ts';
+import { breathe } from '../support/breathe.ts';
 import { unusedAsking } from '../support/unused-asking.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 import {
@@ -35,6 +36,7 @@ const fileOf = async (text: string): Promise<unknown> =>
   await maskAnswer(
     JSON.stringify({ type: 'file', encoding: 'base64', content: base64(text), size: text.length }),
     echoMask(['gho_FAKE_BEARER_0123456789'], '[redacted]'),
+    { ...FILE_MASK_LIMITS, breathe },
   );
 /** Project instructions of about 100,000 characters that say nothing about merging. */
 const LONG = Array.from(

@@ -16,7 +16,7 @@ import type {
   GithubRequest,
   GithubResponse,
 } from '../lib/github-http.ts';
-import { maskAnswer } from './file-mask.ts';
+import { FILE_MASK_LIMITS, maskAnswer } from './file-mask.ts';
 import { maskLog } from './log-mask.ts';
 
 const TIMEOUT_MS = 15_000;
@@ -161,7 +161,11 @@ async function tailOf(
 }
 
 export class FetchGithubHttp implements GithubHttp {
-  constructor(private readonly network: FetchPort) {}
+  /** `breathe` gives the daemon its turn while a long file is checked: it comes from the kernel's clock. */
+  constructor(
+    private readonly network: FetchPort,
+    private readonly breathe: () => Promise<void>,
+  ) {}
 
   async logText(request: GithubLogRequest): Promise<GithubLogResponse> {
     const url = new URL(request.url);
@@ -358,7 +362,10 @@ export class FetchGithubHttp implements GithubHttp {
     let parsed: unknown;
     if (text.trim() !== '') {
       try {
-        parsed = around === undefined ? JSON.parse(text) : await maskAnswer(text, around);
+        parsed =
+          around === undefined
+            ? JSON.parse(text)
+            : await maskAnswer(text, around, { ...FILE_MASK_LIMITS, breathe: this.breathe });
       } catch (error) {
         if (error instanceof SyntaxError) parsed = null;
         else

@@ -8,6 +8,7 @@ import { AskAnsweredV2, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import type { Instant } from '@ferretry/std';
 import { requiredSections, triageDepth, type Task, type TriageRecord } from '../../../contract/index.ts';
 import { clarity, triage } from '../../unit/work/fixtures.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
@@ -20,6 +21,12 @@ import { as, boot, makeTask } from './harness.ts';
  */
 setDefaultTimeout(60_000);
 
+const PROJECT = '6f2c2f1e-0000-4000-8000-000000000011';
+/** The project the ferrets work in, whose board is on because nobody turned it off. */
+const GARDEN = {
+  ...{ id: PROJECT, name: 'Garden', path: '/work/project', source: 'existing-folder' },
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
 const TOPIC = { ferret: 'f1', id: 'A7' };
 const ROOT = join(import.meta.dir, '../../../../../..');
 const CLI_DIR = join(ROOT, 'packages/cli');
@@ -66,18 +73,25 @@ const through = (view: AsksApiV2): AsksApiV2 =>
 
 /** A lead `f1` with its helper `h1`, and another lead `f2`, on a board that is on. */
 const world = async () => {
-  const talk = fakeConversation();
+  const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
+  const talk = fakeConversation({ now: () => time.now() });
   const base = await boot({
     store: new StubAsksV2Store(),
     through,
-    uses: { conversation: talk },
+    uses: {
+      conversation: talk,
+      projects: {
+        list: async () => [GARDEN],
+        find: async (id: string) => (id === PROJECT ? GARDEN : undefined),
+        settings: async () => undefined,
+      },
+    },
     spawn: () => ({ stdout: '', stderr: 'fatal: not a git repository', exitCode: 128, signal: null }),
   });
   base.ferrets.add({ id: ferretId('h1'), parent: ferretId('f1') });
   base.ferrets.add({ id: ferretId('f2') });
-  okay(
-    await base.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') }),
-  );
+  time.now = () => base.host.clock.now();
+  await base.host.settle();
 
   const send = async (who: string, path: string, body: unknown, method = 'POST') =>
     await base.host.request(method, `/v1/board/tasks${path}`, { body: body as never, headers: as(who) });
@@ -95,7 +109,7 @@ const world = async () => {
   };
   /** The owner's own wish, in the hands of `f1`. */
   const wish = async (title: string, text: string, extra: object = {}): Promise<string> => {
-    const { id } = await makeTask(base.host, { title, ask: { text, source: 'owner' }, ...extra });
+    const { id } = await makeTask(base.host, { title, projectId: PROJECT, ask: { text, source: 'owner' }, ...extra });
     await change(id, { topic: TOPIC });
     return id;
   };
@@ -141,6 +155,7 @@ const world = async () => {
   const started = async (ferret: string, input: { by: string; card?: string; parent?: string; brief?: string }) => {
     base.ferrets.add({
       id: ferretId(ferret),
+      createdAt: base.host.clock.now(),
       ...(input.parent === undefined ? {} : { parent: ferretId(input.parent) }),
     });
     await base.observe('ferret.started', {
@@ -154,10 +169,11 @@ const world = async () => {
   };
   /** Every task that is stored, whoever may see it. */
   const everything = async (): Promise<readonly Stored[]> => {
-    const all = await Promise.all(Array.from({ length: 40 }, (_, at) => get(`F${String(at + 1)}`)));
-    return all.filter(task => task !== undefined);
+    const ids = ['F', 'C', 'B', 'I'].flatMap(kind => Array.from({ length: 30 }, (_, at) => `${kind}${String(at + 1)}`));
+    return (await base.store.many(ids as never)) as never;
   };
-  const heldBy = async (ferret: string) => (await everything()).filter(task => task.assignee === ferret);
+  const heldBy = async (ferret: string) =>
+    (await everything()).filter(task => (task.assignee ?? task.owner) === ferret);
   const heard = async (ferret: string): Promise<string> =>
     (await talk.sends(ferretId(ferret))).sends.map(sent => sent.message).join('\n');
   const view = async (id: string) =>
@@ -294,7 +310,7 @@ const DISCOVERY = { kind: 'discovery', size: 'small', risk: 'low', title: 'Garde
 // ── The rows ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('1. work starts with triage', () => {
-  test('a claim, the move to work and a hand-over of a task nobody triaged are refused with the command, and nothing is written', async () => {
+  test('the move to work and a hand-over of a task nobody triaged are refused with the command, and nothing is written', async () => {
     const w = await world();
     const handed = async (id: string): Promise<string> => {
       const said = await w.admits({ by: 'ferret', parent: 'f1', card: id });
@@ -302,17 +318,11 @@ describe('1. work starts with triage', () => {
     };
     const wish = await w.wish('Garden water', 'Why is the water late?');
     const own = await w.own('Gate paint', 'The gate is grey');
-    const under = await w.own('Read the clock', 'Read the clock', { parent: { id: own }, assignee: 'h1' });
     for (const [what, id, attempt] of [
       ['his wish to work', wish, async () => refused(await w.stage(wish, 'work'))],
       ['his wish handed over', wish, async () => await handed(wish)],
       ['its own task to work', own, async () => refused(await w.stage(own, 'work'))],
       ['its own task handed over', own, async () => await handed(own)],
-      [
-        'its helper’s task claimed',
-        under,
-        async () => refused(await w.send('ferret:f1', `/${under}`, { action: 'claim' })),
-      ],
     ] as const) {
       const before = await w.get(id);
       const said = await attempt();
@@ -357,7 +367,7 @@ describe('1. work starts with triage', () => {
     await w.host.stop();
   });
 
-  test('a helper reads that its lead triages, and no command it may not run', async () => {
+  test('the claim or move of a helper is refused too: it reads that its lead triages, and no command it may not run', async () => {
     const w = await world();
     const top = await w.own('Garden water', 'The water is late');
     const id = await w.own('Read the clock', 'Read the clock', { parent: { id: top }, assignee: 'h1' });
@@ -407,9 +417,78 @@ describe('2. nothing else is refused', () => {
     expect(await w.admits({ by: 'owner' })).toEqual({ allow: true });
     await w.started('n1', { by: 'owner', brief: 'Look why the water is late' });
     expect(w.ferrets.stops).toEqual([]);
-    for (const task of await w.heldBy('n1')) expect(task.work.stage).toBe('triage');
+    expect((await w.heldBy('n1')).map(task => task.work.stage)).toEqual(['triage']);
     await w.host.stop();
   });
+});
+
+describe('a plain question makes no task anybody sees', () => {
+  const said = (text: string, more: object = {}) => ({ kind: 'message', role: 'user', text, ...more });
+  const reads = {
+    kind: 'tool-call',
+    role: 'assistant',
+    call: { id: 'r', name: 'Read', input: { file_path: '/a.ts' } },
+  };
+  const edits = {
+    kind: 'tool-call',
+    role: 'assistant',
+    call: { id: 'e', name: 'Edit', input: { file_path: '/a.ts' } },
+  };
+  const types = (command: string) => ({
+    ...{ kind: 'tool-call', role: 'assistant' },
+    call: { id: 'b', name: 'Bash', input: { command } },
+  });
+  const replies = { kind: 'message', role: 'assistant', text: 'It is version five.' };
+  const queued = { inputSource: 'native-queue' };
+
+  for (const [name, events, seen] of [
+    ['a question that was read up and answered', [said('Which version is this?'), reads, replies], false],
+    ['a wish that changed a file', [said('Fix the title of the menu'), edits, replies], true],
+    [
+      'a wish whose build stands between two comments with an apostrophe',
+      [said('Build it'), types("ls # let's build\n./build.sh\n# that's it"), replies],
+      true,
+    ],
+    [
+      'a question that was read up by a command with a comment above it',
+      [said('What is in there?'), types('# what is there\nls'), replies],
+      false,
+    ],
+    ['a question with no reply yet', [said('Which version is this?'), reads], true],
+    [
+      'a wish that changed a file, then a question that came in the middle of the turn',
+      [said('Fix the title of the menu'), edits, said('and which version is this?', queued), reads, replies],
+      true,
+    ],
+    [
+      'a wish that changed a file, then the notice that a command is finished',
+      [said('Fix the title of the menu'), edits, said('Background command finished', queued), reads, replies],
+      true,
+    ],
+    [
+      'two questions, the second in the middle of the turn',
+      [said('Which version is this?'), reads, said('and since when?', queued), reads, replies],
+      false,
+    ],
+  ] as const)
+    test(`${name}: ${seen ? 'its task is seen' : 'no task is seen'}`, async () => {
+      const w = await world();
+      await w.started('n1', { by: 'owner', brief: events[0].text });
+      expect(await w.heldBy('n1')).toHaveLength(1);
+      await w.host.clock.advance(1_000);
+      const hint = await w.heard('n1');
+      const timestamp = w.host.clock.now();
+      w.talk.setEvents(ferretId('n1'), events.map(event => ({ ...event, timestamp })) as never);
+      await w.observe('turn.ended', { ferret: 'n1', turn: 't1', outcome: 'completed', endedAt: timestamp });
+      await w.host.settle();
+      const board = await w.host.request('GET', '/v1/board', { headers: as('owner') });
+      const shown = board
+        .json<{ tasks: { visibility: string }[] }>()
+        .tasks.filter(each => each.visibility === 'public');
+      expect(shown).toHaveLength(seen ? 1 : 0);
+      if (!seen) expect(await w.heard('n1')).toBe(hint);
+      await w.host.stop();
+    });
 });
 
 describe('3. a helper works on a part', () => {
@@ -501,6 +580,50 @@ describe('3. a helper works on a part', () => {
         expect({ state, kind, atWork: (await w.flow(step)).stage === 'work' }).toEqual({ state, kind, atWork: false });
       }
     }
+    await w.host.stop();
+  });
+
+  test('a sub-task triaged tiny under a task that is over goes to work: what is over holds nothing', async () => {
+    const w = await world();
+    const small = triage({ size: 'small' });
+    for (const [state, above] of [
+      ['done', { stage: 'done', triage: small }],
+      ['an answered Discovery', { kind: 'find-out', stage: 'done', triage: triage({ kind: 'find-out' }) }],
+    ] as const) {
+      const id = await w.own('Garden list', 'Make the garden list faster');
+      await w.change(id, above, { laneId: 'done' });
+      const step = await w.own('The typo too', 'Fix the typo too', { parent: { id } });
+      okay(await w.triages(step, { size: 'tiny' }));
+      expect({ state, stage: (await w.flow(step)).stage }).toEqual({ state, stage: 'work' });
+    }
+    await w.host.stop();
+  });
+
+  test('a wish the owner drops takes its pieces with it: none of them starts', async () => {
+    const w = await world();
+    for (const triaged of [true, false]) {
+      const id = await w.wish('Garden list', 'Make the garden list faster');
+      if (triaged) okay(await w.triages(id, { size: 'large' }));
+      const step = await w.own('Step one', 'The first step', { parent: { id } });
+      await w.triages(step, { size: 'tiny' });
+      okay(await w.send('owner', `/${id}`, { action: 'drop', reason: 'we do not want it' }));
+      const said = refused(await w.stage(step, 'work'));
+      expect({ triaged, names: said.includes(`&${id}`), stage: (await w.flow(step)).stage }).toEqual({
+        ...{ triaged, names: true, stage: 'triage' },
+      });
+    }
+    await w.host.stop();
+  });
+
+  test('a wish that failed before its yes holds its pieces too', async () => {
+    const w = await world();
+    const id = await w.wish('Garden list', 'Make the garden list faster');
+    okay(await w.triages(id, { size: 'large' }));
+    const step = await w.own('Step one', 'The first step', { parent: { id } });
+    await w.triages(step, { size: 'tiny' });
+    await w.change(id, { stage: 'failed' }, { laneId: 'done' });
+    refused(await w.stage(step, 'work'));
+    expect((await w.flow(step)).stage).toBe('triage');
     await w.host.stop();
   });
 

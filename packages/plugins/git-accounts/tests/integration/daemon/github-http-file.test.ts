@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { FetchGithubHttp } from '../../../daemon/adapters/github-http.ts';
+import { breathe } from '../../support/breathe.ts';
 
 const TOKEN = 'ghu_FAKE_TOKEN_FOR_THE_TEST_0123456789';
 const PATH = `/repos/octo/hello/contents/docs/a%20boat.png?ref=${'a'.repeat(40)}`;
@@ -25,12 +26,15 @@ beforeAll(() => {
 });
 afterAll(() => server.stop(true));
 
-const http = new FetchGithubHttp({
-  request: async (url, init) => {
-    const target = new URL(url);
-    return await fetch(`http://127.0.0.1:${server.port}${target.pathname}${target.search}`, init);
+const http = new FetchGithubHttp(
+  {
+    request: async (url, init) => {
+      const target = new URL(url);
+      return await fetch(`http://127.0.0.1:${server.port}${target.pathname}${target.search}`, init);
+    },
   },
-});
+  breathe,
+);
 const read = async (next: () => Response, maxBytes = 1_000) => {
   answer = next;
   seen.length = 0;
@@ -72,19 +76,25 @@ describe('one file of a repository, as raw bytes', () => {
   });
 
   test('a line that breaks before the answer or within the file is said as one that cannot be reached', async () => {
-    const broken = new FetchGithubHttp({
-      request: async () => await fetch('http://127.0.0.1:1/'),
-    });
+    const broken = new FetchGithubHttp(
+      {
+        request: async () => await fetch('http://127.0.0.1:1/'),
+      },
+      breathe,
+    );
     const ask = { url: URL_OF_FILE, bearer: TOKEN, maxBytes: 1_000, onApiStatus: () => undefined };
     await expect(broken.fileBytes(ask)).rejects.toMatchObject({ status: 502 });
-    const within = new FetchGithubHttp({
-      request: async () =>
-        new Response(
-          new ReadableStream({
-            pull: controller => controller.error(new Error('the line broke')),
-          }),
-        ),
-    });
+    const within = new FetchGithubHttp(
+      {
+        request: async () =>
+          new Response(
+            new ReadableStream({
+              pull: controller => controller.error(new Error('the line broke')),
+            }),
+          ),
+      },
+      breathe,
+    );
     await expect(within.fileBytes(ask)).rejects.toMatchObject({
       status: 502,
       message: 'GitHub could not be reached (UNKNOWN)',
