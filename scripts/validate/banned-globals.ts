@@ -432,6 +432,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'voice',
+      folder: 'daemon/worker/resting-threads.ts',
+      reason:
+        "an engine worker (a thread of the voice host child) writes two fixed lines of settings beside the native library it was told the path of, whole and in place, at every load: sherpa-onnx takes a session's settings only from a file it is named, and the daemon loads no engine",
+    },
+    {
+      pkg: 'voice',
       folder: 'daemon/adapters/native-selftest.ts',
       reason:
         'the `voice` line of `fyd --check`: it stats and hashes the saved native engine files under the plugin state folder it is handed as TEXT (no port opens a file by path) and names this binary platform (process.platform), read-only, writing nothing, so that the check proves the engine loads from the COMPILED binary',
