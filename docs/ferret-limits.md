@@ -59,7 +59,8 @@ before its harness ran, while the daemon's own scope probe passed.
 machine is busy, which is exactly when it should. An operator can still set one (`cpuPercent`).
 
 Swap is limited because swap thrash is what saturates the disk: past the swap limit the fleet is throttled
-and then the kernel stops a process _inside the fleet_, never the daemon.
+and then the kernel stops a process _inside the fleet_, never the daemon. One ferret has no swap limit of its own:
+its memory limit counts memory only, and what it has in swap comes on top.
 
 **Disk priority (`ionice`) only works if the disk's IO scheduler honours it.** BFQ honours it fully,
 mq-deadline by class only, and on `none` (most NVMe) or kyber it does **nothing**. The status reads
@@ -166,7 +167,7 @@ lines, and a ferret's Info › Overview says when _it_ was slowed or stopped. Fo
 ```text
 ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 100, voice 200) · disk priority: no effect on this disk (scheduler none)
 each ferret: memory 12 GiB soft / 14.4 GiB hard · up to 4096 processes
-swap: ferrets may use up to 4.8 GiB of swap
+swap: up to 4.8 GiB, shared by all ferrets; it comes on top of their memory limits
 3 ferrets slowed for memory now: gertrude, …
 killed for memory: gertrude 23:04 (bun test, 9.1 GiB)
 ```
