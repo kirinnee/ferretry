@@ -76,17 +76,26 @@ What goes where:
 - In a tab of the item: what they may want to look up before they answer, like the comparison or the numbers.
 - On a page of a topic: what stays true after this question is answered.
 
-Pick the form that is quickest to read:
+Pick the form that is quickest to read. A page is Durian Markdown: headings, lists, tables, task lists, code, links.
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
-- Who talks to whom, or what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
 - Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
 - One fact: a sentence. No picture, no table.
 
-How to write each fence: \`fy render guide <name>\`.
+A page shows only those two fences and \`tierlist\`, \`alignment\` and \`editor\`. \`fy-render\` blocks, \`mermaid\`, \`chart\`, \`animation\`, \`:::tabs\`, raw HTML and images stay plain text there, so a flow is a numbered list. How to write a fence: \`fy render guide <name>\`.
+
+## Tabs and subtabs
+
+- The first tab holds the answer. A second one is for what they look up. "tabs: not-needed" is often right. At most about 5 tabs.
+- One tab, one purpose: "Costs", "How it works". A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
+
+## Links
+
+- A link stands in the sentence that needs it, with words that say what is behind it: "the prices are in [the March cost sheet](https://example.com/cost), 3 options". Never "here", never a "Links" tab or a list at the end.
+- A file, task or topic of this app is a bare reference, not a link: \`@src/api.ts:120\`, \`&F12\`, \`#T12\`. The app turns it into a link. \`fy render guide references\` lists them.
 
 ## Before you send
 
-Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide.
+Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide. Only what you know: no sums or guesses of your own unless you mark them; one table less rather than one more.
 `;
