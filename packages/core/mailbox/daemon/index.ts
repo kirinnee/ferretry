@@ -32,7 +32,11 @@ import { AttemptStores } from './adapters/attempt-stores.ts';
 import { ledgerDelivery } from './lib/attempts/executor.ts';
 import { senderContext } from './lib/attempts/sender-context.ts';
 
-const SEND_THROUGH_TAIL = true;
+/**
+ * Whether a send is offered to the Tail host first. OFF: every send takes the pane or the Claude channel, and nothing before a send
+ * opens the attempt ledger. It goes on only with a run on a real daemon that shows each message arriving exactly once.
+ */
+const SEND_THROUGH_TAIL: boolean = false;
 
 /**
  * The Mailbox's daemon half. It serves the queue (the one writer of a ferret's queue log, and the one place a change

@@ -96,6 +96,9 @@ export const RETENTION_DEFAULTS: Readonly<Record<string, { archiveAfter: Retenti
   ask: { archiveAfter: '7d', deleteAfter: 'off' },
 };
 
+/** What a deleted ferret leaves behind, said wherever a person deletes one: a harness keeps its own record of the talk. */
+export const FERRET_TALK_STAYS = "What was said stays on this computer in the agent's own files.";
+
 /** A kind nobody listed in {@link RETENTION_DEFAULTS} is never touched until the owner names it. */
 const UNLISTED = { archiveAfter: 'off', deleteAfter: 'off' } as const;
 
@@ -133,11 +136,12 @@ export function retentionLoosens(
     const was = ageDuration(ruleOf(before, kind).deleteAfter);
     const now = ageDuration(ruleOf(after, kind).deleteAfter);
     if (now === undefined) return [];
+    const stays = kind === 'ferret' ? `. ${FERRET_TALK_STAYS}` : '';
     if (was === undefined)
-      return [`starts deleting archived ${kind} items ${ruleOf(after, kind).deleteAfter} after they ended`];
+      return [`starts deleting archived ${kind} items ${ruleOf(after, kind).deleteAfter} after they ended${stays}`];
     return (now as number) < (was as number)
       ? [
-          `deletes archived ${kind} items sooner (${ruleOf(before, kind).deleteAfter} -> ${ruleOf(after, kind).deleteAfter})`,
+          `deletes archived ${kind} items sooner (${ruleOf(before, kind).deleteAfter} -> ${ruleOf(after, kind).deleteAfter})${stays}`,
         ]
       : [];
   });

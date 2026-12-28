@@ -93,6 +93,7 @@ describe('fy purge', () => {
     should(await runFy(['purge'], w)).equal(0);
     should(io.stdout()).containEql('Would delete 2 archived ferret items.');
     should(io.stdout()).containEql('mxg4k0aa-11  from 2026-10-01');
+    should(io.stdout()).containEql("What was said stays on this computer in the agent's own files.");
     should(io.stdout()).containEql('Dry run: nothing was deleted.');
     should(transport.sent.map(request => request.method)).deepEqual(['GET']);
   });
@@ -110,8 +111,20 @@ describe('fy purge', () => {
     should(await runFy(['purge', '--yes', '--kind', 'ferret'], w)).equal(0);
     should(io.stdout()).containEql('Deleted 1 ferret item; left 1 item alone.');
     should(io.stdout()).containEql('mxg4k0ab-22: mxg4k0ab-22 has a send that is not finished');
+    should(io.stdout()).containEql("What was said stays on this computer in the agent's own files.");
     const posted = transport.sent.find(request => request.method === 'POST') as DaemonRequest;
     should(posted.body).deepEqual({ kind: 'ferret' });
+  });
+
+  it('should say what stays only of a ferret, and only when one was deleted', async () => {
+    const kinds = [
+      { kind: 'ferret', deleted: 0, gone: 1, skipped: [], more: false },
+      { kind: 'task', deleted: 2, gone: 0, skipped: [], more: false },
+    ];
+    const { world: w, io } = world({ 'POST /v1/retention/purge': { status: 200, body: { kinds } } });
+    should(await runFy(['purge', '--yes'], w)).equal(0);
+    should(io.stdout()).containEql('Deleted 2 task items.');
+    should(io.stdout()).not.containEql('What was said');
   });
 
   it('should say so when nothing is due', async () => {

@@ -67,6 +67,13 @@ describe('what loosens is deleting', () => {
       retentionLoosens(file({ ferret: { deleteAfter: '60d' } }), file({ ferret: { deleteAfter: '30d' } })),
     ).toHaveLength(1);
   });
+  test('for ferrets it says that the talk stays; for another kind it does not', () => {
+    const stays = "What was said stays on this computer in the agent's own files.";
+    const sooner = retentionLoosens(file({ ferret: { deleteAfter: '60d' } }), file({ ferret: { deleteAfter: '30d' } }));
+    expect(retentionLoosens(none, file({ ferret: { deleteAfter: '30d' } }))[0]).toEndWith(stays);
+    expect(sooner[0]).toEndWith(stays);
+    expect(retentionLoosens(none, file({ task: { deleteAfter: '30d' } }))[0]).not.toContain('What was said');
+  });
   test('turning it off, lengthening it and any archiveAfter edit are not held', () => {
     expect(
       retentionLoosens(file({ ferret: { deleteAfter: '30d' } }), file({ ferret: { deleteAfter: 'off' } })),
