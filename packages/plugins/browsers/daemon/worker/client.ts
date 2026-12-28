@@ -38,6 +38,7 @@ import type {
   BrowserTypeOptions,
   BrowserUploadMode,
 } from '../pages/page-acts.ts';
+import { CastPace } from '../stream/cast-pace.ts';
 import { BrowserFrameGovernor } from '../stream/frame-governor.ts';
 import { type IconMemory, withRememberedIcons } from './icon-memory.ts';
 import {
@@ -181,12 +182,16 @@ export interface WorkerClientOptions {
 interface CastJoin {
   /** Told that the picture stopped: see `BrowserAutomation.startScreencast`. */
   readonly stopped: (() => void) | undefined;
+  /** The time between pictures this viewer wishes the cast to keep; nothing until it says (it is counted at the ordinary pace). */
+  castMs?: number | undefined;
 }
 
 interface PageCast {
   /** Every viewer by its listener. */
   readonly listeners: Map<(frame: BrowserScreencastFrame) => void, CastJoin>;
   readonly governor: BrowserFrameGovernor<BrowserScreencastFrame>;
+  /** The pace the governor keeps: the quickest wish of the viewers, changed at most once a second. */
+  readonly pace: CastPace;
   token: string;
   /** The last start asked for: a viewer joining queues its own behind it. */
   start?: Promise<void>;
@@ -653,6 +658,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
     try {
       await start;
       cast.landed = true;
+      // A cast that has just started (or started again) is held to the pace the page already has.
+      if (this.frameIntervalMs === undefined) this.tellWorkerPace(pageId, cast.pace.current());
     } catch (error) {
       // Left meanwhile, or left and came back: this join is over, and a newer one has a start of its own still to come.
       if (cast.listeners.get(listener) !== join) throw error;
@@ -675,7 +682,18 @@ export class BrowserWorkerClient implements BrowserAutomation {
   async stopScreencast(pageId: string, listener: (frame: BrowserScreencastFrame) => void): Promise<void> {
     const cast = this.casts.get(pageId);
     if (cast === undefined || !cast.listeners.delete(listener)) return;
+    // A viewer that leaves takes its wish along.
+    cast.pace.want([...cast.listeners.values()].map(join => join.castMs));
     await this.leave(pageId, cast);
+  }
+
+  /** One viewer's wish for the time between pictures: the page's cast follows the quickest of its viewers. A viewer that is not in the cast says nothing to it. */
+  setScreencastPace(pageId: string, listener: (frame: BrowserScreencastFrame) => void, castMs: number): void {
+    const cast = this.casts.get(pageId);
+    const join = cast?.listeners.get(listener);
+    if (cast === undefined || join === undefined) return;
+    join.castMs = castMs;
+    cast.pace.want([...cast.listeners.values()].map(each => each.castMs));
   }
 
   private tellStopped(join: CastJoin): void {
@@ -686,10 +704,16 @@ export class BrowserWorkerClient implements BrowserAutomation {
     }
   }
 
+  /** Tells the worker the time between pictures this page's cast wants, so Chrome itself is held to it. Best effort: an older worker, or a closed one, answers with nothing that matters. */
+  private tellWorkerPace(pageId: string, castMs: number): void {
+    void this.request('screencastPace', { pageId, castMs }).catch(() => undefined);
+  }
+
   /** Ends the page's stream if its last viewer is gone. */
   private async leave(pageId: string, cast: PageCast): Promise<void> {
     if (cast.listeners.size > 0 || this.casts.get(pageId) !== cast) return;
     cast.governor.dispose();
+    cast.pace.dispose();
     this.casts.delete(pageId);
     await this.request('stopScreencast', { pageId });
   }
@@ -864,44 +888,55 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const existing = this.casts.get(pageId);
     if (existing !== undefined) return existing;
     const listeners: PageCast['listeners'] = new Map();
+    // Held in its own const so the pace can reach the governor it keeps: an explicit floor of the options is never overridden.
+    const governor = new BrowserFrameGovernor<BrowserScreencastFrame>(
+      this.clock,
+      {
+        write: frame => {
+          for (const listener of [...listeners.keys()]) {
+            try {
+              listener(frame);
+            } catch {
+              // A failing viewer must never stop the reader: agent actions share this worker and
+              // have to keep resolving.
+            }
+          }
+          // Listeners are synchronous, so the sink is never congested; pacing is the whole job here.
+          return true;
+        },
+      },
+      {
+        ...(this.frameIntervalMs === undefined ? {} : { minIntervalMs: this.frameIntervalMs }),
+        // An acknowledgement the worker refused means this capture window is unusable. Rebinding
+        // discards the stale window so later frames flow, instead of wedging behind
+        // acknowledgements nobody will ever take.
+        onAcknowledgementRejected: token => {
+          if (token === cast.token && !this.closed) governor.bind(this.newToken(cast));
+        },
+      },
+    );
+    const pace = new CastPace(this.clock, castMs => {
+      if (this.frameIntervalMs !== undefined) return;
+      governor.setMinInterval(castMs);
+      this.tellWorkerPace(pageId, castMs);
+    });
     const cast: PageCast = {
       listeners,
+      pace,
+      governor,
       token: '',
       landed: false,
       stopped: false,
-      governor: new BrowserFrameGovernor<BrowserScreencastFrame>(
-        this.clock,
-        {
-          write: frame => {
-            for (const listener of [...listeners.keys()]) {
-              try {
-                listener(frame);
-              } catch {
-                // A failing viewer must never stop the reader: agent actions share this worker and
-                // have to keep resolving.
-              }
-            }
-            // Listeners are synchronous, so the sink is never congested; pacing is the whole job here.
-            return true;
-          },
-        },
-        {
-          ...(this.frameIntervalMs === undefined ? {} : { minIntervalMs: this.frameIntervalMs }),
-          // An acknowledgement the worker refused means this capture window is unusable. Rebinding
-          // discards the stale window so later frames flow, instead of wedging behind
-          // acknowledgements nobody will ever take.
-          onAcknowledgementRejected: token => {
-            if (token === cast.token && !this.closed) cast.governor.bind(this.newToken(cast));
-          },
-        },
-      ),
     };
     this.casts.set(pageId, cast);
     return cast;
   }
 
   private disposeCasts(): void {
-    for (const cast of this.casts.values()) cast.governor.dispose();
+    for (const cast of this.casts.values()) {
+      cast.governor.dispose();
+      cast.pace.dispose();
+    }
     this.casts.clear();
   }
 

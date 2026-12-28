@@ -315,11 +315,13 @@ describe('the carrier a device reads from the link mode port', () => {
     const withdraw = publishLinkMode({
       linkMode: () => 'normal',
       subscribe: () => () => undefined,
-      carrierKind: () => carrier,
+      carrierKind: daemonId => (daemonId === 'other' ? 'direct' : carrier),
     });
     expect(linkModePort().carrierKind?.()).toBeUndefined();
     carrier = 'relay';
     expect(linkModePort().carrierKind?.()).toBe('relay');
+    // the way of the machine that is named, never of another
+    expect(linkModePort().carrierKind?.('other')).toBe('direct');
     withdraw();
     expect(linkModePort().carrierKind?.()).toBeUndefined();
   });
