@@ -1,7 +1,12 @@
-/** Loaded before fyd: even a mistakenly enabled hosted relay cannot dial outside this test machine. */
+/** Loaded before fyd: even a mistakenly enabled hosted relay cannot dial outside this test machine. A realworld test names the few hosts it is about. */
+const MAY_REACH = [
+  '127.0.0.1',
+  '[::1]',
+  ...(process.env.FY_TEST_MAY_REACH ?? '').split(',').filter(host => host !== ''),
+];
 function address(raw: unknown): void {
   const url = raw instanceof Request ? new URL(raw.url) : new URL(String(raw));
-  if (!['127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('test network fence: loopback only');
+  if (!MAY_REACH.includes(url.hostname)) throw new Error('test network fence: loopback only');
 }
 
 globalThis.fetch = new Proxy(globalThis.fetch, {
