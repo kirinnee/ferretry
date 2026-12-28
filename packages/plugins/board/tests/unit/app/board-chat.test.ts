@@ -49,7 +49,7 @@ describe('chatCards', () => {
     const tasks = chatTasks(await board(), who());
     expect(tasks.focus?.task.id).toBe('F18');
     expect(tasks.owned.map(group => [group.laneName, ids(group.cards.map(c => ({ card: c })))])).toEqual([
-      ['New', ['F21']],
+      ['Triage', ['F21']],
       ['Built', ['F20']],
     ]);
     expect(ids(tasks.children)).toEqual(['F30', 'F31', 'F32']);
@@ -109,7 +109,7 @@ describe('chatCards lanes (the Kanban)', () => {
   it('has one column per lane that holds a drawn card, in lane order, each card once', async () => {
     const tasks = chatTasks(await board(), who());
     expect(lanesOf(tasks)).toEqual([
-      ['New', 'backlog', ['F21', 'F32']],
+      ['Triage', 'backlog', ['F21', 'F32']],
       ['Spec', 'active', ['F18']],
       ['Doing', 'active', ['F30', 'F31']],
       ['Built', 'shipped', ['F20']],
@@ -255,7 +255,7 @@ describe('chatCards and "Internal"', () => {
     expect(tasks.total).toBe(9);
     expect(tasks.hiddenAgents).toBe(1);
     expect(tasks.lanes.map(lane => [lane.name, lane.cards.map(c => c.task.id).sort()])).toEqual([
-      ['New', ['F137', 'F246', 'I7']],
+      ['Triage', ['F137', 'F246', 'I7']],
       ['Doing', ['F240', 'F559', 'F568']],
       ['Built', ['F283', 'F291', 'F304']],
     ]);

@@ -298,7 +298,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
         message: `${ref} ${name} was closed without merging. Reopen it, link its replacement, or drop the task.`,
       });
     }
-    // A task still in New (his ask nobody triaged, a task held under it, or one waiting for its spec and his yes): a merge moves
+    // A task still in Triage (his ask nobody triaged, a task held under it, or one waiting for its spec and his yes): a merge moves
     // nothing there, so the ferret (or its lead) is told, never left in silence.
     const held = change.newlyMerged
       ? heldInNew(
@@ -309,7 +309,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
     if (held !== undefined) {
       nudges.push({
         reason: 'merged-held',
-        message: `${ref} ${name} merged, but ${ref} is still in New, so nothing moves it. ${held.sentence}`,
+        message: `${ref} ${name} merged, but ${ref} is still in Triage, so nothing moves it. ${held.sentence}`,
       });
     }
     if (change.turnedRed) {

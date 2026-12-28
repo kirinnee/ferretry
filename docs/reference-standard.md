@@ -255,7 +255,8 @@ never rewritten.
 
 **The lines of a `%pull:` too.** A press opens the pull request's Files, unfolds the file, draws it as far as the lines, brings them to the middle and marks them for a few seconds; what comes in
 later above them does not push them away, and a person who scrolls is left alone. An unchanged line named by its old number is found under its new one. Lines, or a file, that the change does not
-hold any more are said in words at that file (or over the files), at once.
+hold any more are said in words at that file (or over the files), at once. A press on a quote takes the quoted words along, in memory only: where the lines hold none of them, a sentence
+under them says so. In a person's own message, whose words are shown as they were typed, a `%pull:` and an `%attachment:` are the only references drawn as links.
 
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).

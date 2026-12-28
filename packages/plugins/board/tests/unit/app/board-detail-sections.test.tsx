@@ -256,9 +256,9 @@ describe('ChildrenList', () => {
   it('leaves the age off a child that was never touched', async () => {
     const fresh = { ...child, lastTouchedAt: '' as TaskView['lastTouchedAt'] };
     const root = await show(
-      <ChildrenList lines={[{ task: fresh, laneName: 'New' }]} now={NOW} onOpen={() => undefined} />,
+      <ChildrenList lines={[{ task: fresh, laneName: 'Triage' }]} now={NOW} onOpen={() => undefined} />,
     );
-    expect(root.querySelector('li > span')?.textContent?.trim()).toBe('· New · stale');
+    expect(root.querySelector('li > span')?.textContent?.trim()).toBe('· Triage · stale');
   });
 });
 
@@ -472,7 +472,7 @@ describe('S-0112 HistorySection', () => {
       expect.stringContaining('claimed c.ts'),
       expect.stringContaining('claimed b.ts'),
       expect.stringContaining('claimed a.ts'),
-      expect.stringContaining('opened it in New'),
+      expect.stringContaining('opened it in Triage'),
     ]);
   });
 });

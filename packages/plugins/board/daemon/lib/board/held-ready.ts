@@ -100,12 +100,18 @@ export interface HeldReadyPorts {
 export class HeldReady {
   constructor(private readonly ports: HeldReadyPorts) {}
 
-  /** The end of a turn, or of the ferret. Never rejects: what cannot be judged stays in sight. */
+  /**
+   * The end of a turn, or of the ferret. Never rejects. A conversation that cannot be read says nothing: the task is in sight, nothing is written in its story,
+   * and the next turn judges everything since the task was made.
+   */
   async turnEnded(ferret: string): Promise<void> {
     try {
       const task = await this.taskOf(ferret);
       if (task === undefined) return;
-      const came = await this.cameTo(ferret, task);
+      const came = await this.cameTo(ferret, task).catch((error: unknown) => {
+        this.notLookedAt(ferret, error);
+        return 'unread' as const;
+      });
       if (came === 'answered') {
         if (!isHeldReady(task))
           await this.ports.write(task.id, held => (isUntouched(held) ? { ...held, visibility: 'private' } : null));
@@ -120,8 +126,7 @@ export class HeldReady {
         `board.work-began-${task.id}`,
       );
     } catch (error) {
-      if (!(error instanceof BoardError))
-        this.ports.warn(`the task of ${ferret}'s first message was not looked at: ${String(error)}`);
+      if (!(error instanceof BoardError)) this.notLookedAt(ferret, error);
     }
   }
 
@@ -129,7 +134,8 @@ export class HeldReady {
   async isPlainAnswer(ferret: string): Promise<boolean> {
     try {
       const task = await this.taskOf(ferret);
-      return task !== undefined && (await this.cameTo(ferret, task)) !== 'worked';
+      const came = task === undefined ? 'worked' : await this.cameTo(ferret, task);
+      return came !== 'worked' && came !== 'unread';
     } catch {
       return false;
     }
@@ -139,9 +145,8 @@ export class HeldReady {
   async wasPlainAnswer(ferret: string): Promise<boolean | 'unread'> {
     const task = await this.taskOf(ferret);
     if (task === undefined) return false;
-    const events = await this.ports.tail(ferret, BOARD_CHECK_TAIL).catch(() => undefined);
-    if (events === undefined) return 'unread';
-    return turnCameTo(sinceThen(events, task.createdAt, BOARD_CHECK_TAIL)) !== 'worked';
+    const came = await this.cameTo(ferret, task).catch(() => 'unread' as const);
+    return came === 'unread' ? came : came !== 'worked';
   }
 
   private async taskOf(ferret: string): Promise<Task | undefined> {
@@ -150,9 +155,12 @@ export class HeldReady {
     return task !== undefined && isUntouched(task) ? task : undefined;
   }
 
-  private async cameTo(ferret: string, task: Task): Promise<TurnCameTo> {
-    return turnCameTo(
-      sinceThen((await this.ports.tail(ferret, BOARD_CHECK_TAIL)) ?? [], task.createdAt, BOARD_CHECK_TAIL),
-    );
+  private async cameTo(ferret: string, task: Task): Promise<TurnCameTo | 'unread'> {
+    const events = await this.ports.tail(ferret, BOARD_CHECK_TAIL);
+    return events === undefined ? 'unread' : turnCameTo(sinceThen(events, task.createdAt, BOARD_CHECK_TAIL));
+  }
+
+  private notLookedAt(ferret: string, error: unknown): void {
+    this.ports.warn(`the task of ${ferret}'s first message was not looked at: ${String(error)}`);
   }
 }

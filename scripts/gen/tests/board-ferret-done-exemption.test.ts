@@ -30,9 +30,13 @@ const edge = (specifier: string, toPkg: WorkspacePackage, toArea: Area): ImportE
 
 const entry = edge('@ferretry/core-ferrets/daemon', ferrets, 'daemon');
 
-test('the done proof may import Ferrets’ public daemon entry, and only from itself', () => {
+test('the two files of the done proof may import Ferrets’ public daemon entry, and no other file', () => {
   expect(refusal(entry)).toBeUndefined();
   expect(refusal({ ...entry, typeOnly: true })).toBeUndefined();
+  expect(
+    refusal({ ...entry, from: `${board.dir}/tests/integration/daemon/ferret-done-missed.test.ts` }),
+  ).toBeUndefined();
+  expect(refusal({ ...entry, from: `${board.dir}/tests/integration/daemon/ferret-done-world.ts` })).toBeDefined();
   expect(refusal({ ...entry, from: `${board.dir}/tests/integration/daemon/other.test.ts` })).toBeDefined();
   expect(refusal({ ...entry, from: `${board.dir}/daemon/wiring.ts`, fromArea: 'daemon' })).toBeDefined();
   expect(refusal({ ...entry, fromPkg: { ...board, name: '@ferretry/plugin-other' } })).toBeDefined();
