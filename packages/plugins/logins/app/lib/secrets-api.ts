@@ -94,7 +94,7 @@ export async function saveUnderFreeName(
 }
 
 /** `base` when the Vault has none, else the first free `base_2`, `base_3`…. */
-export const freeName = (base: string, held: ReadonlySet<string>): string =>
+const freeName = (base: string, held: ReadonlySet<string>): string =>
   held.has(base) ? freeVaultName(base, held) : base;
 
 /** The first name `NAME_2`, `NAME_3`… the Vault does not hold: a second endpoint's key must not share the first one's. */

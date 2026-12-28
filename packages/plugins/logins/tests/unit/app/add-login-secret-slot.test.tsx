@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
-import { isSecretReference } from '../../../app/lib/secret-slot.ts';
+import { isSecretReference, keyTextIssue } from '../../../app/lib/secret-slot.ts';
 import type { ProviderPresetView } from '../../../contract/index.ts';
 import { loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
@@ -144,6 +144,15 @@ const paste = async (input: HTMLInputElement, text: string): Promise<void> => {
 };
 
 describe('the full form’s secret slot', () => {
+  it('takes a key with a space around it, none with a space in it, and the whole header a preset of their own asks for', () => {
+    const held = new Set<string>();
+    expect(keyTextIssue(` ${RAW}\n`, held)).toBeUndefined();
+    for (const text of [`${RAW} ${RAW}`, `${RAW}\n${RAW}`, `Bearer\t${RAW}`]) {
+      expect(keyTextIssue(text, held)).toBe('There is a space or a line break in it. Paste the key alone.');
+      expect(keyTextIssue(text, held, true)).toBeUndefined();
+    }
+  });
+
   it('files a pasted key in the Vault under the slot’s name, and the login holds the reference only', async () => {
     const calls: Call[] = [];
     const { view, c, field } = await openForm(calls);
@@ -215,7 +224,7 @@ describe('the full form’s secret slot', () => {
       secrets: [{ name: 'ZAI_API_KEY', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }],
       references: [],
     };
-    for (const wrong of ['ZAI_API_KEY', '${secret:lower_case}']) {
+    for (const wrong of ['ZAI_API_KEY', '${secret:lower_case}', 'made-up-words for-a-key']) {
       const calls: Call[] = [];
       const { view, c, field } = await openForm(calls, held);
       await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');

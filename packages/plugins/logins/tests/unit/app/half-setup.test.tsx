@@ -172,6 +172,11 @@ describe('a tool that gets no key', () => {
     expect(p.save().disabled).toBe(true);
     await typeInto(p.at<HTMLInputElement>('[data-half-setup-address]'), ' https://gateway.example.com/v1');
     // The maker's own address: no "will send", what to do instead, and no Save.
+    await typeInto(p.at<HTMLInputElement>('[data-half-setup-address]'), 'https://me:word@gateway.example.com/v1');
+    expect(p.words('[data-half-setup-named]')).toBe(
+      'A name and a password in an address are not kept. Write the address without them.',
+    );
+    expect(p.save().disabled).toBe(true);
     await typeInto(p.at<HTMLInputElement>('[data-half-setup-address]'), 'https://api.deepseek.com/v1');
     expect(p.words('[data-half-setup-sends]')).toBeNull();
     expect(p.words('[data-half-setup-refused]')).toBe(
@@ -295,10 +300,22 @@ describe('a tool that gets no key', () => {
   });
 
   it('what is no key is refused before anything is sent', async () => {
-    const p = await pasting({}, 'abc');
-    await until(() => p.words('[data-change-refusal]') !== null, 'the refusal');
-    expect(p.words('[data-change-refusal]')).toContain('too short');
-    expect(p.sent(STAGE)).toEqual([]);
+    for (const [text, why] of [
+      ['abc', 'too short'],
+      ['made-up-words for-a-key', 'There is a space or a line break in it.'],
+    ] as const) {
+      const p = await pasting({}, text);
+      await until(() => p.words('[data-change-refusal]') !== null, 'the refusal');
+      expect(p.words('[data-change-refusal]')).toContain(why);
+      expect(p.sent(STAGE)).toEqual([]);
+      await unmount?.();
+    }
+  });
+
+  it('a space a key was copied with is taken away, and nothing is said', async () => {
+    const p = await pasting({}, `  ${KEY} `);
+    await until(() => p.sent(APPLY).length > 0, 'the apply');
+    expect(p.sent(APPLY)).toEqual([{ key: KEY }]);
   });
 
   it('a Test that costs a token is asked about first', async () => {

@@ -31,6 +31,7 @@ import {
   makerHostsOf,
   plainValuesOf,
   standsAtMaker,
+  plainHost,
 } from '../../../contract/maker-address.ts';
 import { loginAddressHosts } from '../../../contract/maker-hosts.ts';
 import { SECRET_REFERENCE_SOURCE, type SecretName, secretReferencesIn } from '@ferretry/core-vault/contract';
@@ -84,7 +85,7 @@ export function loginHosts(env: Readonly<Record<string, string>>): ReadonlySet<s
   const hosts = new Set<string>();
   for (const value of Object.values(env)) {
     if (value.includes('$') || !isCredentialSafeUrl(value)) continue;
-    hosts.add(new URL(value).host.toLowerCase());
+    hosts.add(plainHost(new URL(value).host));
   }
   return hosts;
 }

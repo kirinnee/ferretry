@@ -140,6 +140,9 @@ export default definePlugin({
     // A new key a person pastes while setting up one tool of a login: added under a name nobody holds, never replaced or read, and taken
     // back when the login is not written (`daemon/lib/changes/service.ts`).
     createSecrets: true,
+    // A key the person saved before is chosen for a tool by its NAME, also one no login uses yet: Logins asks whether that name is saved
+    // (`needsSavedKey`, the same file). Names only, never a value.
+    secretNamePicker: true,
     // `fy login add --from-env` reads these shell variables and no others: the names the presets declare.
     cliEnvReads: PRESET_ENV_NAMES,
     secrets: [],

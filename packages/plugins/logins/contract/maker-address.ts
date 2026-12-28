@@ -33,6 +33,9 @@ export function plainValuesOf(variables: readonly LoginEnvironmentVariable[]): V
   return Object.fromEntries([...plain].filter(([name]) => !unclear.has(name)));
 }
 
+/** A host as it is compared: in small letters, without the dot a full name may end with (`api.deepseek.com.` is the same place). */
+export const plainHost = (host: string): string => host.toLowerCase().replace(/\.(?=:|$)/u, '');
+
 /** The host (with a port that is not the default) of an `http(s)` address, its `{NAME}`s filled; `undefined` when it cannot be read. */
 export function hostOfAddress(address: string, plain: Values): string | undefined {
   const filled = address.replace(PROVIDER_URL_PLACEHOLDER, (open, name: string) => {
@@ -41,7 +44,7 @@ export function hostOfAddress(address: string, plain: Values): string | undefine
   });
   const url = /[${}]/u.test(filled) ? null : URL.parse(filled);
   if (url === null || !/^https?:$/u.test(url.protocol) || url.username !== '' || url.password !== '') return undefined;
-  return url.host.toLowerCase();
+  return plainHost(url.host);
 }
 
 /** The hosts a maker is at: its detection hosts, and the host of every address its preset writes out. */
@@ -53,7 +56,7 @@ export function makerHostsOf(
   const written = writtenAddresses.flatMap(address =>
     address === undefined ? [] : (hostOfAddress(address, plain) ?? []),
   );
-  return [...new Set([...detectHosts.map(host => host.toLowerCase()), ...written])];
+  return [...new Set([...detectHosts.map(plainHost), ...written])];
 }
 
 /** `api.minimax.io` → `minimax.io`; a host of two labels or fewer is its own parent. */

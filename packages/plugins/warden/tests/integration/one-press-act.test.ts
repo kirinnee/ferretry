@@ -164,6 +164,7 @@ async function machine(
     etag: id => logins.etag(LOGINS_CONFIG, id),
     presets: async () => [],
     newKeys: { add: async () => 'exists', takeBack: async () => false },
+    savedKey: async () => true,
     machineName: () => 'this machine',
     usedBy: async () => [],
     view: async () => undefined,
