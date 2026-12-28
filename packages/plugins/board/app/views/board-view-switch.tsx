@@ -1,9 +1,9 @@
 /**
- * THE BOARD'S VIEW SWITCH: `Board | List`, the two ways to read the board, and a "More views" menu that holds Tree,
+ * THE BOARD'S VIEW SWITCH: `Board | List | Table`, the three ways to read the board, and a "More views" menu that holds Tree,
  * Dependencies and Archive (quieter: they are visits, not the way a device reads its board).
  *
- * While one of the three is open the switch shows neither half chosen, the open view's name stands beside it, and a
- * cross goes back to the last of the two. It only draws and reports: the page decides what is written to the address and
+ * While one of the three is open the switch shows none of them chosen, the open view's name stands beside it, and a
+ * cross goes back to the last of the three. It only draws and reports: the page decides what is written to the address and
  * what is remembered (`board-page.tsx`).
  */
 
@@ -17,23 +17,22 @@ import {
   OTHER_BOARD_VIEWS,
   type OtherBoardViewId,
 } from '../lib/board-view.ts';
-import type { BoardBase } from '../lib/board-view-memory.ts';
+import { BOARD_BASES, type BoardBase } from '../lib/board-view-memory.ts';
 
-const BASES: readonly BoardBase[] = ['kanban', 'list'];
 const MENU_MIN_WIDTH = 240;
 
 export interface BoardViewSwitchProps {
   /** The view in force. */
   readonly view: BoardViewId;
-  /** The half the cross goes back to while another view is open. */
+  /** The one the cross goes back to while another view is open. */
   readonly base: BoardBase;
-  /** A half was chosen: remembered, and the address's own view dropped. */
+  /** One was chosen: remembered, and the address's own view dropped. */
   readonly onBase: (base: BoardBase) => void;
   /** Tree, Dependencies or Archive was opened: the address only, nothing remembered. */
   readonly onOther: (view: OtherBoardViewId) => void;
 }
 
-const isOther = (view: BoardViewId): view is OtherBoardViewId => !BASES.includes(view as BoardBase);
+const isOther = (view: BoardViewId): view is OtherBoardViewId => !BOARD_BASES.includes(view as BoardBase);
 
 export function BoardViewSwitch({ view, base, onBase, onOther }: BoardViewSwitchProps): ReactElement {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -46,7 +45,7 @@ export function BoardViewSwitch({ view, base, onBase, onOther }: BoardViewSwitch
   return (
     <div className="fy-board__switch" data-board-view-switch={view}>
       <fieldset aria-label="Board view" className="fy-board__views">
-        {BASES.map(option => (
+        {BOARD_BASES.map(option => (
           <button
             aria-pressed={view === option}
             className="fy-board__view"

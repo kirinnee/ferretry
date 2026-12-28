@@ -23,6 +23,15 @@ export const limitsBadge = (view: LimitsPanelView): { readonly text: string; rea
   return { text: 'not enforced', good: false };
 };
 
+/** The sentence under the badge: only what is true of this computer now. */
+const topLine = (view: LimitsPanelView): string => {
+  if (!view.switchedOn)
+    return 'Limits are switched off: ferrets may take all of this computer. If its memory fills up, Ferretry may not answer until some is free again.';
+  return view.noMemoryLimit === undefined
+    ? 'Ferrets are kept below what you can really spend, so this machine’s daemon stays quick to answer even when the ferrets are busy. A guard against accidents, not a lock.'
+    : 'Limits are on, but this computer cannot keep them.';
+};
+
 /** The lines under "What is in force"; the ones the block above already says are not said twice. */
 const linesOf = (view: LimitsPanelView): readonly string[] => {
   const it = view.noMemoryLimit;
@@ -37,7 +46,9 @@ function NoMemoryLimit({ it }: { readonly it: NonNullable<LimitsPanelView['noMem
     <div className="mb-8 flex min-w-0 flex-col gap-4 px-1" data-no-memory-limit="">
       <div>
         <p className="m-0 text-ui font-semibold leading-base text-fg">Ferrets have no memory limit on this computer.</p>
-        <p className="m-0 mt-1 break-words text-meta leading-base text-muted">{it.because}</p>
+        <p className="m-0 mt-1 break-words text-meta leading-base text-muted">
+          {it.because.charAt(0).toUpperCase() + it.because.slice(1)}
+        </p>
       </div>
       <div>
         <p className="m-0 text-cell leading-base text-fg">{it.say}</p>
@@ -74,11 +85,7 @@ function LimitsCard({ view }: { readonly view: LimitsPanelView }) {
           {badge.text}
         </span>
       </div>
-      <p className="mb-8 mt-1 px-1 text-cell leading-base text-muted">
-        {view.noMemoryLimit === undefined
-          ? 'Ferrets are kept below what you can really spend, so this machine’s daemon stays quick to answer even when the ferrets are busy.'
-          : 'Limits are on, but this computer cannot keep them.'}
-      </p>
+      <p className="mb-8 mt-1 px-1 text-cell leading-base text-muted">{topLine(view)}</p>
       {view.noMemoryLimit === undefined ? null : <NoMemoryLimit it={view.noMemoryLimit} />}
       {lines.length === 0 ? null : (
         <SettingGroup label="What is in force">

@@ -27,7 +27,7 @@ const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
 };
 
 describe('his own ask is triaged before a helper starts on it', () => {
-  it('should leave a task of his in New when a ferret starts on it (nothing is assigned, nothing moves)', async () => {
+  it('should leave a task of his in Triage when a ferret starts on it (nothing is assigned, nothing moves)', async () => {
     const world = workWorld([his()]);
 
     expect(await world.work.quickStart(F1, HELPER)).toBeNull();
@@ -37,7 +37,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
     expect(stored(world, F1).assignee).toBeNull();
   });
 
-  it('should leave a task a ferret asked for itself in New too: everything goes through triage', async () => {
+  it('should leave a task a ferret asked for itself in Triage too: everything goes through triage', async () => {
     const world = workWorld([his({ ask: AGENT_ASK })]);
 
     expect(await world.work.quickStart(F1, HELPER)).toBeNull();
@@ -241,7 +241,7 @@ describe('his ask, triaged tiny, low risk and clear, goes to work at once', () =
     expect(stored(world, F1).work.stage).toBe('work');
   });
 
-  it('should hold it in New while it waits on something (the stage rules decide, not this path)', async () => {
+  it('should hold it in Triage while it waits on something (the stage rules decide, not this path)', async () => {
     const blocker = boardTask({ id: 'F2', work: { kind: 'make', stage: 'work' } });
     const world = workWorld([blocker, his({ dependsOn: [{ task: { id: 'F2' }, until: 'build-after' }] })]);
 
@@ -362,7 +362,7 @@ describe('his quick ask finishes by its done, whatever its kind', () => {
   });
 });
 
-describe('the one answer: is this task still in New, why, who does what', () => {
+describe('the one answer: is this task still in Triage, why, who does what', () => {
   const ask = (over: Partial<Task> = {}): Task => his(over);
   const answer = (task: Task, others: readonly Task[] = []) => {
     const all = new Map([task, ...others].map(each => [each.id, each] as const));
@@ -382,12 +382,12 @@ describe('the one answer: is this task still in New, why, who does what', () => 
     expect(answer(child, [ask()])).toMatchObject({ kind: 'triage', sentence: expect.stringContaining('&F1') });
   });
 
-  it('should say nothing for a task in discovery, spec or plans, even under his ask: it is not in New', () => {
+  it('should say nothing for a task in discovery, spec or plans, even under his ask: it is not in Triage', () => {
     for (const stage of ['discovery', 'spec', 'plans'] as const)
       expect(answer(ask({ work: { kind: 'make', stage, triage: triage({ size: 'small' }) } }))).toBeUndefined();
   });
 
-  it('should say "needs its spec" for his ask triaged small and still in New', () => {
+  it('should say "needs its spec" for his ask triaged small and still in Triage', () => {
     const task = ask({ work: { kind: 'make', stage: 'triage', triage: triage({ size: 'small' }) } });
 
     expect(answer(task)).toMatchObject({ kind: 'spec', sentence: expect.stringContaining('needs its spec') });
@@ -451,7 +451,7 @@ describe('the tasks a helper holds under his ask start after every triage of it'
     expect(stored(world, 'F2' as TaskId).work.stage).toBe('work');
   });
 
-  it('should start it even when the tiny ask waits on another task and stays in New', async () => {
+  it('should start it even when the tiny ask waits on another task and stays in Triage', async () => {
     const blocker = boardTask({ id: 'F3', work: { kind: 'make', stage: 'work' } });
     const world = workWorld([
       blocker,
@@ -465,7 +465,7 @@ describe('the tasks a helper holds under his ask start after every triage of it'
     expect(stored(world, 'F2' as TaskId).work.stage).toBe('work');
   });
 
-  it('should tell the holder why a held task could not start (it waits on another task), and answer for it as still in New', async () => {
+  it('should tell the holder why a held task could not start (it waits on another task), and answer for it as still in Triage', async () => {
     const blocker = boardTask({ id: 'F3', work: { kind: 'make', stage: 'work' } });
     const told: string[] = [];
     const world = workWorld(
@@ -488,7 +488,7 @@ describe('the tasks a helper holds under his ask start after every triage of it'
     const child = stored(world, 'F2' as TaskId);
     expect(child.work.stage).toBe('triage');
     expect(told).toHaveLength(1);
-    expect(told[0]).toContain('helper|F2|&F2 stays in New');
+    expect(told[0]).toContain('helper|F2|&F2 stays in Triage');
     expect(told[0]).toContain('cannot start work while it waits on &F3');
     expect(told[0]).toContain('Start it with `fy new --task F2 …`');
     const all = new Map([stored(world, F1), child].map(each => [each.id, each] as const));

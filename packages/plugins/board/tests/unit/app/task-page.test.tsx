@@ -83,17 +83,26 @@ const sections = (root: ParentNode): (string | null)[] =>
   [...root.querySelectorAll('[data-section]')].map(node => node.getAttribute('data-section'));
 
 describe('the top of a task', () => {
-  it('has the title, the stage and who, then the premise, the context and the ask as cards, whichever tab is open', async () => {
+  it('has the title, the stage and who, then the ask, the premise and the context as cards, whichever tab is open', async () => {
     const { root } = await open(specTask({ premise: 'The kettle is cold.', context: 'It is winter.' }));
-    const top = ['header', 'premise', 'context', 'ask'];
+    const top = ['header', 'ask', 'premise', 'context'];
     expect(sections(root).slice(0, 4)).toEqual(top);
     expect([...root.querySelectorAll('.kt-seg-card__label')].map(label => label.textContent)).toEqual([
+      'From your ask',
       'Premise',
       'Context',
-      'Ask',
     ]);
     await openTab(root, 'history');
     expect(sections(root)).toEqual([...top, 'history']);
+  });
+
+  it('says "From your ask" of what a person asked for, and then only who wrote the task down', async () => {
+    const { root } = await open(boardTask('F1', { askedBy: 'person' }));
+    expect(root.querySelector('.kt-seg-card__label')?.textContent).toBe('From your ask');
+    expect(root.querySelector('[data-kind="ask-origin"]')?.textContent).not.toContain('from ');
+    await view?.unmount();
+    const own = await open(boardTask('F1', { askedBy: 'agent' }));
+    expect(own.root.querySelector('.kt-seg-card__label')?.textContent).toBe('Ask');
   });
 
   it('leaves out the cards of what was never written', async () => {

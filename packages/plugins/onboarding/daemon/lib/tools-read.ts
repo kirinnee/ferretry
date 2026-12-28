@@ -4,12 +4,12 @@
  * package managers on the search path, and what `sudo` says. Nothing is installed here and nothing is run to find a tool.
  *
  * Whether a tool is present is the SAME reading as the older `GET /v1/onboarding/host-tools` makes (`readHostTools`), so the two
- * never disagree; `gh` and `jq` are looked up by name in addition, and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
+ * never disagree; `jq` is looked up by name in addition (`gh` has no row: Ferretry brings its own), and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
  */
 import type { NixLook, ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
 import type { TunnelProgramView } from '@ferretry/plugin-connections/contract';
 import { type HostProbe, readHostTools } from './host-tools.ts';
-import type { NixInstaller } from './nix-pin.ts';
+import { type NixInstaller, pinFolder } from './nix-pin.ts';
 import {
   fromOf,
   isPlainPath,
@@ -212,6 +212,11 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
               : {}),
           prelude: [...(rootText?.prelude ?? [])],
           end: [...(rootText?.end ?? [])],
+          // The folders as they really are here: Nix is the whole computer's /nix; Ferretry's own programs live under its own home.
+          folder: {
+            nix: '/nix',
+            ...(seen.home === undefined || oddHome ? {} : { programs: `${seen.home}/nix/${pinFolder()}/profile` }),
+          },
         };
   // Nix was THERE before: Chrome is then only OFFERED (never by itself). Where no system manager has Chrome, Chromium from Nix is offered.
   const nixWay = nix?.way === 'nix';

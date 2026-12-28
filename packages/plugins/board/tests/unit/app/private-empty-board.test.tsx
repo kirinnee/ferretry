@@ -156,7 +156,7 @@ it('makes no offer where it cannot know: one phone lane, or a machine that faile
   };
   const base = `project=${PROJECT}&agents=0`;
 
-  // A phone narrowed to the empty Spec lane: the project holds a public task in New, so only the lane is said to be empty.
+  // A phone narrowed to the empty Spec lane: the project holds a public task in Triage, so only the lane is said to be empty.
   let root = await mount1(`${base}&view=kanban&at=spec`, true, [boardTask('F1', { visibility: 'public' })]);
   await settleUntil(() => root.textContent?.includes('Nothing in Spec') === true, 'the lane’s own words', interact);
   expect(root.querySelector('[data-private-empty]')).toBeNull();

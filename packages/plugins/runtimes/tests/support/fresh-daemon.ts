@@ -70,6 +70,8 @@ export interface FreshDaemonOptions {
   readonly clientBesideDaemon?: string;
   /** When the housekeeping jobs may begin, in seconds after the start (default: an hour, so never within a test). */
   readonly backgroundDelaySeconds?: number;
+  /** Hosts outside this machine the daemon may reach, for a realworld test of exactly them (default: none). */
+  readonly mayReach?: readonly string[];
   /** Where a port comes from; a test swaps it to hand out a port that is taken, to prove the start is repeated on a fresh one. */
   readonly pick?: () => Promise<number> | number;
   /** Runs once the folders exist and BEFORE the daemon starts: files a machine already had (a built shell, say). */
@@ -187,6 +189,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
         FY_UPDATE_CHECK: 'off',
         FYD_BACKGROUND_DELAY_SECONDS: String(options.backgroundDelaySeconds ?? 3600),
         ...launch.env,
+        ...(options.mayReach === undefined ? {} : { FY_TEST_MAY_REACH: options.mayReach.join(',') }),
       },
       stdout: 'pipe',
       stderr: 'pipe',
