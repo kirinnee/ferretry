@@ -776,11 +776,18 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
     expect(asked.container.querySelector('[data-setup-banner]')).toBeNull();
     await asked.unmount();
 
-    const calls: Call[] = [];
+    const withRepository = ProjectInfoSchema.parse({
+      ...PROJECT,
+      repos: [{ path: '.', remote: 'https://github.com/fake-org/site.git', provider: 'github' }],
+    });
     const settledProject = await mount(
-      detail(client([], { [FILE]: settingsFile(null) }, calls), PROJECT.id, 'workstation', 'overview'),
+      detail(
+        client([], { [FILE]: settingsFile(null), [LIST]: [withRepository] }),
+        PROJECT.id,
+        'workstation',
+        'overview',
+      ),
     );
-    await shown(settledProject);
     await settled(settledProject, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
     expect(settledProject.container.querySelector('[data-project-looking]')).toBeNull();
     await settledProject.unmount();
