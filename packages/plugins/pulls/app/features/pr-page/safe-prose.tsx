@@ -90,7 +90,7 @@ function drawBlocks(blocks: readonly Block[], sourceUrl: string, key = ''): Reac
 }
 
 /** Characters drawn before a long text asks to be opened: a page of many long texts is not drawn whole. */
-export const COLLAPSED_CHARS = 4_000;
+export const COLLAPSED_CHARS = 1_000;
 
 /**
  * `text` cut to at most `limit` characters, never through the middle of a surrogate pair. The cut can land inside a

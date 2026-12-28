@@ -45,6 +45,7 @@ const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode, standings:
     surfaces,
     standing: (_daemon: string, id: string): Standing => standings[id] ?? { state: 'allowed' },
     subscribe: () => () => undefined,
+    linkProvision: () => undefined,
   };
   return (
     <ShellContext.Provider value={{ runtime } as unknown as ShellModel}>

@@ -126,7 +126,7 @@ describe('mapping GitHub issues', () => {
   });
 
   test('the detail says whether it is still open, and nothing for a state GitHub never named before', () => {
-    const stateOf = (over: object) => mapDetail(raw(11, over), repo, none)?.state;
+    const stateOf = (over: Record<string, unknown>) => mapDetail(raw(11, over), repo, none)?.state;
     expect(stateOf({ state: 'open', state_reason: 'reopened' })).toBe('open');
     expect(stateOf({ state: 'closed', state_reason: 'completed' })).toBe('closed');
     expect(stateOf({ state: 'closed', state_reason: null })).toBe('closed');

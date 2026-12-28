@@ -17,11 +17,13 @@ export type Going = 'nowhere' | 'going' | 'there' | 'missing';
  * @param root What the place is looked for in.
  * @param find The place's elements, the first is scrolled to; none while it is not there.
  * @param key Names the asked place AND the asking: a new key goes again. Empty: nowhere to go.
+ * @param mark False: the place is only brought into view, and what is marked stays marked.
  */
 export function useGoTo(
   root: HTMLElement | null,
   find: (root: HTMLElement) => readonly HTMLElement[],
   key: string,
+  mark = true,
 ): Going {
   const [state, setState] = useState<{ readonly key: string; readonly going: Going }>({ key: '', going: 'nowhere' });
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` names what \`find\` looks for
@@ -44,8 +46,10 @@ export function useGoTo(
       const [first] = found;
       if (first === undefined) return false;
       stop();
-      for (const old of root.querySelectorAll(`[${HERE}]`)) old.removeAttribute(HERE);
-      for (const each of found) each.setAttribute(HERE, '');
+      if (mark) {
+        for (const old of root.querySelectorAll(`[${HERE}]`)) old.removeAttribute(HERE);
+        for (const each of found) each.setAttribute(HERE, '');
+      }
       for (let up = first.parentElement; up !== null; up = up.parentElement)
         if (up instanceof HTMLDetailsElement) up.open = true;
       first.scrollIntoView?.({ block: 'center' });
@@ -59,6 +63,6 @@ export function useGoTo(
     root.addEventListener('touchmove', left, { passive: true });
     timer = setTimeout(() => setState({ key, going: 'missing' }), MISSING_MS);
     return stop;
-  }, [root, key]);
+  }, [root, key, mark]);
   return state.key === key ? state.going : key === '' ? 'nowhere' : 'going';
 }
