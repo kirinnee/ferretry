@@ -91,6 +91,12 @@
   /* A held finger opens the row's menu, so it never starts a selection or the phone's own menu. */
   -webkit-touch-callout: none;
 }
+/* The number of an item sits above the row's own press layer so the pointer reaches it (its small card opens on a rest); a press on it
+   still opens the item, because it is inside the button. */
+.fy-ask-row__open [data-number-card-within] {
+  position: relative;
+  z-index: 1;
+}
 @media (pointer: coarse) {
   .fy-ask-row__open {
     user-select: none;
