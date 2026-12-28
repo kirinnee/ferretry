@@ -194,6 +194,23 @@ describe('the red check of a pull request', () => {
         await page.locator('[data-ci-log-here] mark').waitFor({ timeout: 10_000 });
         await seen('[data-ci-log-here]');
         await run.shot(page, `${String(width)}-${scheme}-search`);
+        // The log of two steps that ended together folds open under the last of them.
+        const row = (number: number) => page.locator(`[data-ci-step="${String(number)}"]`);
+        await row(4).locator('button[aria-expanded]').click();
+        await row(5).locator('[data-ci-log-line="2"]').waitFor({ timeout: 10_000 });
+        const under = await row(5).evaluate(each => {
+          const head = each.querySelector('button[aria-expanded]')?.getBoundingClientRect();
+          const box = each.querySelector('[data-ci-log-box]')?.getBoundingClientRect();
+          const copy = each.querySelector('[data-onboarding-copy]')?.getBoundingClientRect();
+          return {
+            below: head !== undefined && box !== undefined && box.top >= head.bottom - 1,
+            touch: Math.min(head?.height ?? 0, copy?.height ?? 0, copy?.width ?? 0),
+            apart: head !== undefined && copy !== undefined && copy.left >= head.right - 1,
+          };
+        });
+        expect([under.below, under.apart]).toEqual([true, true]);
+        if (width === 390) expect(under.touch).toBeGreaterThanOrEqual(44);
+        await run.shot(page, `${String(width)}-${scheme}-shared`);
         // Nothing pushes the page sideways.
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);
