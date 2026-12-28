@@ -42,6 +42,12 @@ const press = async (root: Element, label: string): Promise<void> => {
   await interact(() => must(button, `a button "${label}"`).click());
   await settle();
 };
+/** The card on "Waiting on you" stands shut under its row: nothing shut can be looked at, so its presses wait until the row is opened. */
+const openRow = async (root: Element): Promise<void> => {
+  const open = root.querySelector<HTMLElement>('[data-request-open]');
+  if (open !== null) await interact(() => open.click());
+  await settle();
+};
 const type = async (box: HTMLTextAreaElement | HTMLInputElement, text: string): Promise<void> => {
   const kind = box instanceof window.HTMLTextAreaElement ? window.HTMLTextAreaElement : window.HTMLInputElement;
   await interact(() => {
@@ -114,6 +120,7 @@ describe('what a task asks, with Agenda off', () => {
     expect(root.textContent).toContain('Five.');
     expect(root.textContent).not.toContain('Nothing is waiting on you.');
 
+    await openRow(root);
     await type(must(root.querySelector('textarea'), 'the words'), '  Show the week too. ');
     await press(root, 'Change');
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'change', text: 'Show the week too.' });
@@ -126,6 +133,7 @@ describe('what a task asks, with Agenda off', () => {
     const id = await w.ask('Approve the plan: delivery day', 'F12', PLAN);
     const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(shown(root)).toEqual(['Approve the plan: delivery day']);
+    await openRow(root);
     await press(root, 'Approve');
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'approve' });
     expect(shown(root)).toEqual([]);
@@ -391,9 +399,9 @@ describe('what a task asks, with Agenda off', () => {
     const question = must(read.questions[0], 'the question');
     // The page behind the address has a title that a stranger wrote; every other text of the app would name the link by it.
     const pages: OwnPages = {
-      claims: href => href.startsWith('https://github.com/'),
+      claims: (href: string) => href.startsWith('https://github.com/'),
       version: () => 1,
-      find: href =>
+      find: (href: string) =>
         href.startsWith(OURS)
           ? {
               name: 'Pull request acme/app#7',
