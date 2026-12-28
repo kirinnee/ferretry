@@ -50,6 +50,15 @@
   outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
   outline-offset: -2px;
 }
+/* Folded, it takes no room and no press, and its content keeps the height it would have (use-foot-room.ts asks for it). */
+.fy-chat-answers__part[data-folded] {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.fy-chat-answers__content {
+  display: flow-root;
+}
 .fy-chat-answers__stays {
   margin: 0;
   padding: 0 4px;

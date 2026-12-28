@@ -67,6 +67,30 @@ const job = (mounted: Mounted, name: string): HTMLElement =>
   );
 
 describe('CiRunPage', () => {
+  test('a link to one job opens that job and marks it, and the run says its name', async () => {
+    const run = passingRun();
+    const wanted = must(run.jobs[1], 'a job');
+    const names: string[] = [];
+    const mounted = await mount(
+      <RouterProvider>
+        <CiRunPage
+          client={client({ [RUN_ROUTE]: run })}
+          jobId={wanted.id}
+          nowMs={NOW}
+          onNamed={name => names.push(name)}
+          runId={1}
+          scope={SCOPE}
+        />
+      </RouterProvider>,
+    );
+    await shown(mounted, '[data-gh-here]');
+    const here = must(mounted.container.querySelector('[data-gh-here]'), 'the job');
+    expect(here.getAttribute('data-ci-job')).toBe(String(wanted.id));
+    expect(here.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
+    expect(names).toEqual([run.name]);
+    await mounted.unmount();
+  });
+
   test('a passing run: totals, queue, slowest step, jobs shut, logs link per job', async () => {
     const run = passingRun();
     const calls: Call[] = [];
