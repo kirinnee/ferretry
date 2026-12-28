@@ -56,6 +56,8 @@ interface BoardMachineStatus {
   readonly truncated: boolean;
   /** While its tasks are the ones the device kept: when the machine last said the oldest of them; else `null`. */
   readonly heldAt: number | null;
+  /** The version the machine runs, as it said with the read; `null` before one. */
+  readonly version: string | null;
   /** What was read of its lanes: their numbers, the read ones, the ones with another page; `null` before a read. */
   readonly lanes: Pick<BoardMachineData, 'laneCounts' | 'moreLanes' | 'readLanes'> | null;
 }
@@ -140,6 +142,7 @@ export const useBoard = (
         error: slice?.error ?? null,
         truncated: slice?.truncated ?? false,
         heldAt: slice?.heldAt ?? null,
+        version: slice?.version ?? null,
         lanes: slice ?? null,
       });
       if (slice === undefined) continue;

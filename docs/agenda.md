@@ -102,7 +102,10 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **What follows the answer is one small line right under the buttons**
    ("Then: I install it."), left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **One to three plain answers stand right on the message box** (`dock-answers.tsx`), so nobody scrolls to answer, and the item then says in words
    what each one means. Never there: what allows something (a permission, a Request's yes, a yes with a word to type), more than three, an answer that needs words or a form, a label that does not fit its
-   button in one line, and an item without its message box; those are answered in the item. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
+   button in one line, and an item without its message box; those are answered in the item.
+   **In the ferret's chat they stand on the message box too, without opening the item** (`chat-answers.tsx`): while EXACTLY ONE item of that ferret needs the owner, under its question in one line, which opens it.
+   Only what the ferret asks for itself; never what gives a right (Asks' own list, `isRightQuestion`), and not when an answer's detail says that it costs money, deletes or goes public. "Details" at the end of the question's line says that the item explains an answer. Where the box and the answers do not both fit (keyboard up, a file in the box), the answers fold away until they do and the line ends in "Answer": Send is never pushed off the screen (`hooks/use-foot-room.ts`). A press goes the page's own way (`hooks/use-give-answer.ts`), under the version it was drawn from; the words and files in
+   the chat's box do not go along and stay there. A refusal puts the buttons back and says why. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
    itself ("Answer this item", behind a small tray; with words in it the tray and "Item"), by no line of the page (the owner, 2026-12-25). Over its own ferret's chat the box stands on the very place of the chat's:
    **Draft** in the row under it (a pencil on a phone) says that something unsent waits in the chat, and a press closes the item. **Talk** can be started there too: the call is the chat's, its keys are in the call
    bar and never in this box, so nothing added to the answer is sent by the call. Not in Answer quickly and not on an item's page alone, where no chat lies under it. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
@@ -316,7 +319,7 @@ ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mo
   on one still reaches it; one it leaves unanswered is still called to mind.
 
 With it on, the chip above the composer says how many of the ferret's
-items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
+items need the owner: a big round badge beside the icon, in the colour of "needs you", counting only that group (information, new answers and resting items are not in it; nothing waiting, no badge; from ten on "9+", and "n+" below that while the list is cut short). It is spoken as "Agenda, 5 wait for you, 2 new answers", and a tap opens the ferret's list upward out
 of the chip, over the dimmed messages and never over the message box. With exactly ONE open item, needing the owner, and nothing
 else in the list (not cut short, no new answer, nothing resting), the tap opens that item itself at once, over the chat: a list of one row is
 one press too many (lizzette, 2026-12-26: "one open item opens directly from the number"); the number's spoken name then ends "open it". The chip counts the rows it hands that list
@@ -2187,3 +2190,12 @@ and items and are not kept twice. A ferret writes it down so that it is read aga
   message; a handover or a fork makes a NEW ferret id and the rules file is not copied, so a fork starts with NO rules; it still holds what its source had read until its own first compaction, and after that it knows none of its source's; a move keeps the ferret id, so the rules follow
   the id; no hook removes the file when a ferret is purged (the file is small and `0600`); a program on this computer that holds the owner's token
   can write as `owner`, as it can on every page today; text the owner PASTED into a message counts as the owner's words (the daemon cannot tell it from typing); "Remove, and forget the words" is not built. The secret check is built: a rule whose words the vault's redaction would mask, or whose check fails, is refused with the same sentence.
+
+## The boxes of an item are short, and the answers stand under them
+
+- **No ask, no box.** "What I need from you" is drawn only with words of an ask that are not the title again; it is never filled from the title (`saidOnce` in `lib/ask-view.ts`). An item that only tells something (a Got it, a notice) says so in one small line, "For you to know", over its button.
+- **The label stands above its words, at every width**, as one quiet line; the words have the whole width. There is no label column at 1280. A box is about half the height it was.
+- **Short top boxes.** A named box shows two lines at 1280 and three at 390; more opens with "More", and nothing is cut without it (`ask-section.tsx`, `data-top`).
+- **The answers stand under the last top box, in the whole width.** The need is drawn in two places (`AskNeed` with `part`): its box, with the ask in a few words and "3 questions below" (a press jumps to them), and its answers: the options, the buttons, a form. Never a field, a list or a button inside a top box.
+- **Every part may be null** (`nullsAsWords` in `contract/v2/item-page.ts`): `null` is the word `not-needed` for about, where, need and tabs, no part for basis and context, and "Nothing follows." for after (which stays stored as words, so an older reader still reads it). A null part is not drawn.
+- **An ask that only says the title again draws no box.** The page alone decides it (`saidOnce` in `app/lib/ask-view.ts`): a need equal to the title, or only a start of it, is no ask; a need that begins like the title and says more is drawn whole. The daemon refuses nothing and leaves nothing out of what a ferret wrote.

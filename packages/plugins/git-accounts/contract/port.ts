@@ -68,6 +68,12 @@ export const GIT_JOB_LOG_DEFAULT_BYTES = 2 * 1024 * 1024;
  */
 export const GIT_JOB_LOG_HOSTS = ['*.actions.githubusercontent.com', '*.blob.core.windows.net'] as const;
 
+declare const PASS: unique symbol;
+/** What a yes at Ask me is worth: an object only Git accounts makes and knows again. One built anywhere else opens nothing. */
+export interface GitRunPass {
+  readonly [PASS]: true;
+}
+
 /** One `gh` run with an account's token in the child's environment. The token is never an argument or an answer. */
 export interface GitRunSpec {
   /** The program; `gh` only (the declared spawn). */
@@ -78,6 +84,8 @@ export interface GitRunSpec {
    * the start values. Required: a caller that does not say is a caller that does not compile, never one that is let through.
    */
   readonly forFerret: boolean;
+  /** A yes of the person to this very command (`AskPasses`): it opens rows that stand at Ask me, once. Never taken from a request. */
+  readonly pass?: GitRunPass;
   /** Milliseconds; default 60 s, at most 5 min. */
   readonly timeoutMs?: number;
 }

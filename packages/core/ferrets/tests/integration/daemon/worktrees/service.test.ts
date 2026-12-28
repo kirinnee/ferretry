@@ -36,11 +36,14 @@ const TOKEN = 'ownership-token-0001';
 
 /** Replays crafted Git results for the defensive paths, and delegates everything else to Git. */
 class ScriptedGitRunner implements GitRunner {
+  readonly invocations: GitInvocation[] = [];
+
   constructor(
     private readonly reply: (invocation: GitInvocation) => GitExecution | Promise<GitExecution> | undefined,
   ) {}
 
   async run(invocation: GitInvocation): Promise<GitExecution> {
+    this.invocations.push(invocation);
     return (await this.reply(invocation)) ?? (await testGitRunner().run(invocation));
   }
 }
@@ -380,7 +383,9 @@ describe('ManagedWorktreeAdapter creation', () => {
       return inspections === 2
         ? {
             exitCode: 0,
-            stdout: new TextEncoder().encode(`${path.join(other.root, '.git')}\n`),
+            stdout: new TextEncoder().encode(
+              `true\n${base.sourceCwd}\n${path.join(base.sourceCwd, '.git')}\n${path.join(other.root, '.git')}\n`,
+            ),
             stderr: '',
             stdoutTruncated: false,
             stderrTruncated: false,
@@ -958,6 +963,24 @@ describe('ManagedWorktreeAdapter live refresh', () => {
     should(actual.live.integrated).be.undefined();
     should(actual.branchEvidence).match({ protectedBranch: false, checkedOut: false, integrated: false });
     should(actual.decision.removable).be.false();
+  });
+
+  it('should answer a list with the same live state, and not ask what only the price of the branch needs', async () => {
+    // Arrange
+    const base = await scenario('svc-live-list');
+    const created = await adapter().create(request(base));
+    const runner = new ScriptedGitRunner(() => undefined);
+
+    // Act
+    const whole = await adapter().examine(context(base, created.managed));
+    const listed = await adapter(runner).examine(context(base, created.managed), 'live');
+
+    // Assert
+    should(listed.live).eql(whole.live);
+    should(whole.branchEvidence).not.be.undefined();
+    should(listed.branchEvidence).be.undefined();
+    should(listed.decision.branchDeletion).be.undefined();
+    should(runner.invocations.filter(one => one.args[0] === 'worktree')).have.length(1);
   });
 
   it('should price the branch deletion on the CHECK, before anything is authorized', async () => {

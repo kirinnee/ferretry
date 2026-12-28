@@ -11,7 +11,7 @@ import {
   WithAppHooks,
 } from '@ferretry/app/testing';
 import { projectGroup } from '@ferretry/core-ferrets/contract';
-import { ExtraRepoSchema, PROJECTS_INSIGHTS_HOOK } from '../../../contract/index.ts';
+import { ExtraRepoSchema, PROJECTS_INSIGHTS_HOOK, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import type { FerretRow } from '../../../app/lib/ferrets.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
@@ -761,6 +761,36 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
     await afterRead(brokenCalls);
     expect(broken.container.querySelector('[data-setup-banner]')).toBeNull();
     await broken.unmount();
+  });
+
+  it('says the unfinished setup once: while the page asks which repositories belong here the banner is not drawn, and it is when a repository is there', async () => {
+    const bare = ProjectInfoSchema.parse({ ...PROJECT, repos: [], extraRepos: [], git: undefined });
+    const asked = await mount(
+      detail(client([], { [FILE]: settingsFile(null), [LIST]: [bare] }), PROJECT.id, 'workstation', 'overview'),
+    );
+    await settled(
+      asked,
+      c => c.querySelector('[data-project-looking], [data-project-question]') !== null,
+      'the question',
+    );
+    expect(asked.container.querySelector('[data-setup-banner]')).toBeNull();
+    await asked.unmount();
+
+    const withRepository = ProjectInfoSchema.parse({
+      ...PROJECT,
+      repos: [{ path: '.', remote: 'https://github.com/fake-org/site.git', provider: 'github' }],
+    });
+    const settledProject = await mount(
+      detail(
+        client([], { [FILE]: settingsFile(null), [LIST]: [withRepository] }),
+        PROJECT.id,
+        'workstation',
+        'overview',
+      ),
+    );
+    await settled(settledProject, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
+    expect(settledProject.container.querySelector('[data-project-looking]')).toBeNull();
+    await settledProject.unmount();
   });
 
   it('starts a ferret on the runtime the project names, and on none when it names none', async () => {

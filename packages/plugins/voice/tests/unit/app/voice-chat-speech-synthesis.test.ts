@@ -139,7 +139,8 @@ describe('voice choice', () => {
   test('the rate is kept between 0.8 and 2.0, and defaults to 1.1', () => {
     expect(DEFAULT_SPEECH_RATE).toBe(1.1);
     expect(clampSpeechRate(0.1)).toBe(0.8);
-    expect(clampSpeechRate(5)).toBe(2);
+    expect(clampSpeechRate(5)).toBe(4);
+    expect(clampSpeechRate(3.5)).toBe(3.5);
     expect(clampSpeechRate(1.3)).toBe(1.3);
     expect(clampSpeechRate(Number.NaN)).toBe(1.1);
   });
@@ -201,7 +202,7 @@ describe('createSpeechSynthesisSpeaker', () => {
     const utterance = synth.spoken[0] as FakeUtterance;
     expect((utterance.voice as { name: string }).name).toBe('Karen');
     expect(utterance.lang).toBe('en-AU');
-    expect(utterance.rate).toBe(2);
+    expect(utterance.rate).toBe(4);
   });
 
   test('a voice that has gone is replaced by a local one for the language, never left unset', () => {
