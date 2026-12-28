@@ -123,7 +123,7 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
     should(readMakeSpec(stored1).ok).equal(true);
     const note = stored(world).history.find(event => event.type === 'note');
     should(note).containEql({ type: 'note' });
-    should(JSON.stringify(note)).containEql('the board put the spec in the form the rounds read');
+    should(JSON.stringify(note)).containEql('the Board put the plan in order: ');
     should(world.raised.approvals).have.length(1);
   });
 
@@ -373,6 +373,36 @@ describe('the rounds and the Board read a spec the same way', () => {
       const refused = roundSpecRefusal(text);
       should(refused === undefined).equal(read.ok);
       if (!read.ok) for (const problem of new Set(read.error)) should(refused).containEql(problem);
+    }
+  });
+});
+
+describe('a plan with Loops on: a task is a task, and a loop started later reads the plan the owner said yes to', () => {
+  it('should put the plan in order, with no word of a loop, so what gets the one yes is what a loop reads', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { loopsOn: true });
+    const written = { 'Done when': '- a name in use\n- a free name', 'Built check': '- run: bun test' };
+    await world.spec.write(F1, { markdown: spec(record, written) }, LEAD);
+    await world.spec.approve(F1, { version: 1 }, OWNER);
+
+    const plan = stored(world).work?.spec;
+    should(plan?.version).equal(1);
+    should(plan?.approved?.via).equal('owner');
+    should(roundSpecRefusal(plan?.markdown ?? '')).equal(undefined);
+    should(world.raised.approvals).have.length(1);
+    const notes = stored(world).history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+    should(notes[0]).containEql('the Board put the plan in order: ');
+    should(notes.join(' ')).not.match(/\bloops?\b|\brounds?\b/iu);
+  });
+
+  it('should take a plan no loop could read as it was written, and a merged green one too: nothing is refused for a loop', async () => {
+    const record = triage();
+    for (const written of [TODAY, { ...RIGHT_RUN, 'Built check': 'merged green' }]) {
+      const world = workWorld([atSpec(record)], { loopsOn: true });
+      const { approval } = await world.spec.write(F1, { markdown: spec(record, written) }, LEAD);
+      should(approval.state).equal('waiting-owner');
+      should(stored(world).work?.spec?.markdown).containEql(written['Built check']);
+      should(stored(world).history.some(event => event.type === 'note')).equal(false);
     }
   });
 });

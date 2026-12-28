@@ -4,6 +4,7 @@ import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/te
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { MAX_TASK_NOTE_LENGTH, RoundRoles } from '../../../contract/index.ts';
+import { REVIEWS } from '../../../contract/reviews-file.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -187,40 +188,62 @@ describe('the one item about a task of the four, with Loops on and no loop on it
     await w.host.stop();
   });
 
-  test('accepted, put back, built again with the same commit: that yes counts and he is not asked; new work asks him anew', async () => {
+  test('what a loop passed is built with no question; sent back with the same plan, that old pass says nothing of the new work and the owner is asked', async () => {
     const w = await world();
-    const back = async () =>
-      await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
-        body: { stage: 'work', reason: 'the wrong folder' },
-        headers: as('ferret:f1'),
-      });
+    w.host.state('board').plant(
+      REVIEWS as never,
+      JSON.stringify({
+        format: 1,
+        tasks: { [w.id]: { specVersion: 1, sha: 'a'.repeat(40), at: '2020-01-01T00:00:00.000Z' } },
+      }),
+    );
+    const passed = await w.build();
+    expect(passed.status, String(passed.body)).toBe(200);
+    expect(w.items()).toHaveLength(0);
+
+    const back = await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'work', reason: 'the wrong price' },
+      headers: as('owner'),
+    });
+    expect(back.status, String(back.body)).toBe(200);
+    expect((await w.task())?.work.spec?.version).toBe(1);
+    w.head.sha = 'c'.repeat(40);
+    expect((await w.build()).status).toBe(409);
+    expect((await w.task())?.work.stage).toBe('work');
+    expect(w.items()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('accepted, sent back by the owner, built again with the same commit and with a new one: they are asked each time, on one open item', async () => {
+    const w = await world();
+    const open = () => w.items().filter(item => item.state === 'open');
     await w.build();
     await w.press('accept', 'click-1');
+    expect((await w.task())?.work.stage).toBe('built');
+    const back = async () =>
+      await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+        body: { stage: 'work', reason: 'the wrong price' },
+        headers: as('owner'),
+      });
     const first = await back();
     expect(first.status, String(first.body)).toBe(200);
 
-    const again = await w.build();
-    expect(again.status).toBe(200);
-    expect(again.body).toContain('The owner accepted the same work before');
-    expect((await w.task())?.work.stage).toBe('built');
-    expect((await w.task())?.history.findLast(event => event.type === 'staged')).toMatchObject({
-      actor: { kind: 'owner' },
-      reason: 'the owner accepted the same work without a review before',
-    });
-    expect(w.items()).toHaveLength(1);
+    const same = await w.build();
+    expect(same.status, String(same.body)).toBe(409);
+    expect((await w.task())?.work.stage).toBe('work');
+    expect(open(), 'the same commit').toHaveLength(1);
+    const asked = open()[0]?.id;
 
-    // Its ferret says done instead: the same, and it is told nothing that is not so.
-    await back();
-    await w.host.request('POST', `/v1/board/tasks/${w.id}`, { body: { action: 'focus' }, headers: as('ferret:f1') });
-    await w.observe('ferret.done', { ferret: 'f1', message: 'it is finished' });
-    expect((await w.task())?.work.stage).toBe('built');
-    expect(w.items()).toHaveLength(1);
-
-    await back();
     w.head.sha = 'd'.repeat(40);
     expect((await w.build()).status).toBe(409);
+    expect((await w.build()).status).toBe(409);
     expect((await w.task())?.work.stage).toBe('work');
-    expect(w.items()).toHaveLength(2);
+    expect(open(), 'a new commit').toHaveLength(1);
+    expect(open()[0]?.id).not.toBe(asked);
+
+    await w.press('accept', 'click-2');
+    expect((await w.task())?.work.stage).toBe('built');
+    expect(open()).toHaveLength(0);
     await w.host.stop();
   });
 

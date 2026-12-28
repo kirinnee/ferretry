@@ -58,4 +58,12 @@ describe('what a ferret pastes from a sentence', () => {
       '$(id)',
     ]);
   });
+
+  it('should read back a triage typed with a loop answer, each other word whole', () => {
+    const typed = 'it `hurts`, $(touch /tmp/gone-words-ran), it\'s "his"';
+    const triage = goneWord('fy', [
+      ...['task', 'triage', '&F12', '--loop', 'yes', '--loop-why', typed, '--title', typed, '--size=small'],
+    ]);
+    should(readBack(triage as string)).deepEqual(['task', 'triage', '&F12', '--title', typed, '--size=small']);
+  });
 });

@@ -87,6 +87,44 @@ describe('putting a task on rounds', () => {
     expect(kicks).toEqual(['kick']);
   });
 
+  test('the owner said "no loop" in their own words: a ferret starts no rounds, nothing is stored and nobody is woken; the owner may', async () => {
+    const r = await rig();
+    await r.w.db.exec('DELETE FROM round_runs');
+    const kicks: string[] = [];
+    const lead = { kind: 'ferret', ferret: 'fy-lead' } as const;
+    for (const [words, said] of [
+      ['no loop for this one', ' (their words: "no loop for this one")'],
+      ['', ''],
+    ] as const) {
+      r.fakes.noLoop = { words };
+      const refused = await refusal(r.service(kicks).start(lead, 'a', 'F12', REQUEST as never));
+      expect(refused.status).toBe(422);
+      expect(refused.message).toBe(
+        `the owner said no loop for F12${said}, so no rounds start: build it, run its checks and report. Only the owner starts one here`,
+      );
+    }
+    expect(await r.run()).toBeUndefined();
+    expect(kicks).toEqual([]);
+    expect(r.fakes.started).toEqual([]);
+
+    const row = await r.service(kicks).start({ kind: 'owner' }, 'b', 'F12', { ...REQUEST, lead: 'fy-lead' } as never);
+    expect(row.state).toBe('active');
+    expect(kicks).toEqual(['kick']);
+    // Rounds that run already are left alone, whoever says it again.
+    expect((await r.service().start(lead, 'c', 'F12', REQUEST as never)).state).toBe('active');
+  });
+
+  test('a Board that cannot be asked for that word starts nothing', async () => {
+    const r = await rig();
+    await r.w.db.exec('DELETE FROM round_runs');
+    r.fakes.noLoop = 'throws';
+    const lead = { kind: 'ferret', ferret: 'fy-lead' } as const;
+    expect((await refusal(r.service().start(lead, 'y', 'F12', REQUEST as never))).status).toBe(503);
+    expect(await r.run()).toBeUndefined();
+    r.fakes.noLoop = undefined;
+    expect((await r.service().start(lead, 'z', 'F12', REQUEST as never)).state).toBe('active');
+  });
+
   test('a missing task is a 404, and a halt or a folder outside the lead is refused', async () => {
     const r = await rig();
     await r.w.db.exec('DELETE FROM round_runs');

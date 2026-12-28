@@ -127,9 +127,10 @@ export default implementDaemon(manifest, {
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
       zone,
-      // A plan is written for its task, not for a loop: what a loop has to read in it, the loop's own start says.
+      // A plan is written for its task, not for a loop, and is never refused for one. While Loops is on it is put in order, so a loop started later reads the plan the owner said yes to.
       rounds: {
         inUse: () => false,
+        readable: () => ctx.hooks.contributions(RoundRoles).length > 0,
         repositoryOf: projectRepository(() => ctx.uses.projects.current(), kernel),
       },
     });

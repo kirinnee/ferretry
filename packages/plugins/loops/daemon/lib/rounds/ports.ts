@@ -55,6 +55,8 @@ export interface RoundBoard {
   facts(task: string): Promise<TaskFacts | undefined>;
   /** The owner's own words the task comes from, as the Board says whose they are. A Board that is off, or a task that is gone, THROWS: no role starts without them. */
   words(task: string): Promise<OwnerWords>;
+  /** The owner's own "no loop" for the task, in their words (empty when none were kept); `undefined` when they said none. */
+  ownerSaidNoLoop(task: string): Promise<string | undefined>;
   /**
    * The JUDGE passed `sha`: the Board moves the task to built through its own stage rules (waits, deadline, spec). `moved: false`
    * says why not (the Board refused, in words) and the lead is told to make the move; it is never a failed judgement. A port that

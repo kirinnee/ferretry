@@ -46,9 +46,11 @@ export class KernelReviewMarks implements ReviewMarks {
     if (!this.loopsOn()) {
       const passes = await this.state.read(this.file);
       return {
-        standing: async (task, stands) => {
+        standing: async (task, stands, since) => {
           const row = passes.ok ? passes.value?.tasks[task] : undefined;
-          return row !== undefined && (stands === undefined || row.specVersion === stands)
+          return row !== undefined &&
+            (stands === undefined || row.specVersion === stands) &&
+            (since === undefined || since(row.at))
             ? { kind: 'passed', specVersion: row.specVersion }
             : { kind: 'off' };
         },

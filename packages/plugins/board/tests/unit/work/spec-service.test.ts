@@ -1735,7 +1735,7 @@ describe('SpecService.write with his “Build it” behind it', () => {
     should(task.work.spec?.approved?.via).equal('owner');
     should(world.raised.approvals).be.empty();
     const notes = task.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
-    should(notes[0]).containEql('the board put the spec in the form the rounds read');
+    should(notes[0]).containEql('the Board put the plan in order: ');
     should(notes[1]).containEql('"Build it" on ^A9');
   });
 

@@ -4,7 +4,7 @@
  * built here, each operation answering a refusal as a sentence and anything else as a throw (the caller asks again).
  */
 import type { Result } from '@ferretry/std';
-import type { BoardApi, BoardRefusal } from '../../../contract/index.ts';
+import type { BoardApi, BoardRefusal, TaskId } from '../../../contract/index.ts';
 import { ProveService } from './prove-service.ts';
 import { RoundOutcomeService } from './round-outcome-service.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
@@ -16,9 +16,20 @@ export class WorkOutcomes {
   readonly prove: ProveService;
   readonly rounds: RoundOutcomeService;
 
-  constructor(ports: WorkPorts, host: WorkHost) {
+  constructor(
+    private readonly ports: WorkPorts,
+    host: WorkHost,
+  ) {
     this.prove = new ProveService(ports, host);
     this.rounds = new RoundOutcomeService(ports, host);
+  }
+
+  /** Read whatever the switch of Loops says: the owner's word stands. A ferret's own "no" and a file that cannot be read are no word of theirs. */
+  private async ownerSaidNoLoop(task: TaskId): Promise<string | undefined> {
+    const kept = await this.ports.loops?.kept(task);
+    return kept !== undefined && kept !== 'unreadable' && kept.loop === 'no' && kept.by === 'owner'
+      ? (kept.words ?? '')
+      : undefined;
   }
 
   /** The board port's `work` half. */
@@ -28,6 +39,7 @@ export class WorkOutcomes {
       roundPassed: async (task, pass) => await settle(async () => await this.rounds.passed(task, pass)),
       roundTripped: async (task, trip) => await settle(async () => await this.rounds.tripped(task, trip)),
       roundsRunning: async tasks => await this.rounds.running(tasks),
+      ownerSaidNoLoop: async task => await this.ownerSaidNoLoop(task),
     };
   }
 }

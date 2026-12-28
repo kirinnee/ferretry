@@ -323,6 +323,13 @@ describe('the adapters over the plugins', () => {
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);
+    // The owner's own "no loop" is the Board's to tell; a Board that is not there says none.
+    const kept = boardAdapter(
+      () => ({ work: { ownerSaidNoLoop: async (id: string) => (id === 'F12' ? 'no loop' : undefined) } }) as never,
+    );
+    expect(await kept.ownerSaidNoLoop('F12')).toBe('no loop');
+    expect(await kept.ownerSaidNoLoop('F13')).toBeUndefined();
+    expect(await boardAdapter(() => undefined).ownerSaidNoLoop('F12')).toBeUndefined();
     await expect(boardAdapter(() => undefined).facts('F12')).rejects.toThrow('not running');
     await boardAdapter(() => undefined).note('F12', 'fy-lead', 'x');
   });

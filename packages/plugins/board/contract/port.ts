@@ -119,6 +119,8 @@ export interface BoardApi {
      * that cannot read its runs says nothing: an empty set would put every task back. A throw means the board is not available.
      */
     roundsRunning(tasks: readonly TaskId[]): Promise<void>;
+    /** The owner's own "no loop" for this task, as an older build kept it: their words (empty when none were kept), `undefined` when they said none. */
+    ownerSaidNoLoop(task: TaskId): Promise<string | undefined>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');
