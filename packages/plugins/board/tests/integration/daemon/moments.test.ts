@@ -63,6 +63,15 @@ const world = async () => {
           return async (id: string) =>
             id === 'A900' ? { id, about: { kind: 'ferret', ref: 'f1' } } : await target.show(id as never);
         if (name === 'readAgenda') return async (id: string) => (id === 'A900' ? agenda() : undefined);
+        if (name === 'readTopic')
+          return async (id: string) => ({
+            id,
+            etag: `${id}.v1`,
+            state: 'open',
+            lead: 'f1',
+            topic: { title: id },
+            agendas: [],
+          });
         if (name === 'child')
           return async () => ({
             rows: item.words === '' ? [] : [{ who: 'device:phone', text: item.words, at: item.at }],
@@ -95,6 +104,14 @@ const world = async () => {
       const now = await later();
       await store(task => withEvent(task, { type: 'note', text }, { now, actor: { kind: 'daemon' } }));
       await later();
+    },
+    /** The owner moves it from `#T5` to the topic the item lies on. */
+    moves: async () => {
+      await later();
+      return await w.host.request('POST', '/v1/board/topics/A5/move', {
+        body: { to: 'A7', tasks: [id] },
+        headers: as('owner'),
+      });
     },
     /** A long story after it: `many` notes, and as many moves when there are more than the sixty a read carries. */
     goesOn: async (many: number) => {
@@ -180,6 +197,41 @@ describe.each([[6], [70]])('%d notes after the line that says from when on', man
     expect(await w.plans()).toBe('waiting-owner');
     expect((await w.get()).work.stage).toBe('spec');
     await w.host.stop();
+  });
+});
+
+describe.each([[6], [70]])('%d notes after the owner moved it to another topic', many => {
+  const OLD = { ferret: 'f1', id: 'A5' };
+
+  test('"just do it" typed there before is refused, and typed there later it is his leave', async () => {
+    const w = await world();
+    await stands(w, 'triage', OLD);
+    Object.assign(w.item, { at: await w.later(), words: JUST });
+    expect((await w.moves()).status).toBe(200);
+    await w.goesOn(many);
+
+    const said = await w.begins();
+    expect(`${String(said.status)} ${said.body}`).toStartWith('409');
+    expect((await w.get()).work).toMatchObject({ stage: 'triage', topic: TOPIC });
+    w.item.at = await w.later();
+    expect((await w.begins()).status).toBe(200);
+    await w.host.stop();
+  });
+
+  test('"Build it" pressed there before is no yes to its plan, and one pressed there later is', async () => {
+    for (const [when, state] of [
+      ['before', 'waiting-owner'],
+      ['after', 'approved'],
+    ] as const) {
+      const w = await world();
+      await stands(w, 'spec', OLD);
+      if (when === 'before') w.item.at = await w.later();
+      expect((await w.moves()).status).toBe(200);
+      await w.goesOn(many);
+      if (when === 'after') w.item.at = await w.later();
+      expect({ when, state: await w.plans() }).toEqual({ when, state });
+      await w.host.stop();
+    }
   });
 });
 
