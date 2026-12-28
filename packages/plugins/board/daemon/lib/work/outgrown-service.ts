@@ -12,14 +12,19 @@ import {
   sizeOf,
   stillTinyWords,
   uncountedNote,
+  wasAsked,
   wasLookedAt,
 } from './outgrown.ts';
+import { type LooseDone, looseDoneWords } from './loose-done.ts';
 import type { RealChange } from './real-change.ts';
+import { endsByItself } from './tiny-done.ts';
 
 export interface OutgrownPorts {
   readonly get: (id: TaskId) => Promise<Task | undefined>;
   /** What git says was changed for the task, with the lines of what is not committed. */
   readonly count: (task: Task) => Promise<RealChange>;
+  /** What still holds a finished task of which the change is loose (`loose-done.ts`); `undefined`: nothing does. */
+  readonly loose: (task: Task, change: RealChange) => Promise<LooseDone | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** Whether loop or no loop is asked at a triage here. */
   readonly loops: () => boolean;
@@ -30,6 +35,8 @@ export interface OutgrownPorts {
 export interface StillTiny {
   readonly task: Task;
   readonly words: string;
+  /** Nobody has to do anything, so it is only the answer to a command. */
+  readonly quiet?: true;
 }
 
 export class OutgrownService {
@@ -48,10 +55,25 @@ export class OutgrownService {
         return undefined;
       }
       if (!isOutgrown(size)) return undefined;
+      const ends = atDone && (await this.ports.loose(task, change)) === undefined;
       await this.ports.note(id, askedNote(size), `board.outgrown.${id}`);
-      return { task, words: stillTinyWords(task, size, this.ports.loops()) };
+      return { task, words: stillTinyWords(task, size, { loops: this.ports.loops(), ends }) };
     } catch (error) {
       this.ports.warn(`whether ${formatTaskRef({ id })} is still tiny was not looked at: ${String(error)}`);
+      return undefined;
+    }
+  }
+
+  /** A ferret says done of a task it was asked about before: what it reads when that is only its answer and ends nothing yet. `undefined`: the done goes through. Never rejects. */
+  async heard(id: TaskId): Promise<StillTiny | undefined> {
+    try {
+      const task = await this.ports.get(id);
+      if (task === undefined || !endsByItself(task) || !wasAsked(task)) return undefined;
+      const held = await this.ports.loose(task, await this.ports.count(task));
+      if (held === undefined) return undefined;
+      return { task, words: looseDoneWords(task, held), ...(held.why === 'waits' ? { quiet: true as const } : {}) };
+    } catch (error) {
+      this.ports.warn(`whether ${formatTaskRef({ id })} still waits for the owner was not looked at: ${String(error)}`);
       return undefined;
     }
   }

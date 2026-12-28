@@ -102,21 +102,21 @@ const TOUCHES_IT = (what: Touches): string =>
   what === 'deleting something' ? 'it deletes whole files' : `it touches ${what}`;
 const ASKED = 'asked its ferret whether it is still tiny: ';
 const UNCOUNTED = 'whether it is still tiny was not asked, for its change was not counted: ';
+const hasLine = ({ history }: Pick<Task, 'history'>, begins: readonly string[]): boolean =>
+  history.some(
+    event => event.type === 'note' && event.actor.kind === 'daemon' && begins.some(each => event.text.startsWith(each)),
+  );
 export const askedNote = (size: Size): string =>
   `${ASKED}${inNumbers(size)} without tests (${named(size.files.map(file => file.path))})${size.touches === undefined ? '' : `; ${TOUCHES_IT(size.touches.what)}`}`.slice(
     0,
     MAX_TASK_NOTE_LENGTH,
   );
+/** Whether its ferret got the question. */
+export const wasAsked = (task: Pick<Task, 'history'>): boolean => hasLine(task, [ASKED]);
 export const uncountedNote = (why: string): string => `${UNCOUNTED}${why}`.slice(0, MAX_TASK_NOTE_LENGTH);
 
 /** Whether the question was asked already, or could not be: it is once a task, by the Board's own line in its story. */
-export const wasLookedAt = (task: Pick<Task, 'history'>): boolean =>
-  task.history.some(
-    event =>
-      event.type === 'note' &&
-      event.actor.kind === 'daemon' &&
-      (event.text.startsWith(ASKED) || event.text.startsWith(UNCOUNTED)),
-  );
+export const wasLookedAt = (task: Pick<Task, 'history'>): boolean => hasLine(task, [ASKED, UNCOUNTED]);
 
 /** Whether the owner sized it himself: then nobody asks whether it is tiny. */
 export const sizedByOwner = (task: Pick<Task, 'history'>): boolean =>
@@ -130,23 +130,33 @@ const MEANS: Readonly<Partial<Record<Touches, string>>> = {
   'going live': 'Does it change what goes live, or how?',
 };
 
-/** The question, with both commands. `loops`: loop or no loop is asked at a triage here. */
-export const stillTinyWords = (task: Pick<Task, 'id' | 'work'>, size: Size, loops: boolean): string => {
+/**
+ * The question, with both commands. `loops`: loop or no loop is asked at a triage here. `ends`: it was about to end, so "done" once more is the answer; else it
+ * still works, or the owner is still asked something about it, and "done" would end it too early.
+ */
+export const stillTinyWords = (
+  task: Pick<Task, 'id' | 'work'>,
+  size: Size,
+  { loops, ends }: { readonly loops: boolean; readonly ends: boolean },
+): string => {
   const { touches } = size;
   const means = touches === undefined ? undefined : MEANS[touches.what];
   const loop = loops && task.work.kind === 'make' ? ' --loop <yes|no> --loop-why "<one line>"' : '';
   const again = `\`fy task triage ${task.id} --kind ${task.work.kind} --size small --risk ${means === undefined ? 'low' : 'medium'}${loop}\``;
-  const done = `\`fy task stage ${task.id} done --reason "still the change I triaged"\``;
+  const say = ends ? 'say done again' : 'say so';
+  const answer = ends
+    ? `\`fy task stage ${task.id} done --reason "still the change I triaged"\`.`
+    : `\`fy task note ${task.id} "still the change I triaged"\`. That ends nothing yet.`;
   return [
     `You called ${formatTaskRef(task)} tiny. Since then git counts ${inNumbers(size)} in your folder, without tests, edits of others there too (${named(size.files.map(file => file.path))}).`,
     ...(touches === undefined ? [] : [`${TOUCHES_IT(touches.what).replace('it', 'It')} (${named(touches.paths)}).`]),
     ...(means === undefined
       ? [
-          'Is it still the change you triaged? Then say done again:',
-          `${done}.`,
+          `Is it still the change you triaged? Then ${say}:`,
+          answer,
           'Larger, or done another way than you meant? Triage',
         ]
-      : [means, 'If not, say done again:', `${done}.`, 'If it does, or it is larger than you meant: triage']),
+      : [means, `If not, ${say}:`, answer, 'If it does, or it is larger than you meant: triage']),
     `it again and it gets its plan: ${again}. What you changed stays. You are asked this once.`,
   ].join(' ');
 };

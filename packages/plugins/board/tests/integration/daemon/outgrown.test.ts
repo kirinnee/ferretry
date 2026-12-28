@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
@@ -11,7 +13,46 @@ const NOVA = ferretId('f1');
 type Loose = Readonly<Record<string, number>>;
 
 const world = async (loose: Loose | 'no git') => {
-  const folder = { loose };
+  const folder = { loose, committed: false };
+  /** The ferret's own item, "commit it, or leave it?"; `undefined`: it raised none. */
+  const item = { is: undefined as 'open' | 'commit-it' | 'leave-it' | undefined, at: '' };
+  const agenda = () => ({
+    agenda: {
+      ...{ title: 'It is built', premise: 'You asked for it.', whereWeAre: '', context: '' },
+      links: { tasks: ['F1'] },
+      rounds: [
+        {
+          action: {
+            type: 'choice',
+            options: [
+              { id: 'commit-it', label: 'Commit it' },
+              { id: 'leave-it', label: 'Leave it' },
+            ],
+          },
+          ...(item.is === 'open'
+            ? {}
+            : { reply: { at: item.at, by: 'host', answer: { effect: 'choose', choice: item.is, version: 1 } } }),
+        },
+      ],
+    },
+  });
+  const through = (view: AsksApiV2): AsksApiV2 =>
+    new Proxy(view, {
+      get: (target, name) => {
+        if (name === 'find')
+          return async (query: { in?: string }) =>
+            query.in === 'ferret:f1' && item.is !== undefined
+              ? {
+                  rows: [{ id: 'A5', raiser: 'f1', at: item.at, state: item.is === 'open' ? 'open' : 'closed' }],
+                  next: null,
+                }
+              : await target.find(query as never);
+        if (name === 'readAgenda') return async (id: string) => (id === 'A5' ? agenda() : undefined);
+        if (name === 'addFact') return async () => true;
+        const value = Reflect.get(target, name) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
   const said = (stdout: string) => ({ stdout, stderr: '', exitCode: 0, signal: null });
   const git = (_program: string, args: readonly string[]) => {
     if (folder.loose === 'no git')
@@ -22,6 +63,9 @@ const world = async (loose: Loose | 'no git') => {
     if (args.includes('status')) return said(files.map(([path]) => ` M ${path}\0`).join(''));
     if (args.includes('--numstat'))
       return said(files.map(([path, lines]) => `${String(lines)}\t0\t${path}\0`).join(''));
+    if (args.includes('--diff-filter=D')) return said('');
+    if (args.includes('-g') && folder.committed)
+      return said(`${'c'.repeat(40)}\0HEAD@{4102444800}\0commit: the change\0${'4102444800'}\n`);
     if (args.includes('-g')) return said(`${'a'.repeat(40)}\0HEAD@{1000}\0commit: long ago\0${'1000'}\n`);
     return said(`${'a'.repeat(40)}\n`);
   };
@@ -30,6 +74,7 @@ const world = async (loose: Loose | 'no git') => {
   const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
   const talk = fakeConversation({ now: () => time.now() });
   const base = await boot({
+    ...{ store: new StubAsksV2Store(), through },
     spawn: git as never,
     uses: { conversation: talk },
     realFerrets: { plugins: [], fakes: { ferrets } },
@@ -49,6 +94,9 @@ const world = async (loose: Loose | 'no git') => {
   };
   return {
     ...{ id, post, task, folder, sweeps, ferrets },
+    /** Its ferret raises the item, and he presses. */
+    tells: () => void Object.assign(item, { is: 'open', at: base.host.clock.now() }),
+    presses: (choice: 'commit-it' | 'leave-it') => void Object.assign(item, { is: choice }),
     stage: async () => (await task()).work.stage,
     story: async () =>
       (await task()).history.flatMap(event =>
@@ -143,6 +191,42 @@ describe('a tiny task before it counts as done', () => {
     await w.quiet();
     await w.sweeps();
     expect(await w.asked()).toHaveLength(1);
+  });
+
+  test('his item "commit it, or leave it?" is open: done said again is only the answer, and it ends after his press', async () => {
+    for (const press of ['commit-it', 'leave-it'] as const) {
+      const w = await world(WORKERS);
+      w.tells();
+      await w.quiet();
+      expect((await w.asked())[0]).toContain('Then say so: `fy task note F1 "still the change I triaged"`.');
+      expect((await w.asked())[0]).not.toContain('task stage');
+      const again = await w.post('stage', DONE);
+      expect([again.status, again.body.includes('F1 ends by itself after their press')]).toEqual([409, true]);
+      await w.done();
+      await w.quiet();
+      expect(await w.stage()).toBe('work');
+      expect(await w.asked()).toHaveLength(1);
+
+      w.presses(press);
+      if (press === 'commit-it') {
+        // He said to commit it, and a done before that is no done.
+        expect((await w.post('stage', DONE)).body).toContain('nothing is committed yet');
+        Object.assign(w.folder, { committed: true, loose: {} });
+      }
+      await w.quiet();
+      expect(await w.stage()).toBe('done');
+    }
+  });
+
+  test('its ferret says done while that item is open, before anybody asked: the question holds no way to end it', async () => {
+    const w = await world(WORKERS);
+    w.tells();
+    const first = await w.post('stage', DONE);
+    expect(first.status).toBe(409);
+    expect(first.body).toContain('fy task note F1');
+    expect(first.body).not.toContain('task stage F1 done');
+    w.presses('leave-it');
+    expect((await w.post('stage', DONE)).status).toBe(200);
   });
 
   test('a folder nobody can count: no question, done goes through, and the story says that it was not counted', async () => {
