@@ -199,7 +199,7 @@ export function PendingAttachmentStrip({
             )}
             {entry.status === 'ready' && encryption?.locked && onUnlock ? (
               <button
-                aria-label={`Unlock ${entry.file.name}`}
+                aria-label={`Unlock ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-warn hover:bg-surface hover:text-fg"
                 onClick={() => onUnlock(entry)}
                 title="Enter the PDF password"
@@ -210,7 +210,7 @@ export function PendingAttachmentStrip({
             ) : null}
             {entry.status === 'ready' && encryption && !encryption.locked && onForget ? (
               <button
-                aria-label={`Forget the decrypted copy of ${entry.file.name}`}
+                aria-label={`Forget the decrypted copy of ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-ok hover:bg-surface hover:text-fg"
                 onClick={() => onForget(entry)}
                 title="Forget the decrypted copy"
@@ -221,7 +221,7 @@ export function PendingAttachmentStrip({
             ) : null}
             {entry.status === 'failed' || entry.status === 'deferred' ? (
               <button
-                aria-label={`Retry ${entry.file.name}`}
+                aria-label={`Retry ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
                 onClick={() => onRetry(entry)}
                 title="Retry upload"
@@ -232,7 +232,7 @@ export function PendingAttachmentStrip({
             ) : null}
             {entry.removable === false ? null : (
               <button
-                aria-label={`${entry.status === 'uploading' ? 'Cancel upload of' : 'Remove'} ${entry.file.name}`}
+                aria-label={`${entry.status === 'uploading' ? 'Cancel upload of' : 'Remove'} ${plainName(entry.file.name)}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
                 onClick={() => onRemove(entry)}
                 title={entry.status === 'uploading' ? 'Cancel the upload' : 'Remove file'}

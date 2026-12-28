@@ -451,7 +451,7 @@ export function attachmentHoldNotice(
   failed: readonly PendingAttachment[],
 ): { readonly failed: boolean; readonly text: string } | null {
   if (failed.length > 0) {
-    const which = failed.length === 1 ? (failed[0]?.file.name ?? 'A file') : `${failed.length} files`;
+    const which = failed.length === 1 ? plainName(failed[0]?.file.name ?? 'A file') : `${failed.length} files`;
     const them = failed.length === 1 ? 'it' : 'them';
     return {
       failed: true,

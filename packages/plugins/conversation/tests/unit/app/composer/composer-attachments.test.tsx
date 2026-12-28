@@ -155,7 +155,10 @@ describe('composer attachments', () => {
     run(() => textarea.props.onPaste({ clipboardData: { files: [png()] }, preventDefault: () => (prevented += 1) }));
     expect(prevented).toBe(3);
     await settleUntil(() => strip()?.props.entries.length === 2, 'both files', runAsync);
-    expect(strip()?.props.entries.map((entry: { file: File }) => entry.file.name)).toEqual(['note.m4a', 'shot.png']);
+    expect(strip()?.props.entries.map((entry: { file: File }) => entry.file.name)).toEqual([
+      'file-1-note.m4a',
+      'picture-2-shot.png',
+    ]);
     run(() => composer.unmount());
   });
 
