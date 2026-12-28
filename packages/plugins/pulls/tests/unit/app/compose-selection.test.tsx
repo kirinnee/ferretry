@@ -236,6 +236,12 @@ describe('where a quote of a change says its words are', () => {
       '> `src/a.ts:21`',
     ],
     [
+      'three clicks that end IN the sign of the next line, as Chrome ends them: the same',
+      at =>
+        select(at('src/a.ts:/21'), must(at('src/a.ts:/22').parentElement?.previousSibling?.firstChild, 'its sign'), 1),
+      '> `src/a.ts:21`',
+    ],
+    [
       'three clicks that end behind the sign of the next line: the same',
       at => select(at('src/a.ts:/21'), must(at('src/a.ts:/22').parentElement?.parentElement, 'the next line'), 1),
       '> `src/a.ts:21`',

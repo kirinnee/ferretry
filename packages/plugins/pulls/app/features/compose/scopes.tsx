@@ -120,18 +120,19 @@ const lineOf = (element: HTMLElement | undefined): RowAt | undefined => {
 };
 
 /**
- * The marks without the ends that cover no words: three clicks on a line end at the start of the NEXT one, a drag may begin behind the last
+ * The marks without the ends that cover no words: three clicks on a line end at the start of the NEXT one (in Chrome behind its sign), a drag may begin behind the last
  * letter of the line above. Numbers and signs beside the words are no words either.
  */
 const wordsOf = (marked: Range): Range => {
   const range = marked.cloneRange();
   const { startContainer: start, endContainer: end } = marked;
   if (start === end) return range;
+  const beside = (node: Node): Element | null => elementOf(node)?.closest('[aria-hidden="true"]') ?? null;
   const words = document.createTreeWalker(marked.commonAncestorContainer, NodeFilter.SHOW_TEXT, node =>
-    elementOf(node)?.closest('[aria-hidden="true"]') == null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+    beside(node) === null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
   );
-  // What stands right behind the marks: a text they end before the first letter of, or a part of the next line.
-  const behind = end.childNodes[marked.endOffset] ?? (marked.endOffset === 0 ? end : undefined);
+  // What stands right behind the marks: the numbers or the sign they end in, a text they end before the first letter of, or a part of a line.
+  const behind = beside(end) ?? end.childNodes[marked.endOffset] ?? (marked.endOffset === 0 ? end : undefined);
   if (behind !== undefined) {
     words.currentNode = behind;
     const last = words.previousNode();
