@@ -4,7 +4,7 @@ export type DiffSide = (typeof DIFF_SIDES)[number];
 
 /**
  * What E5's diff viewer knows about the rows it drew: whether a file's old (`left`) or new (`right`) line number is a row
- * of a hunk. E5 owns the hunk parser (`pulls/lib/diff-hunks.ts`); this is the one question E6 asks of it.
+ * of a hunk. E5 owns the hunk parser (`@ferretry/app/diff`); this is the one question E6 asks of it.
  */
 export interface DiffRows {
   hasLine(path: string, side: DiffSide, line: number): boolean;

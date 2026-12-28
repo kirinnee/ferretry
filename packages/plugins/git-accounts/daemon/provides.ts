@@ -13,6 +13,7 @@ export function gitAccountsProvides(
     list: () => service.list(),
     api: (account, call) => service.api(account, call),
     jobLog: (account, job, options) => service.jobLog(account, job, options),
+    picture: (account, file) => service.picture(account, file),
     run: (account, spec) => service.run(account, spec),
     mergePull: (account, merge) => service.mergePull(account, merge),
     enqueuePull: (account, enqueue) => service.enqueuePull(account, enqueue),
