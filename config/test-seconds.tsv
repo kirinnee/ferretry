@@ -2139,6 +2139,7 @@ unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/act-proof-isolation.t
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/provider.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/registry.test.ts
 unit	0.1	packages/plugins/access/tests/unit/daemon/step-up/registry-minute.test.ts
+unit	1.0	packages/plugins/access/tests/unit/daemon/routes/step-up-minute.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/rotation-proof.test.ts
 unit	0.1	packages/plugins/access/tests/unit/daemon/step-up/service.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/workers/rotation.test.ts

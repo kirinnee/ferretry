@@ -91,10 +91,16 @@ describe('every claim in the source names an act that rides the minute or stands
         ]).toContain(act);
   });
 
-  test('a claim that names no key says what it names in one of the known words', () => {
-    const byWord = all.filter(
-      claim => !/STEP_UP_ACTS\./u.test(claim.args) && claim.args !== '' && !claim.args.includes('minute: true'),
-    );
-    expect(byWord.map(claim => `${claim.file}:${claim.line} (${claim.args.slice(0, 60)})`).sort()).toEqual([]);
+  /** The claims that name their act through a name, each with the act it carries (the source says it in the same file). */
+  const NAMED_BY_A_NAME = new Map<string, string>([
+    ['packages/plugins/plugin-host/daemon/lib/routes.ts|APPROVE_PLUGIN', 'approve-plugin'],
+    ['packages/core/gate/contract/owner-values.ts|act', 'reveal-value or export-accounts'],
+  ]);
+  test('a claim that names no key is one of the two that carry the act in a name, and no other', () => {
+    const byName = all
+      .filter(claim => !/STEP_UP_ACTS\./u.test(claim.args) && claim.args !== '' && !claim.args.includes('minute: true'))
+      .map(claim => `${claim.file}|${claim.args.split(/[,\s]/u)[0]}`);
+    expect(byName.filter(key => !NAMED_BY_A_NAME.has(key))).toEqual([]);
+    expect(new Set(byName)).toEqual(new Set(NAMED_BY_A_NAME.keys()));
   });
 });

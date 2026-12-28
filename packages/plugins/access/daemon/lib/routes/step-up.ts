@@ -40,7 +40,9 @@ import {
   StepUpOptionsRequestSchema,
   StepUpOptionsSchema,
   type StepUpRefusal,
+  stepUpKeepsProof,
   stepUpRefusalCode,
+  stepUpSkippableAtMachine,
   UnlockGrantedSchema,
 } from '../wire.ts';
 import {
@@ -303,7 +305,12 @@ export function stepUpRoutes(
         );
       return { kind: 'bound', act: body.act, bound };
     }
-    return { kind: 'plain', act: body.act as MachineSkippableStepUpAct | undefined, subject: body.subject };
+    const act = body.act;
+    if (act === undefined || stepUpSkippableAtMachine(act)) return { kind: 'plain', act, subject: body.subject };
+    // EVERY OTHER ACT EVERY CALLER MUST PROVE is bound to the one subject it was shown (approve-plugin, import-accounts, publish-code,
+    // approve-account-default, approve-worker-proxy …); without one there is nothing to bind a proof to, so no challenge and no minute.
+    if (stepUpKeepsProof(act) || body.subject === undefined) return refusedWith(refusal('not-verified'));
+    return { kind: 'bound', act, bound: body.subject };
   };
 
   return [
