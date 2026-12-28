@@ -243,6 +243,10 @@ at 200, the daemon and the ferrets alike, so the biggest was ended, and that is 
   for its page processes: they stand at 300, still before the daemon.
 - **One program's end no longer ends the ferret.** Its scope says `OOMPolicy=continue` too, so a test that runs out of memory ends with 137 and
   the agent goes on and reads it. A scope takes that word from systemd 253 on; an older one refuses it, so it is proven first and left out.
+- **Nor does it end all ferrets.** The scope of the terminal server says the same: a program a ferret started in its first instant can stay
+  in that scope, and systemd stopped the server, and every ferret with it, when such a program was ended. A server that ran before an
+  update keeps its old scope until the computer is started again: it lives on without ferrets, so stopping them all does not help.
+- **With limits off, a ferret's pane has only tmux's own scope**, which keeps systemd's rule: a test that is ended there can end that one ferret.
 - **A helper's end no longer stops the daemon.** systemd's own rule for a unit is `OOMPolicy=stop`: when one process of it is ended for
   lack of memory, the whole unit is stopped. Speech and Chrome are such processes, so the unit says `OOMPolicy=continue`. A daemon that is
   itself ended is started again by `Restart=always`.
