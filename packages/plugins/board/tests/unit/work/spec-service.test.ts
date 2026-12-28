@@ -94,6 +94,17 @@ describe('SpecService.write', () => {
     should(task.worldBlocks?.[0]?.note).containEql('spec:F1:v1');
   });
 
+  it('should store a plan without the template’s remarks to its writer, and with the writer’s own', async () => {
+    const record = triage();
+    const goal = "<!-- The owner's own words. -->\nStay signed in\n<!-- asked twice -->";
+    const yes = stored1(spec(record), 1, { via: 'owner', at: NOW, by: 'owner' });
+    const world = workWorld([atSpec(record), atSpec(record, { id: F2 }, { stage: 'work', spec: yes })]);
+    await world.spec.write(F1, { markdown: spec(record, { Goal: goal }) }, LEAD);
+    await world.spec.supersede(F2, { words: 'on this device', markdown: spec(record, { Goal: goal }) }, OWNER);
+    for (const id of [F1, F2])
+      should(stored(world, id).work?.spec?.markdown).containEql('## Goal\nStay signed in\n<!-- asked twice -->\n');
+  });
+
   it('should tell the owner’s item the loop decision, and "no loop" as a fact of its own', async () => {
     const record = triage();
     for (const loop of ['yes', 'no'] as const) {
