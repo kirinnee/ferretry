@@ -144,9 +144,7 @@ const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provid
         now={0}
         onClose={() => undefined}
         onNavigate={() => undefined}
-        phone
         projectName={id => id}
-        siblings={[]}
         store={store}
         taskId={task.id}
       />,

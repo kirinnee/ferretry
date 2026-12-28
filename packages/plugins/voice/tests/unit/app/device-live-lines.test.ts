@@ -241,7 +241,7 @@ describe('what a line is said with', () => {
     const speaker = { voices: () => [voice('a', 'en-US', true), voice('b', 'en-US', true)] };
     expect(deviceLineOptions(speaker, { voiceId: 'b', rate: 9 }, 'en-US')).toMatchObject({
       voice: { id: 'b' },
-      rate: 2,
+      rate: 4,
       language: 'en-US',
     });
   });

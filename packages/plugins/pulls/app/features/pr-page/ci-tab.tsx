@@ -1,4 +1,4 @@
-import { Badge, ExternalLink } from '@ferretry/app/ui';
+import { Badge, ExternalLink, TextLink } from '@ferretry/app/ui';
 import type { BadgeTone } from '@ferretry/app/ui';
 import type { CiStatus, PullChecks, PullDetail } from '../../../contract/index.ts';
 import { CI_WORDS } from './format.ts';
@@ -39,9 +39,9 @@ export function CiTab({ pull, checks }: { readonly pull: PullDetail; readonly ch
                 {check.url === undefined ? (
                   <bdi>{check.name}</bdi>
                 ) : (
-                  <ExternalLink href={check.url}>
+                  <TextLink href={check.url}>
                     <bdi>{check.name}</bdi>
-                  </ExternalLink>
+                  </TextLink>
                 )}
               </span>
               <Badge tone={TONE[check.status]}>{WORDS[check.status]}</Badge>

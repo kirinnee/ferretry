@@ -27,7 +27,7 @@
  * whichever daemon happens to be in front of the reader. kteam's renderer called
  * `navigate('/session/' + id)` — the single-daemon destination.
  *
- * EXTERNAL LINKS are `ExternalLink` (`features/browser/external-link.tsx`), the
+ * EXTERNAL LINKS are `TextLink` (`ui/external-link.tsx`: a plain press on an address Ferretry has a page for opens that page), else the
  * same anchor every other outside link in the app is, so Settings › Appearance ›
  * "Open links in" decides where a tap goes: the reader's browser (the default)
  * or Ferretry's side panel. kteam wrapped them in `InAppBrowserLink` for the same
@@ -89,7 +89,7 @@ import { type ReferenceAnswers, useReferenceAnswers } from '../references/refere
 import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-share.ts';
 import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
-import { ExternalLink } from '../ui/external-link.tsx';
+import { TextLink } from '../ui/external-link.tsx';
 import { fenceLanguage, useHighlight } from './highlight.ts';
 import { CodeCopy } from './code-copy.tsx';
 import { CopyableFence, CopyableSpan } from './markdown-copy.tsx';
@@ -291,9 +291,9 @@ function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'
   const parsed = parseReferenceHref(href);
   if (parsed === null) {
     return (
-      <ExternalLink href={href} onClick={onClick} {...rest}>
+      <TextLink href={href} onClick={onClick} {...rest}>
         {children}
-      </ExternalLink>
+      </TextLink>
     );
   }
   const target = referenceHasTrustedOrigin(node, parsed, trustedResolvers);
