@@ -3,20 +3,25 @@
  * `config/plugins.yaml` that leaves a plugin without a required provider is refused at boot: the daemon starts with
  * this set and names the line to fix.
  */
+import { z } from 'zod';
 import type { HostFs } from './adapters/node-fs.ts';
 
 const PLUGINS_ACCEPTED_FILE = 'state/kernel/plugins-accepted.json';
 const PLUGINS_YAML = 'config/plugins.yaml';
 
+/**
+ * What the file must hold to be taken: `format` is 1 and `enabled` is a list. A member of the list that is not a text is
+ * dropped by the reader, never refused, and a field beside these two is ignored: that is what the program accepted before this
+ * record was written, word for word. The record of this form is `kernel:plugins-accepted.json` in config/store-schemas.tsv.
+ */
+export const PluginsAcceptedSchema = z.object({ format: z.literal(1), enabled: z.array(z.unknown()) });
+
 /** The set as it was last accepted, or `undefined` when there is none or it cannot be read. */
 export async function readAcceptedPlugins(fs: HostFs, home: string): Promise<ReadonlySet<string> | undefined> {
   try {
-    const parsed = JSON.parse(await fs.readText(`${home}/${PLUGINS_ACCEPTED_FILE}`)) as {
-      readonly format?: unknown;
-      readonly enabled?: unknown;
-    };
-    if (parsed.format !== 1 || !Array.isArray(parsed.enabled)) return undefined;
-    return new Set(parsed.enabled.filter((id): id is string => typeof id === 'string'));
+    const parsed = PluginsAcceptedSchema.safeParse(JSON.parse(await fs.readText(`${home}/${PLUGINS_ACCEPTED_FILE}`)));
+    if (!parsed.success) return undefined;
+    return new Set(parsed.data.enabled.filter((id): id is string => typeof id === 'string'));
   } catch {
     return undefined;
   }

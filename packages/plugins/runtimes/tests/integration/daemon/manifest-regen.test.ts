@@ -1069,7 +1069,13 @@ describe('the models a runtime was published with reach its launch', () => {
       modelCatalog: { id: 'deepseek', label: 'DeepSeek', customIds: false },
       launchEnv: { ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic', ...env },
     });
-    expect(parts).toEqual([{ kind: 'env', env: { ANTHROPIC_MODEL: 'deepseek-flash[1m]', ...env } }]);
+    // The first start after the update: the published row has opus and no fable, so fable names the opus model at once.
+    expect(parts).toEqual([
+      {
+        kind: 'env',
+        env: { ANTHROPIC_MODEL: 'deepseek-flash[1m]', ...env, ANTHROPIC_DEFAULT_FABLE_MODEL: 'deepseek-flash[1m]' },
+      },
+    ]);
   });
 
   it('a Claude sign-in is handed no model variable: one would beat a project’s settings and move a resumed conversation', async () => {

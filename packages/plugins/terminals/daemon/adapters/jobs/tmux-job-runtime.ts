@@ -62,7 +62,7 @@ export class TmuxJobRuntime implements JobRuntimePort {
     const argv =
       input.limited && this.limits !== undefined
         ? await this.limits.command(input.owner, wrapper, { terminal: true })
-        : wrapper;
+        : ((await this.limits?.personCommand?.(wrapper)) ?? wrapper);
     const base = { ...(await this.environment()), ...agent };
     const environment = this.ownKill.into(folder, base);
     const result = await this.tmux.execute([

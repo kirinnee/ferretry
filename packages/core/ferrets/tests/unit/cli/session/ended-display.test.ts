@@ -11,7 +11,7 @@ describe('a stopped ferret says why it ended', () => {
       'out of memory\nKilled',
     );
     expect(lines.slice(3)).toEqual([
-      '  ended: the agent was killed by signal 9',
+      '  ended: the agent was killed by signal 9; the computer may have run out of memory',
       '  its last words:',
       '    out of memory',
       '    Killed',
