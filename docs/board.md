@@ -452,8 +452,9 @@ answer, that task goes out of sight at the turn's end: on no board, in no list, 
 - **Everything since the task was made is judged**, not the last turn alone: a message in the middle of a turn begins no new one. When what can be read (400
   events) does not reach back to it, it counts as work.
 - **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, plain commands (`ls cat head tail grep rg find wc pwd stat echo cd`, `sed -n '1,80p'`,
-  `git status|log|diff|show|ls-files`, `fy … show|ls|all|search`), and the ferret's own item (`fy agenda add|put|…` with its file under `/tmp`). Several commands in one text
-  count when EVERY one is on the list. A redirect, a variable, a job left running, any other program, or a doubt, is work.
+  `git status|log|diff|show|ls-files`, `fy … show|ls|all|search`), and the ferret's own item (`fy agenda add|put|…` with its file under `/tmp`, or its
+  text on the command: `--file - <<'E'`). Several commands in one text count when EVERY one is on the list. The file may have a name (`f=/tmp/item.yaml`, then `$f`) or stand in the
+  folder the text moved to first (`cd /tmp/pad && …`). Any other redirect or variable, an end mark without quotes, a job left running, any other program, or a doubt, is work.
 - **It comes back** at the first write of it (a triage, a pull request), at a turn that did something, and when a turn or the ferret ended with no answer. Once
   anything was done with it, it never goes out of sight again. Tasks from before, and tasks somebody made, never do.
 - At its triage what the owner wrote since is **added** to its ask, never put in its place, and an older "just do it" is no word for the later work.

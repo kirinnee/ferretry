@@ -101,7 +101,7 @@ const PATH = '[\\w./-]+';
 /** The start of a command: of the text, of a line, or after the command before it. */
 const HEAD = '(^|\\n|;|&&)[ \\t]*';
 /** A text the shell hands over as it stands: the QUOTED end mark means that nothing in it is worked out. */
-const AS_IT_STANDS = '<<[ \\t]*(["\'])(\\w+)\\QUOTE[ \\t]*\\n[\\s\\S]*?\\n\\MARK(?=\\n|$)';
+const AS_IT_STANDS = '<<[ \\t]*(["\'])(\\w+)\\QUOTE[ \\t]*\\n(?:[\\s\\S]*?\\n)??\\MARK(?=\\n|$)';
 const asItStands = (quote: number): string =>
   AS_IT_STANDS.replace('QUOTE', String(quote)).replace('MARK', String(quote + 1));
 /** `cat > <file> <<'E'`, the text, `E`. */
@@ -123,11 +123,14 @@ const ITEM_FILE = new RegExp(
 );
 /** `f=/tmp/item.yaml` before the commands that say `$f`. */
 const NAMED = new RegExp(`^\\s*([A-Za-z_]\\w*)=(["']?)(${PATH})\\2[ \\t]*(?:\\n|;|&&)`, 'u');
-const MOVED = new RegExp(`${HEAD}cd[ \\t]+(["']?)(${PATH})\\2(?=\\s*(?:\\n|;|&&|$))`, 'gu');
+/** The one move to a temporary folder that everything after it stands in, and any other move. */
+const MOVED = new RegExp(`^cd[ \\t]+(["']?)(${PATH})\\1[ \\t]*&&`, 'u');
+const MOVES = new RegExp(`${HEAD}cd\\b`, 'u');
+const ANY_TEXT = new RegExp(asItStands(1), 'gu');
 
 const isTemporary = (path: string): boolean => /^(?:\/private)?\/tmp\/./u.test(path) && !path.split('/').includes('..');
 
-/** One command text, with the plain temporary path put in for a name it gave it, and the temporary folder it moved to (when it moved once). */
+/** One command text, with the plain temporary path put in for a name it gave it, and the temporary folder it moved to first of all (and nowhere after). */
 interface Typed {
   readonly text: string;
   readonly folder: string | undefined;
@@ -147,16 +150,14 @@ const typedOf = (command: string): Typed => {
       .replace(new RegExp(`\\$(?:\\{${name}\\}|${name}\\b)`, 'gu'), () => path)
       .trim();
   }
-  const moves = [...text.matchAll(MOVED)].map(move => move[3] ?? '');
-  const [folder = ''] = moves;
-  return { text, folder: moves.length === 1 && isTemporary(folder) ? folder : undefined };
+  const [move = '', , folder = ''] = MOVED.exec(text) ?? [];
+  const stays = move !== '' && isTemporary(folder) && !MOVES.test(text.slice(move.length).replace(ANY_TEXT, ''));
+  return { text, folder: stays ? folder : undefined };
 };
 
 /** The whole path of a file a command names: a plain name stands in the folder it moved to. */
 const wholeOf = (path: string, { folder }: Typed): string =>
   path.includes('/') || folder === undefined ? path : `${folder.replace(/\/$/u, '')}/${path}`;
-
-const ANY_TEXT = new RegExp(asItStands(1), 'gu');
 
 /** The files a `fy agenda` command of these takes the text of an item from; a plain name when nobody can tell its folder. */
 const itemFilesOf = (commands: readonly string[]): ReadonlySet<string> =>

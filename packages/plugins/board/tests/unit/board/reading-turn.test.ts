@@ -85,6 +85,8 @@ describe('a turn that only read', () => {
     `cat > /tmp/a.sh <<'E'\nfy agenda add --file /tmp/a.sh\nrm a\nE`,
     `f=/tmp/x; f=/etc/x; cat > $f <<'E'\na\nE\nfy agenda add --file $f`,
     `cd /tmp/x && cat > ../../y <<'E'\na\nE\nfy agenda add --file ../../y`,
+    `cat > y <<'E'\na\nE\ncd /tmp/x && fy agenda add --file y`,
+    `cd /tmp/x && cd && cat > y <<'E'\na\nE\nfy agenda add --file y`,
     `cd /tmp/x && cd /work && cat > y <<'E'\na\nE\nfy agenda add --file y`,
     `cat > y <<'E'\na\nE\nfy agenda add --file y`,
     `cat > /tmp/a.sh <<'E'\nrm a\nE\nsh /tmp/a.sh`,
