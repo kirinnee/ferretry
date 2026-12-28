@@ -15,7 +15,7 @@ import { changedTabName, groupOf } from './topic-groups.ts';
 import type { AgendaAction, AgendaBody, AgendaRound, TopicBody } from './topics.ts';
 
 /** Which part of a document a change is of; `id` names the tab, or the round number, within it. */
-export type ChangePart = 'title' | 'premise' | 'context' | 'tab' | 'where-we-are' | 'round' | 'links';
+export type ChangePart = 'title' | 'goal' | 'premise' | 'context' | 'tab' | 'where-we-are' | 'round' | 'links';
 
 export interface Change {
   readonly part: ChangePart;
@@ -114,7 +114,7 @@ const opt = <K extends string>(key: K, value: string | undefined): { readonly [P
 
 // ─── topic ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What changed in a topic: its title, premise, context and each tab (by its id, in the current order, then the removed ones). */
+/** What changed in a topic: its title, goal, premise, context and each tab (by its id, in the current order, then the removed ones). */
 export const topicChanges = (before: TopicBody, after: TopicBody): readonly Change[] => {
   const was = placedTabs(before);
   const now = placedTabs(after);
@@ -126,6 +126,7 @@ export const topicChanges = (before: TopicBody, after: TopicBody): readonly Chan
   ].flat();
   return [
     ...textChange('title', 'title', 'Title', before.title, after.title),
+    ...textChange('goal', 'goal', 'Goal', before.goal, after.goal),
     ...textChange('premise', 'premise', 'Premise', before.premise, after.premise),
     ...textChange('context', 'context', 'Context', before.context, after.context),
     ...tabs,

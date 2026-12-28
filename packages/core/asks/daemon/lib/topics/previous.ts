@@ -9,6 +9,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { type AskDb, idText } from '../store/rows.ts';
+import { storedGoal, type TopicProjection } from './statements.ts';
 
 /**
  * THE PREVIOUS STORED VERSION of a topic or an agenda (Work wiring E20b).
@@ -63,8 +64,9 @@ export const previousTopic = (row: AskDb, rows: readonly unknown[]): TopicPrevio
   if (found === undefined) return undefined;
   const stored = JSON.parse(found.content_json) as Stored;
   const id = idText(row.id);
-  const document = stored.document as Pick<TopicBody, 'tabs'> & Partial<Pick<TopicBody, 'autonomy' | 'pinned'>>;
-  const topic: TopicBody = {
+  const document = stored.document as Pick<TopicBody, 'tabs'> & Partial<Pick<TopicProjection, 'autonomy' | 'pinned' | 'premise'>>;
+  const goal = storedGoal(document);
+  const topic: TopicPreviousRead['topic'] = {
     title: stored.title,
     premise: stored.why,
     context: stored.context,
@@ -72,7 +74,7 @@ export const previousTopic = (row: AskDb, rows: readonly unknown[]): TopicPrevio
     ...(document.autonomy === undefined ? {} : { autonomy: document.autonomy }),
     pinned: document.pinned ?? [],
   };
-  return { id, etag: etagOf(id, found.v), of: etagOf(id, row.version), at: found.at, topic };
+  return { id, etag: etagOf(id, found.v), of: etagOf(id, row.version), at: found.at, ...(goal === undefined ? {} : { goal }), topic };
 };
 
 /** The previous version of an agenda (it names the topic the agenda is on, which a rewrite never moves). */

@@ -245,6 +245,24 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).not.containEql('shown to the owner on the task');
   });
 
+  it('should tell how a Watch starts and never to finish it, and who can switch watches on where they are off', async () => {
+    const said = async (stage: 'work' | 'triage', loopsOff = false, agendaOff = false) => {
+      const { gateway, output, work } = controller({}, loopsOff, agendaOff);
+      gateway.answer = moveOf({ kind: 'watch', stage }, { route: 'spec' });
+      await work.triage('F7', { ...FLAGS, kind: 'watch' });
+      return output.lines[0] ?? '';
+    };
+    const tiny = await said('work');
+    should(tiny).containEql('&F7 triaged — a tiny Watch, at work. Start it with `fy watch start F7 ');
+    should(tiny).containEql('never mark it done before');
+    should(tiny).not.containEql('task stage F7 done');
+    should(await said('triage')).match(/next: spec[\s\S]+\nStart it with `fy watch start F7 /u);
+    const off = await said('work', true);
+    should(off).containEql('it is off here. Ask the owner on the agenda to switch it on: `fy plugin on loops --with-needs`');
+    should(off).not.containEql('watch start');
+    should(await said('triage', true, true)).containEql('Ask the owner in your last message');
+  });
+
   it('should say no word of a loop there while Loops is off', async () => {
     const { gateway, output, work } = controller({}, true);
     gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });

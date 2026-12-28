@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import { buildWatchVerbs, parseRuleFlag, printable } from '../../cli/lib/watch-commands.ts';
+import { heldTask } from './app/ask-cards-rig.ts';
 
 function rig(answer: unknown = {}) {
   const sent: {
@@ -94,6 +95,42 @@ describe('fy watch start: the flags become one spec', () => {
         modelFilter: true,
       },
     });
+  });
+
+  test('with no --wake it is the lead of the topic the task is on, and a sentence where there is none', async () => {
+    const flags = { probe: 'command', target: 'make chaos', every: '600', rule: 'exit-nonzero' };
+    const start = async (task: object, topic: object = {}) => {
+      const sent: { route: string; body: unknown }[] = [];
+      const err: string[] = [];
+      const client = {
+        call: async (route: string, init: { params: Record<string, string>; body?: unknown }) => {
+          sent.push({ route: `${route} ${Object.values(init.params).join()}`, body: init.body });
+          if (route === 'GET /v1/board/tasks/:taskId') return { task };
+          return route === 'GET /v1/topics/:id' ? topic : {};
+        },
+      } as unknown as PluginClient;
+      const io: TerminalIo = { out: () => undefined, err: text => err.push(text), isTty: false };
+      const code = await buildWatchVerbs(client, io)
+        ['watch start']({ args: ['F12'], options: flags } as VerbInvocation)
+        .catch(() => 0);
+      return { sent, err: err.join(''), code };
+    };
+    const task = (effectiveTopic: unknown) => ({ ...heldTask(), id: 'F12', effectiveTopic });
+    const on = await start(task({ ferret: 'fy-lead', id: 'A7' }), { lead: 'fy-lead' });
+    expect(on.sent.map(each => each.route)).toEqual([
+      'GET /v1/board/tasks/:taskId F12',
+      'GET /v1/topics/:id A7',
+      'POST /v1/watches/:task F12',
+    ]);
+    expect(on.sent.at(-1)?.body).toMatchObject({ spec: { wake: 'fy-lead', window: 'forever' } });
+    expect((await start({ ...task(null), topic: { ferret: 'fy-lead', id: 'A7' } }, { lead: 'fy-lead' })).sent.at(-1)?.route).toBe(
+      'POST /v1/watches/:task F12',
+    );
+    for (const none of [await start(task(null)), await start(task({ ferret: 'host', id: 'A7' }), {})]) {
+      expect(none.code).toBe(2);
+      expect(none.err).toContain('--wake <ferret>');
+      expect(none.sent.some(each => each.route.startsWith('POST'))).toBe(false);
+    }
   });
 
   test('the default timeout never exceeds the interval', async () => {
