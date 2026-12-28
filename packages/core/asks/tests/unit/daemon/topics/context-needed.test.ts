@@ -6,8 +6,8 @@ import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
 /**
- * An item that asks says what it is about to somebody who knows nothing of it (docs/agenda.md): held where a FERRET writes, new or anew, and
- * nowhere else. A Got it may go without, and so may the question "Commit it".
+ * An item that asks says what it is about to somebody who knows nothing of it (docs/agenda.md), and then, in a paragraph of its own, what they do.
+ * A Got it may go without, and so may the question "Commit it".
  */
 const NOW = () => new Date().toISOString();
 let rig: AsksRig;
@@ -28,16 +28,17 @@ const CONTEXT = 'The shed keeps the bikes dry. It got a new roof last week. Only
 let made = 0;
 const choice = (over: Record<string, unknown> = {}): Record<string, unknown> => {
   made += 1;
+  const { now = `${CONTEXT}\n\nPick one.`, ...rest } = over;
   return {
     ...{
       newTopic: `Shed number ${made}`,
       title: `Door colour ${made}`,
       type: 'choice',
-      about: 'A door in a calm colour.',
+      overview: [{ label: 'You wanted', text: 'A door in a calm colour.' }],
     },
-    ...{ where: 'The door is bare wood.', need: 'Pick one.', tabs: 'not-needed', after: 'I paint it.' },
+    ...{ now, tabs: 'not-needed', after: 'I paint it.' },
     ...{ options: [{ label: 'Green' }, { label: 'Grey' }], recommended: 'Green', why: 'It fits the garden.' },
-    ...over,
+    ...rest,
   };
 };
 const send = async (method: string, path: string, who: object, body: object) =>
@@ -46,19 +47,23 @@ const add = async (item: object, who: object = agentIn(LEAD)) =>
   await send('POST', '/v1/agendas', who, { item, newItem: { reason: 'fixture' } });
 const sentence = (response: Awaited<ReturnType<typeof add>>) => (jsonBody(response) as { error: string }).error;
 
-describe('an item that asks needs its context', () => {
-  test('without one it is refused before anything is stored, with what to write', async () => {
-    for (const over of [{}, { context: 'not-needed' }]) {
-      const refused = await add(choice(over));
-      expect(refused.status).toBe(400);
-      expect(sentence(refused)).toStartWith('context is missing: this item asks something');
-      expect(sentence(refused)).toContain('what this is, what happened until now, why it comes up now');
-    }
+describe('an item that asks says first what it is about', () => {
+  test('with one paragraph alone it is refused before anything is stored, with what to write', async () => {
+    const refused = await add(choice({ now: 'Pick one.' }));
+    expect(refused.status).toBe(400);
+    expect(sentence(refused)).toContain('now has one paragraph: say first what this is and how it stands');
     expect((await topics.ownTopics(LEAD))?.topics).toEqual([]);
   });
 
+  test('its last paragraph is a plain sentence, never a list, a quote or a drawing', async () => {
+    for (const end of ['- Green\n- Grey', '> which colour?', '```\ncode\n```'])
+      expect(sentence(await add(choice({ now: `${CONTEXT}\n\n${end}` })))).toContain(
+        'now ends in a list, a quote or a drawing',
+      );
+  });
+
   test('a form and a to-do ask as well; a Got it and "Commit it" may go without', async () => {
-    const none = { options: undefined, recommended: undefined, why: undefined };
+    const none = { options: undefined, recommended: undefined, why: undefined, now: 'One line.' };
     const fields = [{ id: 'colour', type: 'text', label: 'Which colour?' }];
     expect((await add(choice({ ...none, type: 'form', fields }))).status).toBe(400);
     const steps = [
@@ -66,75 +71,61 @@ describe('an item that asks needs its context', () => {
       { id: 'b', text: 'Wash the door' },
     ];
     expect((await add(choice({ ...none, type: 'todo', steps }))).status).toBe(400);
-    expect((await add(choice({ ...none, type: 'got-it', need: 'Press Got it.' }))).status).toBe(200);
+    expect((await add(choice({ ...none, type: 'got-it' }))).status).toBe(200);
     const commit = { options: [{ label: 'Commit it' }, { label: 'Leave it' }], recommended: 'Commit it' };
-    expect((await add(choice(commit))).status).toBe(200);
+    expect((await add(choice({ ...commit, now: 'Commit the change now?' }))).status).toBe(200);
   });
 
-  test('with one it stands on the item as Context; a rewrite that drops it is refused', async () => {
-    const item = choice({ context: CONTEXT });
-    const added = await add(item);
+  test('its lines and its text stand on the item word for word, for an older build too', async () => {
+    const added = await add(choice());
     expect(added.status).toBe(200);
-    const { id, topic } = jsonBody(added) as { id: string; topic: string };
+    const { id } = jsonBody(added) as { id: string };
     const read = await topics.readAgenda(id as never, { existing: false });
-    expect(read?.page?.around).toBe(CONTEXT);
-    const { newTopic: _made, context: _context, ...said } = item;
-    const rest = { ...said, topic, where: 'The door is sanded.' };
-    const put = async (next: object) =>
-      await send('PUT', `/v1/agendas/${id}`, agentIn(LEAD), {
-        ...{ etag: read?.etag, item: next },
-        stillTrue: ['about', 'need', 'options', 'recommendation'],
-      });
-    expect(sentence(await put(rest))).toStartWith('context is missing');
-    expect((await put({ ...rest, context: `${CONTEXT} The paint is dry.` })).status).toBe(200);
+    expect(read?.page?.overview).toEqual([{ label: 'You wanted', text: 'A door in a calm colour.' }]);
+    expect(read?.agenda.whereWeAre).toBe(`${CONTEXT}\n\nPick one.`);
+    expect(read?.agenda.premise).toBe('A door in a calm colour.');
+  });
+
+  test('the parts an item had before are refused in one sentence that says where their words go', async () => {
+    const refused = await add({ ...choice(), about: 'A door.', where: 'It is bare.', need: 'Pick one.' });
+    expect(refused.status).toBe(400);
+    expect(sentence(refused)).toContain('about, where, need are gone: an item has `overview` and `now` instead');
+    expect(sentence(refused)).toContain('fy agenda guide');
   });
 
   test('a poor context goes back once with what is missing, the same item again goes through; an urgent one is never held', async () => {
     const thin = 'P95 on r3 still over the gate, B did not help.';
-    const poor = choice({ context: thin, newTopic: 'Poor context shed' });
+    const poor = choice({ now: `${thin}\n\nPick one.`, newTopic: 'Poor context shed' });
     const back = await add(poor);
     expect(back.status).toBe(400);
-    expect(sentence(back)).toStartWith('context is too thin for somebody who knows nothing of it');
+    expect(sentence(back)).toStartWith('now is too thin for somebody who knows nothing of it');
     expect((await add(poor)).status).toBe(200);
-    const urgent = choice({ context: thin, urgency: 2, newTopic: 'Urgent shed' });
+    const urgent = choice({ now: `${thin}\n\nPick one.`, urgency: 2, newTopic: 'Urgent shed' });
     expect((await add(urgent)).status).toBe(200);
-    const owner = choice({ context: thin, newTopic: 'Owner shed' });
+    const owner = choice({ now: `${thin}\n\nPick one.`, newTopic: 'Owner shed' });
     expect((await add(owner, human)).status).toBe(200);
   });
 
   test('a first tab of too many words is refused, new or anew; what was stored before reads and stays', async () => {
     const long = `${CONTEXT} ${'The door has a lock and a handle. '.repeat(10)}`.trim();
-    const item = choice({ context: long, newTopic: 'Long shed' });
+    const item = choice({ now: `${long}\n\nPick one.`, newTopic: 'Long shed' });
     const refused = await add(item);
     expect(refused.status).toBe(400);
-    expect(sentence(refused)).toMatch(/^the first tab has \d+ words \(context \d+, about 6, where 5, need 2\)/u);
+    expect(sentence(refused)).toMatch(/^now has \d+ words and holds about 80/u);
     // As an item stored before the limit: written by a part of the daemon.
     const old = await topics.createItem('asks', ItemCreateSchema.parse({ item, newItem: { reason: 'fixture' } }), {
       requestId: 'long-before',
       by: LEAD,
     });
     const read = await topics.readAgenda(old.id as never, { existing: false });
-    expect(read?.page?.around).toBe(long);
+    expect(read?.agenda.whereWeAre).toBe(`${long}\n\nPick one.`);
     const { newTopic: _made, ...rest } = item;
     const put = async (next: object, who: object) =>
       await send('PUT', `/v1/agendas/${old.id}`, who, {
         ...{ etag: read?.etag, item: { ...rest, topic: old.topic, ...next } },
-        stillTrue: ['about', 'need', 'where', 'options', 'recommendation'],
+        stillTrue: ['overview', 'now', 'options', 'recommendation'],
       });
-    expect(sentence(await put({ title: 'The door' }, agentIn(LEAD)))).toStartWith('the first tab has ');
-    expect((await put({ context: CONTEXT }, agentIn(LEAD))).status).toBe(200);
-  });
-
-  test('never held against the owner, nor a part of the daemon that raises through the service', async () => {
-    expect((await add(choice(), human)).status).toBe(200);
-    const own = await topics.createItem(
-      'asks',
-      ItemCreateSchema.parse({ item: choice(), newItem: { reason: 'fixture' } }),
-      {
-        requestId: 'ctx-service',
-        by: LEAD,
-      },
-    );
-    expect(own.id).toMatch(/^A\d+$/u);
+    expect(sentence(await put({ title: 'The door' }, agentIn(LEAD)))).toStartWith('now has ');
+    expect((await put({ now: `${CONTEXT}\n\nPick a colour.` }, agentIn(LEAD))).status).toBe(200);
   });
 });

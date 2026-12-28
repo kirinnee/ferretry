@@ -4,6 +4,7 @@
  * (the owner's answer to the topic question could never be saved; a second task on the same unanswered topic could not raise its
  * yes; a replayed answer stranded Approve and wrote Change twice) is proved on the stores themselves.
  */
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { TopicFieldsService } from '../../../../../core/asks/daemon/lib/topics/fields.ts';
@@ -1510,7 +1511,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
   });
 
   test('the first of the ten wishes: an item as a ferret writes it, his press, and the ferret’s rewrite right after it', async () => {
-    const wish = {
+    const wish = itemFile({
       newTopic: 'Small questions',
       title: 'Slugify underscore option',
       type: 'choice',
@@ -1525,7 +1526,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
       recommended: 'Build it',
       why: 'Small, and nobody else changes.',
       after: 'Build it: I add it. No: nothing changes.',
-    };
+    });
     const made = await topics.createItem('asks', { item: wish } as never, metaOf('w1'), { near: false });
     const task = { ...workTask({ stage: 'spec' }, { owner: 'w1' }), createdAt: '2026-01-01T00:00:00.000Z' } as Task;
     const reader = new OwnerAnswers(readingView());
@@ -1562,7 +1563,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
   });
 
   test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {
-    const wish = {
+    const wish = itemFile({
       newTopic: 'Small questions, with words',
       title: 'Slugify dots option',
       type: 'choice',
@@ -1577,7 +1578,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
       recommended: 'Build it',
       why: 'Small.',
       after: 'Build it: I add it. No: nothing changes.',
-    };
+    });
     const made = await topics.createItem('asks', { item: wish } as never, metaOf('w3'), { near: false });
     const task = { ...workTask({ stage: 'spec' }, { owner: 'w3' }), createdAt: '2026-01-01T00:00:00.000Z' } as Task;
     const reader = new OwnerAnswers(readingView());
@@ -1613,7 +1614,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
 
   test('more than two hundred answered items in the real Asks: his words are read, two ferrets at the same moment too, and the one raised first and answered last is there', async () => {
     const raise = async (n: number) => {
-      const wish = {
+      const wish = itemFile({
         newTopic: `Lamp number ${String(n)}`,
         title: `Lamp number ${String(n)}`,
         type: 'choice',
@@ -1628,7 +1629,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
         recommended: 'Build it',
         why: 'Small.',
         after: 'Build it: I do it. No: nothing changes.',
-      };
+      });
       return (await topics.createItem('asks', { item: wish } as never, metaOf('w9'), { near: false })).id;
     };
     const press = async (id: Awaited<ReturnType<typeof raise>>, text: string) => {

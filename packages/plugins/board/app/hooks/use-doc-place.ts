@@ -57,13 +57,14 @@ export const useDocPlace = (inAddress: boolean): DocPlace => {
   return { page: trail.at(-1), open, ...(trail.length === 0 ? {} : { before: { page: trail.at(-2), back } }) };
 };
 
-/** Whether the address asks for the design of the task whose page it is, and the way out of it when another tab is picked. */
-export const useDesignAsked = (ownPage: boolean): { readonly asked: boolean; readonly leave: () => void } => {
+/** The tab the address asks for on the page of a task (`?tab=spec`), and the way out of it when another tab is picked. */
+export const useTabAsked = (ownPage: boolean): { readonly asked: string | undefined; readonly leave: () => void } => {
   const router = useOptionalRouter();
   const navigate = router?.navigate;
-  const asked = ownPage && router !== null && new URLSearchParams(globalThis.location.search).get(TAB) === DESIGN_TAB;
+  const asked =
+    ownPage && router !== null ? (new URLSearchParams(globalThis.location.search).get(TAB) ?? undefined) : undefined;
   const leave = useCallback((): void => {
-    if (!asked) return;
+    if (asked === undefined) return;
     const { pathname, search } = globalThis.location;
     const query = new URLSearchParams(search);
     query.delete(TAB);

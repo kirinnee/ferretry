@@ -2,6 +2,7 @@
  * AN ITEM THE OWNER ANSWERED STAYS ASLEEP (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"): what a
  * ferret writes on it afterwards wakes it only when it waits for the owner: it ASKS something new, or it is a Got it they have to press, and the owner's answer stands exactly once, on what it was given to.
  */
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -40,18 +41,19 @@ const turn = async (id: string) => {
 const ASLEEP = { state: 'open', waiting: 'ferret' };
 const NEEDS_THE_OWNER = { state: 'open', waiting: 'owner' };
 
-const got = (title: string, where: string) => ({
-  topic,
-  title,
-  type: 'got-it',
-  context:
-    'The house is painted this spring, one part after the other. The walls are done and the shutters are next. It comes up now because the dry weather ends soon.',
-  about: 'You asked for it.',
-  where,
-  need: 'Press Got it.',
-  tabs: 'not-needed',
-  after: 'Nothing more.',
-});
+const got = (title: string, where: string) =>
+  itemFile({
+    topic,
+    title,
+    type: 'got-it',
+    context:
+      'The house is painted this spring, one part after the other. The walls are done and the shutters are next. It comes up now because the dry weather ends soon.',
+    about: 'You asked for it.',
+    where,
+    need: 'Press Got it.',
+    tabs: 'not-needed',
+    after: 'Nothing more.',
+  });
 const pick = (title: string, over: Record<string, unknown> = {}) => ({
   ...got(title, 'Nothing is done.'),
   type: 'choice',

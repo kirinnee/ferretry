@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ANSWER_ON_ITEM, agendaDiscussMessage } from '../../../../contract/index.ts';
 import { renderAgendaList } from '../../../../cli/lib/item-render.ts';
@@ -52,20 +53,21 @@ afterAll(async () => await rig.dispose());
 const send = async (method: string, path: string, who: object, body?: unknown) =>
   await call({ method, path, headers: who as never, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
-const CHOICE_ITEM = (topic: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title: 'Pick a relay',
-  type: 'choice',
-  options: [{ label: 'Small' }, { label: 'Large' }],
-  recommended: 'Small',
-  why: 'It is cheaper.',
-  about: 'The relay size is open.',
-  where: 'Both sizes fit the budget.',
-  need: 'not-needed',
-  tabs: 'not-needed',
-  after: 'The relay is ordered.',
-  ...over,
-});
+const CHOICE_ITEM = (topic: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title: 'Pick a relay',
+    type: 'choice',
+    options: [{ label: 'Small' }, { label: 'Large' }],
+    recommended: 'Small',
+    why: 'It is cheaper.',
+    about: 'The relay size is open.',
+    where: 'Both sizes fit the budget.',
+    need: 'not-needed',
+    tabs: 'not-needed',
+    after: 'The relay is ordered.',
+    ...over,
+  });
 
 const raise = async (who: string) => {
   const topic = (

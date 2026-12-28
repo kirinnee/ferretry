@@ -5,21 +5,19 @@
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
-import { ferretSaysOf, linksText } from '@ferretry/core-asks/contract/v2';
+import { ferretSaysOf } from '@ferretry/core-asks/contract/v2';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import type { FerretName } from '../../lib/ferret-names.ts';
 import { aheadOf } from '../../lib/read-ahead.ts';
-import { itemPageOf, partShown } from '../../lib/item-page.ts';
+import { itemPageOf } from '../../lib/item-page.ts';
 import type { PageWords } from '../../lib/ask-view.ts';
-import { RendererView } from '../../shell.ts';
+import { WorkProse } from '../../shell.ts';
 import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
-import { SaidBefore } from './said-before.tsx';
 
 export type RoundRead =
   | { readonly kind: 'reading' }
@@ -130,17 +128,14 @@ export function AgendaRoundForm({
   );
 }
 
-/** The words of the round as the page compares them: a part the item leaves out is none, and the plain `context` of an item with a page only repeats the need and the tabs. */
+/** The words of the round as the page compares them. An item says all of it in "Now": what is needed stands over the answers, the rest above it. */
 export const roundWords = (round: AgendaRound, need: string | undefined): PageWords => {
   const { agenda } = round;
   const page = itemPageOf(round);
   return {
-    about: partShown(page, 'about') ? agenda.premise : undefined,
-    basis: page?.basis,
-    around: page?.around,
-    idea: page?.idea,
-    need: page === undefined ? need : partShown(page, 'need') ? page.need : undefined,
-    where: partShown(page, 'where') ? agenda.whereWeAre : undefined,
+    about: page === undefined ? agenda.premise : undefined,
+    need: page === undefined ? need : page.need,
+    where: page === undefined ? agenda.whereWeAre : page.told,
     background: page === undefined ? (saysOf(round)?.words ?? agenda.context) : undefined,
   };
 };
@@ -149,23 +144,12 @@ export const roundWords = (round: AgendaRound, need: string | undefined): PageWo
 const saysOf = ({ agenda }: AgendaRound): ReturnType<typeof ferretSaysOf> =>
   agenda.links.tasks.length === 0 ? undefined : ferretSaysOf(agenda.context);
 
-const papersOf = ({ agenda }: AgendaRound): string =>
-  linksText(
-    (agenda.links.artifacts ?? []).map(paper => ({
-      label: paper.title,
-      target: paper.ref,
-      meaning: `the ${paper.kind}`,
-    })),
-  );
-
-/** THE FIRST TAB OF AN ITEM, in the one order: Context, what you wanted, where we are, then what I need from you with its answers; the links and the tasks end it. */
+/** THE FIRST TAB OF AN ITEM, "Now": what the ferret says, then what I need from you with its answers. An item a part of the program raised has no `now`: its parts stand here by their names. */
 export function AgendaRoundRest({
   id,
-  daemon,
   round,
   words,
   allows = false,
-  names,
   about = null,
   answers = null,
   whereWhole = false,
@@ -174,26 +158,16 @@ export function AgendaRoundRest({
   readonly whereWhole?: boolean;
   /** The card of what the owner wanted, drawn by the page. */
   readonly about?: ReactNode;
-  /** What is needed of him, with its answers (options, buttons, a form): the last thing before the links and tasks. */
+  /** What is needed of him, with its answers (options, buttons, a form): the last thing of the tab. */
   readonly answers?: ReactNode;
   readonly id: string;
-  /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
-  readonly daemon: string;
   readonly round: AgendaRound;
   /** What is still to be said of it (`saidOnce`). */
   readonly words: PageWords;
   /** A press under these parts ALLOWS something: none of them is folded (the page decides, `ask-page.tsx`). */
   readonly allows?: boolean;
-  /** Who the ferrets are, to say who answered a round said before. */
-  readonly names?: ReadonlyMap<string, FerretName>;
 }) {
-  const { agenda } = round;
   const says = saysOf(round);
-  const papers = papersOf(round);
-  const around =
-    words.around === undefined ? null : (
-      <AskSection allows={allows} docKey={`agenda:${id}:around`} label="Context" part="around" text={words.around} />
-    );
   const background =
     words.background === undefined ? null : (
       <div data-agenda-context="">
@@ -209,7 +183,12 @@ export function AgendaRoundRest({
       </div>
     );
   const where =
-    words.where === undefined ? null : (
+    words.where === undefined ? null : itemPageOf(round) !== undefined ? (
+      // One text, whole: the tab is its name, and nothing of it is folded.
+      <div data-ask-part="now">
+        <WorkProse docKey={`agenda:${id}:now`} text={words.where} />
+      </div>
+    ) : (
       <AskSection
         allows={allows}
         docKey={`agenda:${id}:where`}
@@ -217,36 +196,15 @@ export function AgendaRoundRest({
         part="where"
         text={words.where}
         // A Got it asks nothing: its "Where we are" is the answer itself, never folded.
-        whole={whereWhole || itemPageOf(round)?.type === 'got-it' || round.action.type === 'got-it'}
+        whole={whereWhole || round.action.type === 'got-it'}
       />
     );
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
-      {around}
       {background}
       {about}
       {where}
       {answers}
-      {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
-      {papers === '' ? null : <AskSection docKey={`agenda:${id}:links`} label="Links" part="links" text={papers} />}
-      {agenda.links.tasks.length === 0 ? null : (
-        <div data-agenda-tasks="">
-          <span className="fy-ask-part__label">Tasks</span>
-          {/* By their titles: a task's code means nothing to the reader of an item. */}
-          {agenda.links.tasks.map((task, at) => (
-            <span key={task}>
-              {at === 0 ? null : ' · '}
-              <RendererView
-                daemon={daemon}
-                fallback={`&${task}`}
-                rendererKey="reference:&"
-                value={{ id: task, as: 'title' }}
-              />
-            </span>
-          ))}
-        </div>
-      )}
-      {names === undefined ? null : <SaidBefore names={names} round={round} />}
     </div>
   );
 }
