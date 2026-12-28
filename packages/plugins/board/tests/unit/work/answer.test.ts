@@ -115,6 +115,15 @@ describe('the end of a Discovery', () => {
     expect(again.next).toContain('its first line stands: "the list loads a small picture"');
   });
 
+  it('should take one more next task alone on a Discovery that is done, and keep its answer', async () => {
+    const world = workWorld([discovery()]);
+    await world.answers.answer(F1, { answer: 'It is the pictures.', next: [] }, LEAD);
+    const later = await world.answers.answer(F1, { next: [NEXT[0]!] }, LEAD);
+    expect(later.made).toHaveLength(1);
+    expect(stored(world, 'F1').work.answer?.text).toBe('It is the pictures.');
+    expect(stored(world, 'F1').work.stage).toBe('done');
+  });
+
   it('should not count a next task that ended as open, whichever way it ended', async () => {
     const world = workWorld([discovery()]);
     const { made } = await world.answers.answer(F1, { answer: 'It is the pictures.', next: NEXT }, LEAD);

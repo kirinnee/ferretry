@@ -218,6 +218,21 @@ by systemd when the ferret ends (an empty slice stays active). Two things keep t
   fleet's or the browser's. The ferret's launch lock is shared with the launch planner, and a launch in the last ten minutes
   blocks removal (the real scope starts just after the plan). A refusal is retried after 5 minutes, doubling to an hour.
 
+## When the disk is nearly full
+
+New ferrets that nobody pressed for (a helper, a loop, the board) wait while **both** are true of the disk Ferretry's state lives on: under
+**5 %** of it is free, and under **20 GB**. They go on when 6 % **or** 24 GB are free again. So a big disk is judged by the room it has (5 % of
+1.9 TB would be 95 GB), a small one by its share. A ferret you start yourself always starts, and one that runs is left alone.
+
+| disk   | they wait under | they go on at |
+| ------ | --------------- | ------------- |
+| 100 GB | 5 GB            | 6 GB          |
+| 400 GB | 20 GB           | 24 GB         |
+| 1.9 TB | 20 GB           | 24 GB         |
+
+The refusal, the notice and Usage's System page say what is free and what they wait for ("19 GB free, new ferrets wait for 24 GB"). A disk that
+cannot be read holds nothing. The rule is `packages/core/kernel/host/lib/disk-start-hold.ts`.
+
 ## Worked example
 
 A box with **61 GiB RAM, 32 cores, and `MemoryHigh=48G` on `user-1000.slice`** (an earlier state of the box

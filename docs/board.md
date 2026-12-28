@@ -342,6 +342,9 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
 - **A triaged tiny sub-task** waits in New until the task above it is at work, and begins with it. One that is done, or failed after it had begun, is
   passed by, and the next one above counts. Under one that was **dropped or replaced** nothing begins: drop the piece too, or put it under another task.
 - **A wish that was put off** (parked or stalled before it began) goes back to New with its triage, in the same write.
+- **Its topic comes with the triage**: `fy task triage F12 … --topic T12` puts a top task that stands on no topic on one of the ferret's own open topics, judged as
+  `fy task new --thread` is, never from one topic to another. One it did not raise is refused with the way on: triage without it, and ask in the item. What the owner said on that topic BEFORE is no word for this task ("just do it", a "Build it"): from
+  before, only an item that names the task counts (`putOnTopicAt`).
 - **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
 
 Whose ask it is is read on **the task and every task above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and

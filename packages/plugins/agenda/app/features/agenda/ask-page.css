@@ -55,21 +55,48 @@
   gap: 0 var(--gap-md);
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
-.fy-ask-state:not(:has(*)) {
+.fy-ask-state:not(:has(> .fy-ask-page__meta)) {
   display: none;
 }
 .fy-ask-page__title {
+  display: flex;
   flex: 1 1 0;
   min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
   margin: 0;
   font-size: calc(var(--text-lg) * 1.1);
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
 /* One line, or two for a longer title, cut at the end of the second; a press shows it whole. */
+/* The heading and the small number side by side (the number is no part of the heading); the title gives way. */
+.fy-ask-head__heading {
+  min-width: 0;
+  flex: 0 1 auto;
+  margin: 0;
+  font: inherit;
+}
+/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so it stands in the small line under the head there. */
+.fy-ask-state > .fy-ask-state__number {
+  display: none;
+}
+@media (max-width: 559.98px) {
+  /* Not over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
+  .fy-ask-sheet:not([data-lasting]) > .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+    display: flex;
+  }
+  .fy-ask-state > .fy-ask-state__number {
+    display: inline-block;
+  }
+  .fy-ask-page__title > :not(.fy-ask-head__heading) {
+    display: none;
+  }
+}
 .fy-ask-head__title {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   min-width: 0;
   min-height: 2.75rem;
   padding: 0;
@@ -323,6 +350,22 @@
 .fy-ask-at-foot__note:empty {
   display: none;
 }
+/* The way back to the note over a spec: one line, never more. While the note is in sight it keeps its room, so no button moves. */
+.fy-ask-need__below.fy-ask-note-line {
+  overflow: hidden;
+  flex: none;
+  max-width: 100%;
+  min-height: var(--control-h);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-ask-note-line[data-note-line='in-sight'] {
+  visibility: hidden;
+}
+/* Clear of the head above and of the answers below when the line leads here. */
+.fy-ask-note-card {
+  scroll-margin-block-end: 9rem;
+}
 /* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
 .kt-btn.fy-ask-choice {
   height: auto;
@@ -555,6 +598,30 @@
   .fy-overlay__body .fy-ask-reply.fy-ask-reply {
     padding: 0;
   }
+}
+/* What is asked, in one short line at the buttons, while another tab than the first stands open. */
+.fy-dock-asked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) var(--ask-dock-gutter) 0;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.fy-dock-asked > .fy-ask-need__below {
+  align-self: center;
+  flex: none;
+}
+.fy-ask-need__below:is([data-dock-asked-way], [data-item-to-list]) {
+  min-height: var(--control-h);
+}
+.fy-dock-asked > :first-child {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .fy-dock-note:not(:empty) {
   padding: var(--gap-xs) var(--ask-dock-gutter);

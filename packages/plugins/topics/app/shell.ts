@@ -2,6 +2,7 @@
 export {
   Button,
   GroupArrow,
+  ItemNumber,
   PageGroupList,
   PageTabs,
   pagePanelId,

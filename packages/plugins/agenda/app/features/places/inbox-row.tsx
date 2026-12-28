@@ -6,10 +6,13 @@
  * leaves the list the moment it is answered and a refusal brings it back as a new row.
  */
 
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { askNumberFacts } from '../../lib/number-facts.ts';
 import { repeats } from '../../lib/ask-view.ts';
 import { rowState } from '../../lib/row-state.ts';
+import { ItemNumber } from '../../shell.ts';
 import { menuGesture, RowStateBadge } from '../agenda/ask-row.tsx';
 import type { RowMenuDoor } from '../agenda/row-menu.tsx';
 
@@ -65,7 +68,10 @@ export function InboxRow({
     >
       <div className="fy-inbox-row__main">
         <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
-          <span className="fy-ask-row__title">{row.title}</span>
+          <span className="fy-ask-row__head">
+            <span className="fy-ask-row__title">{row.title}</span>
+            <ItemNumber facts={askNumberFacts(row, from)} kind="ask" text={askReference(row.id)} within />
+          </span>
         </button>
         <span className="fy-ask-row__meta fy-inbox-row__meta">
           {state ? <RowStateBadge from={from} row={row} /> : null}

@@ -45,7 +45,7 @@ const COPY = [
   { id: 'plan', title: 'Plan', body: 'Paint the shed green.' },
   { id: 'plan-2', title: 'Plan, part 2', body: 'Then the fence.' },
 ];
-const roundOf = (tabs: unknown[], over: Record<string, unknown> = {}) => ({
+const roundOf = (tabs: readonly unknown[], over: Record<string, unknown> = {}) => ({
   id: 'A9',
   etag: 'etag-1',
   state: 'open',
@@ -90,7 +90,7 @@ const open = async (
   options: {
     readonly says?: SpecSeen | null | 'nothing';
     readonly panel?: boolean;
-    readonly tabs?: unknown[];
+    readonly tabs?: readonly unknown[];
     readonly closed?: boolean;
     readonly next?: boolean;
     /** The Board's own item for the yes to version 4 is open, as A10. */
@@ -133,6 +133,7 @@ const open = async (
     const { raiseKey: _key, ...listed } = item;
     world.daemon.pages[''] = page([row(10, listed as never)]);
     world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
+    world.daemon.agendas.A10 = roundOf(options.tabs ?? COPY, { id: 'A10' });
   }
   if (options.links !== undefined)
     Object.assign((world.daemon.agendas.A9 as { agenda: Record<string, unknown> }).agenda, {
@@ -334,6 +335,119 @@ describe('the plan in its item', () => {
     expect(short.yes()?.disabled).toBe(false);
   });
 
+  it('what to look at before the yes stands in the open page, whole, with no press: at the Board’s view, at the item’s own copy, for a design', async () => {
+    const warning = `It waits.\n\n**Before you say yes:** ${'It changes what is stored. '.repeat(12)}It is hard to undo.`;
+    /** What a person can see: nothing of a tab that is shut. */
+    const seen = (root: HTMLElement): string => {
+      const copy = root.cloneNode(true) as HTMLElement;
+      for (const shut of copy.querySelectorAll('[hidden]')) shut.remove();
+      return copy.textContent ?? '';
+    };
+    const round = roundOf(COPY);
+    const agenda = { ...round.agenda, whereWeAre: warning };
+    const three: readonly Parameters<typeof open>[0][] = [
+      { place: true, documents: [{ kind: 'spec', name: 'Spec' }] },
+      { panel: false },
+      { key: 'board.design:F12:v2', tabs: [] },
+    ];
+    for (const options of three) {
+      const { root } = await open({ ...options, round: { agenda } });
+      expect(root.querySelector('[data-item-pane="item:overview"]')?.hasAttribute('hidden')).toBe(true);
+      expect(seen(root)).toContain('Before you say yes:');
+      expect(seen(root)).toContain('It is hard to undo.');
+      expect(root.querySelector('[data-ask-part="where"] [data-brief]')).toBeNull();
+      await click(root, '[data-item-tab="item:overview"]');
+      await settle();
+      expect(seen(root).split('Before you say yes:')).toHaveLength(2);
+      await mounted?.unmount();
+    }
+  });
+
+  it('opens at its top, where what to look at stands: on coming back to its tab and with a new version; a re-read and any other tab move nothing', async () => {
+    for (const options of [{}, { panel: false }, { key: 'board.design:F12:v4', tabs: [] }] as const) {
+      const { root, tabs, tell, goOn } = await open({ ...options, next: true });
+      const sheet = (): HTMLElement => root.querySelector<HTMLElement>('.fy-ask-sheet') as HTMLElement;
+      const plan = tabs().find(each => each.startsWith('> '));
+      expect(plan).not.toBe('> Overview');
+      const own = root.querySelector('[data-item-tab][aria-selected="true"]')?.getAttribute('data-item-tab');
+      sheet().scrollTop = 700;
+      await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
+      expect(sheet().scrollTop).toBe(700);
+      await click(root, '[data-item-tab="item:overview"]');
+      await settle();
+      expect(sheet().scrollTop).toBe(700);
+      await click(root, `[data-item-tab="${own}"]`);
+      await settle();
+      expect(tabs()).toContain(plan as string);
+      expect(sheet().scrollTop).toBe(0);
+      sheet().scrollTop = 700;
+      await goOn('A10');
+      expect(sheet().scrollTop).toBe(0);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  it('one line over the pinned answers leads back to the note before a yes, and only while its card is out of sight', async () => {
+    const round = roundOf(COPY);
+    const saying = (whereWeAre: string) => ({ round: { agenda: { ...round.agenda, whereWeAre } }, place: true });
+    const NOTE = 'It waits.\n\n**Before you say yes:** It is hard to undo.';
+    let tell: ((seen: boolean) => void) | undefined;
+    const Real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      constructor(hear: (seen: readonly { readonly isIntersecting: boolean }[]) => void) {
+        tell = seen => hear([{ isIntersecting: seen }]);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const { root } = await open(saying(NOTE));
+      const line = () => root.querySelector<HTMLElement>('[data-ask-at-foot] [data-note-line]');
+      expect(line()?.textContent).toBe('Before you say yes: read the note at the top');
+      expect(line()?.dataset.noteLine).toBe('');
+      await interact(() => tell?.(true));
+      expect(line()?.dataset.noteLine).toBe('in-sight');
+      await interact(() => tell?.(false));
+      expect(line()?.dataset.noteLine).toBe('');
+      const card = root.querySelector<HTMLElement>('[data-note-before-yes]');
+      let led = 0;
+      if (card !== null)
+        card.scrollIntoView = () => {
+          led += 1;
+        };
+      await click(root, '[data-note-line]');
+      expect(document.activeElement).toBe(card);
+      expect(card?.textContent).toContain('It is hard to undo.');
+      expect(led).toBe(1);
+      // In "Overview" the words stand over the answers themselves.
+      await click(root, '[data-item-tab="item:overview"]');
+      await settle();
+      expect(line()).toBeNull();
+      await mounted?.unmount();
+      // Nothing to look at first, or only words of the ferret that sound like it: no line and no room for one.
+      for (const words of ['It waits.', '- a line\n- `**Before you say yes:** nothing.`']) {
+        const other = await open(saying(words));
+        expect(other.root.querySelector('[data-ask-at-foot]')).not.toBeNull();
+        expect(other.root.querySelector('[data-note-line]')).toBeNull();
+        await mounted?.unmount();
+      }
+    } finally {
+      globalThis.IntersectionObserver = Real;
+    }
+  });
+
+  it('the answers stand under the item’s own copy too, once, and in "Overview" when that is open', async () => {
+    const { root, yes } = await open({ panel: false });
+    expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);
+    expect(root.querySelector('[data-copy-foot] [data-answer="approve"]')).toBe(yes());
+    expect(root.querySelector('[data-dock-asked-way]')?.textContent).toBe('Overview →');
+    await click(root, '[data-item-tab="item:overview"]');
+    await settle();
+    expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);
+    expect(root.querySelector('[data-item-pane="item:overview"] [data-answer="approve"]')).not.toBeNull();
+  });
+
   it('says how many pages of a long copy were read, and leads to the next; it holds no yes', async () => {
     const { root, yes, goOn } = await open({ panel: false, other: true });
     const line = () => root.querySelector('[data-plan-pages]')?.textContent;
@@ -384,6 +498,7 @@ describe('the plan in its item', () => {
       tabs,
       over: { from: 'f1', raisedBy: 'agent', raiser: 'f1', raiseKey: undefined },
     });
+    await click(own.root, '[data-item-tab="plan"]');
     expect(own.root.querySelector('[data-item-looked-up]')?.textContent).toContain('Merge #9 The gate first.');
   });
 
@@ -520,7 +635,7 @@ describe('the documents of the task an item is about', () => {
 
   it('stand as tabs by themselves, in the order they were written; the one the yes is for is open, and there once', async () => {
     const spec = await open({ documents: ALL, tabs: [...COPY, COST] });
-    expect(spec.tabs()).toEqual(['From discovery', 'Discovery', 'Design', '> Spec', 'Plans', 'Cost']);
+    expect(spec.tabs()).toEqual(['Overview', 'From discovery', 'Discovery', 'Design', '> Spec', 'Plans', 'Cost']);
     await click(spec.root, '[data-item-tab="work:F12:plans"]');
     await settle();
     expect(spec.given.at(-1)).toMatchObject({ kind: 'plans', task: 'F12' });
@@ -532,18 +647,21 @@ describe('the documents of the task an item is about', () => {
       documents: ALL.slice(0, 3),
       says: { task: 'F12', version: 2, newest: 2, canApprove: true, whole: true },
     });
-    expect(design.tabs()).toEqual(['From discovery', 'Discovery', '> Design']);
+    expect(design.tabs()).toEqual(['Overview', 'From discovery', 'Discovery', '> Design']);
     expect(design.yes()?.disabled).toBe(false);
   });
 
   it('come after the tabs of a ferret’s own item, which stays on the page it is read on when one is heard of later', async () => {
     const { root, tabs, hear } = await open({ over: OWN, tabs: [COST] });
+    // It opens on what it asks; the person goes on to its page.
+    expect(tabs()).toEqual(['> Overview', 'Cost', 'More']);
+    await click(root, '[data-item-tab="cost"]');
     expect(root.textContent).toContain('Two pots of paint.');
     await hear([ALL[3]]);
-    expect(tabs()).toEqual(['> Cost', 'Spec']);
+    expect(tabs()).toEqual(['Overview', '> Cost', 'Spec', 'More']);
     // The task went, or the board: its tabs go, and the item stays.
     await hear(null);
-    expect(tabs()).toEqual([]);
+    expect(tabs()).toEqual(['Overview', '> Cost', 'More']);
     expect(root.textContent).toContain('Two pots of paint.');
   });
 
@@ -556,7 +674,8 @@ describe('the documents of the task an item is about', () => {
         { id: 'pages', fromWork: 'design', task: 'F12' },
       ],
     });
-    expect(tabs()).toEqual(['> Spec', 'Design of F12', 'Spec of F12']);
+    expect(tabs()).toEqual(['> Overview', 'Spec', 'Design of F12', 'Spec of F12', 'More']);
+    await click(root, '[data-item-tab="spec"]');
     expect(root.textContent).toContain('My own words.');
     await click(root, '[data-item-tab="work:F12:spec"]');
     await settle();
@@ -571,6 +690,7 @@ describe('the documents of the task an item is about', () => {
       asking: true,
       says: WAITS,
     });
+    await click(root, '[data-item-tab="work:F12:spec"]');
     // Nothing is read to say so: the Board knows the item.
     expect(asked()).not.toContain('A10');
     expect(root.querySelector('[data-asked-elsewhere]')?.textContent).toContain(
@@ -583,12 +703,14 @@ describe('the documents of the task an item is about', () => {
     await mounted?.unmount();
     // The item cannot be read: said there, and the next press tries again.
     const lost = await open({ over: OWN, documents: [ALL[3]], tabs: [], says: WAITS });
+    await click(lost.root, '[data-item-tab="work:F12:spec"]');
     await click(lost.root, '[data-open-asking]');
     await settle();
     expect(lost.went).toEqual([]);
     expect(lost.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('press again');
     await mounted?.unmount();
     const put = await open({ over: OWN, documents: [ALL[3]], tabs: [] });
+    await click(put.root, '[data-item-tab="work:F12:spec"]');
     expect(put.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('on the page of &F12');
     expect(put.root.querySelector('[data-open-asking]')).toBeNull();
   });
@@ -596,7 +718,7 @@ describe('the documents of the task an item is about', () => {
   it('are read from the Discovery the task came from, where they are its', async () => {
     const theirs = [ALL[0], { ...ALL[2], task: 'F3' }, ALL[3]];
     const { root, tabs, given } = await open({ documents: theirs, tabs: COPY });
-    expect(tabs()).toEqual(['From discovery', 'Design', '> Spec']);
+    expect(tabs()).toEqual(['Overview', 'From discovery', 'Design', '> Spec']);
     await click(root, '[data-item-tab="work:F3:design"]');
     await settle();
     // To read, not to approve: the yes of this item is for the spec.
@@ -607,14 +729,14 @@ describe('the documents of the task an item is about', () => {
   it('are those of the one task the item names; with several none stands by itself', async () => {
     const links = { tasks: ['F12', 'F13'], artifacts: [] };
     const many = await open({ over: OWN, documents: ALL, tabs: [COST], links });
-    expect(many.tabs()).toEqual([]);
+    expect(many.tabs()).toEqual(['> Overview', 'Cost', 'More']);
     expect(many.root.querySelector('[data-item-documents]')).toBeNull();
   });
 
   it('stand in an item that names its task only in its words; one that is not there has no tab and no error', async () => {
     const words = { tasks: [], artifacts: [] };
     const named = await open({ over: OWN, documents: ALL.slice(3), tabs: [COST], links: words, premise: 'For &F12.' });
-    expect(named.tabs()).toEqual(['> Cost', 'Spec', 'Plans']);
+    expect(named.tabs()).toEqual(['> Overview', 'Cost', 'Spec', 'Plans', 'More']);
     // A name in a sentence is no yes: the spec is only read here, and the item that asks is one press away.
     await click(named.root, '[data-item-tab="work:F12:spec"]');
     await settle();
@@ -622,14 +744,15 @@ describe('the documents of the task an item is about', () => {
     expect(named.given.at(-1)?.onActions).toBeUndefined();
     expect(named.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('waits for your yes');
     await named.hear(null);
-    expect(named.tabs()).toEqual([]);
+    expect(named.tabs()).toEqual(['> Overview', 'Cost', 'More']);
+    await click(named.root, `[data-item-tab="${COST.id}"]`);
     expect(named.root.textContent).toContain('Two pots of paint.');
     expect(named.root.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('stand in an old item that has no page of its own', async () => {
     const old = await open({ over: OWN, documents: ALL.slice(3), round: { page: undefined } });
-    expect(old.tabs()).toEqual(['> Spec', 'Plans']);
+    expect(old.tabs()).toEqual(['> Overview', 'Spec', 'Plans', 'More']);
   });
 
   it('are named as before where the Board draws nothing here', async () => {
@@ -640,6 +763,7 @@ describe('the documents of the task an item is about', () => {
       tabs: [{ id: 'd', fromWork: 'design', task: 'F12' }],
     });
     expect(off.root.querySelector('[data-item-documents]')).toBeNull();
+    await click(off.root, '[data-item-tab="d"]');
     expect(off.root.querySelector('[data-item-looked-up]')?.textContent).toContain('See the design of');
   });
 });

@@ -7,7 +7,7 @@
  * - It has no field of its own. {@link FIRST_MESSAGE} names what the task was made for; out of sight is `private` by DEFAULT, which no other task of the
  *   owner's own on the top level is. Every write of it shows it (`BoardService.write`), and a build that does not know this reads a private task.
  */
-import { prHistory, type Task, type TaskId } from '../../../contract/index.ts';
+import { askedAtNote, factsFromHistory, factsOf, prHistory, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
 import { sinceThen, type TurnCameTo, turnCameTo } from './reading-turn.ts';
 import type { TranscriptEvent } from './transcript-events.ts';
@@ -51,17 +51,12 @@ export interface HisMessage {
   readonly at: string;
 }
 
-const ASKED_AT = 'the work was asked for at ';
-/** The line in the story that says from when on the owner's words are about this work, and not about the question before it. */
-export const askedAtNote = (at: string): string => `${ASKED_AT}${at}`;
-/** When the message came that made it work; `undefined`: the first one did. */
-export const askedAt = (task: Pick<Task, 'history'>): string | undefined => {
-  const note = task.history.findLast(
-    event => event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(ASKED_AT),
-  );
-  const at = note?.type === 'note' ? note.text.slice(ASKED_AT.length) : undefined;
-  return at === undefined || Number.isNaN(Date.parse(at)) ? undefined : at;
-};
+/**
+ * When the message came that made it work; `undefined`: the first one did. A fact of the task, for a read carries only the newest notes of its story; a task
+ * from before the fact has the line alone.
+ */
+export const askedAt = (task: Pick<Task, 'history' | 'facts'>): string | undefined =>
+  factsOf(task).askedAt ?? factsFromHistory(task.history).askedAt;
 
 /**
  * The task with what the owner wrote since it was made ADDED to its ask, never in place of the first words: "can we delete the old accounts?" and then "yes,

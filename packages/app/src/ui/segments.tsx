@@ -1,7 +1,7 @@
 /**
  * THE SEGMENTS (cards) of an item and of a topic, in ONE place: what each is called, its sign, and its colour role. An item draws them in the
- * same order everywhere: What I need from you, Your choices, What this is about (`wanted`), Based on, Context, Where we are, What happens after
- * your answer. A topic page draws the four it always had (`TOPIC_SEGMENTS`). A segment is told by its NAME and its SIGN, never by colour alone: the
+ * same order everywhere: Context, What you wanted (`wanted`), Where we are, What I need from you with the choices; Based on and What happens after
+ * your answer stand in its tab "More". A topic page draws the four it always had (`TOPIC_SEGMENTS`). A segment is told by its NAME and its SIGN, never by colour alone: the
  * colour (`--seg-<role>`, a role token a theme may change) is the card's own ground and its border all round (`ask-page.css`, measured at 4.5 : 1
  * in both modes); there is no stripe at the left.
  *
@@ -29,7 +29,7 @@ export interface SegmentSpec {
   readonly Sign: ComponentType<{ readonly size?: number; readonly 'aria-hidden'?: boolean }>;
 }
 
-/** The segments in the one order every item draws them. */
+/** The segments; an item's page says where each stands. */
 export const SEGMENTS: readonly SegmentSpec[] = [
   { id: 'need', name: 'What I need from you', token: '--seg-need', parts: ['need', 'needed'], Sign: CircleHelp },
   { id: 'choices', name: 'Your choices', token: '--seg-choices', parts: ['choices'], Sign: ListChecks },

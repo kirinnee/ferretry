@@ -116,6 +116,17 @@
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
+/* The title and its small number side by side: the number keeps its place, the title gives way. */
+.fy-ask-row__head {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-ask-row__head > .fy-ask-row__title {
+  min-width: 0;
+  flex: 0 1 auto;
+}
 .fy-ask-row__summary {
   color: var(--muted);
   font-size: var(--text-sm);

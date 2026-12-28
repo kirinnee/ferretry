@@ -26,8 +26,9 @@ const moveBetweenRows = (event: KeyboardEvent<HTMLElement>): void => {
   event.preventDefault();
   next.focus();
 };
-import { RouteLink } from '@ferretry/app/ui';
+import { ItemNumber, RouteLink } from '@ferretry/app/ui';
 import { formatTaskRef } from '../../contract/index.ts';
+import { taskNumberFacts } from '../lib/number-facts.ts';
 import { type BoardModel, DESKTOP_PAGE, PHONE_PAGE } from '../lib/board-model.ts';
 import { type ListGroup, listGroups } from '../lib/board-list.ts';
 import { type BoardListFolds, boardListFolds } from '../lib/board-list-folds.ts';
@@ -95,6 +96,12 @@ function ListLine({
         to={env.hrefFor(row.card)}
       >
         <span className="fy-board-list__title">{task.title}</span>
+        <ItemNumber
+          facts={taskNumberFacts(task, row.laneName)}
+          kind="task"
+          text={formatTaskRef({ id: task.id })}
+          within
+        />
       </RouteLink>
       {/* The stage tag and the small word: both are drawn at every width, each with a place of its own. */}
       <span className="fy-board-list__marks">

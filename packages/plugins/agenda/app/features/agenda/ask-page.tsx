@@ -3,7 +3,7 @@
  *
  * One column, always in this order (`ask-view.ts` decides the words, this file only places them):
  *
- *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who, when or its number
+ *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who or when; its number stands beside the topic, on a phone under it
  *   about   one short part (its first lines, with "More"), so the need stands in the first screen
  *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it, all the same size, my pick marked (Skip, Later and Not needed are the clock and "…" on top)
  *   look up where we are · background (closed when long) · links · tasks, then the ferret's further tabs. The first two have no heading on screen: where they stand says what they are
@@ -69,7 +69,8 @@ import {
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
-import { answerEnd, answerTone } from '@ferretry/core-asks/contract/v2';
+import { askNumberFacts } from '../../lib/number-facts.ts';
+import { answerEnd, answerTone, askReference, topicReference } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { yesWords } from '../../lib/yes-end.ts';
@@ -95,6 +96,7 @@ import {
   composerQuoteTarget,
   daemonFerretScope,
   AddressesStay,
+  ItemNumber,
   PageStripPlace,
   PanelSlot,
   LinkPlaceProvider,
@@ -128,11 +130,13 @@ import {
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
+import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
-import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { OVERVIEW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
@@ -557,8 +561,17 @@ export function AskPage({
     planPage?.tabs.some(isPlanCopy) === true,
     useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT),
   );
+  /** The tab of the item that stands open, and the one a press in the page asks for. */
+  const [itemTab, setItemTab] = useState('');
+  const [goTab, setGoTab] = useState<
+    { readonly item: string; readonly tab: string; readonly turn: number } | undefined
+  >(undefined);
+  const goTo = (tab: string): void => setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1 }));
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
   const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
+  /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
+  const noteCard = useRef<HTMLDivElement | null>(null);
+  const [noteSeen, setNoteSeen] = useState(false);
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),
@@ -1151,6 +1164,22 @@ export function AskPage({
   const asWords = inDock || atFoot !== null;
   /** A press that ALLOWS something, or a typed yes: he meets what the question stands on BEFORE the button, never after it. For plain choices "Based on" stays below. */
   const basisFirst = once.basis !== undefined && open && asksSomething && (allows || match !== undefined);
+  /**
+   * WHAT HE LOOKS UP LAST STANDS IN THE TAB "MORE" (owner, 2026-12-27): what this is based on, and what happens after the answer. Never for what a program
+   * asks or a word to type allows: that he reads at the button.
+   */
+  const lookedUp = readyRound !== undefined && !program && match === undefined;
+  const afterHere = lookedUp ? undefined : after;
+  const basisInMore = lookedUp && !basisFirst && once.basis !== undefined;
+  const moreTab =
+    basisInMore || (lookedUp && after !== undefined) ? (
+      <>
+        {after === undefined ? null : <AfterLine words={after} />}
+        {basisInMore ? (
+          <AskSection docKey={`agenda:${id}:basis`} label="Based on" part="basis" text={once.basis as string} whole />
+        ) : null}
+      </>
+    ) : undefined;
   const changeShown =
     changeOpen &&
     open &&
@@ -1403,7 +1432,7 @@ export function AskPage({
         part={part}
         answersId={answersId}
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
-        after={itemAnswers ? undefined : after}
+        after={itemAnswers ? undefined : afterHere}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={asksNothingNow}
         // A Got it's own words (the need that says more than the title) stand once, over its button.
@@ -1460,8 +1489,12 @@ export function AskPage({
                 />
               </div>
             ) : null}
-            {program && needBoxDrawn && after !== undefined && !itemAnswers && !choicesStandAlone(choices, asWords) ? (
-              <AfterLine words={after} />
+            {program &&
+            needBoxDrawn &&
+            afterHere !== undefined &&
+            !itemAnswers &&
+            !choicesStandAlone(choices, asWords) ? (
+              <AfterLine words={afterHere} />
             ) : null}
           </>
         )}
@@ -1540,7 +1573,7 @@ export function AskPage({
         onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
         byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
         onReply={tellFilled}
-        after={itemAnswers ? after : undefined}
+        after={itemAnswers ? afterHere : undefined}
         answeredLead={answeredLead(readyRound, names)}
         onRefresh={() => setRoundTurn(turn => turn + 1)}
         onWorking={working}
@@ -1551,12 +1584,70 @@ export function AskPage({
       />
     );
   const answersNode = open && shown !== undefined && asksSomething ? needNodeOf('answers') : null;
+  /** The steps of a to-do have a tab of their own; "Overview" says how many are done and leads there. */
+  const steps = readyRound !== undefined && itemPage?.type === 'todo' ? itemPage.steps : undefined;
+  /** What I need from you, over its answers; what a yes that allows something rests on stands right before it. */
+  const needCards = (
+    <>
+      {basisFirst && once.basis !== undefined ? (
+        <AskSection allows={allows} docKey={`agenda:${id}:basis`} label="Based on" part="basis" text={once.basis} />
+      ) : null}
+      {needNodeOf('card')}
+    </>
+  );
+  const whyCards =
+    (once.about === undefined || factsInside || (yours && program)) &&
+    (once.basis === undefined || basisFirst || basisInMore) ? null : (
+      <div data-ask-why="">
+        {once.about === undefined || factsInside || (yours && program) ? null : (
+          <AskSection
+            allows={allows}
+            brief={once.needStands && !allows}
+            idea={once.idea === true}
+            docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
+            label="What this is about"
+            part="about"
+            program={notWanted}
+            // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
+            // an option, an answer or the record of what was approved is drawn exactly as written).
+            postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
+            text={once.about}
+          />
+        )}
+        {once.basis === undefined || basisFirst || basisInMore ? null : (
+          <AskSection allows={allows} docKey={`agenda:${id}:basis`} label="Based on" part="basis" text={once.basis} />
+        )}
+      </div>
+    );
+  /** Another tab stands open: what is asked is not in sight, so one short line says it at the buttons and the message box. */
+  const askedElsewhere =
+    open && readyRound !== undefined && asksSomething && !asksNothingNow && itemTab !== '' && itemTab !== OVERVIEW_TAB
+      ? (once.need ?? title)
+      : undefined;
+  const answersTab = steps === undefined ? OVERVIEW_TAB : TODO_TAB;
+  const answersAway = !asWords && itemTab !== answersTab && (choices.length > 0 || itemAnswers);
+  const askedLine =
+    askedElsewhere === undefined ? null : (
+      <div className="fy-dock-asked" data-dock-asked="">
+        <WorkProse docKey={`agenda:${id}:asked`} text={askedElsewhere} />
+        {/* One press leads to answers that stand neither on the message box nor in this tab; else to the whole of the question. */}
+        <button
+          className="fy-ask-need__below"
+          data-dock-asked-way=""
+          onClick={() => goTo(answersAway ? answersTab : OVERVIEW_TAB)}
+          type="button"
+        >
+          {answersAway ? 'Answer' : 'Overview'} →
+        </button>
+      </div>
+    );
   const footAnswers =
     atFoot === null
       ? null
       : createPortal(
           <div className="fy-ask-at-foot" data-ask-at-foot="">
             <div className="fy-ask-at-foot__note">{note}</div>
+            {holdsNote(once.where) ? <NoteLine card={noteCard} inSight={noteSeen} /> : null}
             <AskChoices
               choices={choices}
               disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
@@ -1566,6 +1657,10 @@ export function AskPage({
           atFoot,
         );
 
+  const number =
+    subject.type === 'topic'
+      ? ({ kind: 'topic', text: topicReference(subject.id) } as const)
+      : ({ kind: 'ask', text: askReference(subject.id), facts: askNumberFacts(subject) } as const);
   return (
     // Escape closes the page, unless a field in it has the focus.
     <section
@@ -1579,9 +1674,18 @@ export function AskPage({
     >
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
       <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
-        <AskHead closeLabel={closeLabel} onClose={onBack} title={title} tools={tools} whole={once.inTitle} />
+        <AskHead
+          closeLabel={closeLabel}
+          number={number}
+          onClose={onBack}
+          title={title}
+          tools={tools}
+          whole={once.inTitle}
+        />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
+          {/* On a phone the number stands here, where it takes no room from the title. */}
+          <ItemNumber className="fy-ask-state__number" kind={number.kind} text={number.text} />
           {namesFerret && who !== undefined && !beginsWithName(title, who) ? (
             <p className="fy-ask-page__meta" data-ask-ferret="">
               {who}
@@ -1674,7 +1778,6 @@ export function AskPage({
                   </Button>
                 </p>
               ) : null}
-              {itemAskOf('need')}
               {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
               {agenda && round.kind === 'failed' ? (
                 <p className="fy-ask-page__error" data-round-failed="">
@@ -1702,52 +1805,31 @@ export function AskPage({
                   <div className="fy-ask-page__after">{note}</div>
                 </>
               ) : (
-                <>
-                  {basisFirst && once.basis !== undefined ? (
-                    <AskSection
-                      allows={allows}
-                      docKey={`agenda:${id}:basis`}
-                      label="Based on"
-                      part="basis"
-                      text={once.basis}
-                    />
-                  ) : null}
-                  {needNodeOf('card')}
-                </>
+                readyRound === undefined && needCards
               )}
-              {(once.about === undefined || factsInside || (yours && program)) &&
-              (once.basis === undefined || basisFirst) ? null : (
-                <div data-ask-why="">
-                  {once.about === undefined || factsInside || (yours && program) ? null : (
-                    <AskSection
-                      allows={allows}
-                      brief={once.needStands && !allows}
-                      idea={once.idea === true}
-                      docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
-                      label="What this is about"
-                      part="about"
-                      program={notWanted}
-                      // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
-                      // an option, an answer or the record of what was approved is drawn exactly as written).
-                      postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
-                      text={once.about}
-                    />
-                  )}
-                  {once.basis === undefined || basisFirst ? null : (
-                    <AskSection
-                      allows={allows}
-                      docKey={`agenda:${id}:basis`}
-                      label="Based on"
-                      part="basis"
-                      text={once.basis}
-                    />
-                  )}
-                </div>
-              )}
+              {readyRound === undefined ? whyCards : null}
               {readyRound === undefined ? null : (
                 <ItemRound
                   illustrations={ferretsOwn}
+                  go={goTab?.item === id ? goTab : undefined}
+                  more={moreTab}
+                  onOpen={setItemTab}
+                  // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Overview" alone.
+                  overPlan={
+                    planOn === undefined || !open || once.where === undefined ? undefined : (
+                      <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
+                        <AskSection
+                          docKey={`agenda:${id}:where`}
+                          label="Where we are"
+                          part="where"
+                          text={once.where}
+                          whole
+                        />
+                      </NoteBeforeYes>
+                    )
+                  }
                   onRefresh={() => setRoundTurn(turn => turn + 1)}
+                  todo={steps === undefined ? undefined : itemAskOf('answers')}
                   onActions={mayStandAtFoot ? setFootPlace : undefined}
                   onItem={deck === undefined ? onItem : undefined}
                   plan={planOn}
@@ -1755,10 +1837,24 @@ export function AskPage({
                   runtime={runtime}
                 >
                   <AgendaRoundRest
+                    about={whyCards}
+                    whereWhole={planOn !== undefined && open}
                     answers={
                       <>
+                        {itemAskOf('need')}
+                        {steps === undefined ? null : (
+                          <button
+                            className="fy-ask-need__below"
+                            data-item-to-list=""
+                            onClick={() => goTo(TODO_TAB)}
+                            type="button"
+                          >
+                            {`To do: ${doneCount(steps, step => itemPage?.done.has(step) === true)}`} →
+                          </button>
+                        )}
+                        {open && asksSomething ? needCards : null}
                         {answersNode}
-                        {itemAskOf('answers')}
+                        {steps === undefined ? itemAskOf('answers') : null}
                       </>
                     }
                     daemon={daemon}
@@ -1837,6 +1933,7 @@ export function AskPage({
           <PageStripPlace />
           {/* What the press did, or what it still needs, right over the buttons that were pressed. */}
           {inDock ? <div className="fy-dock-note">{note}</div> : null}
+          {askedLine}
           {onBox ? (
             <DockAnswers
               choices={choices}
@@ -1850,6 +1947,7 @@ export function AskPage({
         // No message box here: what the page says at its foot stands at the foot of the item.
         <div className="fy-ask-foot">
           <PageStripPlace />
+          {askedLine}
         </div>
       )}
     </section>

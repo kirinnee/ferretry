@@ -53,7 +53,9 @@ describe('the Agenda instructions', () => {
       'your own idea: also `idea: true`.',
       '`basis` (what it rests on): when of use.',
       // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
-      '`context`, in every item that asks: for somebody who knows NOTHING of it',
+      '`context`, in every item that asks: for somebody who knows NOTHING of it, 2 to 3 short sentences',
+      // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.
+      'with `about` and `context` about 80 words together, more in `tabs`.',
       'what this is, what happened until now, why it comes up now.',
       '`fy agenda guide`',
       'a Got it they have not pressed is not',
