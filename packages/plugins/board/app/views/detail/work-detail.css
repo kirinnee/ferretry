@@ -154,7 +154,7 @@
   height: 1px;
   margin-block-start: calc(var(--space-unit) * -4 - 1px);
 }
-.fy-work-doc[data-pages] .fy-work-doc__text {
+.fy-work-doc__text {
   position: relative;
 }
 .fy-work-doc__changed {
@@ -302,6 +302,125 @@
     align-self: start;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+}
+
+/* THE COMMENTS of a design: numbers over the page's right edge at their words; the threads beside the page where there is room for both. */
+.fy-work-doc__line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-work-doc__line > .kt-btn {
+  margin-inline-start: auto;
+}
+/* The text leaves a strip free at its end for the numbers: they never stand on a word. */
+.fy-work-doc__text:has(> .fy-doc-mark) {
+  padding-inline-end: 12px;
+}
+/* The button is as large as a finger needs (the floor for touch makes it so) and is not seen; the circle in it stays small. */
+.fy-doc-mark {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  inset-inline-end: -14px;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+.fy-doc-mark__number {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--text-xs);
+}
+.fy-work-doc__beside {
+  display: none;
+}
+.fy-doc-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-comment {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  overflow-wrap: anywhere;
+}
+.fy-doc-comments > .fy-doc-comment {
+  padding: var(--gap-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel-bg);
+}
+.fy-doc-comment[data-state='settled'] {
+  color: var(--muted);
+}
+.fy-doc-comment__head {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  gap: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-comment__number {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.fy-doc-comment__quote {
+  margin: 0;
+  padding-inline-start: var(--gap-sm);
+  border-inline-start: 2px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-comment__who {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-doc-comment__box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-comment__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+@container (min-width: 900px) {
+  .fy-work-doc__main:has(> .fy-work-doc__beside) {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    column-gap: calc(var(--space-unit) * 8);
+  }
+  .fy-work-doc__main:has(> .fy-work-doc__beside) > * {
+    grid-column: 1;
+  }
+  .fy-work-doc__main > .fy-work-doc__beside {
+    display: block;
+    grid-row: 1 / span 4;
+    grid-column: 2;
   }
 }
 
