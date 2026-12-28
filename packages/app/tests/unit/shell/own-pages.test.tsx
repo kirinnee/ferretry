@@ -169,6 +169,7 @@ describe('a link in a ferret’s words', () => {
 
   test('2,500 different links on one page are all ours, and the page then stands still', async () => {
     const { pages, learn, looks } = pagesOf({ beside: true });
+    const hrefs = Array.from({ length: 2_500 }, (_, index) => `${OURS}${String(index)}`);
     let draws = 0;
     const Counted = ({ href }: { readonly href: string }) => {
       draws += 1;
@@ -177,8 +178,8 @@ describe('a link in a ferret’s words', () => {
     const view = await draw(
       pages,
       <LinkPlaceProvider ferret="f1">
-        {Array.from({ length: 2_500 }, (_, index) => (
-          <Counted href={`${OURS}${String(index)}`} key={index} />
+        {hrefs.map(href => (
+          <Counted href={href} key={href} />
         ))}
       </LinkPlaceProvider>,
     );
