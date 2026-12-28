@@ -328,6 +328,26 @@ describe('what the page shows, and Take back', () => {
     expect([w.told.length, w.log.length]).toEqual([told, logged]);
   });
 
+  test('one that could not be written down still stands: it says so, and nobody hears that it was taken back', async () => {
+    const { w, ask } = await allowed();
+    await w.gh(['issue', 'unpin', '12']);
+    const [told, logged] = [w.told.length, w.log.length];
+    const update = w.state.update;
+    // As a full disk does it: the change is worked out, and then it cannot be written.
+    w.state.update = (async (_file: unknown, change: (now: undefined) => unknown) => {
+      await change(undefined);
+      return { ok: false };
+    }) as never;
+    await expect(w.takeBack(ask)).rejects.toThrow('It still stands: it could not be written down. Try again.');
+    expect(await w.gh(['ask', 'back', ask])).toMatchObject({
+      stdout: `^${ask} is NOT taken back: it could not be written down. Try again.\n`,
+    });
+    w.state.update = update;
+    expect([w.told.length, w.log.length]).toEqual([told, logged]);
+    expect((await w.leaves()).map(line => line.ask)).toEqual([ask]);
+    expect(await w.gh(['issue', 'unpin', '12'])).toEqual(SENT);
+  });
+
   test('it counts for a command that is about to be sent', async () => {
     const { w, ask } = await allowed();
     const sent = w.sent.length;

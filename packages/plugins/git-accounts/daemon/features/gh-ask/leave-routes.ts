@@ -1,7 +1,7 @@
 import { ferretOf, OWNER_ONLY_CODE } from '@ferretry/core-gate/contract';
 import { ApiError, type CallContext } from '@ferretry/kernel/contract';
 import { serveEndpoints } from '@ferretry/kernel/manifest';
-import { GhLeaveEndpoints } from '../../../contract/index.ts';
+import { GhLeaveEndpoints, GIT_ACCOUNT_CODES } from '../../../contract/index.ts';
 import { actorOf } from '../../routes.ts';
 import type { GhAsk } from './ask.ts';
 
@@ -28,7 +28,8 @@ export function ghLeaveRoutes(asking: Pick<GhAsk, 'standings' | 'takeBack'>) {
     },
     takeBack: async ({ call, params }) => {
       personOnly(call);
-      await asking.takeBack(params.ask, actorOf(call));
+      const why = await asking.takeBack(params.ask, actorOf(call));
+      if (why !== undefined) throw new ApiError(503, `It still stands: ${why}`, GIT_ACCOUNT_CODES.leaveStands);
       return await answer();
     },
   });

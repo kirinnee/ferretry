@@ -107,6 +107,7 @@ const CHANGED =
   'What this command would change is not what the person was shown any more, so their yes does not count for it. Run the same command again: it asks them anew.';
 const USED =
   "The person's yes was already used, or could not be written down. Run the same command again: it asks them anew.";
+const NOT_WRITTEN = 'it could not be written down. Try again.';
 const ENDED =
   'The time the person allowed this for is over, or it was taken back. Run the same command again: it asks them anew.';
 const NUMBER = /^\^?(A[1-9][0-9]*)$/u;
@@ -116,6 +117,8 @@ export class GhAsk {
   readonly #heard = new Set<string>();
   /** When a row last left Ask me: a yes that lasts and is older ended for good, also when the row comes back. */
   readonly #left = new Map<GhRow, number>();
+  /** The long yeses that were taken back, until each would have ended: none of them counts again. */
+  readonly #back = new Map<string, number>();
 
   constructor(private readonly deps: GhAskDeps) {}
 
@@ -207,7 +210,13 @@ export class GhAsk {
    */
   async #stands(ferret: string, { ask, leave }: Entry): Promise<Standing | undefined> {
     const row = await this.deps.asks()?.show(ask as AskId);
-    if (leave === undefined || row?.state !== 'answered' || row.about.kind !== 'ferret' || row.about.ref !== ferret)
+    if (
+      leave === undefined ||
+      this.#back.has(ask) ||
+      row?.state !== 'answered' ||
+      row.about.kind !== 'ferret' ||
+      row.about.ref !== ferret
+    )
       return undefined;
     if (row.raiser !== 'git-accounts' || row.raiseKey?.startsWith(leaveKey(ferret, leave)) !== true) return undefined;
     const yes = await this.deps.questions.yes(GH_QUESTION, ask);
@@ -275,18 +284,27 @@ export class GhAsk {
     if (ask === undefined) return 'Use: gh ask (your open questions), or gh ask back <number>.\n';
     const entry = entries.find(each => each.ask === ask);
     if (entry === undefined) return `^${ask} is no question of yours about a gh command.\n`;
-    await this.#remove(ferret, entry, { kind: 'host' });
-    return `^${ask} is taken back.\n`;
+    return (await this.#remove(ferret, entry, { kind: 'host' }))
+      ? `^${ask} is taken back.\n`
+      : `^${ask} is NOT taken back: ${NOT_WRITTEN}\n`;
   }
 
-  /** Takes one question or yes of a ferret away: it counts for the next command at once, and for the one that is about to be sent. */
-  async #remove(ferret: string, entry: Entry, actor: AuditActor): Promise<Standing | undefined> {
+  /**
+   * Takes one question or yes of a ferret away: it counts for the next command at once, and for the one that is about to be sent. `false`: it could
+   * not be written down, so a yes still stands and nobody is told that it does not.
+   */
+  async #remove(ferret: string, entry: Entry, actor: AuditActor): Promise<boolean> {
     const standing = await this.#stands(ferret, entry);
-    await this.#log(ferret, entry.ask);
-    await this.#close(entry.ask, 'withdrawn');
-    await this.deps.book.change(ferret, all => all.filter(each => each.ask !== entry.ask));
-    if (standing !== undefined) await this.deps.log('taken-back', standing, actor).catch(() => undefined);
-    return standing;
+    if (standing === undefined) await this.#close(entry.ask, 'withdrawn');
+    else await this.#log(ferret, entry.ask);
+    if ((await this.deps.book.change(ferret, all => all.filter(each => each.ask !== entry.ask))) === undefined)
+      return false;
+    if (standing === undefined) return true;
+    const now = this.deps.nowMs();
+    for (const [ask, until] of this.#back) if (until <= now) this.#back.delete(ask);
+    this.#back.set(entry.ask, standing.until);
+    await this.deps.log('taken-back', standing, actor).catch(() => undefined);
+    return true;
   }
 
   /** Every yes that lasts and stands now, of all ferrets, the one that ends first before the others. */
@@ -301,17 +319,18 @@ export class GhAsk {
     return found.sort((one, other) => one.until - other.until);
   }
 
-  /** The person takes one back: the ferret is told, so that it does not wonder why it is asked again. */
-  async takeBack(ask: string, actor: AuditActor): Promise<void> {
+  /** The person takes one back: the ferret is told, so that it does not wonder why it is asked again. Gives why it could not. */
+  async takeBack(ask: string, actor: AuditActor): Promise<string | undefined> {
     for (const [ferret, entry] of await this.#lasting()) {
       if (entry.ask !== ask) continue;
       // An open question is answered on its page, not here.
-      if ((await this.#stands(ferret, entry)) === undefined) return;
-      const standing = await this.#remove(ferret, entry, actor);
-      if (standing === undefined) return;
+      const standing = await this.#stands(ferret, entry);
+      if (standing === undefined) return undefined;
+      if (!(await this.#remove(ferret, entry, actor))) return NOT_WRITTEN;
       const text = `The person took back what they allowed (^${ask}): what you do in ${what(standing)} is asked for again.`;
       await this.deps.asks()?.tell?.(ferret, text, `gh-ask-back-${ask}`);
     }
+    return undefined;
   }
 
   /** The entries with the long buttons and whose they are. A file says nobody's name; the question knows its ferret, and the file's own name proves it. */
