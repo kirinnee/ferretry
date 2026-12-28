@@ -114,14 +114,16 @@ describe('which questions the kind lists', () => {
     expect(cards.find(card => card.ask === 'A3')?.version).toBe('4');
   });
 
-  it('lists a question that was open BEFORE the update (no request mark, only its raiser and its key), and not a ferret’s own copy of the key', async () => {
+  it('lists a question that was open BEFORE the update (the daemon marks it by its raiser and key when it lists it), and not a ferret’s own copy of the key', async () => {
     const oldMerge = row(11, {
       raiser: 'git-accounts',
+      request: 'own',
       raiseKey: 'merge-press:abc:1',
       title: 'build-bot wants to merge acme/web#9',
     });
     const oldTool = row(12, {
       raiser: 'tools',
+      request: 'own',
       raiseKey: 'tools.need:f1:kubectl',
       type: 'permission',
       title: 'build-bot wants kubectl',
