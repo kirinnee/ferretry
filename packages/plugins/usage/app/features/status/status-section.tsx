@@ -105,9 +105,12 @@ export interface StatusSectionProps {
   readonly now: () => Date;
   /** The zone times are said in. */
   readonly timeZone?: string;
+  /** A sign-in without a login record stands beside this section (`machine-left.tsx`): then "No logins yet" would be wrong. */
+  readonly besideOthers?: boolean;
 }
 
-export function StatusSection({ connection, request, checkLogin, readBurn, now, timeZone }: StatusSectionProps) {
+export function StatusSection(props: StatusSectionProps) {
+  const { connection, request, checkLogin, readBurn, now, timeZone } = props;
   const [read, setRead] = useState<Read>({ status: 'reading' });
   const [burn, setBurn] = useState<LoginBurn | undefined>(undefined);
   const [said, setSaid] = useState<ReactNode>(undefined);
@@ -204,6 +207,7 @@ export function StatusSection({ connection, request, checkLogin, readBurn, now, 
         Could not read your logins just now.
       </p>
     );
+  if (together.rows.length === 0 && props.besideOthers === true) return null;
   if (together.rows.length === 0)
     return (
       <p className="m-0 text-meta text-muted" data-status-empty="">
