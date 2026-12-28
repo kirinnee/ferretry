@@ -172,6 +172,66 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     expect(renders - before).toBe(keys.length - 1);
   });
 
+  test('a picture or file gets a number at once; a press on it puts its mark where the caret is, and the ferret gets the file under that number', async () => {
+    const { seen, root, field } = await open({ words: '' });
+    await addFiles(root, [
+      new File(['p'], 'shot.png', { type: 'image/png' }),
+      new File(['q'], 'notes.txt', { type: 'text/plain' }),
+    ]);
+    const pills = [...root.querySelectorAll<HTMLElement>('button[data-attachment-number]')];
+    expect(pills.map(pill => pill.textContent)).toEqual(['1', '2']);
+    // The names a person reads are their own, without the number's prefix.
+    expect(root.textContent).toContain('shot.png');
+    expect(root.textContent).not.toContain('picture-1-shot.png');
+    await type(field(), 'the button in');
+    await interact(() => pills[0]?.click());
+    await interact(() => flush());
+    expect(field().value).toBe('the button in [Picture 1]');
+    await press(field(), { ctrlKey: true });
+    expect(seen.sent[0]?.map(file => file.name)).toEqual(['picture-1-shot.png', 'file-2-notes.txt']);
+    expect(seen.words.at(-1)).toBe('the button in [Picture 1]');
+  });
+
+  test('"#2" and a space is the mark of number 2; "#7" with no file 7, "#T12" and a number still being typed are left alone', async () => {
+    const { root, field } = await open({ words: '' });
+    await addFiles(root, [
+      new File(['p'], 'a.png', { type: 'image/png' }),
+      new File(['q'], 'b.png', { type: 'image/png' }),
+    ]);
+    await type(field(), 'see #2');
+    expect(field().value).toBe('see #2');
+    await type(field(), 'see #2 ');
+    expect(field().value).toBe('see [Picture 2] ');
+    await type(field(), 'see [Picture 2] and #7 ');
+    expect(field().value).toBe('see [Picture 2] and #7 ');
+    await type(field(), 'see [Picture 2] and #7 #T12 ');
+    expect(field().value).toBe('see [Picture 2] and #7 #T12 ');
+  });
+
+  test('taking a picture out leaves the other numbers, turns its marks into plain words and says so; the next one is the highest plus one', async () => {
+    const { root, field } = await open({ words: '' });
+    await addFiles(root, [
+      new File(['p'], 'a.png', { type: 'image/png' }),
+      new File(['q'], 'b.png', { type: 'image/png' }),
+    ]);
+    await type(field(), 'cut in [Picture 1] and [Picture 2]');
+    const remove = must(
+      root.querySelector<HTMLButtonElement>('button[aria-label^="Remove a.png"]'),
+      'the remove button of picture 1',
+    );
+    await interact(() => remove.click());
+    await interact(() => flush());
+    expect(field().value).toBe('cut in Picture 1 (taken out) and [Picture 2]');
+    expect(
+      [...root.querySelectorAll<HTMLElement>('button[data-attachment-number]')].map(pill => pill.textContent),
+    ).toEqual(['2']);
+    expect(root.querySelector('[data-composer-taken-out]')?.textContent).toContain('Picture 1');
+    await addFiles(root, [new File(['r'], 'c.png', { type: 'image/png' })]);
+    expect(
+      [...root.querySelectorAll<HTMLElement>('button[data-attachment-number]')].map(pill => pill.textContent),
+    ).toEqual(['2', '3']);
+  });
+
   test('Enter makes a new line and sends nothing; Ctrl+Enter and the button start', async () => {
     const { seen, field, root } = await open({ words: 'go' });
     await press(field(), {});
@@ -259,7 +319,10 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     await interact(() => button(root).click());
     await interact(() => flush());
     expect(seen.sent.length).toBe(1);
-    expect(seen.sent[0]?.map(file => [file.name, file.type, file.blob.size])).toEqual([['a.txt', 'text/plain', 3]]);
+    // The ferret gets each file under its number: "File 1" is file-1-a.txt.
+    expect(seen.sent[0]?.map(file => [file.name, file.type, file.blob.size])).toEqual([
+      ['file-1-a.txt', 'text/plain', 3],
+    ]);
     expect(seen.files.at(-1)).toEqual([]);
   });
 
@@ -282,7 +345,7 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     expect(tries[1]?.map(file => [file.name, file.blob.size])).toEqual(
       tries[0]?.map(file => [file.name, file.blob.size]),
     );
-    expect(tries[0]?.map(file => file.name)).toEqual(['a.txt', 'b.txt']);
+    expect(tries[0]?.map(file => file.name)).toEqual(['file-1-a.txt', 'file-2-b.txt']);
   });
 
   test('21 MiB together is refused when the file is added, with a sentence, and 16 files are the most', async () => {
@@ -332,7 +395,7 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     expect(back.root.textContent).toContain('a.txt');
     const field = must(back.root.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
     await press(field, { ctrlKey: true });
-    expect(back.seen.sent[0]?.map(file => file.name)).toEqual(['a.txt']);
+    expect(back.seen.sent[0]?.map(file => file.name)).toEqual(['file-1-a.txt']);
   });
 
   describe('with a Start of the host’s own (sendFromHost)', () => {

@@ -18,6 +18,7 @@ import { fileKey } from '../files/stored-files.ts';
 import { referenceToken } from './composer-references.ts';
 import { addToChatFor } from './add-to-chat.ts';
 import type { StoredTranscriptAttachment } from './attachments.ts';
+import { NumberPill } from './number-pill.tsx';
 import type { DaemonConnection } from './seam.ts';
 
 /** The canonical `%attachment:` token of a stored file, or `null` when its id or delivered name cannot be written. */
@@ -115,6 +116,7 @@ const PictureWithPlus = ({
   return (
     <div className="w-fit max-w-full">
       <div className="flex max-w-full items-start gap-2">
+        <NumberPill filename={attachment.filename} />
         {children}
         <AttachmentPlusButton
           add={plus.add}

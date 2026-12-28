@@ -64,6 +64,16 @@ import { OccupiedComposerNotice } from './occupied-composer-notice.tsx';
 import { draftResolved, draftStuckLine, occupiedDraftOf } from './occupied-draft.ts';
 import { type PendingAttachment, PendingAttachmentStrip } from './pending-attachments.tsx';
 import {
+  insertMark,
+  markFromHash,
+  markOf,
+  type NumberKind,
+  numberFiles,
+  numberOfName,
+  plainName,
+  withoutGoneMarks,
+} from './picture-numbers.ts';
+import {
   canSubmitComposer,
   carrierDelivery,
   type DaemonConnection,
@@ -538,12 +548,22 @@ export function Composer({
           total += file.size;
         }
       }
-      attachments.add(taken);
+      attachments.add(
+        numberFiles(
+          taken,
+          sharedItems.entries.map(entry => entry.file.name),
+        ),
+      );
       if (refused !== undefined) setError({ text: refused, outage: false });
       return;
     }
     const room = Math.max(0, (detached?.maxAttachments ?? Number.POSITIVE_INFINITY) - attachments.entries.length);
-    attachments.add(files.slice(0, room));
+    attachments.add(
+      numberFiles(
+        files.slice(0, room),
+        sharedItems.entries.map(entry => entry.file.name),
+      ),
+    );
   };
   const filesTold = useRef(detached?.onFiles);
   filesTold.current = detached?.onFiles;
@@ -553,7 +573,7 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: told when the held files change, by what names them
   useEffect(() => {
     filesTold.current?.(
-      attachments.entries.map(entry => ({ name: entry.file.name, size: entry.size ?? entry.file.size })),
+      attachments.entries.map(entry => ({ name: plainName(entry.file.name), size: entry.size ?? entry.file.size })),
     );
     // Only while nothing is still being taken in: a file on its way has its bytes held but no id on the shelf yet.
     if (!attachments.uploading) heldTold.current?.(attachments.readyIds);
@@ -1152,6 +1172,44 @@ export function Composer({
     }
   };
 
+  /** The numbers the files in the box carry now (those of another of the owner's devices included). */
+  const heldNumbers = (): readonly { readonly kind: NumberKind; readonly number: number }[] =>
+    sharedItems.entries.flatMap(entry => {
+      const held = numberOfName(entry.file.name);
+      return held === undefined ? [] : [held];
+    });
+  /** Puts the mark of a numbered file into the words where the caret is, and keeps the caret after it. */
+  const putMark = (kind: NumberKind, number: number): void => {
+    const input = inputRef.current;
+    const start = input?.selectionStart ?? draft.length;
+    const end = input?.selectionEnd ?? start;
+    const done = insertMark(draft, start, end, markOf(kind, number));
+    pendingSelection.current = { value: done.text, start: done.caret, end: done.caret };
+    setDraft(done.text);
+    draftChange.current?.(done.text);
+    input?.focus();
+  };
+  // A file taken out takes its number with it, and the other numbers stay: its marks in the words turn into plain words, and the box says so.
+  const [takenOut, setTakenOut] = useState<readonly string[]>([]);
+  const numbersHeld = heldNumbers()
+    .map(held => markOf(held.kind, held.number))
+    .join('');
+  const numbersSeen = useRef(numbersHeld);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read when the numbers held change, by their text
+  useEffect(() => {
+    if (numbersSeen.current === numbersHeld) return;
+    numbersSeen.current = numbersHeld;
+    const gone = withoutGoneMarks(draftRef.current, heldNumbers());
+    if (gone.gone.length === 0) return;
+    setDraft(gone.text);
+    draftChange.current?.(gone.text);
+    setTakenOut(gone.gone);
+  }, [numbersHeld]);
+  // The note belongs to the words it was about: an emptied box (a send) has none.
+  useEffect(() => {
+    if (draft === '' && takenOut.length > 0) setTakenOut([]);
+  }, [draft, takenOut]);
+
   const insertNewline = (): void => {
     const input = inputRef.current;
     const start = input?.selectionStart ?? draft.length;
@@ -1344,6 +1402,15 @@ export function Composer({
   const fieldEvents = {
     onChange: (event: { readonly currentTarget: ComposerFieldSelection & { readonly value: string } }) => {
       const input = event.currentTarget;
+      // `#2` followed by a space is the mark of picture 2 (when the box holds a file with that number).
+      const marked = markFromHash(input.value, input.selectionStart, heldNumbers());
+      if (marked !== undefined) {
+        pendingSelection.current = { value: marked.text, start: marked.caret, end: marked.caret };
+        setDraft(marked.text);
+        draftChange.current?.(marked.text);
+        autocomplete.syncSelection({ start: marked.caret, end: marked.caret });
+        return;
+      }
       setDraft(input.value);
       // The host hears a typed change IN the event, so its update and this box's are ONE draw: told from the effect below, every key drew twice
       // and a chain of such draws at a machine's typing speed ended in React error 185. The effect still tells every other change (a restore).
@@ -1566,9 +1633,19 @@ export function Composer({
             if (entry.objectUrl) setViewing(entry.localId);
             else sharedItems.open(entry, openLocalFile);
           }}
+          onMark={entry => {
+            const held = numberOfName(entry.file.name);
+            if (held !== undefined) putMark(held.kind, held.number);
+          }}
           onRemove={sharedItems.remove}
           onRetry={attachments.retry}
         />
+      )}
+      {takenOut.length === 0 || draft === '' ? null : (
+        <p className="fy-composer-gone" data-composer-taken-out="" role="status">
+          {takenOut.join(', ')} {takenOut.length === 1 ? 'was' : 'were'} taken out: its marks in your words now read
+          “(taken out)”.
+        </p>
       )}
       {viewerAt < 0 ? null : (
         <LazyImageViewer

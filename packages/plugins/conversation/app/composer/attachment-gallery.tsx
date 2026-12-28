@@ -37,6 +37,8 @@ import {
 } from './attachment-blob-cache.ts';
 import { AttachmentPlusButton, AttachmentPlusNote, AttachmentWithPlus, useAttachmentPlus } from './attachment-plus.tsx';
 import { loadAttachmentBlob } from './attachment-source.ts';
+import { NumberPill } from './number-pill.tsx';
+import { plainName } from './picture-numbers.ts';
 import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { LazyImageViewer, prefetchImageViewer } from '../image-viewer-piece.ts';
@@ -261,8 +263,9 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
     >
       <FileText size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
       <div className="min-w-0 flex-1 text-meta leading-tight">
-        <span className="block truncate text-fg" title={attachment.filename}>
-          {attachment.filename}
+        <span className="flex min-w-0 items-center gap-1 text-fg" title={plainName(attachment.filename)}>
+          <NumberPill filename={attachment.filename} />
+          <span className="truncate">{plainName(attachment.filename)}</span>
         </span>
         <span className="block truncate text-faint" title={metadata}>
           {metadata}
