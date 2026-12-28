@@ -82,8 +82,7 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
     );
     expect(sent.status, sent.text).toBe(400);
     expect(sent.text).toContain('context is gone');
-    expect(sent.text).toContain('overview');
-    expect(sent.text).toMatch(/kind|premise/u);
+    expect(sent.text).toContain('an item has `overview` and `now` instead');
     const after = (await daemon.call('GET', '/v1/ferrets/g1/agenda', undefined, as)).text;
     const items = (text: string): unknown => (JSON.parse(text) as { items: unknown }).items;
     expect(items(after)).toEqual(items(before));
