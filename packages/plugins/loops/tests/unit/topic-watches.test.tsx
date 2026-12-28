@@ -211,7 +211,7 @@ describe('the Watches panel', () => {
     expect(first.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);
     const second = root.querySelector('[data-watch="F2"]') as HTMLElement;
     expect(second.textContent).toContain('Ended, waiting for approval. The window passed, with wakes.');
-    expect(second.querySelector('[data-last]')?.textContent).toContain('woke the lead');
+    expect(second.querySelector('[data-last]')?.textContent).toContain('found something');
   });
 
   it('words a stopped watch and one with no check on record', async () => {
@@ -303,7 +303,7 @@ describe('the checks of the topic’s watches (the Log tab)', () => {
     );
     const rows = [...root.querySelectorAll('[data-check]')];
     expect(rows.map(each => each.getAttribute('data-outcome'))).toEqual(['wake', 'quiet']);
-    expect(rows[0]?.textContent).toContain('woke the lead');
+    expect(rows[0]?.textContent).toContain('found something');
     expect(rows[1]?.textContent).toContain('quiet');
     expect(rows[0]?.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);
     expect(root.querySelector('.fy-watch__more')).toBeNull();

@@ -34,6 +34,7 @@ export const watchRow = (extra: Record<string, unknown> = {}, target = './check-
   stats: { checks: 0, wakes: 0, quietRun: 0, startedAt: '2026-12-23T18:00:00.000Z', failuresInARow: 0 },
   brokenReported: false,
   window: { state: 'running', canProve: true },
+  messagesToday: 0,
   recent: [],
   ...extra,
 });

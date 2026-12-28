@@ -103,7 +103,7 @@ describe('the owner items: more open items than one page', () => {
     r.world.watches.set('F13', watchFacts({ task: 'F13', digest: 'c'.repeat(64) }));
     await r.items.reconcile();
     expect(r.itemsList().map(each => each.state)).toEqual(['open', 'open']);
-    r.world.watchApprovalOnAgenda = false;
+    r.world.watches.clear();
     const all = r.port.find.bind(r.port);
     const pages: (string | undefined)[] = [];
     (r.port as unknown as { find: unknown }).find = async (query: { cursor?: string }) => {
