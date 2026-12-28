@@ -11,7 +11,7 @@
  *   - A program that cannot tell what is left (Kiro, Antigravity, ...) is named in one quiet block "No numbers from these" and draws
  *     NO bar: an empty bar would read as 0 or as full. Unknown is never 0; the number is always said, never colour alone.
  */
-import { type ReactNode, useId, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useId, useState } from 'react';
 import { usageTone, wholeLeft } from './login-usage.tsx';
 import { RouteLink } from './route-link.tsx';
 import './status-view.css';
@@ -81,6 +81,9 @@ export interface StatusBurnView {
   readonly unknown: readonly string[];
   /** "At this speed the week needs 1.4 Ultras, you have 3." Absent where it cannot be said. */
   readonly line?: string;
+  /** The words of each bar, oldest first ("Sat 3 PM", "Fri Dec 26", "Today"): what a press, a hover or an arrow key says first. */
+  readonly hourLabels: readonly string[];
+  readonly dayLabels: readonly string[];
   /** The first bar that was read: the ones before it are drawn as not read, never as nothing used. */
   readonly hourFrom: number;
   readonly dayFrom: number;
@@ -94,12 +97,15 @@ export const spentWords = (value: number): string =>
 function Bars({
   title,
   values,
+  labels,
   unit,
   firstRead,
   from,
   to,
 }: {
   readonly title: string;
+  /** The words of each bar. */
+  readonly labels: readonly string[];
   readonly values: readonly number[];
   readonly unit: string;
   /** The first bar that was read. */
@@ -109,22 +115,61 @@ function Bars({
 }) {
   const total = values.reduce((sum, value, index) => (index < firstRead ? sum : sum + value), 0);
   const tallest = Math.max(...values, 1);
+  // The bar a press, a hover or an arrow key is on: its words and its number are said under the bars (and are its title).
+  const [picked, setPicked] = useState<number | undefined>(undefined);
+  const last = values.length - 1;
+  const say = (index: number): string => {
+    const label = labels[index] ?? '';
+    const value = values[index] ?? 0;
+    if (index < firstRead) return `${label}: not read`;
+    return value <= 0 ? `${label}: nothing used` : `${label}: ${spentWords(value)} of ${unit}`;
+  };
+  const onKey = (event: KeyboardEvent): void => {
+    const to =
+      event.key === 'ArrowRight' || event.key === 'ArrowUp'
+        ? Math.min(last, (picked ?? -1) + 1)
+        : event.key === 'ArrowLeft' || event.key === 'ArrowDown'
+          ? Math.max(0, (picked ?? last + 1) - 1)
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? last
+              : undefined;
+    if (event.key === 'Escape') setPicked(undefined);
+    if (to === undefined) return;
+    event.preventDefault();
+    setPicked(to);
+  };
   return (
     <div className="fy-status__burn" data-status-burn="">
       <p className="fy-status__burn-title">
         <span>{title}</span>
         <b>{total === 0 ? 'Nothing' : `${spentWords(total)} of ${unit}`}</b>
       </p>
+      {/* One tab stop for the whole row; the arrow keys walk the bars, a press or a hover says one. */}
+      {/* biome-ignore lint/a11y/useSemanticElements: a row of bars read with the arrow keys is a group, not a form fieldset */}
       <div
-        aria-label={`${title}: ${total === 0 ? 'nothing used' : `${spentWords(total)} of ${unit}`}`}
+        aria-label={`${title}: ${total === 0 ? 'nothing used' : `${spentWords(total)} of ${unit}`}. Arrow keys read each bar.`}
         className="fy-status__bars"
-        role="img"
+        // biome-ignore lint/a11y/noStaticElementInteractions: the row takes the arrow keys and the mouse leaving; a bar says itself on a press or a hover
+        onBlur={() => setPicked(undefined)}
+        onFocus={() => setPicked(current => current ?? last)}
+        onKeyDown={onKey}
+        onMouseLeave={() => setPicked(undefined)}
+        role="group"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the row is the ONE tab stop that the arrow keys walk through
+        tabIndex={0}
         style={{ gridTemplateColumns: `repeat(${String(values.length)}, minmax(0, 1fr))` }}
       >
         {values.map((value, index) => (
+          // biome-ignore lint/a11y/noStaticElementInteractions: a bar says itself on a hover or a press; the row it sits in is the keyboard's way in
           <span
             className="fy-status__bar"
+            data-picked={index === picked ? '' : undefined}
             data-unread={index < firstRead ? '' : undefined}
+            onMouseEnter={() => setPicked(index)}
+            onPointerDown={() => setPicked(index)}
+            title={say(index)}
             // biome-ignore lint/suspicious/noArrayIndexKey: the bars are a fixed row in time order
             key={index}
           >
@@ -134,6 +179,9 @@ function Bars({
           </span>
         ))}
       </div>
+      <p aria-live="polite" className="fy-status__burn-pick" data-status-burn-pick="" role="status">
+        {picked === undefined ? null : say(picked)}
+      </p>
       <p className="fy-status__burn-axis">
         <span>{from}</span>
         <span>{to}</span>
@@ -150,6 +198,7 @@ function Burn({ burn }: { readonly burn: StatusBurnView }) {
       <Bars
         firstRead={burn.hourFrom}
         from="24 hours ago"
+        labels={burn.hourLabels}
         title="Last 24 hours"
         to="Now"
         unit={burn.unit}
@@ -158,6 +207,7 @@ function Burn({ burn }: { readonly burn: StatusBurnView }) {
       <Bars
         firstRead={burn.dayFrom}
         from="14 days ago"
+        labels={burn.dayLabels}
         title="Last 14 days"
         to="Today"
         unit={burn.unit}

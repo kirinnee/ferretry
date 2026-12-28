@@ -418,6 +418,7 @@ describe('a page the wire allows at its limit is drawn in a bounded few nodes', 
     const root = rich.container;
     for (const tag of ['code', 'strong', 'em', 's', 'ul', 'ol', 'blockquote', 'pre', 'hr'])
       expect(root.querySelector(tag)).not.toBeNull();
+    expect(root.querySelectorAll('.fy-code > pre + .fy-code-copy')).toHaveLength(1);
     await rich.unmount();
     const run = 'r'.repeat(COLLAPSED_CHARS + 50);
     for (const lead of ['- ', '> ', '```\n', '---\n\n']) {
@@ -425,6 +426,24 @@ describe('a page the wire allows at its limit is drawn in a bounded few nodes', 
       expect(mounted.container.textContent).toContain('r'.repeat(900));
       expect(mounted.container.textContent?.includes('')).toBe(false);
       await mounted.unmount();
+    }
+  });
+
+  it('copies a block of code as it is seen, a letter nobody sees by its mark', async () => {
+    const copied: string[] = [];
+    const before = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    try {
+      const mounted = await mount(<SafeProse sourceUrl={URL} text={'```\nrun\u2060 it\n```'} />);
+      await tap(must(mounted.container.querySelector('.fy-code-copy'), 'Copy'));
+      expect(copied).toEqual(['run⟨U+2060⟩ it']);
+      await mounted.unmount();
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(navigator, 'clipboard');
+      else Object.defineProperty(navigator, 'clipboard', before);
     }
   });
 

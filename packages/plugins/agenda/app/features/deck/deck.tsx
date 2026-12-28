@@ -22,11 +22,12 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import { X } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
-import { Button, useOwnOverlayHead } from '../../shell.ts';
+import { Button, QuoteSource, useOwnOverlayHead } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
 import { type DeckHead, DeckHeadContext } from './deck-head.ts';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -520,14 +521,16 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         >
           <DeckHeadContext.Provider value={head}>
             <div className="fy-deck__still" data-deck-focus="" ref={focusNext} tabIndex={-1}>
-              <AskPage
-                ask={current}
-                closeLabel={`Back to ${place}`}
-                deck={seam}
-                onBack={() => onClose()}
-                onSkip={skip}
-                runtime={runtime}
-              />
+              <QuoteSource daemon={runtime.connection.daemonId} token={askReference(current)}>
+                <AskPage
+                  ask={current}
+                  closeLabel={`Back to ${place}`}
+                  deck={seam}
+                  onBack={() => onClose()}
+                  onSkip={skip}
+                  runtime={runtime}
+                />
+              </QuoteSource>
             </div>
           </DeckHeadContext.Provider>
         </SwipeCard>

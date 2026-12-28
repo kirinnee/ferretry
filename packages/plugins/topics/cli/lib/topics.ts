@@ -295,10 +295,10 @@ export class TopicsController {
     this.io.success(`topic ${result.id === undefined ? '' : topicReference(result.id)} created (${result.etag ?? ''})`);
   }
 
-  #put(id: string, result: { readonly etag?: string; readonly changed?: boolean }): void {
+  #put(id: string, result: { readonly etag?: string; readonly changed?: boolean; readonly hint?: string }): void {
     this.io.success(
       result.changed === true
-        ? `${topicReference(id)} written (${result.etag ?? ''})`
+        ? `${topicReference(id)} written (${result.etag ?? ''})${result.hint === undefined ? '' : `\n${result.hint}`}`
         : `${topicReference(id)}: no change`,
     );
   }

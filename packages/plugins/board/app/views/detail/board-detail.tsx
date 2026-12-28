@@ -6,6 +6,7 @@
  * The task is read through the board store (one source of truth with the Board).
  */
 
+import { useQuoteSource, useViewPlace } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import { Component, type ErrorInfo, type KeyboardEvent, type ReactNode, useEffect } from 'react';
@@ -73,11 +74,15 @@ export function BoardDetail(props: BoardDetailProps) {
   const { tab = false, onClose, taskId, machine } = props;
   const ref = parseTaskRef(taskId);
   const label = ref.ok ? formatTaskRef(ref.value) : taskId;
+  // The SHELL's id for this machine: the message box is registered under it, the board's own "this" names no machine there.
+  const daemon = useViewPlace()?.daemon;
+  const quoted = useQuoteSource(ref.ok && daemon !== undefined ? { daemon, token: label } : undefined);
   return (
     <article
       aria-label={`Task ${label}`}
       className="fy-board-detail"
       data-mode={tab ? 'tab' : 'page'}
+      ref={quoted}
       {...(tab
         ? {}
         : {

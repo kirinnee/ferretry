@@ -66,7 +66,11 @@ export class AsksSpecTopics implements SpecTopics {
       let shut = false;
       for (const ferret of ferrets ?? [])
         if (!((await this.asks.topicsOnFor?.(ferret).catch(() => false)) ?? true)) shut = true;
-      return { autonomy: shut && found.autonomy === 'own' ? 'ask' : found.autonomy, pinned: found.pinned };
+      return {
+        title: found.title,
+        autonomy: shut && found.autonomy === 'own' ? 'ask' : found.autonomy,
+        pinned: found.pinned,
+      };
     } catch {
       return undefined;
     }
