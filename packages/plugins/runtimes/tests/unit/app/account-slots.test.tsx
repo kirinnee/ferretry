@@ -38,13 +38,13 @@ const settle = async (): Promise<void> => {
   });
 };
 
-/** Drawn while the panel's own module is on its way: the half loads it at its first draw, and a busy computer needs a while for that. */
-const LOADING = <i data-loading="" />;
+/** Drawn while the panel's own module is on its way: the half loads it at its first draw, and a busy computer needs a while for that. A name of its own: the panel says `data-loading` itself while it reads. */
+const LOADING = <i data-module-on-its-way="" />;
 
 /** Until the panel itself is drawn and at rest: its module is there, however long that took. */
 const arrived = async (view: Mounted): Promise<void> => {
   await settle();
-  for (let look = 0; view.container.querySelector('[data-loading]') !== null; look += 1) {
+  for (let look = 0; view.container.querySelector('[data-module-on-its-way]') !== null; look += 1) {
     if (look === 1_000) throw new Error('the panel’s module never arrived');
     await settle();
   }
