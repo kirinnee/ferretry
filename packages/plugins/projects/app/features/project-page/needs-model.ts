@@ -38,16 +38,17 @@ const named = (need: ProjectNeed | undefined): readonly ProjectNeedItem[] | unde
 
 /**
  * The strip's items. Every offered source is one of four (ready, failed, hidden, loading): a ready zero and a hidden source
- * draw nothing, a loading one draws nothing yet (it appears once, when it has something), a failed one says it could not check (beside the last count it knew), and
- * a ready count is a button. No items at all means every offered source is ready and zero, and the strip is not on the page.
+ * draw nothing, a loading one says it is checking only once it has been silent for a while (before that it draws nothing), a failed one says it could not check (beside the last count it knew), and
+ * a ready count is a button. No items at all means every offered source is ready and zero or has not answered yet, and the strip is not on the page.
  */
-export const needItems = (offered: readonly NeedKind[], reading: NeedsReading): readonly NeedItem[] =>
+export const needItems = (offered: readonly NeedKind[], reading: NeedsReading, silent = false): readonly NeedItem[] =>
   offered.flatMap((id): readonly NeedItem[] => {
     const source = reading[id] ?? { state: 'loading' as const };
     if (source.state === 'hidden') return [];
-    // A source that has not answered draws NOTHING: a box that said "Checking PRs… Checking asks…" came and went while the page filled
-    // and moved everything under it twice. What it finds appears once, when it is there.
-    if (source.state === 'loading') return [];
+    // A source that has not answered draws NOTHING at first: a box that said "Checking PRs… Checking asks…" came and went while the page
+    // filled and moved everything under it twice. Once it has been silent for a while (`silent`) it says so, else a slow read would look
+    // like "nothing needs you".
+    if (source.state === 'loading') return silent ? [{ id, note: `Checking ${SOURCE_WORDS[id]}…` }] : [];
     if (source.state === 'failed') {
       const last = counted(id, source.last);
       const rows = named(source.last);
