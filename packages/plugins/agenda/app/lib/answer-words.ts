@@ -3,7 +3,11 @@
 /** A pressed answer: said at the press, before the machine has it, so it says what the owner did and not where the answer is. */
 const ANSWERED = 'Answered';
 /** What was sent, as a small type and not a magic word: a form, or one pressed choice by its own label (an option may really be called "form"). */
-export type Sent = { readonly sent: 'form' } | { readonly sent: 'choice'; readonly label: string };
+export type Sent =
+  | { readonly sent: 'form' }
+  | { readonly sent: 'choice'; readonly label: string }
+  /** Not needed: its own line says it, with the Undo (`not-needed.ts`), so no other line does. */
+  | { readonly sent: 'closed' };
 
 /** A pressed choice, said by its label; nothing to say when it has none. */
 export const choiceSent = (label: string | undefined): Sent | undefined =>
@@ -11,12 +15,16 @@ export const choiceSent = (label: string | undefined): Sent | undefined =>
 
 /** The line a sent answer leaves behind, for the deck's bar and the place the page goes back to. */
 export const sentLine = (sent: Sent | undefined): string =>
-  sent === undefined || sent.sent === 'form' ? `${ANSWERED}.` : `${ANSWERED}: ${sent.label}`;
+  sent === undefined || sent.sent !== 'choice' ? `${ANSWERED}.` : `${ANSWERED}: ${sent.label}`;
 /** The same over the NEXT item or the list, where it must say which item it was: that page has a title of its own. */
 export const answeredLine = (title: string, sent: Sent | undefined): string =>
   title === ''
     ? sentLine(sent)
-    : `${ANSWERED} “${title}”${sent === undefined || sent.sent === 'form' ? '.' : `: ${sent.label}`}`;
+    : `${ANSWERED} “${title}”${sent === undefined || sent.sent !== 'choice' ? '.' : `: ${sent.label}`}`;
+
+/** Not needed, said wherever the person is by then: over another item it must say which one was closed. */
+export const closedLine = (title: string): string =>
+  title === '' ? 'Closed as not needed.' : `Closed as not needed: “${title}”`;
 
 /** A Later or an answer nobody knows arrived: never the words of a refusal. */
 export const NOT_SURE = 'Not sure this arrived. Look at the item before you try again.';

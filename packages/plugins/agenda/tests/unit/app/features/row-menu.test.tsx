@@ -3,9 +3,10 @@
  * opening one menu that offers only what works for that row.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, forgetPageLines, interact, type Mounted, pageSays } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { AskRow } from '../../../../contract/index.ts';
+import { pageLines } from '../../../../app/shell.ts';
 import { createAgendaPanel } from '../../../../app/views/agenda-panel.tsx';
 import { type AskWorld, askWorld, full, page, row } from '../../../support/app/ask-world.ts';
 import {
@@ -36,6 +37,7 @@ beforeEach(() => {
   clipboard({ writeText: async (text: string) => void copied.push(text) });
 });
 afterEach(async () => {
+  forgetPageLines();
   await mounted?.unmount();
   mounted = null;
   if (own === undefined) Reflect.deleteProperty(navigator, 'clipboard');
@@ -257,29 +259,45 @@ describe('what the menu does', () => {
     ]);
   });
 
-  it('asks once before it closes an item, with the title it has NOW, and closes the version it read', async () => {
+  it('Not needed closes the version it read at the press, with no question: the row goes, and an Undo brings it back unsent', async () => {
+    const { root, world, table } = await draw([row(1), row(2)], w => {
+      w.daemon.asks = { A1: full(1, { version: 4 }), A2: full(2) };
+    });
+    await choose(root, 'A1', 'not-needed');
+    expect(root.querySelector('[data-ask="A1"]')).toBeNull();
+    expect(root.querySelector('[data-ask="A2"]')).not.toBeNull();
+    expect(pageSays()).toEqual(['Closed as not needed: “Ask 1”']);
+    expect(posts(world)).toEqual([]);
+    await interact(() => pageLines.read()[0]?.press?.run());
+    await spin();
+    expect(root.querySelector('[data-ask="A1"]')).not.toBeNull();
+    expect(pageSays()).toEqual(['Undone. It is back in your list.']);
+    await choose(root, 'A1', 'not-needed');
+    await interact(() => table.runtime.answers.outbox.sendHeld());
+    await spin();
+    expect(posts(world).map(each => each.body)).toEqual([{ action: 'dismiss', id: 'A1', askVersion: 4 }]);
+  });
+
+  it('an item that was rewritten since its row was drawn is not closed unseen: the row is back and says so', async () => {
     const { root, world } = await draw([row(1, { title: 'Old title' })], w => {
       w.daemon.asks = { A1: full(1, { title: 'New title', version: 4 }) };
     });
     await choose(root, 'A1', 'not-needed');
-    const sure = root.querySelector('[data-ask="A1"] [data-row-sure]');
-    expect(sure?.textContent).toContain('Close “New title” without an answer?');
+    expect(said(root, 'A1')).toBe('It was rewritten meanwhile. Look at it again first.');
+    expect(pageSays()).toEqual([]);
     expect(posts(world)).toEqual([]);
-    await click(root, { text: 'Keep it' });
-    expect(root.querySelector('[data-row-sure]')).toBeNull();
-    await choose(root, 'A1', 'not-needed');
-    await click(root, '[data-row-close]');
-    expect(posts(world).map(each => each.body)).toEqual([{ action: 'dismiss', id: 'A1', askVersion: 4 }]);
   });
 
   it('says what the machine refused, under the row, which stays', async () => {
-    const { root } = await draw([row(1)], w => {
+    const { root, table } = await draw([row(1)], w => {
       w.daemon.asks = { A1: full(1) };
       w.daemon.answer = { status: 409, code: 'changed', message: 'It changed meanwhile.' };
     });
     await choose(root, 'A1', 'not-needed');
-    await click(root, '[data-row-close]');
-    expect(said(root, 'A1')).toBe('It changed meanwhile.');
+    await interact(() => table.runtime.answers.outbox.sendHeld());
+    await spin();
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')?.textContent).toBe('It changed meanwhile.');
+    expect(pageSays('refused')).toEqual(['Your answer to “Ask 1” was not taken. It changed meanwhile.']);
   });
 
   it('copies the reference a ferret understands, and the item’s own link', async () => {

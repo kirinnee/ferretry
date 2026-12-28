@@ -144,7 +144,12 @@ const open = async (
       box.draft = words;
       (box.props.onDraft as (typed: string) => void)(words);
     });
-  return { root: mounted.container, box, posts, world, type, table };
+  /** The page is hidden: what waits for an Undo is sent now. */
+  const letGo = async () => {
+    await interact(() => table.runtime.answers.outbox.sendHeld());
+    await spin();
+  };
+  return { root: mounted.container, box, posts, world, type, table, letGo };
 };
 
 const CHOICE: Parameters<typeof full>[1] = {
@@ -783,46 +788,21 @@ describe('the composer under an open ask', () => {
       expect(box.draft).toBe('half a thought');
     });
 
-    it('Not needed asks once more, with the focus on the harmless answer, and sends nothing when it is kept or left', async () => {
-      const { root, posts } = await open({ type: 'yesno' });
-      await fromMenu(root, 'Not needed');
-      expect(root.querySelector('[data-ask-closing]')?.textContent).toContain('Close it without an answer?');
-      expect(document.activeElement).toBe(root.querySelector('[data-ask-keep]'));
-      await click(root, '[data-ask-keep]');
-      expect(root.querySelector('[data-ask-closing]')).toBeNull();
-      await fromMenu(root, 'Not needed');
-      expect(root.querySelector('[data-ask-closing]')).not.toBeNull();
-      await mounted?.unmount();
-      mounted = null;
-      await spin();
-      expect(posts()).toEqual([]);
-    });
-
-    it('closes it once, with the words that were typed', async () => {
-      const { root, box, posts } = await open({ type: 'yesno' });
+    it('Not needed closes it at the press, once, with the words that were typed, and asks nothing', async () => {
+      const { root, box, posts, letGo } = await open({ type: 'yesno' });
       box.draft = 'we moved on';
       await fromMenu(root, 'Not needed');
-      await interact(() => {
-        const button = root.querySelector<HTMLButtonElement>('[data-ask-close-it]');
-        button?.click();
-        button?.click();
-        root.querySelector<HTMLButtonElement>('[data-answer]')?.click();
-      });
+      await interact(() => root.querySelector<HTMLButtonElement>('[data-answer]')?.click());
       await spin();
+      expect(root.textContent).not.toContain('Close it without an answer?');
+      // It left the page at the press, and waits on this device for an Undo.
+      expect(box.closed).toBe(1);
+      expect(posts()).toEqual([]);
+      await letGo();
       expect(posts().map(each => each.body)).toEqual([{ ...NOT_NEEDED, note: 'we moved on' }]);
       expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Closed as not needed.');
-      // The machine has it: the page leaves by itself.
       expect(box.closed).toBe(1);
       expect(box.draft).toBe('');
-    });
-
-    it('takes the question away when the item is rewritten: only words on screen are ever closed', async () => {
-      const { root, posts, world } = await open({ type: 'yesno' });
-      await fromMenu(root, 'Not needed');
-      world.daemon.asks.A1 = full(1, { from: FERRET, type: 'yesno', version: 2, title: 'Another question' });
-      await interact(() => world.changed());
-      await waitFor(() => root.querySelector('[data-ask-closing]') === null, 'the question taken away');
-      expect(posts()).toEqual([]);
     });
   });
 

@@ -552,7 +552,7 @@ describe('no empty bar under the item parts', () => {
     expect(sheet).toMatch(/\.fy-ask-need:empty\s*\{\s*display:\s*none;/);
   });
 
-  it('what has something to say still stands: a choice item keeps its options, and Not needed asks to close it', async () => {
+  it('what has something to say still stands: a choice item keeps its options, and Not needed asks nothing first', async () => {
     const choice = await open(
       agendaOf(
         { type: 'choice', need: 'Pick the gate colour.', leftOut: [], tabs: [], ticks: { round: 1, done: {} } },
@@ -575,8 +575,9 @@ describe('no empty bar under the item parts', () => {
       each => each.textContent === 'Not needed',
     );
     await interact(() => (notNeeded as HTMLElement | undefined)?.click());
-    expect(root.querySelector('[data-ask-answer] [data-ask-closing]')).not.toBeNull();
-    expect(root.textContent).toContain('Close it without an answer?');
+    await spin();
+    expect(root.textContent).not.toContain('Close it without an answer?');
+    expect(root.querySelector('[data-ask-sent], [data-ask-away]')).not.toBeNull();
   });
 });
 

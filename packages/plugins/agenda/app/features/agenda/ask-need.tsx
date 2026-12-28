@@ -2,8 +2,7 @@
  * "WHAT I NEED FROM YOU", the one part of an open ask the owner acts in: the ask in the raiser's words, then the OPTIONS BELOW it,
  * every one the same size and in the order of the text, each one button that says what it means; the ferret's pick only wears a small
  * "My pick" badge, never a fill. Skip, Later, Copy link and Not needed are not here: they are the clock and "…" on top of the page
- * (`ask-top.tsx`); only the question Not needed asks is, in place of the options' tail. Both kinds of ask draw this one part: a plain
- * ask's answers and an agenda round's choices.
+ * (`ask-top.tsx`). Both kinds of ask draw this one part: a plain ask's answers and an agenda round's choices.
  */
 
 import { Fragment, type ReactNode, useId } from 'react';
@@ -22,9 +21,6 @@ export interface AskChoice {
 
 /** The longest label that still stands in a row of two or three. */
 const SHORT = 16;
-
-/** The button that was pressed is gone, so the focus goes to the harmless answer. */
-const focusOnce = (button: HTMLButtonElement | null): void => button?.focus({ preventScroll: true });
 
 /** "it is free today." and "The spec is right." both read after "because": a leading capital that starts a plain word goes down, the closing stop goes. */
 const because = (why: string): string => {
@@ -49,8 +45,6 @@ export interface AskNeedProps {
   readonly owned?: ReactNode;
   /** What follows the answer ("Then: ..."): small and quiet, right under the answers. */
   readonly after?: string | undefined;
-  /** "Close it without an answer?", asked once, in the page, after Not needed. */
-  readonly closing?: { readonly close: () => void; readonly keep: () => void } | undefined;
   /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
   readonly titled?: boolean;
   /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
@@ -155,7 +149,6 @@ export function AskNeed({
   whyLabel = 'Why:',
   owned,
   after,
-  closing,
   confirm,
   note,
   titled = true,
@@ -280,19 +273,6 @@ export function AskNeed({
         </p>
       )}
       {note}
-      {closing === undefined ? null : (
-        <div className="fy-ask-page__tools" data-ask-closing="">
-          <p className="fy-ask-page__line" role="status">
-            Close it without an answer?
-          </p>
-          <Button data-ask-close-it="" onClick={closing.close} size="sm" type="button">
-            Close it
-          </Button>
-          <Button data-ask-keep="" onClick={closing.keep} ref={focusOnce} size="sm" type="button" variant="quiet">
-            Keep it open
-          </Button>
-        </div>
-      )}
     </>
   );
   const know =

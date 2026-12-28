@@ -22,6 +22,7 @@ import {
   MAY_HAVE_APPLIED,
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
+  TAKEN_BACK,
 } from '../features/outbox/agenda-outbox.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
@@ -34,8 +35,17 @@ import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
-/** How an answer ended for the screen that gave it. */
-export type AnswerOutcome = 'sent' | 'maybe';
+/** How an answer ended for the screen that gave it; `undone`: the owner took it back before it was sent. */
+export type AnswerOutcome = 'sent' | 'maybe' | 'undone';
+
+/** The Undo of an answer that waits a few seconds on this device. */
+export interface AnswerUndo {
+  /** Takes it back: the item, its words and its picks are where they were. Rejects, in words, when it is too late. */
+  readonly run: () => Promise<void>;
+  /** Whether it can still be taken back; `subscribe` tells when that changes. */
+  readonly open: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+}
 
 /** An answer that is on this device: the screen that gave it may go on. */
 export interface PostedAnswer {
@@ -43,7 +53,12 @@ export interface PostedAnswer {
   readonly kept: boolean;
   /** How it ended. A refusal rejects with the machine's words; nobody has to listen, for the item is put back by itself. */
   readonly outcome: Promise<AnswerOutcome>;
+  /** Only for an answer that was posted to wait, and only where this device keeps it. */
+  readonly undo?: AnswerUndo;
 }
+
+/** What an Undo says that came too late. */
+export const TOO_LATE = 'It was sent already.';
 
 /** What the owner answers: the item, as its row says it. */
 type Answered = Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>;
@@ -59,6 +74,8 @@ export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
   /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
   readonly #rows = new Map<string, AskRow>();
+  /** The items whose last answer was taken back: their words are drafts again. */
+  readonly #undone = new Set<string>();
 
   constructor(
     private readonly store: AskStore,
@@ -78,6 +95,10 @@ export class AgendaAnswers {
       // An answer queued before a reload reaches the daemon with nobody waiting: the lists are read again.
       onAcknowledged: entry => this.#taken(entry.daemonId as DaemonId, entry.itemId, entry.drafts),
       onRefused: entry => this.#putBack(entry),
+      onTakenBack: entry => {
+        this.#undone.add(`${entry.daemonId}/${entry.itemId ?? ''}`);
+        this.#putBack(entry);
+      },
     });
   }
 
@@ -101,6 +122,11 @@ export class AgendaAnswers {
   /** Whether an answer to this item is on its way from this device: another one would answer it twice. */
   onItsWay(daemon: DaemonId, item: string): boolean {
     return this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item && hides(each.request));
+  }
+
+  /** Whether the last answer to this item was taken back by the owner. */
+  wasUndone(daemon: DaemonId, item: string): boolean {
+    return this.#undone.has(`${daemon}/${item}`);
   }
 
   /** The words that are on their way with an answer to this item, as they are kept under `key`. */
@@ -171,19 +197,22 @@ export class AgendaAnswers {
 
   /**
    * Keeps one answer on this device and hides its item. It resolves THEN, not when the machine has answered; `drafts` are the owner's
-   * words and picks by the key they are kept under, so a refusal can put them back.
+   * words and picks by the key they are kept under, so a refusal can put them back. `holdMs`: it waits that long before it is sent, and can
+   * be taken back until then.
    */
   async post(
     daemon: DaemonId,
     ask: Answered,
     request: AgendaOutboxRequest,
     drafts?: AgendaOutboxEntry['drafts'],
+    holdMs?: number,
   ): Promise<PostedAnswer> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
     if (ask.type === 'input' && (request.route === 'round' || carriesWords(request.body as AnswerBody)))
       throw new Error('Answer this in its input form: a value is never sent as an ordinary answer.');
     // The last answer was refused and this one takes its place: its line goes now, its words went into this one.
     this.seen(daemon, ask.id);
+    this.#undone.delete(`${daemon}/${ask.id}`);
     if (isRow(ask)) this.#rows.set(`${daemon}/${ask.id}`, ask);
     if (hides(request)) this.store.settle(daemon, ask.id);
     const sent = await this.outbox.submit({
@@ -195,16 +224,27 @@ export class AgendaAnswers {
       ...(drafts === undefined ? {} : { drafts }),
       request,
       leaves: true,
+      ...(holdMs === undefined ? {} : { holdMs }),
     });
     const outcome = sent.settled.then((answer): AnswerOutcome => {
       // Nobody knows whether it landed: the outbox has put the item and the words back already, with a sentence that says so.
       if (answer === MAY_HAVE_APPLIED) return 'maybe';
+      // Everything was put back as it was taken away: there is nothing to forget.
+      if (answer === TAKEN_BACK) return 'undone';
       this.#taken(daemon, ask.id, drafts);
       return answer === SETTLED_ELSEWHERE ? 'maybe' : 'sent';
     });
     // The screen may be gone: a refusal is the outbox's to keep, never an error nobody catches.
     outcome.catch(() => undefined);
-    return { kept: sent.kept, outcome };
+    if (holdMs === undefined || !sent.kept) return { kept: sent.kept, outcome };
+    const undo: AnswerUndo = {
+      run: async () => {
+        if (!(await this.outbox.takeBack(sent.id))) throw new Error(TOO_LATE);
+      },
+      open: () => this.outbox.snapshot().some(each => each.id === sent.id && each.held),
+      subscribe: this.outbox.subscribe,
+    };
+    return { kept: true, outcome, undo };
   }
 
   /**
