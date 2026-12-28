@@ -21,6 +21,7 @@ import type { SharedDraft } from './use-shared-draft.ts';
 import { loadAttachmentBlob } from './attachment-source.ts';
 import { isImageMime } from './attachments.ts';
 import type { PendingAttachment } from './pending-attachments.tsx';
+import { nextFreeNumber, numberOfName, plainName } from './picture-numbers.ts';
 import type { ConversationCaller, DaemonFerretScope } from './seam.ts';
 
 type SharedDraftAttachment = Extract<DraftItem, { readonly kind: 'attachment' }>;
@@ -49,7 +50,8 @@ const attachmentItem = (entry: PendingAttachment): SharedDraftAttachment | undef
     ? {
         kind: 'attachment',
         id: entry.view.id,
-        name: entry.view.filename,
+        // The name the box shows (its number): another device draws the same chip, not the store's first name of the content.
+        name: entry.file.name,
         mime: entry.view.mime,
         bytes: entry.view.size,
       }
@@ -109,6 +111,13 @@ export interface UseSharedComposerItemsInput {
   readonly location: LocationDraft | null;
   readonly setLocation: (location: LocationDraft | null) => void;
   readonly urls?: PreviewUrls;
+  /**
+   * A picture that is already in this message was added again: ONE picture has ONE chip and ONE number in a message, on every device, so the
+   * new one is dropped and this is told with the name the chip already has (its number is what the words need).
+   */
+  readonly onAlready?: (existingName: string) => void;
+  /** One of this device's files was given another number because another file of the draft held its number first (the words it was written in are not changed). */
+  readonly onMoved?: (moved: { readonly name: string; readonly from: number; readonly to: number }) => void;
 }
 
 export interface SharedComposerItems {
@@ -116,6 +125,8 @@ export interface SharedComposerItems {
   readonly entries: readonly PendingAttachment[];
   /** Every file a send names, from every device, in the order they were attached. */
   readonly attachmentIds: readonly string[];
+  /** The name each of `attachmentIds` goes by in this message (same order), only when one differs from the name the store gave back; else `undefined`. */
+  readonly attachmentNames: readonly string[] | undefined;
   /** Removes a chip here and on every device. */
   readonly remove: (entry: PendingAttachment) => void;
   /** Opens a chip's file; another device's is read from the daemon first. */
@@ -188,8 +199,15 @@ export function useSharedComposerItems({
   location,
   setLocation,
   urls = browserUrls,
+  onAlready,
+  onMoved,
 }: UseSharedComposerItemsInput): SharedComposerItems {
   const { changeItems, items, reportUploading, uploads } = shared;
+  // The chips as every device shows them now (numbers settled), for the name an added-again picture already has.
+  const shownNow = useRef<readonly PendingAttachment[]>([]);
+  const claimed = useRef(new Map<string, string>());
+  // The files this device already held when the chat was opened: they are its own (the draft shows them back), never "added again".
+  const kept = useRef<Set<string> | null>(null);
   /**
    * This device's files that joined the draft, and whether the draft has shown them back yet. Only one
    * that was seen and then went missing was removed elsewhere — one not seen yet is still on its way.
@@ -209,6 +227,8 @@ export function useSharedComposerItems({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the scope is the reset trigger, not an input
   useEffect(() => {
     shared_.current = new Map();
+    claimed.current = new Map();
+    kept.current = null;
     syncedFix.current = null;
     if (firstScope.current) {
       firstScope.current = false;
@@ -221,10 +241,32 @@ export function useSharedComposerItems({
   useEffect(() => {
     const shown = new Set(items.map(item => item.id));
     const add: SharedDraftAttachment[] = [];
+    kept.current ??= new Set(attachments.entries.map(entry => entry.localId));
     for (const entry of attachments.entries) {
       const item = attachmentItem(entry);
       if (item === undefined || before.current.has(item.id)) continue;
       const seen = shared_.current.get(item.id);
+      // The same picture again: a chip of this content stands already (an earlier one here, or one another device put in the draft).
+      const first = claimed.current.get(item.id);
+      // A file this device held when the chat was opened is its own even when the draft shows it already.
+      const heldBefore =
+        first !== undefined
+          ? first !== entry.localId && attachments.entries.some(other => other.localId === first)
+          : seen === undefined && shown.has(item.id) && !kept.current.has(entry.localId);
+      if (heldBefore) {
+        const there = shownNow.current.find(
+          each =>
+            each.localId !== entry.localId &&
+            (each.view?.id === item.id || each.localId === `${REMOTE_PREFIX}${item.id}`),
+        );
+        attachments.remove(entry);
+        onAlready?.(
+          there?.file.name ?? items.filter(isAttachment).find(each => each.id === item.id)?.name ?? entry.file.name,
+        );
+        continue;
+      }
+      if (first === undefined || !attachments.entries.some(other => other.localId === first))
+        claimed.current.set(item.id, entry.localId);
       if (seen === undefined) {
         shared_.current.set(item.id, false);
         add.push(item);
@@ -235,7 +277,40 @@ export function useSharedComposerItems({
       }
     }
     if (add.length > 0) changeItems({ add });
-  }, [attachments, changeItems, items]);
+  }, [attachments, changeItems, items, onAlready]);
+
+  // Two devices adding at the same moment may both give their file number 1. The order of the files in the shared draft is the same on every
+  // device: the first keeps its number, and the device that owns a LATER file with a number already used gives it the next free one, once, in
+  // its own chip and in the shared draft. Every other device only draws what the draft says.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read when the draft or the files change
+  useEffect(() => {
+    const held = items.filter(isAttachment);
+    const used = new Set<number>();
+    const highest = Math.max(0, ...held.flatMap(item => numberOfName(item.name)?.number ?? []));
+    let next = highest;
+    for (const item of held) {
+      const mine = attachments.entries.find(each => each.view?.id === item.id && each.status === 'ready');
+      // The draft's name is the name; a name this device settled stands until the draft shows it.
+      const settled = mine === undefined ? undefined : settledNames.current.get(mine.localId);
+      if (settled !== undefined && settled === item.name)
+        settledNames.current.delete((mine as PendingAttachment).localId);
+      const name = settled ?? item.name;
+      const number = numberOfName(name);
+      if (number === undefined) continue;
+      if (!used.has(number.number)) {
+        used.add(number.number);
+        continue;
+      }
+      if (mine === undefined) continue;
+      next = nextFreeNumber(next, used);
+      const renamed = `${number.kind.toLowerCase()}-${next}-${plainName(name)}`;
+      used.add(next);
+      settledNames.current.set(mine.localId, renamed);
+      changeItems({ remove: [item.id], add: [{ ...item, name: renamed }] });
+      setSettledVersion(version => version + 1);
+      onMoved?.({ name: plainName(name), from: number.number, to: next });
+    }
+  }, [attachments.entries, items, onMoved]);
 
   // The others see what this device is still uploading.
   const uploadingNames = attachments.entries
@@ -273,6 +348,10 @@ export function useSharedComposerItems({
   );
   const previews = useRemotePreviews(client, scope, remoteItems, urls);
 
+  // Names this device settled (localId -> name) and a counter that redraws the chips when one is written.
+  const settledNames = useRef(new Map<string, string>());
+  const [settledVersion, setSettledVersion] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `settledVersion` redraws the chips when this device writes a settled name
   const entries = useMemo((): readonly PendingAttachment[] => {
     const remote = remoteItems.map((item): PendingAttachment => {
       const objectUrl = previews.get(item.id);
@@ -293,12 +372,44 @@ export function useSharedComposerItems({
         removable: false,
       }),
     );
-    return [...attachments.entries, ...remote, ...placeholders];
-  }, [attachments.entries, previews, remoteItems, uploads]);
+    // A file of this device whose number another file of the draft held first was given the next free one, ONCE, by this device (it wrote
+    // the new name into its own chip and into the shared draft): the chip shows that name from then on, whatever is taken out later.
+    const mineNow = attachments.entries.map(entry => {
+      // The name the shared draft holds for this file is its name (the shelf of this device may still say an older number); a name this
+      // device settled stands until the draft shows it.
+      const named =
+        settledNames.current.get(entry.localId) ??
+        items.filter(isAttachment).find(item => item.id === entry.view?.id)?.name;
+      return named === undefined || named === entry.file.name
+        ? entry
+        : { ...entry, file: new File([entry.file], named, { type: entry.file.type }) };
+    });
+    return [...mineNow, ...remote, ...placeholders];
+  }, [attachments.entries, items, previews, remoteItems, settledVersion, uploads]);
 
-  const attachmentIds = useMemo(
-    () => [...new Set([...items.filter(isAttachment).map(item => item.id), ...attachments.readyIds])],
-    [attachments.readyIds, items],
+  // Every file a send names, as (file, name) PAIRS in the order of the chips: the same picture under two numbers is two files, the same pair once.
+  const sendRefs = useMemo(() => {
+    const seen = new Set<string>();
+    return entries.flatMap(entry => {
+      if (entry.status !== 'ready') return [];
+      const id = entry.localId.startsWith(REMOTE_PREFIX) ? entry.localId.slice(REMOTE_PREFIX.length) : entry.view?.id;
+      if (id === undefined) return [];
+      const key = `${id}\0${entry.file.name}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      // The store's own name for it, when this device knows it; another device's chip does not say, so a numbered name is sent.
+      const differs =
+        entry.view === undefined
+          ? numberOfName(entry.file.name) !== undefined
+          : entry.view.filename !== entry.file.name;
+      return [{ id, name: entry.file.name, differs }];
+    });
+  }, [entries]);
+  shownNow.current = entries;
+  const attachmentIds = useMemo(() => sendRefs.map(ref => ref.id), [sendRefs]);
+  const attachmentNames = useMemo(
+    () => (sendRefs.some(ref => ref.differs) ? sendRefs.map(ref => ref.name) : undefined),
+    [sendRefs],
   );
 
   const remove = useCallback(
@@ -335,8 +446,10 @@ export function useSharedComposerItems({
 
   const sent = useCallback((): void => {
     shared_.current = new Map();
+    claimed.current = new Map();
+    kept.current = null;
     syncedFix.current = null;
   }, []);
 
-  return { entries, attachmentIds, remove, open, sent };
+  return { entries, attachmentIds, attachmentNames, remove, open, sent };
 }

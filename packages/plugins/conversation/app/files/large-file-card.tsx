@@ -66,11 +66,7 @@ export function LargeFileCard({
         )}
         <AttachmentPlusNote note={plus.note} />
       </div>
-      <AttachmentPlusButton
-        add={plus.add}
-        className="shrink-0 self-start border border-border-soft bg-surface"
-        filename={file.filename}
-      />
+      <AttachmentPlusButton add={plus.add} filename={file.filename} />
     </div>
   );
 }

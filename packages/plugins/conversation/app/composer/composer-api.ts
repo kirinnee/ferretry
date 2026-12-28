@@ -68,7 +68,12 @@ class FailedSendMemory {
 }
 
 const failedSendKey = (ferretId: string, input: ComposerSendInput): string =>
-  JSON.stringify([ferretId, input.message, [...(input.attachmentIds ?? [])].sort()]);
+  // The files as (file, name) PAIRS: the same picture sent as number 3 and as number 4 is not the same send.
+  JSON.stringify([
+    ferretId,
+    input.message,
+    (input.attachmentIds ?? []).map((id, at) => `${id}\0${input.attachmentNames?.[at] ?? ''}`).sort(),
+  ]);
 
 const defaultRequestId = (): string => globalThis.crypto.randomUUID();
 

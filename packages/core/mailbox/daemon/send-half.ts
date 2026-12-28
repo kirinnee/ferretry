@@ -557,21 +557,29 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * whole send (400 `invalid`) BEFORE anything is typed, because "see the screenshot" with no screenshot is the worse
    * outcome. Nothing of the file but its path and type reaches the pane or the log. {@link deliverAttachments} adds the files only NAMED by a token (never a refusal).
    */
-  const deliverIds = async (ferret: SessionId, wanted: readonly string[]): Promise<readonly DeliveredAttachment[]> => {
+  const deliverIds = async (
+    ferret: SessionId,
+    wanted: readonly string[],
+    names?: readonly string[],
+  ): Promise<readonly DeliveredAttachment[]> => {
     if (wanted.length === 0) return [];
     const refuse = (why: string): never => {
       throw new SessionSendError('invalid', `an attached file could not be handed to the agent: ${why}`);
     };
     const source = deps.attachments;
     if (source === undefined) return refuse(NO_ATTACHMENTS);
-    const big = await splitLarge(source, ferrets, ferret, wanted);
+    const big = await splitLarge(source, ferrets, ferret, wanted, names);
     const files: { name: string; folder: string; contents: Uint8Array; mime: string }[] = [];
-    for (const id of big.rest) {
+    // The names go with the ids by place; the large ones are left out of `rest`, so their names are skipped with them.
+    const restNames =
+      names === undefined ? undefined : wanted.flatMap((_id, at) => (big.largeAt.has(at) ? [] : [names[at] ?? '']));
+    for (const [at, id] of big.rest.entries()) {
       const found = await source.download(ferret, id).catch((error: unknown) => {
         return refuse(error instanceof Error ? error.message : 'it could not be read');
       });
       files.push({
-        name: deliveredFilename(found.attachment.filename),
+        // The name THIS message gave it (the number a person wrote), cleaned here whatever the sender sent; else the stored one.
+        name: deliveredFilename(restNames?.[at] ? (restNames[at] as string) : found.attachment.filename),
         folder: found.attachment.id,
         contents: found.bytes,
         mime: found.attachment.mime,
@@ -588,13 +596,31 @@ export function buildSendHalf(deps: SendHalfDeps) {
       files.map((file, at) => ({ path: paths[at] as string, mime: file.mime })),
     );
   };
-  const deliverAttachments = async (ferret: SessionId, ids: readonly string[] | undefined, words?: string) =>
-    await withNamedFiles({
-      attached: [...new Set(ids ?? [])],
+  const deliverAttachments = async (
+    ferret: SessionId,
+    ids: readonly string[] | undefined,
+    words?: string,
+    names?: readonly string[],
+  ) => {
+    // A name for every file or none: a list of another length says nothing about which file it names, so the send is refused.
+    if (names !== undefined && names.length !== (ids ?? []).length)
+      throw new SessionSendError('invalid', 'the names of the attached files do not match the files');
+    // One entry per (file, name): the same file under two names is two files, the same pair twice is one.
+    const pairs = new Map<string, readonly [string, string]>();
+    (ids ?? []).forEach((id, at) => {
+      const named = names?.[at] ?? '';
+      pairs.set(`${id}\0${named}`, [id, named]);
+    });
+    const attached = [...pairs.values()].map(([id]) => id);
+    const attachedNames = [...pairs.values()].map(([, named]) => named);
+    return await withNamedFiles({
+      attached,
+      ...(attachedNames.some(named => named !== '') ? { attachedNames } : {}),
       ...(words === undefined ? {} : { words }),
       list: async () => (await deps.attachments?.list?.(ferret)) ?? [],
-      deliver: async wanted => await deliverIds(ferret, wanted),
+      deliver: async (wanted, wantedNames) => await deliverIds(ferret, wanted, wantedNames),
     });
+  };
   /**
    * THE TEXT THE AGENT READS (today's `payload()`): the message, trimmed, and — when a FERRET sent it — the protocol's
    * peer banner first, naming the sender and its label. A ferret reads only the message text, so attribution must live
