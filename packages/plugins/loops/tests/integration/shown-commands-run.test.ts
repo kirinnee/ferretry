@@ -372,7 +372,7 @@ beforeAll(async () => {
         'https://example.test/pine-ledger',
         '--assignee',
         LEAD_NAME,
-        ...(key === 'watch' ? ['--thread', topic] : []),
+        ...(key === 'watch' ? ['--thread', topic, '--new'] : []),
         '--json',
       ],
       key === 'supersede' ? 'second' : key === 'watch' ? 'lead' : 'owner',
