@@ -4,7 +4,9 @@
  * card is put on it or a watch starts on a card.
  */
 import type { AskRef, AsksApiV2, TopicActivitySource } from '@ferretry/core-asks/contract/v2';
-import type { BoardChangedEvent, TaskId } from '../contract/index.ts';
+import { type BoardChangedEvent, MAX_TOPIC_TASKS, type TaskId } from '../contract/index.ts';
+import { AsksNamedTopics, type NamedTopicsNeeds } from './adapters/named-topics.ts';
+import type { BoardStore } from './lib/board/index.ts';
 import { AsksTopics } from './adapters/topics-asks.ts';
 import { TopicTreeRows } from './adapters/store/topic-tree.ts';
 import { boardTopicActivity } from './adapters/topic-activity.ts';
@@ -45,6 +47,20 @@ export const topicAttached =
   (asks: Pick<AsksApiV2, 'touchTopic'>) =>
   async (topic: string): Promise<void> =>
     await asks.touchTopic?.(topic as AskRef);
+
+/** The open topics a ferret did not raise (`fy task triage --topic`). A topic's projects are read off the tasks on it. */
+export const namedTopics = (
+  db: Pick<BoardDb, 'read'>,
+  store: Pick<BoardStore, 'many'>,
+  needs: Omit<NamedTopicsNeeds, 'projectsOn'>,
+): AsksNamedTopics => {
+  const rows = new TopicTreeRows(db);
+  return new AsksNamedTopics({
+    ...needs,
+    projectsOn: async topic =>
+      new Set((await store.many(await rows.idsOn(topic, MAX_TOPIC_TASKS))).map(task => task.projectId)),
+  });
+};
 
 export const topicsWiring = (
   db: Pick<BoardDb, 'read'>,

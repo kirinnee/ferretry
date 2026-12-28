@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { putOnNote, type Task } from '../../../contract/index.ts';
+import { namedOnNote, putOnNote, type Task } from '../../../contract/index.ts';
 import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
 import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
 import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
@@ -120,6 +120,15 @@ describe('what the owner wrote on his agenda', () => {
     expect(await said({ choice: 'b' }, after)).toEqual([]);
     expect(await said({ choice: 'b', tasks: [task.id] }, after)).toEqual(['Build it without a plan']);
     expect(await said({ choice: 'b' }, MADE)).toEqual(['Build it without a plan']);
+  });
+
+  test('on a topic he named, which another ferret raised, only an item that names the task counts', async () => {
+    const put = withHistory(task, [
+      { seq: 1, at: MADE, type: 'note', text: namedOnNote('#T7'), actor: { kind: 'daemon' } },
+    ] as never);
+    const said = async (given: Given) => await new OwnerAnswers(asks(given) as never).to('f1', put);
+    expect(await said({ choice: 'b' })).toEqual([]);
+    expect(await said({ choice: 'b', tasks: [task.id] })).toEqual(['Build it without a plan']);
   });
 
   test('an older item with no rounds: its form, and what stands in its talk', async () => {
