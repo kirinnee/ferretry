@@ -6,11 +6,12 @@ import {
   type KeyRoute,
   hostOfAddress,
   keyMayGoTo,
-  loginAddressHosts,
   makerHostsOf,
   plainValuesOf,
   sameDomain,
+  standsAtMaker,
 } from '../../../contract/maker-address.ts';
+import { loginAddressHosts } from '../../../contract/maker-hosts.ts';
 
 /**
  * The secret a login's key is held under, read from THAT LOGIN'S OWN record and never from a caller: the one secret the
@@ -58,12 +59,19 @@ export function spendHostsOf(login: LoginView | undefined, presets: ProviderPres
       (preset?.variables ?? []).map(variable => variable.value),
       plain,
     ),
-    addresses: loginAddressHosts(environment.variables, codexBase),
+    addresses: loginAddressHosts(
+      environment.variables,
+      codexBase,
+      preset?.origin === 'built-in' ? preset.id : undefined,
+    ),
     ownHosts,
   };
+  // At its maker the key goes to the maker's hosts alone, never to another address the login's plain values happen to name (a
+  // tracker, a telemetry endpoint).
+  const own = [...ownHosts].filter(host => !standsAtMaker(route) || route.makerHosts.includes(host));
   const paired = builtIn ? (BUILT_IN_QUOTA_HOSTS[environment.quotaSource] ?? []) : [];
   return new Set([
-    ...[...ownHosts].filter(host => keyMayGoTo(host, route)),
+    ...own.filter(host => keyMayGoTo(host, route)),
     ...paired.filter(host => keyMayGoTo(host, route, sameDomain)),
   ]);
 }

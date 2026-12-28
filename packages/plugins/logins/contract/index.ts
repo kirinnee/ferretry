@@ -61,6 +61,8 @@ export * from './offered-for.ts';
 export * from './login-need.ts';
 export * from './quota-notes.ts';
 export * from './maker-address.ts';
+export * from './maker-hosts.ts';
+export * from './resting-halves.ts';
 export * from './read-ago.ts';
 export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';

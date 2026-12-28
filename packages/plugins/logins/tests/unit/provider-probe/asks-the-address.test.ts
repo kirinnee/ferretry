@@ -12,6 +12,7 @@ import { credentialEnvironmentView } from '../../../daemon/lib/provider-probe/en
 import { presetView } from '../../../daemon/lib/provider-probe/presets.ts';
 import { CredentialSchema } from '../../support/credential.ts';
 import { filledEnv } from '../../support/preset-env.ts';
+import { hasMaker } from '../../../contract/index.ts';
 import type { ProviderPreset } from '../../../daemon/lib/presets/schema.ts';
 
 const GATEWAY = 'https://gateway.example.com/v1';
@@ -209,6 +210,41 @@ describe('a login as it is made, with all its halves: one address elsewhere is e
       });
     }
   }
+
+  it('an address of another program is none of the login’s: asked as without it, and the allowance is the maker’s hosts alone', () => {
+    const others = {
+      DATABASE_URL: 'https://db.example.com/app',
+      JIRA_BASE_URL: 'https://jira.example.com',
+      GITHUB_API_BASE: 'https://github.example.com/api',
+      SENTRY_URL: 'https://sentry.example.com',
+    };
+    for (const maker of makers.filter(entry => hasMaker(entry.id))) {
+      const made = credentialFromPreset(maker, { env: filledEnv(maker) });
+      for (const [name, value] of Object.entries({ ...others, HIDDEN_BASE_URL: '${secret:DATABASE_URL}' })) {
+        const beside = setClaude(value, name)(made);
+        const onTop = { ...made, env: { ...made.env, [name]: value } } as Made;
+        for (const login of [beside, onTop]) {
+          expect(hostsOf(planProviderProbe(maker, login)), `${maker.id} ${name}`).toEqual(
+            hostsOf(planProviderProbe(maker, made)),
+          );
+          expect(allowanceOf(login), `${maker.id} ${name}`).toEqual(allowanceOf(made));
+        }
+      }
+      // An address of the maker's own name counts as ever.
+      const word = { deepseek: 'DEEPSEEK', kimi: 'MOONSHOT', openrouter: 'OPENROUTER' }[maker.id];
+      if (word !== undefined)
+        expect(hostsOf(planProviderProbe(maker, setClaude(GATEWAY, `${word}_BASE_URL`)(made)))).toBeUndefined();
+    }
+  });
+
+  it('a login of no maker says where it stands by any name, as before', () => {
+    const gateway = builtInPresets().find(entry => entry.id === 'custom-gateway') as ProviderPreset;
+    const made = credentialFromPreset(gateway, { env: filledEnv(gateway) });
+    expect(allowanceOf(setClaude('https://gateway.example.com/v1', 'XY_BASE_URL')(made))).toEqual([
+      'gateway.example.com',
+    ]);
+    expect(allowanceOf(setClaude('https://other.example.com/v1', 'XY_BASE_URL')(made))).toEqual([]);
+  });
 
   it('the allowance of a maker with a quota holds its host while every half stands at the maker', () => {
     const paired = {

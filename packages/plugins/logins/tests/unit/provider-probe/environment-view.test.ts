@@ -43,6 +43,28 @@ describe('credentialEnvironmentView', () => {
     should(actual.test).containDeep({ available: true, spends: 'nothing' });
   });
 
+  it('should say in one sentence which tool gets no key from it, and nothing when every tool does', () => {
+    const at = (address: string) =>
+      credentialEnvironmentView(
+        login({
+          harness: 'claude',
+          preset: 'deepseek',
+          claude: { env: { ANTHROPIC_BASE_URL: address, ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}' } },
+          codex: {
+            env: { DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' },
+            codexProvider: { id: 'deepseek', baseUrl: 'https://api.deepseek.com/', keyVariable: 'DEEPSEEK_API_KEY' },
+          },
+        }),
+        PRESETS,
+        new Set(['DEEPSEEK_API_KEY']),
+      );
+    const moved = LoginEnvironmentSchema.parse(at('https://gateway.example.com'));
+    should(moved.resting).deepEqual([
+      "Codex uses DeepSeek's own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own.",
+    ]);
+    should(at('https://api.deepseek.com/anthropic')).not.have.property('resting');
+  });
+
   it('should hide a value that looks like a key, and claim nothing when the store cannot be listed', () => {
     // Act
     const actual = credentialEnvironmentView(
