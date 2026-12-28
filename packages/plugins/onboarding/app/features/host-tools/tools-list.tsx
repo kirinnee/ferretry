@@ -752,7 +752,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
             ))}
           </dl>
           <p className="m-0 text-cell text-muted" data-tools-nix-then="">
-            {thenWords(sentenceNames(pick.map(id => view.tools.find(row => row.id === id)?.label ?? id)))}
+            {thenWords(sentenceNames(pick.map(id => view.tools.find(row => row.id === id)?.label ?? id)).split(', '))}
           </p>
         </div>
       ) : nixLook.there && missingAny ? (
@@ -802,13 +802,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
               <summary className="cursor-pointer text-cell text-muted">Where it goes</summary>
               <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0 text-cell text-muted">
                 {mainRows.flatMap(row => {
-                  const where = whereWords(
-                    view.tools.find(entry => entry.id === row.id) ?? view.tools[0]!,
-                    way ?? 'system',
-                    nixLook,
-                    view.manager,
-                  );
-                  return where === undefined ? [] : [<li key={row.id}>{`${row.title}: ${where}`}</li>];
+                  const where = whereWords(row, way ?? 'system', nixLook, view.manager);
+                  return where === undefined ? [] : [<li key={row.id}>{`${row.label}: ${where}`}</li>];
                 })}
               </ul>
             </details>

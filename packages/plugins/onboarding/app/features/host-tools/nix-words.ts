@@ -122,7 +122,8 @@ export function nixFacts(look: NixLook, asks: boolean): readonly { readonly labe
   ];
 }
 /** The line before the press that says what comes by itself after it. */
-export const thenWords = (names: string): string => `Then it installs ${names}.`;
+export const thenWords = (names: readonly string[]): string =>
+  `Then it installs ${names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`}.`;
 /** The row at the top of the programs page where Nix is there already (E4): its version and its folder. */
 export function nixThereWords(look: NixLook): string {
   const name = look.version === undefined ? 'Nix' : `Nix ${look.version}`;

@@ -28,7 +28,6 @@ import {
   TIMED_OUT_WORDS,
   PAUSED_WORDS,
   pausedWords,
-  sentenceNames,
   whatRuns,
   wrongPasswordWords,
 } from '../host-tools/tools-model.ts';
@@ -138,7 +137,7 @@ export function AskPage({
         )}
         {nixLook === undefined ? null : (
           <p className="m-0 text-cell text-muted" data-express-nix-then="">
-            {thenWords(sentenceNames(plan.head))}
+            {thenWords(plan.head)}
           </p>
         )}
         {words.restarted ? (

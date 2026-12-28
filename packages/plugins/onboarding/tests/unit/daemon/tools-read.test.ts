@@ -341,3 +341,29 @@ describe('readTools: the tunnel program', () => {
     expect(await note({ state: 'unusable', waiting: true, path: '/nope' })).toContain('/nope');
   });
 });
+
+describe('readTools: the real folders of Nix', () => {
+  const asNix = async (home: string | undefined, elsewhere = false) =>
+    (
+      await readTools({
+        probe: probeOf({ platform: 'linux' }),
+        privilege: async () => 'asks',
+        fonts: async () => 'missing',
+        nix: async () => ({
+          look: FRESH,
+          home,
+          ...(elsewhere ? { elsewhere: true } : {}),
+          download: { path: '/home/sam/.ferretry/nix/download/x', installer: NIX_INSTALLERS['linux-x64'] },
+        }),
+      })
+    ).nix;
+  test('/nix for the whole computer and the programs folder under Ferretry’s own home, with the real pin', async () => {
+    const nix = await asNix('/home/sam/.local/share/ferretry');
+    expect(nix?.folder?.nix).toBe('/nix');
+    expect(nix?.folder?.programs).toMatch(/^\/home\/sam\/\.local\/share\/ferretry\/nix\/[0-9a-f]{12}\/profile$/u);
+  });
+  test('a home that cannot hold them names /nix alone, never a guess for the programs', async () => {
+    expect((await asNix(undefined))?.folder).toEqual({ nix: '/nix' });
+    expect((await asNix('/home/sam/.local/share/ferretry', true))?.folder).toEqual({ nix: '/nix' });
+  });
+});
