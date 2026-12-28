@@ -157,6 +157,8 @@ export const AskFullSchema = AskRowSchema.extend({
   closedAt: z.string().optional(),
   /** Why a closed ask closed without an answer: the raiser's reason, or `dismissed` for the owner's own clear. */
   closeReason: CloseReasonSchema.optional(),
+  /** The words its closer wrote with the reason (a closed ask only; what a page says beside "Closed"): one sentence. Absent when it wrote none. */
+  closeNote: z.string().min(1).max(2_048).optional(),
   answer: z.unknown().optional(),
   /**
    * Who answered it (an answered ask): `host`, `device:<holder>`, or the lead's ferret id. A reader that acts only on the
