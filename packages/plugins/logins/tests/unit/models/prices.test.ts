@@ -122,3 +122,25 @@ describe('a name another maker writes the same way carries no price of the maker
     should(ids).containEql('moonshotai/kimi-k3.1-pro');
   });
 });
+
+describe('the seven makers: the model a new login takes has a price, or its maker is NAMED here as one that has none', () => {
+  // Baseten, Friendli and DeepInfra write one name at different prices (a price goes by the name alone, so none is taken); a daily limit asks
+  // about these ferrets. A fourth maker must not slip in: it has a price on all four slots, or is added to this list on purpose.
+  const KNOWN: Readonly<Record<string, readonly string[]>> = {
+    baseten: ['opus', 'sonnet'],
+    friendli: ['opus', 'sonnet'],
+    deepinfra: ['opus', 'sonnet', 'subagent'],
+  };
+  const bare = (id: string): string => id.replace(/\[[^\]]*\]$/u, '');
+  for (const maker of ['baseten', 'fireworks', 'friendli', 'novita', 'synthetic', 'together', 'deepinfra']) {
+    it(`should have a price on every slot of ${maker} but the ones named`, () => {
+      const claude = modelPriceCatalogs(builtInModelCatalogs()).find(catalog => catalog.id === maker)?.claude;
+      const priced = new Set((claude?.models ?? []).map(model => model.id));
+      const without = Object.entries(claude?.tiers ?? {})
+        .filter(([, id]) => !priced.has(bare(id)))
+        .map(([slot]) => slot)
+        .sort();
+      should(without).eql([...(KNOWN[maker] ?? [])].sort());
+    });
+  }
+});
