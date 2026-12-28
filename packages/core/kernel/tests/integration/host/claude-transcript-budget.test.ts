@@ -246,11 +246,11 @@ const endedWith = async (lines: (at: string) => readonly string[]) => {
     expect((await host.request('POST', `/v1/ferrets/${id}/stop`)).status).toBe(200);
     await host.runJob('usage-ingest');
     const answer = await host.request('GET', '/v1/usage/insights', { query: { q: '{}', session: id } });
-    const { rows } = answer.json<{
-      rows: { equivalentApiCostUsdMicros: number | null; costGap?: string | null; tokens: number | null }[];
+    const { results } = answer.json<{
+      results: { equivalentApiCostUsdMicros: number | null; costGap?: string | null; tokens: number | null }[];
     }>();
-    expect(rows).toHaveLength(1);
-    return rows[0];
+    expect(results).toHaveLength(1);
+    return results[0];
   } finally {
     await host.stop();
   }
