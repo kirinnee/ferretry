@@ -435,7 +435,7 @@ describe('what the page shows, and Take back', () => {
       {
         label: 'For today',
         // Which midnight, in words: a clock of this computer would be wrong on a device in another zone.
-        description: 'The same, until midnight on the ferret’s computer.',
+        description: 'The same, until midnight on its computer.',
       },
     ]);
   });

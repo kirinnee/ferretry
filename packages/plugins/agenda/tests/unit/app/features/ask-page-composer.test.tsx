@@ -349,7 +349,12 @@ describe('the composer under an open ask', () => {
 
   it('tells the end on the clock of the device that reads it, in whatever zone the machine stands, and names no zone', async () => {
     const machine = process.env.TZ;
-    const options = [{ label: 'Allow once' }, { label: 'No' }, { label: 'For 1 hour', description: 'And later.' }];
+    const options = [
+      { label: 'Allow once' },
+      { label: 'No' },
+      { label: 'For 1 hour', description: 'And later.' },
+      { label: 'For today', description: 'The same.' },
+    ];
     try {
       for (const zone of ['America/Los_Angeles', 'Asia/Tokyo']) {
         process.env.TZ = zone;

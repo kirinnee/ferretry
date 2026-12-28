@@ -411,7 +411,7 @@ export class GhAsk {
   #opens(label: string, leave: GhLeave, repo: string): string | undefined {
     if (label === FOR_HOUR) return leaveScope(leave, repo);
     // No clock here: this computer can stand in another zone than the device that reads it, and the question may stay open past midnight.
-    return label === FOR_TODAY ? 'The same, until midnight on the ferret’s computer.' : undefined;
+    return label === FOR_TODAY ? 'The same, until midnight on its computer.' : undefined;
   }
 
   #when({ until }: Standing): string {
