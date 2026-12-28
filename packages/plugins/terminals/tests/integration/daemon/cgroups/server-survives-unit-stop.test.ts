@@ -119,6 +119,13 @@ describe('stopping the unit the terminal server was born in', () => {
     // The control first: a pane on a server that was never moved must be tied to the unit, or this tmux cannot show the
     // regression and nothing below means anything.
     const control = scopeFacts(scopeOf(seen.control));
+    // One program ended for lack of memory must not stop the scope that holds every ferret. A systemd before 253 has no such
+    // property on a scope and answers nothing.
+    const policy = run(['systemctl', '--user', 'show', serverScope, '-p', 'OOMPolicy', '--value'])
+      .stdout.toString()
+      .trim();
+    const systemd = Number(/^systemd (\d+)/u.exec(run(['systemctl', '--version']).stdout.toString())?.[1]);
+    should(policy).equal(systemd >= 253 ? 'continue' : '');
     should(control).deepEqual({ loadState: 'loaded', partOf: unit });
     // What a stop of the unit would reach through the pane's scope: tmux names the unit its SERVER sits in. The scope has to
     // be loaded for its answer to count, so a scope the manager never read cannot pass for "tied to nothing".
