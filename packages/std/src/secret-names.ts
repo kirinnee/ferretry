@@ -170,12 +170,13 @@ export interface SecretPathBase {
   readonly home: string;
 }
 
-const pathSegments = (path: string): readonly string[] => path.split('/').filter(segment => segment !== '');
+/** The names of a path that are there: a doubled or trailing slash makes none. */
+const given = (parts: readonly string[]): readonly string[] => parts.filter(part => part !== '');
 
 /** Whether the folder that holds `rel`'s segment number `index` is the home folder. */
 const sitsInHome = (base: SecretPathBase, segments: readonly string[], index: number): boolean => {
-  const home = pathSegments(base.home).map(foldName);
-  const holder = [...pathSegments(base.root), ...segments.slice(0, index)].map(foldName);
+  const home = given(base.home.split('/')).map(foldName);
+  const holder = [...given(base.root.split('/')), ...segments.slice(0, index)].map(foldName);
   return home.length > 0 && holder.length === home.length && holder.every((part, at) => part === home[at]);
 };
 
@@ -190,6 +191,40 @@ const SECRET_SEGMENT_RUNS: readonly (readonly string[])[] = [
   ['.local', 'share', 'keyrings'],
 ];
 
+/** What ONE name of a path says, wherever it sits: secret, secret only directly in the home, the start of a run, or nothing. */
+type SegmentSays = 'secret' | 'home-only' | 'run' | 'nothing';
+
+const RUN_STARTS: ReadonlySet<string> = new Set(SECRET_SEGMENT_RUNS.map(run => run[0] ?? ''));
+
+const segmentSays = (name: string): SegmentSays => {
+  const folded = foldName(name);
+  if (
+    isSecretFileName(name) ||
+    isSecretFolderName(name) ||
+    SECRET_SEGMENT_PATTERNS.some(pattern => pattern.test(folded))
+  )
+    return 'secret';
+  if (HOME_ONLY_SEGMENT_PATTERNS.some(pattern => pattern.test(folded))) return 'home-only';
+  return RUN_STARTS.has(folded) ? 'run' : 'nothing';
+};
+
+/** The most folder names remembered; past it the memory starts again. */
+const MAX_FOLDERS_REMEMBERED = 4_096;
+const folders = new Map<string, SegmentSays>();
+
+/**
+ * {@link segmentSays} for a name that is a FOLDER on the way: remembered, because the same few folders stand above every
+ * file of a list. What a name says never changes, so a remembered answer is the answer.
+ */
+const folderSays = (name: string): SegmentSays => {
+  const known = folders.get(name);
+  if (known !== undefined) return known;
+  const fresh = segmentSays(name);
+  if (folders.size >= MAX_FOLDERS_REMEMBERED) folders.clear();
+  folders.set(name, fresh);
+  return fresh;
+};
+
 /**
  * Whether a path (segments joined by `/`) names a key, a sign-in or a shell history: THE one predicate every reader
  * that lists or serves files asks — the ferret file list, index, file and media routes (`core/ferrets`) and the
@@ -203,20 +238,20 @@ const SECRET_SEGMENT_RUNS: readonly (readonly string[])[] = [
  * home MUST pass it); the sign-in files in them are secret either way.
  */
 export const isSecretPath = (rel: string, base?: SecretPathBase): boolean => {
-  const segments = rel.split('/').filter(segment => segment !== '');
-  const folded = segments.map(foldName);
-  return (
-    segments.some(
-      (segment, index) =>
-        isSecretFileName(segment) ||
-        isSecretFolderName(segment) ||
-        SECRET_SEGMENT_PATTERNS.some(pattern => pattern.test(folded[index] as string)) ||
-        (base !== undefined &&
-          HOME_ONLY_SEGMENT_PATTERNS.some(pattern => pattern.test(folded[index] as string)) &&
-          sitsInHome(base, segments, index)),
-    ) ||
-    folded.some((_name, index) =>
-      SECRET_SEGMENT_RUNS.some(run => run.every((part, offset) => folded[index + offset] === part)),
-    )
+  const parts = rel.split('/');
+  let run = false;
+  for (let at = 0; at < parts.length; at += 1) {
+    const part = parts[at] ?? '';
+    if (part === '') continue;
+    const said = at === parts.length - 1 ? segmentSays(part) : folderSays(part);
+    if (said === 'secret') return true;
+    if (said === 'home-only' && base !== undefined && sitsInHome(base, given(parts), given(parts.slice(0, at)).length))
+      return true;
+    if (said === 'run') run = true;
+  }
+  if (!run) return false;
+  const folded = given(parts).map(foldName);
+  return folded.some((_name, index) =>
+    SECRET_SEGMENT_RUNS.some(names => names.every((part, offset) => folded[index + offset] === part)),
   );
 };

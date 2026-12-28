@@ -235,3 +235,99 @@ describe('isSecretPath: the harness homes are secret only directly in the home f
         should(isSecretPath(path, at(root))).be.true();
   });
 });
+
+/**
+ * `isSecretPath` remembers what the name of a folder says. This asks it every path of three odd names and a file, against the
+ * rule put together again from its parts: one name alone (never answered from memory), the runs, and the place of the home.
+ */
+describe('isSecretPath: every odd path has the answer of its parts', () => {
+  const NAMES = [
+    '',
+    'src',
+    'home',
+    'owner',
+    '.config',
+    '.Config',
+    '.config ',
+    ' .config',
+    '.ｃonfig',
+    'gh',
+    'GH',
+    'gcloud',
+    '.docker',
+    'config.json',
+    '.local',
+    'share',
+    'keyrings',
+    '.claude',
+    '.CLAUDE',
+    '.claude\n',
+    '.claude.json',
+    '.codex-old',
+    '.ssh',
+    '.ssh ',
+    '.s\u200bsh',
+    '.gnupg',
+    '.aws',
+    '.env',
+    '.env.example',
+    'x.pem',
+    'a\nb.key',
+    'credentials',
+    'credentials.ts',
+    '.bash_history',
+    'ＩＤ_ＲＳＡ',
+    '...',
+    '.git',
+  ];
+  const FILES = ['', 'x', 'read me.md ', '.claude', 'gh', 'keyrings', 'server.KEY', 'config.json', 'e\u0301.ts'];
+  const RUNS = [
+    ['.config', 'gh'],
+    ['.config', 'gcloud'],
+    ['.docker', 'config.json'],
+    ['.local', 'share', 'keyrings'],
+  ];
+  const HOME = ['home', 'owner'];
+  const BASES = [undefined, '/home/owner', '/home', '/', '/srv/app', '/home/owner/repo'];
+
+  const alone = new Map([...NAMES, ...FILES].map(name => [name, name !== '' && isSecretPath(name)]));
+  const byParts = (parts: readonly string[], root: string | undefined): boolean => {
+    const names = parts.filter(part => part !== '');
+    const folded = names.map(foldName);
+    const above = (root ?? '').split('/').filter(part => part !== '');
+    return (
+      names.some(name => alone.get(name)) ||
+      folded.some((_name, at) => RUNS.some(run => run.every((part, offset) => folded[at + offset] === part))) ||
+      (root !== undefined &&
+        folded.some(
+          (name, at) =>
+            /^\.(?:claude|codex)/u.test(name) && [...above, ...folded.slice(0, at)].join('/') === HOME.join('/'),
+        ))
+    );
+  };
+
+  for (const root of BASES)
+    it(`from ${root ?? 'no place'}`, () => {
+      const wrong: string[] = [];
+      for (const first of NAMES)
+        for (const second of NAMES)
+          for (const file of FILES)
+            for (const parts of [
+              [first, second, file],
+              ['src', first, second, file],
+            ])
+              if (
+                isSecretPath(parts.join('/'), root === undefined ? undefined : { root, home: '/home/owner' }) !==
+                byParts(parts, root)
+              )
+                wrong.push(JSON.stringify(parts));
+      should(wrong).be.eql([]);
+    });
+
+  it('answers the same after thousands of other folders have been asked about', () => {
+    for (let at = 0; at < 10_000; at += 1) should(isSecretPath(`d${String(at)}/x.ts`)).be.false();
+    should(isSecretPath('.ssh/x')).be.true();
+    should(isSecretPath('d1/.ssh/x')).be.true();
+    should(isSecretPath('d1/x.ts')).be.false();
+  });
+});

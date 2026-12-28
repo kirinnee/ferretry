@@ -540,7 +540,10 @@ async function indexTracked(
           const entry = indexEntry(policy, path);
           // The gates are asked again of the name the walk will prove, because normalising is what could turn an
           // innocent spelling into a gated one.
-          if (entry === undefined || isIndexExcludedPath(entry.path) || isWithheld(policy, entry.path, base))
+          if (
+            entry === undefined ||
+            (entry.path !== path && (isIndexExcludedPath(entry.path) || isWithheld(policy, entry.path, base)))
+          )
             unsupported += 1;
           else batch.push(entry);
         }
