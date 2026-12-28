@@ -86,10 +86,15 @@ export function adoptIntoScopeCommand(input: {
   readonly busAddress: string;
   /** Without {@link GOES_ON_WITHOUT_ONE}: only for a systemd before 253, which refuses it on a scope. */
   readonly older?: boolean;
+  /** Processes of the old group are to follow ({@link attachToScopeCommand}): the manager refuses that on a scope without `Delegate=yes`. */
+  readonly childrenFollow?: boolean;
 }): readonly string[] {
   const pids = [input.pid];
   const [name = '', value = ''] = GOES_ON_WITHOUT_ONE.split('=');
-  const goesOn = input.older === true ? [] : [name, 's', value];
+  const more = [
+    ...(input.older === true ? [] : [name, 's', value]),
+    ...(input.childrenFollow === true ? ['Delegate', 'b', 'true'] : []),
+  ];
   return [
     'busctl',
     `--address=${input.busAddress}`,
@@ -101,7 +106,7 @@ export function adoptIntoScopeCommand(input: {
     'ssa(sv)a(sa(sv))',
     input.scope,
     'fail',
-    String(3 + goesOn.length / 3),
+    String(3 + more.length / 3),
     'PIDs',
     'au',
     String(pids.length),
@@ -112,7 +117,7 @@ export function adoptIntoScopeCommand(input: {
     'Slice',
     's',
     input.slice,
-    ...goesOn,
+    ...more,
     '0',
   ];
 }
@@ -135,7 +140,7 @@ export async function adoptIntoScope(
 
 /**
  * The user manager's own call that adds processes to a scope that ALREADY runs (`AttachProcessesToUnit`, systemd 244 and
- * later): what a child that started after the scope was made needs. An accepted call proves nothing; only the cgroup file does.
+ * later): what a child that started after the scope was made needs. The scope must say `Delegate=yes`. An accepted call proves nothing; only the cgroup file does.
  */
 export function attachToScopeCommand(input: {
   readonly scope: string;
