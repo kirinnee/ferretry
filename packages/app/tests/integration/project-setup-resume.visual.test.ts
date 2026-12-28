@@ -165,7 +165,7 @@ describe('project setup, one device walked from a fresh open to the first ferret
     await field.waitFor({ state: 'visible', timeout: 30_000 });
     const fieldMs = Date.now() - asked;
     const read = async (): Promise<string> =>
-      await field.evaluate(box => (box instanceof HTMLTextAreaElement ? box.value : box.innerText));
+      await field.evaluate(box => (box instanceof HTMLTextAreaElement ? box.value : (box as HTMLElement).innerText));
     expect(fieldMs, '(d) the box stands within a moment of the step').toBeLessThan(10_000);
     expect(await read(), '(d) the first job is prefilled').toContain('five bullets');
     expect(
