@@ -218,7 +218,7 @@ export const judge = (
         found.push(
           `${row.kind} "${row.id}" is removed with nothing in its place and no sentence: say why in one sentence`,
         );
-      else if (row.kind === 'route' && !proof.held(sentenceOf(row.now)))
+      else if (!proof.held(sentenceOf(row.now)))
         found.push(
           `${row.kind} "${row.id}": no source of the program holds the sentence "${sentenceOf(row.now)}": the refusal must say it`,
         );
@@ -244,10 +244,6 @@ export const judge = (
           );
       }
     }
-    if (row.kind === 'route' && !proof.held(row.now.trim()))
-      found.push(
-        `${row.kind} "${row.id}": no source of the program holds the sentence "${row.now}": the refusal must say the whole new command`,
-      );
   }
   for (const row of current)
     if (!wasThere.has(key(row)))

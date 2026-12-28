@@ -96,9 +96,11 @@ describe('the breaking gate is red for a command, a flag or a route that goes wi
     expect(found[0]).toContain('is not a command of this program');
   });
 
-  test('a removed ROUTE whose sentence no source of the program holds is red: the ferret is told nothing', () => {
+  test('a removed ROUTE with a command needs no source (nothing prints it: it is a 404); with "nothing: why" the sentence must stand in a source', () => {
     const removed: Removed[] = [{ kind: 'route', id: 'GET /v1/old', now: 'fy task show <id>' }];
-    const found = judge([route('GET /v1/old')], [], removed, table, holds());
+    expect(judge([route('GET /v1/old')], [], removed, table, holds())).toEqual([]);
+    const said: Removed[] = [{ kind: 'route', id: 'GET /v1/old', now: 'nothing: the old app was the only one' }];
+    const found = judge([route('GET /v1/old')], [], said, table, holds());
     expect(found).toHaveLength(1);
     expect(found[0]).toContain('no source of the program holds the sentence');
   });
