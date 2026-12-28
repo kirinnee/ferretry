@@ -193,6 +193,7 @@ export class Screencasts {
         maxWidth: viewport.width,
         maxHeight: viewport.height,
         everyNthFrame: 1,
+        ...(process.env.FY_PM_SLF === '1' ? { sendLastFrame: true } : {}),
       });
     } catch (error) {
       if (this.casts.get(id) === cast) await this.end(id, false);
