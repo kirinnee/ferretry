@@ -8,6 +8,7 @@ import { useOptionalRouter, viewerZoneName } from '@ferretry/app';
 import type { ComposerAccount } from '@ferretry/plugin-conversation/contract';
 import { createElement, type ReactNode, useMemo } from 'react';
 import { GlobalAnalyticsPage } from './features/analytics/global-analytics-page.tsx';
+import { MachineLeft, useToolsWithBlock } from './features/status/machine-left.tsx';
 import { checkLoginOn, fetchBurn, fetchLogins, StatusSection } from './features/status/status-section.tsx';
 import { SessionAnalyticsSurface } from './features/analytics/session-analytics-surface.tsx';
 import { BudgetsSettings } from './features/settings/budgets-settings.tsx';
@@ -43,6 +44,7 @@ export function StatusScreen({ client }: { readonly client: UsageClient }) {
   const request = useMemo(() => () => fetchLogins(client), [client]);
   const check = useMemo(() => (_connection: unknown, loginId: string) => checkLoginOn(client, loginId), [client]);
   const readBurn = useMemo(() => () => fetchBurn(client), [client]);
+  const [toolsWithBlock, tellShown] = useToolsWithBlock();
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto px-4 pb-8 pt-3 sm:px-5" data-screen="status">
       <div className="grid w-full max-w-[760px] grid-cols-[minmax(0,1fr)] content-start gap-4">
@@ -57,7 +59,9 @@ export function StatusScreen({ client }: { readonly client: UsageClient }) {
           readBurn={readBurn}
           request={request}
           timeZone={viewerZoneName()}
+          besideOthers={toolsWithBlock.size > 0}
         />
+        <MachineLeft daemon={connection.daemonId} onShown={tellShown} shown={toolsWithBlock.size > 0} />
       </div>
     </div>
   );

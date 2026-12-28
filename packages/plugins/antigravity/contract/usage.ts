@@ -31,3 +31,29 @@ export const AntigravityUsageSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('unavailable'), reason: z.string().min(1).max(300) }),
 ]);
 export type AntigravityUsage = z.infer<typeof AntigravityUsageSchema>;
+
+/**
+ * THE SAME READING FOR A LIST (the Logins list, Status), which names Antigravity only when it is KNOWN that the machine is signed in:
+ * `GET /v1/antigravity/usage?look=…`. `held` answers what is known at once and starts nothing; `now` may ask agy, at most once a minute for
+ * all lists together. Both keys absent: nobody can say, and a list draws nothing (a signed-out agy was never seen, so it is not named).
+ */
+export const AntigravityLookSchema = z.strictObject({ look: z.enum(['held', 'now']).optional() });
+
+export const AntigravityLeftSchema = z.strictObject({
+  /** The last numbers agy gave since the daemon started, and when (epoch milliseconds). A window that refilled since is left out. */
+  last: z
+    .strictObject({
+      at: z.number().int().nonnegative(),
+      groups: z.array(AntigravityUsageGroupSchema).min(1).max(12),
+    })
+    .optional(),
+  /** Why the newest try brought no numbers; only for a machine that gave some before. */
+  reason: z.string().min(1).max(300).optional(),
+});
+export type AntigravityLeft = z.infer<typeof AntigravityLeftSchema>;
+
+/**
+ * The slot Logins offers for a sign-in the machine itself holds (its contract/slots.ts, `MACHINE_LEFT_SLOT`): the Logins list and Status draw
+ * it. The name is written here because this plugin needs nothing else of Logins; a test pairs the two.
+ */
+export const MACHINE_LEFT = 'logins.machine-left' as const;
