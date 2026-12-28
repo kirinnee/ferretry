@@ -162,9 +162,9 @@ describe('the yes to a plan or a design on a row', () => {
 
   it('is offered by no row, with no panel, with a panel that never answers and with one that lets go; the row leads to the text', async () => {
     for (const [raiseKey, way] of [
-      ['board.spec:F1:v2', 'Read the plan'],
+      ['board.spec:F1:v2', 'Read the spec'],
       ['board.design:F1:v2', 'Read the design'],
-      ['board.spec:F1:v2:after-A7', 'Read the plan'],
+      ['board.spec:F1:v2:after-A7', 'Read the spec'],
     ] as const) {
       const w = planWorld(raiseKey);
       const root = await drawWithGate(w, []);

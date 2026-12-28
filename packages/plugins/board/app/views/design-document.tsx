@@ -24,6 +24,7 @@ import {
 } from '../../contract/index.ts';
 import { useDesignComments } from '../hooks/use-design-comments.ts';
 import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
+import { useHostPlace } from '../hooks/use-host-place.ts';
 import { useStill } from '../hooks/use-still.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
 import { usePagePictures } from '../hooks/use-page-pictures.ts';
@@ -346,11 +347,9 @@ function DesignReading({
         {coming === 0 && stands ? null : <PagesComing here={coming === 0} key={coming === 0 ? open : ''} />}
       </>
     );
-  // The host's own buttons, held or not, stand here for as long as the version waits. The place is told once as it comes and once as it goes.
+  // The host's own buttons, held or not, stand here for as long as the version waits.
   const hosts = !mine && onActions !== undefined && design.state === 'waits';
-  const giveBack = useRef(onActions);
-  giveBack.current = onActions;
-  const hostPlace = useCallback((place: HTMLElement | null): void => giveBack.current?.(place), []);
+  const hostPlace = useHostPlace(onActions);
   // The yes, or what holds it, stays in sight while this view's reader reads. Where a later version counts, the line that says so stays there instead.
   const foot =
     hosts ||

@@ -33,19 +33,19 @@ const words = (input: Partial<PlanItemInput> = {}) =>
     reasons: ['owner-idea'],
     ...input,
   });
-/** The whole plan as the tabs hold it, without the program's own lines. */
+/** The whole spec as the tabs hold it, without the program's own lines. */
 const shown = (tabs: ReturnType<typeof words>['tabs']): string =>
   tabs
     .map(tab =>
       tab.body
-        .replace(/^The whole plan[^\n]*\n\n---\n\n/u, '')
+        .replace(/^The whole spec[^\n]*\n\n---\n\n/u, '')
         .replace(/\n\n---\n\nIt goes on in the tab “[^”]*”\.$/u, ''),
     )
     .join('\n');
 const taken = (item: ReturnType<typeof words>) => {
   const { tabs, ...agenda } = AgendaRaiseSchema.parse({
     agenda: {
-      title: 'Approve the plan',
+      title: 'Approve the spec',
       topic: 'A7',
       premise: item.premise,
       context: item.context,
@@ -57,16 +57,16 @@ const taken = (item: ReturnType<typeof words>) => {
   return raisedWithTabs(agenda.agenda, tabs ?? []);
 };
 
-describe('the words of "Approve the plan"', () => {
+describe('the words of "Approve the spec"', () => {
   it('should say the wish, the goals without their ids, and nothing to look at when there is no real reason', () => {
     const item = words();
 
-    should(item.premise).equal('The plan for “Seed list for spring”: The seed list says when to sow.');
+    should(item.premise).equal('The spec for “Seed list for spring”: The seed list says when to sow.');
     should(item.whereWeAre).equal(
-      ['The plan says this will be done:', '', '- every seed has a month', '- the list prints on one page'].join('\n'),
+      ['The spec says this will be done:', '', '- every seed has a month', '- the list prints on one page'].join('\n'),
     );
-    should(item.context).equal('Say whether this is what you want. The whole plan is in the tab Plan.');
-    should(item.tabs.map(tab => [tab.id, tab.title])).eql([['plan', 'Plan']]);
+    should(item.context).equal('Say whether this is what you want. The whole spec is in the tab Spec.');
+    should(item.tabs.map(tab => [tab.id, tab.title])).eql([['plan', 'Spec']]);
     should(itemWordFaults({ premise: item.premise, where: item.whereWeAre, context: item.context })).eql([]);
     should(JSON.stringify([item.premise, item.whereWeAre, item.context])).not.match(/spec|version|moves on/iu);
   });
@@ -75,7 +75,7 @@ describe('the words of "Approve the plan"', () => {
     const goals = Array.from({ length: 12 }, (_, at) => `row ${String(at + 1)} is right`);
     const item = words({ markdown: plan(goals) });
 
-    should(item.whereWeAre).containEql('- row 5 is right\n- and 7 more, in the tab Plan');
+    should(item.whereWeAre).containEql('- row 5 is right\n- and 7 more, in the tab Spec');
     should(item.whereWeAre).not.containEql('row 6 is right');
     should(shown(item.tabs)).containEql('row 12 is right');
   });
@@ -87,7 +87,7 @@ describe('the words of "Approve the plan"', () => {
   it('should say that a plan names no goals, whether the part is missing or empty, and still show the wish and the plan', () => {
     for (const markdown of ['## Goal\n\nSow.', '## Goal\n\nSow.\n\n## Done when\n\n'])
       for (const item of [words({ markdown })]) {
-        should(item.whereWeAre).startWith('The plan names no goals');
+        should(item.whereWeAre).startWith('The spec names no goals');
         should(item.premise).containEql('The seed list says when to sow.');
         should(shown(item.tabs)).equal(markdown.replace(/\r/gu, ''));
       }
@@ -127,23 +127,23 @@ describe('the words of "Approve the plan"', () => {
 
   it('should name the decision that is new, in the words of the plan, and none that was made before', () => {
     should(deciding('Sort by month, not by name (new)', 'Keep the paper list (rule)')).endWith(
-      '**Before you say yes:** The plan makes a decision you have not made yet, in its own words:\n\n- Sort by month, not by name',
+      '**Before you say yes:** The spec makes a decision you have not made yet, in its own words:\n\n- Sort by month, not by name',
     );
   });
 
   it('should name three at most and count the rest, after the other reasons', () => {
     const rows = ['one page', 'a green cover', 'beans first', 'no pictures', 'a big font'].map(row => `${row} (new)`);
     should(deciding(...rows.slice(0, 3))).endWith(
-      'The plan makes 3 decisions you have not made yet, in its own words:\n\n- one page\n- a green cover\n- beans first',
+      'The spec makes 3 decisions you have not made yet, in its own words:\n\n- one page\n- a green cover\n- beans first',
     );
-    should(deciding(...rows)).endWith('- one page\n- a green cover\n- beans first\n- and 2 more, in the tab Plan');
+    should(deciding(...rows)).endWith('- one page\n- a green cover\n- beans first\n- and 2 more, in the tab Spec');
     const both = words({
       markdown: plan(['the seeds are sorted'], '\n## Decisions\n\n- one page (new)'),
       riskTags: ['data'],
       reasons: ['new-decision', 'crossed-bound'],
     });
     should(both.whereWeAre).endWith(
-      '**Before you say yes:** It changes stored data. It goes past a limit you agreed to before. The plan makes a decision you have not made yet, in its own words:\n\n- one page',
+      '**Before you say yes:** It changes stored data. It goes past a limit you agreed to before. The spec makes a decision you have not made yet, in its own words:\n\n- one page',
     );
     should(() => taken(both)).not.throw();
   });
@@ -177,11 +177,11 @@ describe('the words of "Approve the plan"', () => {
 
   it('should never call his own words or a rule a decision he has not made, when the mark stands at the front', () => {
     should(deciding(...REAL_A)).endWith(
-      'The plan makes 2 decisions you have not made yet, in its own words:\n\n- A word must hold a letter or a digit, so a lone dash is not counted\n- A missing file exits 1 with "cannot read"\n- and 2 that the plan calls yours already, or a rule: check them in the tab Plan',
+      'The spec makes 2 decisions you have not made yet, in its own words:\n\n- A word must hold a letter or a digit, so a lone dash is not counted\n- A missing file exits 1 with "cannot read"\n- and 2 that the spec calls yours already, or a rule: check them in the tab Spec',
     );
     // What the lead decided, he did not.
     should(deciding(...REAL_B)).endWith(
-      'The plan makes a decision you have not made yet, in its own words:\n\n- the missing-file message goes to stderr, exit 1\n- and 3 that the plan calls yours already, or a rule: check them in the tab Plan',
+      'The spec makes a decision you have not made yet, in its own words:\n\n- the missing-file message goes to stderr, exit 1\n- and 3 that the spec calls yours already, or a rule: check them in the tab Spec',
     );
     for (const row of [
       '**owner:** one page',
@@ -191,7 +191,7 @@ describe('the words of "Approve the plan"', () => {
       'Rule : one page',
     ])
       should(deciding(row, 'a green cover (new)')).endWith(
-        'in its own words:\n\n- a green cover\n- and 1 that the plan calls yours already, or a rule: check it in the tab Plan',
+        'in its own words:\n\n- a green cover\n- and 1 that the spec calls yours already, or a rule: check it in the tab Spec',
       );
     // Another word, no mark, or a "new" beside it: it stays new, and only a known mark is left out of the words.
     should(deciding('owner: one page (new)', 'team: beans first', 'owners get a list')).endWith(
@@ -211,7 +211,7 @@ describe('the words of "Approve the plan"', () => {
     // A mark with no words after it is nobody's claim.
     should(deciding('new:')).endWith('**Before you say yes:** It makes a decision you have not made yet.');
     should(deciding(...REAL_B.slice(0, 3))).endWith(
-      '**Before you say yes:** The plan says its decisions are yours already, or follow a rule: check them in the tab Plan.',
+      '**Before you say yes:** The spec says its decisions are yours already, or follow a rule: check them in the tab Spec.',
     );
     // The approval reads the mark at the END alone: a mark at the front never saves a yes.
     const input = { kind: 'make', subject: 'spec', idea: 'agent', autonomy: 'own', riskTags: [] } as const;
@@ -242,8 +242,8 @@ describe('the words of "Approve the plan"', () => {
     should(words({ name: 'n '.repeat(200), goal: 'g '.repeat(400) }).premise.length).be.belowOrEqual(
       NOTICE_LINE_LENGTH,
     );
-    should(words({ goal: '' }).premise).equal('The plan for “Seed list for spring” waits for your yes.');
-    should(shown(words({ markdown: ' \n' }).tabs)).equal('The plan is empty.');
+    should(words({ goal: '' }).premise).equal('The spec for “Seed list for spring” waits for your yes.');
+    should(shown(words({ markdown: ' \n' }).tabs)).equal('The spec is empty.');
   });
 
   it('should escape what Markdown eats or hides, and leave code and plain words alone', () => {
@@ -275,9 +275,9 @@ describe('the words of "Approve the plan"', () => {
     const item = words({ markdown: long });
 
     should(item.tabs.length).equal(2);
-    should(item.tabs.map(tab => tab.title)).eql(['Plan', 'Plan, part 2']);
-    should(item.context).endWith('The whole plan is in the tabs Plan and Plan, part 2.');
-    should(item.tabs[0]?.body).endWith('It goes on in the tab “Plan, part 2”.');
+    should(item.tabs.map(tab => tab.title)).eql(['Spec', 'Spec, part 2']);
+    should(item.context).endWith('The whole spec is in the tabs Spec and Spec, part 2.');
+    should(item.tabs[0]?.body).endWith('It goes on in the tab “Spec, part 2”.');
     should(shown(item.tabs)).equal(long);
     taken(item);
   });
