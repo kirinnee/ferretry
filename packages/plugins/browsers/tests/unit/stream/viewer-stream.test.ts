@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { ORDINARY_PICTURE_MS } from '../../../daemon/stream/picture-pace.ts';
 import { assembleBrowserStream, EMPTY_BROWSER_STREAM_ASSEMBLY } from '../../../contract/wire/stream.ts';
 import { readPictureLayout } from '../../../contract/wire/picture-layout.ts';
 import type { BrowserInputEvent, BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
@@ -409,8 +410,10 @@ describe('browser viewer stream — downstream frames', () => {
   });
 
   it('should say that the picture stopped, and send the picture that ends it although it is the one shown before', async () => {
-    const { host, downstream } = await connect();
+    const { host, downstream, clock } = await connect();
     host.onFrame?.(frame());
+    // The viewer asked for nothing: it is held to the ordinary 15 a second, so the next picture comes a whole interval later.
+    clock.advance(ORDINARY_PICTURE_MS);
 
     // Act
     host.onPictureStopped?.('page-1');
@@ -525,11 +528,12 @@ describe('browser viewer stream — downstream frames', () => {
 
   it('R553 should not send a frame identical to the last one the transport accepted', async () => {
     // Arrange
-    const { host, downstream } = await connect();
+    const { host, downstream, clock } = await connect();
     host.onFrame?.(frame());
 
-    // Act: the same pixels for the same page, then a change.
+    // Act: the same pixels for the same page, then a change (a whole ordinary interval after the first).
     host.onFrame?.(frame());
+    clock.advance(ORDINARY_PICTURE_MS);
     host.onFrame?.(frame({ dataBase64: btoa('changed') }));
 
     // Assert
@@ -571,7 +575,7 @@ describe('browser viewer stream — downstream frames', () => {
     should(envelopesIn(downstream.sent)).have.length(0);
 
     // Act
-    clock.advance(16);
+    clock.advance(ORDINARY_PICTURE_MS);
 
     // Assert
     should(envelopesIn(downstream.sent).map(jpegTextOf)).eql([pixels]);
@@ -606,7 +610,7 @@ describe('browser viewer stream — downstream frames', () => {
 
     // Act
     downstream.result = undefined;
-    clock.advance(16);
+    clock.advance(ORDINARY_PICTURE_MS);
 
     // Assert
     should(downstream.sent).have.length(2);
