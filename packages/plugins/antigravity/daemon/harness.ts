@@ -61,6 +61,11 @@ export function antigravityHarness(
   channel?: AntigravityChannelSource,
   /** Whether an ACP ferret can sign in through the host login link (`HOST_LOGIN_LINKED`); tests name it. */
   hostLoginLinked: boolean = HOST_LOGIN_LINKED,
+  /**
+   * The one true sign that this machine is signed in: agy's own `usage` command answered with a limit (it spends nothing and no file of
+   * the person's home is opened). `yes` only then; every other answer is `unknown`, never `no` and never a guess of `yes`.
+   */
+  signedLook?: () => Promise<'yes' | 'unknown'>,
 ): Harness & TailFileHarness {
   const protocol = antigravityProtocolFact(hostLoginLinked);
   const homes = antigravityHomes(kernel);
@@ -234,8 +239,9 @@ export function antigravityHarness(
         return config().binary ?? 'agy';
       },
       signIn: 'machine',
-      // No look for now: only Runtimes and Logins may open a file of the person's own home (harnessFileGrant), so the page cannot tell and says so.
-      signedIn: async () => 'unknown',
+      // No file of the person's own home is opened here (only Runtimes and Logins may: harnessFileGrant). The sign is agy's own `usage` command:
+      // a limit it answers with means the machine is signed in. Without that answer the page cannot tell and says so.
+      signedIn: async () => (signedLook === undefined ? 'unknown' : await signedLook()),
       homeEnv: ANTIGRAVITY_HOME_ENV,
       detect: discover,
       // No package manager here, on purpose: setup downloads the pinned tarball and runs nothing from it. It never signs in:
