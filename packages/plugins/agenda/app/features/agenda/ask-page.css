@@ -741,6 +741,12 @@
   font-weight: 600;
   color: var(--muted);
 }
+.fy-ask-need__know-words {
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
 /* What a program wrote about its question (the command, folder, repository and number) stands in the need's card over the buttons, whole, broken into lines, never cut. */
 .fy-ask-need__facts {
   min-width: 0;
