@@ -521,16 +521,18 @@
       "table": "route",
       "key": "DELETE /v1/logins/changes/:changeId",
       "minimum": "operator",
-      "caller": "any",
+      "caller": "person",
       "capability": {
         "capability": "fleet",
-        "axis": "configure"
+        "axis": "configure",
+        "narrowing": true
       },
       "noStore": true,
       "guard": "none",
       "demand": {
         "capability": "fleet",
-        "axis": "configure"
+        "axis": "configure",
+        "narrowing": true
       }
     },
     {
