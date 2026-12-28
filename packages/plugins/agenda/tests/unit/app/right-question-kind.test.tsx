@@ -247,7 +247,9 @@ async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T
 
 /** Every other row sees a text that fits its box. */
 let restoreSizes: (() => void) | undefined;
-beforeEach(() => {
+beforeEach(async () => {
+  // The page exists only once something was mounted: a file run alone has none before its first row.
+  await (await mount(<span />)).unmount();
   restoreSizes = boxSizes(100);
 });
 afterEach(() => {
