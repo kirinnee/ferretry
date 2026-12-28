@@ -911,6 +911,29 @@ describe('the quiet bar and what was put off', () => {
     }
   });
 
+  it('reads again when the computer comes back after a gap, so an announcement missed meanwhile still shows its bar', async () => {
+    let held: RequestCard[] = [];
+    const kind: RequestKind = { list: async () => held, subscribe: () => () => undefined };
+    const mounted = await mount(<Machine daemon="m" kind={kind} />);
+    try {
+      await settle();
+      expect(bar()).toBeNull();
+      // The request is raised while the line is down: nothing announces it to this page, and nothing reads by itself.
+      held = [card('a')];
+      await settle();
+      expect(bar()).toBeNull();
+      // Back on line (the tab is shown again): the page reads again and the bar stands.
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      for (const start = Date.now(); Date.now() === start; ) {} // let the clock tick: the back-on-line moment is later than the opening
+      await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+      await settle();
+      expect(bar()?.textContent).toContain('Card a');
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+      await mounted.unmount();
+    }
+  });
+
   it('keeps a closed request closed after a reload, and a request raised later brings the bar back', async () => {
     const world = rig([card('a')]);
     let mounted = await mount(<Machine daemon="m" kind={world.kind} />);
