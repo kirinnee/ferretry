@@ -24,12 +24,12 @@ const kernel = () => ({
   spawn: bunSpawn({ PATH: process.env.PATH ?? '' }, () => undefined, {}, { PATH: process.env.PATH ?? '' }),
 });
 
+// The stand-in never ends by itself (it ignores SIGTERM and loops), so that the run answers at all is the proof that the kernel's
+// deadline ended it; no wall-clock bound is asserted (the test tiers forbid one here).
 test('a child that ignores SIGTERM and never answers is ended at the time limit, and the run answers nothing', async () => {
   const { dir, binary } = await program('trap "" TERM\nwhile true; do sleep 1; done');
-  const started = Date.now();
   const text = await runAgyUsage(kernel() as never, dir, milliseconds(400))(binary);
   expect(text).toBeUndefined();
-  expect(Date.now() - started).toBeLessThan(15_000);
 });
 
 test('a child that prints its answer and exits 0 is read whole, in the home it was given', async () => {
