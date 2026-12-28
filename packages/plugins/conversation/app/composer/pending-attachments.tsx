@@ -87,7 +87,7 @@ export function PendingAttachmentStrip({
   return (
     <ul
       aria-label="Attached files"
-      className="flex w-0 min-w-full list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b px-1.5 pb-1 pt-2"
+      className="flex w-0 min-w-full list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b pb-1 pl-4 pr-1.5 pt-4"
     >
       {entries.map(entry => {
         const encryption = isAttachmentEncryption(entry.view?.encrypted) ? entry.view.encrypted : undefined;
@@ -175,19 +175,22 @@ export function PendingAttachmentStrip({
             {held === undefined ? null : (
               <button
                 aria-label={`${labelOf(held.kind, held.number)}: put its mark in the message`}
-                className="absolute -left-1.5 -top-1.5 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-meta font-semibold leading-none text-accent-fg before:absolute before:-inset-3 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                // A 44 px place to touch (the touch floor makes every button at least that), the number drawn small inside it: 20 px.
+                className="group absolute -left-[26px] -top-[26px] z-0 inline-flex h-11 w-11 items-center justify-center focus-visible:outline-none"
                 data-attachment-number={held.number}
                 onClick={() => onMark?.(entry)}
                 title={`Put [${labelOf(held.kind, held.number)}] in your words`}
                 type="button"
               >
-                {held.number}
+                <span className="pointer-events-none relative z-[2] inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-meta font-semibold leading-none text-accent-fg group-focus-visible:ring-2 group-focus-visible:ring-accent">
+                  {held.number}
+                </span>
               </button>
             )}
             {openable ? (
               <button
                 aria-label={`Open ${plainName(entry.file.name)}`}
-                className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-control text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="relative z-[1] flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-control text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 onClick={() => onOpen?.(entry)}
                 title={entry.objectUrl ? 'View full screen' : 'Open in a new tab'}
                 type="button"
@@ -195,7 +198,7 @@ export function PendingAttachmentStrip({
                 {body}
               </button>
             ) : (
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">{body}</div>
+              <div className="relative z-[1] flex min-w-0 flex-1 items-center gap-1.5">{body}</div>
             )}
             {entry.status === 'ready' && encryption?.locked && onUnlock ? (
               <button
@@ -222,7 +225,7 @@ export function PendingAttachmentStrip({
             {entry.status === 'failed' || entry.status === 'deferred' ? (
               <button
                 aria-label={`Retry ${plainName(entry.file.name)}`}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
+                className="relative z-[1] inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
                 onClick={() => onRetry(entry)}
                 title="Retry upload"
                 type="button"
@@ -233,7 +236,7 @@ export function PendingAttachmentStrip({
             {entry.removable === false ? null : (
               <button
                 aria-label={`${entry.status === 'uploading' ? 'Cancel upload of' : 'Remove'} ${plainName(entry.file.name)}`}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
+                className="relative z-[1] inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
                 onClick={() => onRemove(entry)}
                 title={entry.status === 'uploading' ? 'Cancel the upload' : 'Remove file'}
                 type="button"
