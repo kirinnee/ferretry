@@ -119,6 +119,39 @@ export function lazyBoardDb(ports: {
     if (answer.ok || NOT_MADE.has(answer.error.kind)) silentSince = undefined;
     return answer;
   };
+  /** How much of the shared wait is left for a call that began at `began`. */
+  const silentLeft = (began: number): number => {
+    const now = ports.clock.nowMs();
+    // The computer's clock was set back: the silence begins now rather than lasting for that step.
+    if (silentSince !== undefined && silentSince > now) silentSince = now;
+    return (silentSince ?? began) + SILENT_WRITE_MS - now;
+  };
+  /**
+   * A read that got no answer is asked again for the same wait a write has, so the reads that stand before a save (the task, the comments) do not give
+   * up after 2 s while the write behind them would have waited 15 s: a save refused at once with "cannot be read" was one of these. A read changes
+   * nothing, so asking again is always safe.
+   */
+  const asked = async <T>(
+    run: (options: CallOptions | undefined) => Promise<DbResult<T>>,
+    options: CallOptions | undefined,
+  ): Promise<DbResult<T>> => {
+    const began = ports.clock.nowMs();
+    const first = heard(await run(options));
+    if (first.ok || first.error.kind !== 'timeout') return first;
+    silentSince = Math.min(silentSince ?? began, began);
+    for (;;) {
+      const left = silentLeft(began);
+      if (left <= WRITE_AGAIN_MS) return first;
+      await ports.clock.sleep(milliseconds(WRITE_AGAIN_MS));
+      const again = heard(
+        await run({
+          ...options,
+          deadlineMs: Math.min(options?.deadlineMs ?? DB_LIMITS.deadlineMs, left - WRITE_AGAIN_MS),
+        }),
+      );
+      if (again.ok || again.error.kind !== 'timeout') return again;
+    }
+  };
   /**
    * A write whose wait ran out may have been made: its answer is what is missing. So the very same write is sent again: its request id stands in the
    * file's own transaction, so it is made once. Found there WITH THIS WRITE'S OWN RESULT after our try without an answer, it is ours and told as made.
@@ -139,10 +172,7 @@ export function lazyBoardDb(ports: {
     if (first.ok || first.error.kind !== 'timeout') return first;
     silentSince = Math.min(silentSince ?? began, began);
     for (;;) {
-      const now = ports.clock.nowMs();
-      // The computer's clock was set back: the silence begins now rather than lasting for that step.
-      if (silentSince !== undefined && silentSince > now) silentSince = now;
-      const left = (silentSince ?? began) + SILENT_WRITE_MS - now;
+      const left = silentLeft(began);
       if (left <= WRITE_AGAIN_MS) return first;
       await ports.clock.sleep(milliseconds(WRITE_AGAIN_MS));
       const again = await once(Math.min(DB_LIMITS.deadlineMs, left - WRITE_AGAIN_MS));
@@ -156,11 +186,11 @@ export function lazyBoardDb(ports: {
   return {
     read: async (sql, params, options) => {
       const db = await open();
-      return db.ok ? heard(await db.value.read(sql, params, options)) : db;
+      return db.ok ? await asked(within => db.value.read(sql, params, within), options) : db;
     },
     page: async (sql, params, options) => {
       const db = await open();
-      return db.ok ? heard(await db.value.page(sql, params, options)) : db;
+      return db.ok ? await asked(within => db.value.page(sql, params, within), options) : db;
     },
     claim: async (limit, leaseMs, options) => {
       const db = await open();
