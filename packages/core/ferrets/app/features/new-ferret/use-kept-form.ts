@@ -136,6 +136,7 @@ export function useKeptForm(options: {
   const lastRuntime = useRef(draft.runtime);
   if (draft.runtime !== '') lastRuntime.current = draft.runtime;
   const [refused, setRefused] = useState(false);
+  const refusedNow = useRef(false);
   const [startedBefore, setStartedBefore] = useState<string | null>(null);
   const { prompt, title, folder, folderExact, ...chosen } = draft;
 
@@ -144,6 +145,7 @@ export function useKeptForm(options: {
     if (over.current) return;
     if (!sending && prompt.trim() === '' && title.trim() === '') {
       dropForm(daemon, id);
+      refusedNow.current = false;
       setRefused(false);
       return;
     }
@@ -160,7 +162,11 @@ export function useKeptForm(options: {
       ...(latest.current.fileCount > 0 ? { files: latest.current.fileCount } : {}),
       ...(pending === undefined || keepableAttempt(pending) === undefined ? {} : { attempt: keepableAttempt(pending) }),
     });
-    setRefused(!kept);
+    // Only a CHANGE is an update: the same answer at every key would draw the page once more per key.
+    if (refusedNow.current !== !kept) {
+      refusedNow.current = !kept;
+      setRefused(!kept);
+    }
   };
 
   const latest = useRef({ write, prompt, title, fileCount, onStartedBefore: options.onStartedBefore });
