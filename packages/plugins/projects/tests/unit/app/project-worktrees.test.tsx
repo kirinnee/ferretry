@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import { ProjectWorktrees } from '../../../app/features/worktrees/project-worktrees.tsx';
+import { projectsStoreFor } from '../../../app/views/context.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { AtTab } from './support/at-tab.tsx';
 import { type Call, clickEvent, emit, PROJECT, refusal, SWITCH_OFF, scripted } from './support/client.ts';
@@ -50,6 +51,44 @@ const ready = async (mounted: Mounted): Promise<void> =>
   );
 
 describe('the project page: Branches & worktrees (F-120, F-121)', () => {
+  it('reads each repository once however often the page is drawn or the same record is read again; a changed record is read anew', async () => {
+    const calls: Call[] = [];
+    let record: ProjectInfo = TWO;
+    // The daemon's answer is new objects every time, as over the wire.
+    const client = page({ 'GET /v1/projects': () => [structuredClone(record)] }, calls);
+    const mounted = await open(client);
+    await ready(mounted);
+    const again = async (): Promise<void> => {
+      await interact(async () => void (await projectsStoreFor(client).refresh()));
+      await interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+    };
+    const asked = (): (string | undefined)[] =>
+      calls.filter(call => call.route === LIST).map(call => call.query?.commonDir);
+    for (let drawing = 0; drawing < 3; drawing += 1) await again();
+    expect(calls.filter(call => call.route === 'GET /v1/projects').length).toBeGreaterThanOrEqual(4);
+    expect(asked()).toEqual(['/work/ferretry/site/.git', '/work/ferretry/docs/.git']);
+
+    // A repository that was added shows, and is read.
+    record = ProjectInfoSchema.parse({
+      ...TWO,
+      repos: [...(TWO.repos ?? []), { path: 'tools', remote: 'https://github.com/fake-org/tools', provider: 'github' }],
+    });
+    await again();
+    await settleUntil(
+      () => mounted.container.querySelectorAll('[data-project-worktree-state="ready"]').length === 3,
+      'the added repository',
+      interact,
+    );
+    expect(asked()).toContain('/work/ferretry/tools/.git');
+
+    // The project's folder moved: every repository is asked for at its new place.
+    record = ProjectInfoSchema.parse({ ...TWO, path: '/work/moved' });
+    await again();
+    await settleUntil(() => asked().includes('/work/moved/docs/.git'), 'the new place', interact);
+    expect(asked()).toContain('/work/moved/site/.git');
+    await mounted.unmount();
+  });
+
   it('with 100 repositories never more than twelve lists are being read at once, so a Send always has a place', async () => {
     let live = 0;
     let most = 0;
