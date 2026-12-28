@@ -1,6 +1,7 @@
 import { type AnalyticsModelAliasGroup, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
 import type { SessionSpend } from '../../../contract/index.ts';
 import { callGapCode, isMissingPriceReason, unpricedModelOf } from '../context/call-cost.ts';
+import { INCOMPLETE_USAGE_NOTE } from '../context/fold-state.ts';
 import type { AnalyticsTranscriptFold } from './turn-fold.ts';
 
 /**
@@ -57,6 +58,11 @@ export function foldFromSpend(
     ![spend.outputTokens, write].every(Number.isSafeInteger)
   )
     return { usage: { kind: 'refused', reason: 'ambiguous_token_accounting' }, activity: none };
+  // Only the price is in doubt when the read was whole, or when a tool's report states every token and just no split of its cache
+  // writes. Any other floor (a damaged record, an earlier conversation, a last line still being written) may lack tokens.
+  const wholeTokens =
+    spend.status === 'read' ||
+    (whole.toolReport === true && whole.again !== true && spend.note === INCOMPLETE_USAGE_NOTE);
   const identity = normalizeAnalyticsModelIdentity(whole.model, aliasGroups);
   const unpricedModel = spend.cost.unpricedCalls > 0 ? unpricedModelOf(spend.cost.why) : undefined;
   return {
@@ -83,7 +89,7 @@ export function foldFromSpend(
           ? {}
           : { unpriced: { model: unpricedModel, reason: callGapCode(spend.cost.why) } }),
       },
-      ...(floor ? { floor: true as const } : {}),
+      ...(floor ? { floor: true as const, ...(wholeTokens ? { wholeTokens: true as const } : {}) } : {}),
       ...(spend.cost.unpricedCalls > 0 && isMissingPriceReason(spend.cost.why) ? { unpriced: true as const } : {}),
       ...(floor && whole.again === true ? { again: true as const } : {}),
     },

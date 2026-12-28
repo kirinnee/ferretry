@@ -9,6 +9,7 @@ import {
   isCurrentRulesSignature,
   floorSignature,
   isFloorSignature,
+  lacksTokensSignature,
   sameSignature,
   decideAnalyticsIndexSchema,
   type AnalyticsIndexShape,
@@ -233,6 +234,18 @@ describe('the floor stamp', () => {
   it('never makes a signature of another pass the same, nor a bare or carried one a floor', () => {
     should(sameSignature(floorSignature(plain), `${plain}x`)).be.false();
     should(sameSignature(undefined, plain)).be.false();
+    // A floor whose tokens are all there says so; it is the same pass, and still a floor of the current rules.
+    const floor = floorSignature(plain);
+    const whole = floorSignature(plain, true);
+    // A build from before this stamp reads it as a floor of the current rules too.
+    should(whole.startsWith('r2f:w:')).be.true();
+    should([floor, whole, plain].map(lacksTokensSignature)).eql([true, false, false]);
+    should([isFloorSignature(whole), isCurrentRulesSignature(whole), sameSignature(whole, plain)]).eql([
+      true,
+      true,
+      true,
+    ]);
+    should(sameSignature(whole, floor)).be.true();
     should(floorSignature('0123abcd')).equal('0123abcd');
     should(isFloorSignature(`${CARRIED_SIGNATURE_PREFIX}0123abcd`)).be.false();
   });

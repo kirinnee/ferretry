@@ -1,6 +1,7 @@
 import type { AnalyticsIndexStatus, AnalyticsModelAliasGroup, AnalyticsRawSession } from '../../../contract/index.ts';
 import { type AnalyticsIngestRefusal, gateAnalyticsIngest } from './ingest.ts';
 import { withCostEvidence } from './cost-evidence.ts';
+import { highestCostOf } from './highest-cost.ts';
 import { type AnalyticsPricingRate, analyticsCatalogAliasGroups } from './pricing.ts';
 import { deriveAnalyticsSessionRecord, type FinishedAnalyticsSession } from './session-record.ts';
 import {
@@ -437,6 +438,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     return this.parts.store.rows().map(row => row.raw);
   }
 
+  /** The most a row can have cost at the prices of the last pass ({@link highestCostOf}); `null` when nobody can say, or before a pass. */
+  highestCostOf(row: AnalyticsRawSession): number | null {
+    return this.catalog === undefined ? null : highestCostOf(row, this.catalog, this.parts.clock.now());
+  }
+
   /** The stored rows and an honest account of what they are. */
   read(): AnalyticsIndexRead {
     const status = this.parts.store.status();
@@ -449,7 +455,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
         // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
         .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
-        .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true } : row)),
+        .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true, lacksTokens: true } : row)),
       status: {
         schemaVersion: status.schemaVersion,
         sessions: status.sessions,
@@ -784,7 +790,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         finishedAt: entry.session.finishedAt,
         usageRefusal: fold.kind === 'refused' ? fold.reason : null,
         pricing: derived.pricing,
-        signature: fold.kind === 'usage' && fold.floor === true ? floorSignature(entry.signature) : entry.signature,
+        signature:
+          fold.kind === 'usage' && fold.floor === true
+            ? floorSignature(entry.signature, fold.wholeTokens === true)
+            : entry.signature,
         ingestedAt: this.parts.clock.now(),
       },
     };

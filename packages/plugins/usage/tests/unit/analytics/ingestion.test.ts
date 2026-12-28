@@ -23,6 +23,7 @@ import { ANALYTICS_INDEX_SCHEMA_VERSION, CARRIED_SIGNATURE_PREFIX } from '../../
 import { foldAnalyticsTurns, type TurnEvidence } from '../../../daemon/lib/analytics/turn-fold.ts';
 import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
+import { storedSession } from '../../support/analytics-fixtures.ts';
 
 /**
  * The ingestion pass, over a store held in memory.
@@ -1620,6 +1621,41 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
   });
 
+  for (const wholeTokens of [true, false])
+    it(`should read a floor ${wholeTokens ? 'whose tokens are all there' : 'that may lack tokens'} once, and say which it is`, async () => {
+      let reads = 0;
+      const test = harness(
+        [candidate({ id: 's1' })],
+        async () => readEvidence([usageEvent('claude-opus-5', 1_000, 500)]),
+        {
+          folds: {
+            foldFor: async (_id, aliasGroups) => {
+              reads += 1;
+              const fold = foldAnalyticsTurns(readEvidence([usageEvent('claude-opus-5', 1_000, 500)]), aliasGroups);
+              if (fold.usage.kind !== 'usage') throw new Error('expected usage');
+              const mark = wholeTokens ? { wholeTokens: true as const } : {};
+              return { ...fold, usage: { ...fold.usage, floor: true as const, ...mark } };
+            },
+          },
+        },
+      );
+      await test.service.ingest();
+      const [row] = test.service.read().rows;
+      should([row?.atLeast, row?.lacksTokens]).eql([true, wholeTokens ? undefined : true]);
+      // The same pass again: the stamp is no reason to read a transcript twice.
+      should((await test.service.ingest()).unchanged).equal(1);
+      should(reads).equal(1);
+      // The most it can have cost is made of the prices of the last pass (1,000 input at 15, 500 output at 75 USD per million).
+      should(row === undefined ? null : test.service.highestCostOf(row)).equal(52_500);
+    });
+
+  it('should say nothing about the most a ferret can have cost before the prices were read', async () => {
+    const test = harness([candidate({ id: 's1' })], async () =>
+      readEvidence([usageEvent('claude-opus-5', 1_000, 500)]),
+    );
+    should(test.service.highestCostOf(storedSession().raw)).be.null();
+  });
+
   for (const catalog of ['unchanged', 'changed', 'missing'] as const) {
     // A carried row's old dollars were the price of its day (an edit must not rewrite last month). With the dollars and the tokens of ONE
     // reading (Context's fold prices every request at today's catalog in the same read), a re-fold that succeeds replaces both: keeping the
@@ -1718,5 +1754,7 @@ describe('a proven row is never replaced by a smaller read of the same session',
     should(read?.keepsOldPrice).equal(true);
     // What was spent after the stored end time is not in the row: it says so.
     should(read?.atLeast).equal(true);
+    // What it spent since is in no token the row holds: nobody can say the most it cost.
+    should(read?.lacksTokens).equal(true);
   });
 });
