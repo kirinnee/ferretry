@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLAUDE_SIGNAL_HOOKS } from '../../daemon/lib/harness/signal-hook.ts';
-import { FERRET_SESSIONS_FOLDER } from '@ferretry/core-ferrets/contract';
+import { FERRET_SESSIONS_FOLDER, taskAskCommand } from '@ferretry/core-ferrets/contract';
+import { fakeDaemon, runHook } from '../support/signal-hook.ts';
 
 const binary = process.env.CLAUDE_TASK_HOOK_BINARY;
 const USER = 'HAND_OVER_PROOF';
@@ -217,4 +218,35 @@ describe.skipIf(binary === undefined)('task hooks on Claude Code 2.1.353', () =>
     expect(result.out).toContain('permission_denials');
     expect(result.out).toContain('Bash');
   }, 120_000);
+});
+
+describe('the time of the task hook', () => {
+  test('a command that hands nothing over is read in milliseconds', async () => {
+    const elapsed: number[] = [];
+    for (let n = 0; n < 50; n++) {
+      const start = performance.now();
+      await runHook(taskAskCommand('hand-over'), {}, { stdin: '{"tool_input":{"command":"cat README.md"}}' });
+      elapsed.push(performance.now() - start);
+    }
+    elapsed.sort((a, b) => a - b);
+    console.info(`task hook elapsed: median=${elapsed[25]?.toFixed(2)}ms p95=${elapsed[47]?.toFixed(2)}ms`);
+    // The start of a process on a loaded host or a Mac can dominate the local look.
+    expect(elapsed[25]).toBeLessThan(200);
+  });
+  test('a daemon that never answers holds a hand-over for two seconds', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'task-hook-late-'));
+    const daemon = await fakeDaemon(home, () => new Promise<Response>(() => {}));
+    try {
+      const start = performance.now();
+      const env = { FY_HOME: home, FY_SESSION_TOKEN: 'fys_made-up-token' };
+      const result = await runHook(taskAskCommand('hand-over'), env, {
+        stdin: '{"tool_input":{"command":"git push"}}',
+      });
+      expect(result.code).toBe(0);
+      expect(performance.now() - start).toBeLessThan(3_000);
+    } finally {
+      daemon.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });

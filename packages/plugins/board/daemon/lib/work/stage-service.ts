@@ -42,6 +42,7 @@ import {
   formatTaskRef,
   namedOnNote,
   putOnNote,
+  isPlanOwed,
   isTerminalStage,
   kindOfUntil,
   MAX_TASK_NOTE_LENGTH,
@@ -85,7 +86,6 @@ import {
   readyForTriage,
   heldAbove,
   heldAboveSentence,
-  isPlanOwed,
   isTinyReady,
   tinyPromotion,
   waitsSentence,
@@ -809,7 +809,7 @@ export class WorkService {
             tinyNow && isTinyReady(begun) && begun.work.triage !== undefined
               ? { ...begun, work: { ...begun.work, triage: { ...begun.work.triage, quick: true as const } } }
               : begun;
-          // Its triage put it there: a ferret that still says so by hand is right, and nothing is written.
+          // Its triage put it there: the owner who says so by hand, or a ferret that read it before that triage, is right, and nothing is written.
           if (
             request.stage === 'spec' &&
             request.discovery === undefined &&

@@ -29,7 +29,7 @@ const AWAY = '{"systemMessage":"Ferretry did not answer, so this went through wi
 const TOKEN = 'fys_made-up-token';
 
 // Both harnesses run the same shell contract; the Codex twin also moves PATH to the fixed system folders.
-function taskHookCases(make: typeof taskAskCommand) {
+function taskHookCases(make: (event: 'prompt' | 'hand-over', firstOnPath?: string) => string) {
   describe('a task ask through the real shell and Unix socket', () => {
     test.each(HAND_OVER_COMMANDS)('asks only the event word for %s', async command => {
       const home = await mkdtemp(join(tmpdir(), 'task-hook-'));
@@ -192,18 +192,61 @@ function taskHookCases(make: typeof taskAskCommand) {
         await rm(home, { recursive: true, force: true });
       }
     });
-    test('limits a late daemon to two seconds and allows the command', async () => {
+    describe.each([
+      ['ends with an error', 'exit 2'],
+      ['is killed', 'kill -9 $$'],
+      ['says something else', 'echo yes; echo 200; exit 2'],
+    ])('a tool of the computer that %s', (_how, script) => {
+      test.each([
+        ['sed', ''],
+        ['git', ''],
+        ['curl', `${AWAY}\n`],
+      ])('lets the commit go: %s', async (tool, out) => {
+        const home = await mkdtemp(join(tmpdir(), 'task-hook-tool-'));
+        const daemon = await fakeDaemon(home, async () => new Response(DENY));
+        try {
+          await writeFile(join(home, tool), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+          const env = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN };
+          const stdin = '{"tool_input":{"command":"git commit -m x"}}';
+          expect(await runHook(make('hand-over', home), env, { stdin })).toEqual({ code: 0, out, err: '' });
+          expect(daemon.seen).toEqual([]);
+        } finally {
+          daemon.stop();
+          await rm(home, { recursive: true, force: true });
+        }
+      });
+    });
+    test.each([
+      ['hand-over', 'esac', 'esca'],
+      ['prompt', 'then', 'thne'],
+    ] as const)('a shell that cannot read the text of a %s stops nothing', async (event, word, broken) => {
+      const home = await mkdtemp(join(tmpdir(), 'task-hook-text-'));
+      const daemon = await fakeDaemon(home, async () => new Response(DENY));
+      try {
+        const env = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN };
+        const stdin = '{"tool_input":{"command":"git commit -m x"}}';
+        // Exit 2 is "blocked" to a harness, and it is what a shell ends with at text it cannot read.
+        expect(await runHook(make(event).replaceAll(word, broken), env, { stdin })).toEqual({
+          code: 0,
+          out: '',
+          err: '',
+        });
+      } finally {
+        daemon.stop();
+        await rm(home, { recursive: true, force: true });
+      }
+    });
+    // The limit itself stands in the text (below); that it is two seconds is measured in tests/realworld/task-hook.test.ts.
+    test('waits for a late daemon no longer than its limit and allows the command', async () => {
       const home = await mkdtemp(join(tmpdir(), 'task-hook-late-'));
       const daemon = await fakeDaemon(home, () => new Promise<Response>(() => {}));
       try {
-        const start = performance.now();
         const result = await runHook(
           make('hand-over'),
           { FY_HOME: home, FY_SESSION_TOKEN: TOKEN },
           { stdin: '{"tool_input":{"command":"git commit"}}' },
         );
         expect(result).toEqual({ code: 0, out: `${AWAY}\n`, err: '' });
-        expect(performance.now() - start).toBeLessThan(3_000);
       } finally {
         daemon.stop();
         await rm(home, { recursive: true, force: true });
@@ -226,6 +269,10 @@ function taskHookCases(make: typeof taskAskCommand) {
       expect(command).not.toMatch(/:all;/u);
       expect(command).toContain(':all\n');
       expect(command).toContain('b all\n}');
+      // bash 3.2 (a Mac's sh) cannot read a `case` inside $( ).
+      expect(command).toContain('| inspect)');
+      // The added text of `a`, `i` and `c` ends without a new line in a Mac's sed.
+      expect(command).not.toMatch(/\n[aic]\\\n/u);
       expect(command).toContain('--connect-timeout 1 --max-time 2');
       expect(command).toContain('curl --disable --config -');
     });
@@ -262,20 +309,16 @@ function taskHookCases(make: typeof taskAskCommand) {
       const result = await runHook(make('hand-over'), awayEnv, { stdin: JSON.stringify({ tool_input: { command } }) });
       expect(result).toEqual({ code: 0, out: `${AWAY}\n`, err: '' });
     });
-    test('measures the reading command path', async () => {
-      const elapsed: number[] = [];
-      for (let n = 0; n < 50; n++) {
-        const start = performance.now();
-        await runHook(make('hand-over'), {}, { stdin: '{"tool_input":{"command":"cat README.md"}}' });
-        elapsed.push(performance.now() - start);
-      }
-      elapsed.sort((a, b) => a - b);
-      console.info(`task hook elapsed: median=${elapsed[25]?.toFixed(2)}ms p95=${elapsed[47]?.toFixed(2)}ms`);
-      // Keep the measured number visible; process startup on a loaded host or macOS can dominate the local look.
-      expect(elapsed[25]).toBeLessThan(200);
-    });
   });
 }
-describe('Claude shell', () => taskHookCases(taskAskCommand));
+describe('Claude shell', () =>
+  taskHookCases((event, first) =>
+    taskAskCommand(event, first === undefined ? undefined : `${first}:${process.env.PATH ?? '/usr/bin:/bin'}`),
+  ));
 describe('Codex system shell', () =>
-  taskHookCases(event => taskAskCommand(event, '/usr/bin:/bin:/run/current-system/sw/bin')));
+  taskHookCases((event, first) =>
+    taskAskCommand(
+      event,
+      [...(first === undefined ? [] : [first]), '/usr/bin:/bin:/run/current-system/sw/bin'].join(':'),
+    ),
+  ));
