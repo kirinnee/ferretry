@@ -214,7 +214,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       '--file',
       changed,
       '--still-true',
-      'about,where,context,recommended,options',
+      'overview,recommended,options',
     ]);
     expect(put.code, put.err).toBe(0);
     const stale = await call('answer_attention', { item: lamp, answer: 'Red' });
