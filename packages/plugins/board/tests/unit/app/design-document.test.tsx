@@ -495,9 +495,14 @@ describe('a task’s design', () => {
 const eyes = (() => {
   const real = globalThis.IntersectionObserver;
   let watchers: { readonly tell: (seen: boolean) => void }[] = [];
+  let margins: string[] = [];
   class Screen {
     readonly own: { readonly tell: (seen: boolean) => void };
-    constructor(back: (entries: readonly { readonly isIntersecting: boolean }[]) => void) {
+    constructor(
+      back: (entries: readonly { readonly isIntersecting: boolean }[]) => void,
+      options?: { readonly rootMargin?: string },
+    ) {
+      margins.push(options?.rootMargin ?? '');
       this.own = { tell: seen => back([{ isIntersecting: seen }]) };
     }
     observe(): void {
@@ -510,12 +515,14 @@ const eyes = (() => {
   return {
     open: () => {
       watchers = [];
+      margins = [];
       (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = Screen;
     },
     close: () => {
       globalThis.IntersectionObserver = real;
     },
     watching: () => watchers.length,
+    margins: (): readonly string[] => margins,
     end: async (seen: boolean, forMs = END_SEEN_MS) => {
       await interact(() => {
         for (const each of [...watchers]) each.tell(seen);
@@ -549,6 +556,7 @@ describe('what is new for the reader', () => {
       { page: 'b', sha: sha(OLD), at: AT },
     ];
     const w = world(design(3, { a: 'a', b: NEW, c: 'c' }, { reads }), ['a', OLD, NEW, 'c']);
+    w.versions.set(2, design(2, { a: 'a', b: OLD }));
     await show(w);
     expect(marks()).toEqual(['changed', 'new']);
     expect(find('[data-read-count]').textContent).toBe('You have read 1 of 3 pages.');
@@ -619,6 +627,7 @@ describe('what is new for the reader', () => {
 
   it('is not taken for read while the app is behind, or when the computer did not hear it', async () => {
     const w = world(design(3, { a: 'a', b: 'b' }, { reads: [{ page: 'b', sha: sha('b'), at: AT }] }), ['a', 'b']);
+    w.versions.set(2, design(2, { b: 'b' }));
     await show(w);
     let inFront = 'hidden';
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => inFront });
@@ -661,8 +670,57 @@ describe('what is new for the reader', () => {
     // The daemon’s answer was on its way before the page was read.
     w.now = design(4, { a: 'a2', b: 'b' });
     await again(w, { stamp: 's2' });
+    w.versions.set(3, design(3, { a: 'a', b: 'b' }));
     await press(must(button('Read version 4'), 'read it'));
-    expect(marks()).toEqual(['changed', 'new']);
+    await settle();
+    // The other page is not read yet, and it is the page it was: the count names it, "new" would not be true of it.
+    expect(marks()).toEqual(['changed']);
+  });
+
+  it('is said of no page of a first version, and of none when the version before cannot be asked', async () => {
+    const reads = [{ page: 'a', sha: sha('a'), at: AT }];
+    await show(world(design(1, { a: 'a', b: 'b' }, { reads }), ['a', 'b']));
+    expect(marks()).toEqual([]);
+    expect(find('[data-read-count]').textContent).toBe('You have read 1 of 2 pages.');
+    await view?.unmount();
+    await show(world(design(2, { a: 'a', b: 'b' }, { reads }), ['a', 'b']));
+    expect(marks()).toEqual([]);
+  });
+
+  it('has the count, the next page and the yes at the foot of its own view, and none of it where the host says the yes', async () => {
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w);
+    const foot = find('[data-foot] .fy-work-doc__actions');
+    expect(foot.textContent).toContain('You have read 0 of 2 pages.');
+    expect(foot.textContent).toContain('Approve version 2');
+    await press(find('.fy-work-doc__next'));
+    expect(find('[data-doc-page]').dataset.docPage).toBe('b');
+    expect(document.querySelector('.fy-work-doc__next')).toBeNull();
+    // A version that came meanwhile takes the place at the foot: there is no yes to this one any more.
+    w.now = design(3, { a: 'a', b: 'c' });
+    await again(w, { stamp: 's2' });
+    expect(document.querySelector('[data-foot]')).toBeNull();
+    expect(find('[data-newer]').textContent).toContain('Version 3 came while you read version 2.');
+    await view?.unmount();
+    await show(world(design(2, { a: 'a', b: 'b' }), ['a', 'b']), { approve: 'host' });
+    expect(document.querySelector('[data-foot], .fy-work-doc__next')).toBeNull();
+  });
+
+  it('does not take an end behind the foot for read: it asks again for the room above it', async () => {
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w);
+    const at = (element: HTMLElement, top: number, bottom: number): void => {
+      element.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+    };
+    at(find('.fy-work-doc__actions'), 700, 800);
+    at(find('.fy-work-doc__end'), 750, 751);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    expect(eyes.margins().at(-1)).toBe(`0px 0px -${String(window.innerHeight - 700)}px 0px`);
+    // Scrolled on: it stands above the foot now.
+    at(find('.fy-work-doc__end'), 600, 601);
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:a']);
   });
 });
 
