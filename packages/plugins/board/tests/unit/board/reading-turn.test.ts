@@ -59,6 +59,46 @@ describe('a turn that only read', () => {
     ).toBe('answered');
   });
 
+  const TEXT = "type: got-it\ntitle: It's on Tuesdays; $5 `a`\nrm -rf docs";
+  it.each([
+    `fy agenda add --file - <<'E'\n${TEXT}\nE`,
+    `fy agenda put A1 --file - <<'ITEM'\n${TEXT}\nITEM\nfy agenda all`,
+    `f=/tmp/a/item.yaml\ncat > $f <<'E'\n${TEXT}\nE\nfy agenda add --file $f; fy agenda all`,
+    `f="/tmp/a/item.yaml"; cat > "\${f}" <<"E"\n${TEXT}\nE\nfy agenda add --file "$f"`,
+    `cd /tmp/a/pad && cat > a.yaml <<'E'\n${TEXT}\nE\nfy agenda add --file a.yaml`,
+    `cat > /tmp/a.yaml <<'E'\n${TEXT}\nE\ncat > /tmp/b.yaml <<'E'\n${TEXT}\nE\nfy agenda add --file /tmp/a.yaml && fy agenda add --file=/tmp/b.yaml`,
+  ])('should count its own item, however the text comes to it: %s', command => {
+    expect(cameTo(bash(command), ANSWER)).toBe('answered');
+  });
+
+  it.each([
+    `fy agenda add --file - <<E\n${TEXT}\nE`,
+    `fy agenda add --file - <<'E'\n${TEXT}\nE\nrm docs/fruit.md`,
+    `fy agenda add --file - <<'E'\nE\nrm a\nE`,
+    `fy agenda add --file - <<'E' && ./build.sh\na\nE`,
+    `f=/etc/x\ncat > $f <<'E'\na\nE\nfy agenda add --file $f`,
+    `f=$HOME/x\ncat > $f <<'E'\na\nE\nfy agenda add --file $f`,
+    `f=/tmp/../etc/x\ncat > $f <<'E'\na\nE\nfy agenda add --file $f`,
+    `f=/tmp/x; f=/tmp/y; cat > $f <<'E'\na\nE\nfy agenda add --file $f`,
+    'f=/tmp/x fy new list',
+    `f=/tmp/x\ncat > $f <<'E' && ./build.sh\na\nE\nfy agenda add --file $f`,
+    `cat > /tmp/a.sh <<'E'\nfy agenda add --file /tmp/a.sh\nrm a\nE`,
+    `f=/tmp/x; f=/etc/x; cat > $f <<'E'\na\nE\nfy agenda add --file $f`,
+    `cd /tmp/x && cat > ../../y <<'E'\na\nE\nfy agenda add --file ../../y`,
+    `cd /tmp/x && cd /work && cat > y <<'E'\na\nE\nfy agenda add --file y`,
+    `cat > y <<'E'\na\nE\nfy agenda add --file y`,
+    `cat > /tmp/a.sh <<'E'\nrm a\nE\nsh /tmp/a.sh`,
+    `cat > /tmp/a.sh <<'E'\nrm a\nE\nfy agenda all`,
+  ])('should count as work what is not surely that text: %s', command => {
+    expect(cameTo(bash(command), ANSWER)).toBe('worked');
+  });
+
+  it('should know the file again by its name when the item is made in a later command', () => {
+    const written = bash("cd /tmp/a/pad && cat > a.yaml <<'E'\ntype: got-it\nE");
+    expect(cameTo(written, bash('fy agenda add --file a.yaml'), ANSWER)).toBe('answered');
+    expect(cameTo(written, bash('fy agenda add --file b.yaml'), ANSWER)).toBe('worked');
+  });
+
   it('should count the same item written anew for a second question, as the instructions say it', () => {
     const file = '/tmp/claude-1000/item-A1.yaml';
     const steps = [
