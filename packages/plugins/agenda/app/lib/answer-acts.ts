@@ -39,7 +39,8 @@ export const RAISERS_THAT_ACT: Readonly<Record<string, ActingRaiser>> = {
   },
   'git-accounts': {
     types: ['yesno', 'permission'],
-    proof: 'plugins/git-accounts/daemon/features/merge-consent/resolver.ts:285 registerSource (merge consent)',
+    proof:
+      'plugins/git-accounts/daemon/features/owner-question/owner-question.ts:165 registerSource (merge consent, Ask me)',
   },
   create: {
     types: ['permission'],
