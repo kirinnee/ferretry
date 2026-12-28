@@ -370,6 +370,10 @@ because the fleet, the filesystem and the board all move while a transcript sits
 An unproved token stays plain text. This is not a degraded state: it is the only honest one. A link
 that goes nowhere costs the reader a tap and their trust.
 
+In a text that a person approves (a plan, a request: the surface wraps it in `AddressesStay`) a proved token stays the letters
+it was written with, open or gone, and its title says no given name. A file, a shell or a page is named by somebody, and that
+name must not stand in the sentence a person says yes to. The press opens the same thing as anywhere else.
+
 What "proved" means per kind:
 
 | Kind         | Proof                                                                                                                                                                                                                                                     |
