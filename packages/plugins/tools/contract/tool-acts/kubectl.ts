@@ -578,10 +578,47 @@ function scopeOf(words: readonly string[], files: readonly string[]): ActScope {
   return parts.every(part => NAMESPACED_KINDS.has(part)) ? 'namespace' : 'unsure';
 }
 
-/** Whether a yes for this command is once only: it starts a program inside (or opens a way in for one), or it gives rights. */
+/** Kinds that START a program when created: `create job x --image=y -- any command` runs it, just as `run` does. */
+const WORKLOAD_KINDS: ReadonlySet<string> = new Set([
+  'pod',
+  'pods',
+  'po',
+  'job',
+  'jobs',
+  'cronjob',
+  'cronjobs',
+  'cj',
+  'deployment',
+  'deployments',
+  'deploy',
+  'statefulset',
+  'statefulsets',
+  'sts',
+  'daemonset',
+  'daemonsets',
+  'ds',
+  'replicaset',
+  'replicasets',
+  'rs',
+]);
+/** Verbs that rewrite a thing whole (its content may carry an image or a command): once only, the command shown whole. */
+const REWRITES: ReadonlySet<string> = new Set(['patch', 'edit', 'replace']);
+/** What `set` changes that decides which program runs. */
+const SET_PROGRAM: ReadonlySet<string> = new Set(['image', 'env', 'serviceaccount', 'subject']);
+
+/**
+ * Whether a yes for this command is once only: it starts a program inside, opens a way in for one, starts a workload, rewrites a thing
+ * whole (an image or a command can ride in it), changes what a workload runs as, or gives rights. Left to "the next 3": scale, rollout
+ * restart, label, annotate, cordon, uncordon, taint, expose, autoscale.
+ */
 function onceOnlyWords(words: readonly string[]): boolean {
   const verb = words[0];
   if (verb === undefined) return false;
-  if (RUNS_PROGRAMS.has(verb)) return true;
-  return CHANGE_VERBS.has(verb) && kindParts(words).some(part => RIGHTS_KINDS.has(part));
+  if (RUNS_PROGRAMS.has(verb) || REWRITES.has(verb)) return true;
+  if (verb === 'set') return words[1] === undefined || SET_PROGRAM.has(words[1]);
+  if (!CHANGE_VERBS.has(verb)) return false;
+  const parts = kindParts(words);
+  return (
+    parts.some(part => RIGHTS_KINDS.has(part)) || (verb === 'create' && parts.some(part => WORKLOAD_KINDS.has(part)))
+  );
 }

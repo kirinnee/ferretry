@@ -114,9 +114,16 @@ describe('three small ones from the readers', () => {
       ['create', 'clusterrolebinding', 'x', '--clusterrole=admin', '--group=g'],
       ['create', 'role', 'x', '--verb=get', '--resource=pods'],
       ['apply', 'role/x'],
+      ['create', 'job', 'x', '--image=y', '--', 'any', 'command'],
+      ['create', 'cronjob', 'x', '--image=y', '--schedule=* * * * *'],
+      ['create', 'deployment', 'x', '--image=y'],
+      ['patch', 'deploy/x', '-p', '{}'],
+      ['set', 'image', 'deploy/x', 'c=other'],
     ])
       expect(outcome(args)).toMatchObject({ ask: { longer: false } });
     expect(outcome(['scale', 'deploy/x'])).toMatchObject({ ask: { longer: true } });
+    expect(outcome(['rollout', 'restart', 'deploy/x'])).toMatchObject({ ask: { longer: true } });
+    expect(outcome(['label', 'pods', 'x', 'a=b'])).toMatchObject({ ask: { longer: true } });
   });
 
   test('an Off on Look says no to "get secret" too, not only an Off on keys', () => {
