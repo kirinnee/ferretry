@@ -69,6 +69,9 @@ describe('clampWidth', () => {
     expect(clampWidth('drawer', 9000)).toBe(400);
     expect(clampWidth('settings-nav', 0)).toBe(180);
     expect(clampWidth('settings-nav', 321)).toBe(320);
+    // The ferret page's column is bounded by its row, not by a number of its own (`measureMax`).
+    expect(clampWidth('ferret-side', 2_400)).toBe(2_400);
+    expect(clampWidth('ferret-side', 10)).toBe(300);
     expect(clampWidth('drawer', Number.NaN)).toBe(PANEL_RANGES.drawer.min);
   });
 });
@@ -110,6 +113,8 @@ describe('the grab strip', () => {
     await interact(() => pressKey(strip, 'ArrowLeft'));
     expect(root.style.getPropertyValue('--fy-w-drawer')).toBe('236px');
     expect(stored()).toEqual({ format: 1, value: { drawer: 236 } });
+    await interact(() => pressKey(strip, 'End'));
+    expect(root.style.getPropertyValue('--fy-w-drawer')).toBe('400px');
     await interact(() => pressKey(strip, 'Home'));
     expect(root.style.getPropertyValue('--fy-w-drawer')).toBe('');
     expect(stored()).toBeNull();
