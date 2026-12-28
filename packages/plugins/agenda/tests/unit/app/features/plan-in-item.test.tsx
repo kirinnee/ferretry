@@ -430,6 +430,12 @@ describe('the plan in its item', () => {
     } as unknown as typeof ResizeObserver;
     Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => high });
     try {
+      // The same over a design: Board begins its note with the same words.
+      const design = await open({ ...saying(NOTE), key: 'board.design:F12:v2', tabs: [] });
+      expect(design.root.querySelector('[data-ask-at-foot] [data-note-line]')?.textContent).toBe(
+        'Before you say yes: read the note at the top',
+      );
+      await mounted?.unmount();
       const { root } = await open(saying(NOTE));
       // Behind the head nothing is in sight, and a title shown whole makes the head higher.
       expect(margins.at(-1)).toBe('-49px 0px 0px 0px');
