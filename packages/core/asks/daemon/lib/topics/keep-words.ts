@@ -25,7 +25,7 @@ const WORDS_ONLY = `json_object(
     'need', json_extract(content_json, '$.document.page.need')))`;
 
 /** The round a version stood in when it was written, whole or cut down: how many rounds were answered before it. */
-export const ROUND_OF = (row: string): string =>
+const ROUND_OF = (row: string): string =>
   `coalesce(json_extract(${row}.content_json, '$.said.round'), json_array_length(${row}.content_json, '$.document.rounds') - 1)`;
 
 /**
