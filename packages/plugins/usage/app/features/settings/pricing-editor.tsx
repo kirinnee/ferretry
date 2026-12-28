@@ -13,10 +13,12 @@ import {
   analyticsPricingRateUnit,
 } from '../../../contract/index.ts';
 import {
+  dayOf,
   PROVIDER_LABELS,
   type PricingDraft,
   type PricingFieldErrors,
   RATE_LABELS,
+  startOfDay,
   UNIT_LABELS,
 } from './pricing-model.ts';
 
@@ -182,19 +184,34 @@ export function PricingEditor({
               id={`${formId}-valid-from`}
               label="Effective from"
               error={errors.validFrom}
-              detail={before ?? 'Empty: it always applies. Choose a day only for a price that changes from then on.'}
+              detail={before ?? 'Choose a day only for a price that changes from then on.'}
             >
-              <input
+              <SelectBox
                 id={`${formId}-valid-from`}
                 className={inputClass}
-                value={draft.validFrom}
+                label="Effective from"
+                value={draft.from}
                 disabled={busy}
-                placeholder="Always"
-                aria-invalid={errors.validFrom !== undefined}
                 aria-describedby={errors.validFrom ? `${formId}-valid-from-error` : `${formId}-valid-from-detail`}
-                data-pricing-field="validFrom"
-                onChange={event => onChange({ ...draft, validFrom: event.currentTarget.value })}
+                data-pricing-field="from"
+                onChange={next => onChange({ ...draft, from: next as PricingDraft['from'] })}
+                options={[
+                  { value: 'always', label: 'Always' },
+                  { value: 'day', label: 'From a day' },
+                ]}
               />
+              {draft.from === 'day' ? (
+                <input
+                  type="date"
+                  aria-label="The day the price begins"
+                  className={inputClass}
+                  value={dayOf(draft.validFrom)}
+                  disabled={busy}
+                  aria-invalid={errors.validFrom !== undefined}
+                  data-pricing-field="validFrom"
+                  onChange={event => onChange({ ...draft, validFrom: startOfDay(event.currentTarget.value) })}
+                />
+              ) : null}
             </Field>
             <Field
               id={`${formId}-valid-through`}
@@ -220,14 +237,14 @@ export function PricingEditor({
               id={`${formId}-verified-at`}
               label="Verified at"
               error={errors.verifiedAt}
-              detail="When an operator checked these amounts."
+              detail="When an operator checked these amounts. Blank means now."
             >
               <input
                 id={`${formId}-verified-at`}
                 className={inputClass}
                 value={draft.verifiedAt}
                 disabled={busy}
-                placeholder="2026-08-06T00:00:00.000Z"
+                placeholder="Now"
                 aria-invalid={errors.verifiedAt !== undefined}
                 aria-describedby={errors.verifiedAt ? `${formId}-verified-at-error` : `${formId}-verified-at-detail`}
                 data-pricing-field="verifiedAt"
