@@ -7,8 +7,6 @@ import { createRoot } from 'react-dom/client';
 import '../../../../../app/src/styles/index.css';
 import '../../../../../app/src/ui/design-system.css';
 import { AloneCard } from '../../../app/features/ask-cards/alone-card.tsx';
-import { aloneAskKey } from '../../../contract/ask-keys.ts';
-import { watchRow } from '../../unit/app/ask-cards-rig.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -28,7 +26,32 @@ const client: Pick<PluginClient, 'call'> = {
     return watchRow({ approval: 'approved', startedAlone: true, state }, target) as T;
   },
 };
-void aloneAskKey;
+
+/** A stored watch as the daemon serves it (made-up words): the unit rig's row, written out here because the rig imports test tools a browser cannot build. */
+const watchRow = (extra: Record<string, unknown>, command: string) => ({
+  task: 'F12',
+  state: 'active',
+  approval: 'approved',
+  digest: 'a1'.repeat(32),
+  lead: 'mvudnuly-ec442385',
+  creator: 'mvudnuly-ec442385',
+  folder: '/work/pine-ridge',
+  spec: {
+    probe: { kind: 'command', target: command, timeoutSec: 20 },
+    everySec: 300,
+    window: { until: '2026-12-24T18:00:00.000Z' },
+    rules: [{ kind: 'exit-nonzero' }],
+    wake: ':maple',
+    decisionApi: false,
+    modelFilter: false,
+  },
+  stats: { checks: 0, wakes: 0, quietRun: 0, startedAt: '2026-12-23T18:00:00.000Z', failuresInARow: 0 },
+  brokenReported: false,
+  window: { state: 'running', canProve: false },
+  messagesToday: 0,
+  recent: [],
+  ...extra,
+});
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div style={{ padding: 16 }} data-scene="alone">
