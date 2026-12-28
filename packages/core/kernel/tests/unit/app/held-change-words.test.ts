@@ -31,7 +31,14 @@ describe('the line under the title always says who made it, and is never folded'
   it('says plainly when nobody knows who made it, and when part of it came from outside', () => {
     expect(askedBy({ ...base })).toBe('Changed outside Ferretry, not known by whom');
     expect(askedBy({ ...base, ownSave: true, alsoOutside: true })).toBe(
-      'You changed this just now, with an earlier change from outside Ferretry',
+      'You changed this just now, and it was changed outside Ferretry too',
+    );
+    // A ferret's change that somebody else also went over: every other hand is said, never only the ferret.
+    expect(askedBy({ ...base, ferretName: 'wren', alsoOutside: true })).toBe(
+      'Asked by wren, and changed outside Ferretry too',
+    );
+    expect(askedBy({ ...base, ferretName: 'wren', alsoOwnSave: true, alsoOutside: true })).toBe(
+      'Asked by wren, and changed by you and outside Ferretry too',
     );
   });
   it('names the file of a removal, because its title cannot', () => {

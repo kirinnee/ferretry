@@ -30,15 +30,25 @@ export const titleSaysIt = (pending: Pick<ConfigPending, 'changes' | 'removal'>)
 export function askedBy(
   pending: Pick<ConfigPending, 'ownSave' | 'ferretName' | 'alsoOwnSave' | 'alsoOutside' | 'removal' | 'path'>,
 ): string {
-  const who =
-    pending.ownSave === true
-      ? 'You changed this just now'
-      : pending.ferretName !== undefined
-        ? `Asked by ${pending.ferretName}${pending.alsoOwnSave === true ? ', and changed by you too' : ''}`
-        : 'Changed outside Ferretry, not known by whom';
-  const outside =
-    pending.alsoOutside === true && pending.ferretName === undefined && pending.ownSave === true
-      ? ', with an earlier change from outside Ferretry'
-      : '';
-  return `${pending.removal === true ? `${pending.path}: ` : ''}${who}${outside}`;
+  const ferret = pending.ferretName;
+  const outside = pending.alsoOutside === true;
+  let who: string;
+  if (ferret !== undefined) {
+    // A ferret's change that somebody else went over: say every other hand, never only the ferret.
+    const you = pending.alsoOwnSave === true;
+    const more =
+      you && outside
+        ? 'changed by you and outside Ferretry too'
+        : you
+          ? 'changed by you too'
+          : outside
+            ? 'changed outside Ferretry too'
+            : '';
+    who = `Asked by ${ferret}${more === '' ? '' : `, and ${more}`}`;
+  } else if (pending.ownSave === true) {
+    who = `You changed this just now${outside ? ', and it was changed outside Ferretry too' : ''}`;
+  } else {
+    who = 'Changed outside Ferretry, not known by whom';
+  }
+  return `${pending.removal === true ? `${pending.path}: ` : ''}${who}`;
 }
