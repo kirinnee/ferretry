@@ -70,7 +70,7 @@ export class AsksSpecAsks implements SpecAsks {
       ? draft.byMerge === true
         ? `Work starts. ${MERGED_GREEN}`
         : 'Work starts.'
-      : `Work starts. ${draft.noLoop === true ? 'No other ferret checks it: the plan says no loop.' : DONE_BY_MERGE}`;
+      : `Work starts. ${draft.noLoop === true ? 'No other ferret checks it: the spec says no loop.' : DONE_BY_MERGE}`;
     const name = planName(draft);
     const { premise, whereWeAre, context, tabs } = planItemWords({
       name,
@@ -85,7 +85,7 @@ export class AsksSpecAsks implements SpecAsks {
     const entry = specEntry(draft.task.id, draft.version);
     await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
       agenda: {
-        title: `Approve the plan: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
+        title: `Approve the spec: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
         ...(draft.topic === undefined ? {} : { topic: AskIdSchema.parse(draft.topic.id) }),
         premise,
         context,
@@ -111,7 +111,7 @@ export class AsksSpecAsks implements SpecAsks {
               why: 'Approve only if what will be done is what you want.',
             },
             after: [
-              'If you press Change it, its ferret writes a new plan and asks you again. If its ferret does not go on by itself, write it a line.',
+              'If you press Change it, its ferret writes a new spec and asks you again. If its ferret does not go on by itself, write it a line.',
               ...(rounds ? [ROUNDS_STOPS] : []),
             ].join(' '),
           },

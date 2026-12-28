@@ -346,7 +346,8 @@ test('what was read on the phone is read on the computer', async () => {
   await shot(desk, 'list-1280');
 });
 
-test('in its item the answers stay in sight while the pages are read', async () => {
+/** The address of the item that asks for the yes. */
+const itemAddress = async (): Promise<string> => {
   type Row = { id?: string; title?: string; state?: string };
   const rowsIn = (value: unknown): readonly Row[] =>
     typeof value !== 'object' || value === null ? [] : [value as Row, ...Object.values(value).flatMap(rowsIn)];
@@ -357,7 +358,11 @@ test('in its item the answers stay in sight while the pages are read', async () 
   for (let wait = 0; wait < 40 && (await item()) === undefined; wait += 1) await sleep(500);
   const id = (await item()) ?? '';
   expect(id).toMatch(/^A[0-9]+$/u);
-  const itemUrl = `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
+  return `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
+};
+
+test('in its item the answers stay in sight while the pages are read', async () => {
+  const itemUrl = await itemAddress();
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     await page.goto(itemUrl);
@@ -366,6 +371,11 @@ test('in its item the answers stay in sight while the pages are read', async () 
       await shot(page, `no-item-${width}`);
       throw error;
     });
+    // What the task has to read stands in the item by itself; the design, which the yes is for, is open.
+    const tabs = page.locator('[data-item-tab]');
+    await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
+    expect((await tabs.allInnerTexts()).slice(0, 2)).toEqual(['Discovery', 'Design']);
+    expect(await tabs.nth(1).getAttribute('aria-selected')).toBe('true');
     const approve = page.locator('[data-answer="approve"]');
     expect(await approve.count(), 'Approve stands once').toBe(1);
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
@@ -484,6 +494,17 @@ test('a comment stands at its words, is sent and answered, and a second window w
   await phone.getByRole('dialog').getByText('Good.').waitFor();
   expect((await kept())[0]?.says.at(-1)?.words).toBe('Good.');
   await shot(phone, 'comment-kept-390');
+  // The same comments stand in the item, and one is written there: nobody has to leave it.
+  await phone.goto(await itemAddress());
+  await phone.locator('[data-ask-at-foot]').waitFor({ timeout: 90_000 });
+  await phone.locator('[data-comment-add]').click();
+  await box(phone).fill('Who carries the water?');
+  await done(phone, 'Keep').click();
+  await phone.locator('[data-comments-send]').click();
+  await phone.locator('[data-comments-send]').waitFor({ state: 'detached' });
+  expect((await kept()).at(-1)).toMatchObject({ says: [{ by: 'owner', words: 'Who carries the water?', sent: true }] });
+  expect(await phone.locator('[data-answer="approve"]').count(), 'Approve stands once').toBe(1);
+  await shot(phone, 'item-comment-390');
 });
 
 test('Approve in two windows at once: one yes counts, and both say that it is approved', async () => {

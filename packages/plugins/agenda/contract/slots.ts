@@ -124,14 +124,30 @@ export interface AgendaDecisionSlotProps {
   readonly outcome: (task: string, sentence: string | null) => void;
 }
 
+/** What a task may have to read, in the order it is written: an item about the task shows each that is there. */
+export const TASK_DOCUMENTS = ['discovery', 'design', 'spec', 'plans'] as const;
+export type TaskDocument = (typeof TASK_DOCUMENTS)[number];
+/** One the task has, by the name its tab gets. */
+export interface TaskDocumentNamed {
+  readonly kind: TaskDocument;
+  readonly name: string;
+  /** The task it is read from, where that is another one: a task that came from a Discovery shows what was found and designed there. */
+  readonly task?: string;
+}
+
 /** What an item's `from-work` tab hands the panels in {@link AGENDA_ITEM_WORK_SLOT}, besides the shell's `subject` (the item's ask id). */
 export interface AgendaItemWorkSlotProps {
   /** The item's ask id (`A12`): the same text as the slot's `subject`. */
   readonly item: string;
   /** The task whose spec or cards are shown, such as `F12`. */
   readonly task: string;
-  /** What of the task is shown. */
-  readonly kind: 'design' | 'spec' | 'plans' | 'discovery' | 'result' | 'cards';
+  /** What of the task is shown. `documents` shows nothing: the panel only tells which documents the task has (`onDocuments`). */
+  readonly kind: TaskDocument | 'result' | 'cards' | 'documents';
+  /**
+   * Told which documents the task has, in the order they are read, whenever that moves: each stands as a tab of the item, by itself. `null`: the
+   * task cannot be read here, so the item names none.
+   */
+  readonly onDocuments?: (documents: readonly TaskDocumentNamed[] | null) => void;
   /** Changes whenever the item did: what a panel read is read again on it. */
   readonly stamp: string;
   /**
@@ -145,7 +161,7 @@ export interface AgendaItemWorkSlotProps {
    */
   readonly onSpec?: (seen: SpecSeen | null) => void;
   /**
-   * The item offers to stand its own answers at the foot of the pages, in sight while they are read: the panel gives the empty place for them, and
+   * The item offers to stand its own answers at the foot of the text, in sight while they are read: the panel gives the empty place for them, and
    * `null` when that place goes (the document went, it waits for no yes any more). THE PLACE IS THE CLAIM: while there is none the item draws them
    * itself, so they stand once and never nowhere. A place nobody can see is none: give `null` for it. The panel puts nothing in it and decides nothing
    * about them.
@@ -163,7 +179,7 @@ export interface SpecSeen {
   readonly whole: boolean;
 }
 
-const ITEM_WORK_KINDS: readonly unknown[] = ['design', 'spec', 'plans', 'discovery', 'result', 'cards'];
+const ITEM_WORK_KINDS: readonly unknown[] = [...TASK_DOCUMENTS, 'result', 'cards', 'documents'];
 
 /** A narrowing for a panel in {@link AGENDA_ITEM_WORK_SLOT}: the props are untyped at the shell, so the panel checks what it reads. */
 export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWorkSlotProps {
@@ -176,7 +192,8 @@ export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWo
     typeof candidate.stamp === 'string' &&
     (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
     (candidate.onSpec === undefined || typeof candidate.onSpec === 'function') &&
-    (candidate.onActions === undefined || typeof candidate.onActions === 'function')
+    (candidate.onActions === undefined || typeof candidate.onActions === 'function') &&
+    (candidate.onDocuments === undefined || typeof candidate.onDocuments === 'function')
   );
 }
 

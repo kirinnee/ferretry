@@ -145,7 +145,7 @@ describe('Decisions', () => {
       ),
     ).toEqual(['Later', 'Not now']);
     // None of the plan stands on the row, so no yes does either: it leads to the item, where both do.
-    expect(board.querySelector('[data-read-plan]')?.textContent).toBe('Read the plan');
+    expect(board.querySelector('[data-read-plan]')?.textContent).toBe('Read the spec');
     expect(board.querySelector('[data-read-plan]')?.getAttribute('href')).toBe(
       board.querySelector('[data-open-page]')?.getAttribute('href') ?? 'no way',
     );

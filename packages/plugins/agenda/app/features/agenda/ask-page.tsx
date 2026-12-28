@@ -1149,9 +1149,9 @@ export function AskPage({
     !onBox &&
     !itemAnswers &&
     match === undefined &&
-    planOn?.plan.kind === 'design' &&
+    planOn !== undefined &&
     readyRound?.action.type === 'choice';
-  /** The answers of a design stand at the foot of its pages, in sight while they are read, for as long as those pages offer a place. */
+  /** The answers to a spec or a design stand at the foot of its text, in sight while they are read, for as long as those pages offer a place. */
   const atFoot = mayStandAtFoot ? footPlace : null;
   /** The buttons are elsewhere: the item says what each answer means. */
   const asWords = inDock || atFoot !== null;
@@ -1755,6 +1755,7 @@ export function AskPage({
                   illustrations={ferretsOwn}
                   onRefresh={() => setRoundTurn(turn => turn + 1)}
                   onActions={mayStandAtFoot ? setFootPlace : undefined}
+                  onItem={deck === undefined ? onItem : undefined}
                   plan={planOn}
                   read={readyRound}
                   runtime={runtime}

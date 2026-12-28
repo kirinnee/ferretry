@@ -599,15 +599,24 @@ describe('a task’s design', () => {
     const Panel = itemWork({ store: w.store } as never, () =>
       ferretNamer(new Map()),
     ) as never as FunctionComponent<object>;
-    const slot = (kind: string) => (
+    const slot = (kind: string, more: object = {}) => (
       <WithViewPlace place={{ daemon: 'daemon/laptop', machine: 'Durian' } as never}>
-        <Panel {...{ subject: 'A1', item: 'A1', task: 'F1', kind, stamp: 's1', approve: 'host' }} />
+        <Panel {...{ subject: 'A1', item: 'A1', task: 'F1', kind, stamp: 's1', approve: 'host', ...more }} />
       </WithViewPlace>
     );
     view = await mount(slot('design'));
     await settle();
     expect(view.container.textContent).toContain('the words');
     await view.unmount();
+    // One that is there, and one that cannot be read, has its tab in the item: only no design has none.
+    for (const now of [w.now, new Error('the machine did not answer')]) {
+      const heard: unknown[] = [];
+      w.now = now;
+      view = await mount(slot('documents', { onDocuments: (has: unknown) => heard.push(has) }));
+      await settle();
+      expect(heard).toEqual([[{ kind: 'design', name: 'Design' }]]);
+      await view.unmount();
+    }
     w.now = null;
     view = await mount(slot('design'));
     await settle();

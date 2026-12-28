@@ -1,5 +1,5 @@
 /**
- * THIS PLAN WAS REWRITTEN while its item was open: the old text cannot be approved any more (the machine refuses it, and closes this item), and the
+ * THIS SPEC OR DESIGN WAS REWRITTEN while its item was open: the old text cannot be approved any more (the machine refuses it, and closes this item), and the
  * line leads to the item of the new text. It stands first on the page, so nobody reads a plan to its end that is over.
  */
 
@@ -18,7 +18,7 @@ export function PlanNewer({
   readonly onOpen: ((row: NextPlan['row']) => void) | undefined;
 }) {
   const { next } = newer;
-  const what = plan.kind === 'design' ? 'design' : 'plan';
+  const what = plan.kind === 'design' ? 'design' : 'spec';
   return (
     <div className="fy-ask-page__line fy-plan-newer" data-plan-newer={newer.version ?? ''} role="status">
       <span>
@@ -44,7 +44,7 @@ export function PlanNewer({
 export function PlanUnseen({ plan }: { readonly plan: PlanOnPage['plan'] }) {
   return (
     <p className="fy-ask-page__error" data-plan-unseen="" role="status">
-      {`The ${plan.kind === 'design' ? 'design' : 'plan'} can’t be shown here, so it can’t be approved here. Open ${plan.task} on the board, or ask for changes.`}
+      {`The ${plan.kind === 'design' ? 'design' : 'spec'} can’t be shown here, so it can’t be approved here. Open ${plan.task} on the board, or ask for changes.`}
     </p>
   );
 }

@@ -14,6 +14,18 @@ export const WORK_KINDS = ['find-out', 'make', 'act', 'watch'] as const;
 export const WorkKindSchema = z.enum(WORK_KINDS);
 export type WorkKind = z.infer<typeof WorkKindSchema>;
 
+/** What a person and a ferret read for a kind (the owner, 27 Dec 2026: "Discovery is a task of its own"). The stored word of a Discovery stays `find-out`. */
+const KIND_WORDS: Readonly<Record<WorkKind, string>> = {
+  'find-out': 'Discovery',
+  make: 'Make',
+  act: 'Act',
+  watch: 'Watch',
+};
+export const kindWord = (kind: WorkKind): string => KIND_WORDS[kind];
+
+/** A kind as somebody types it: `discovery` is the stored `find-out`. */
+export const TypedKindSchema = z.preprocess(typed => (typed === 'discovery' ? 'find-out' : typed), WorkKindSchema);
+
 /** Triage's size. `tiny` is the old "direct": a tiny spec, not a route around the spec. */
 export const WORK_SIZES = ['tiny', 'small', 'medium', 'large'] as const;
 export const WorkSizeSchema = z.enum(WORK_SIZES);
