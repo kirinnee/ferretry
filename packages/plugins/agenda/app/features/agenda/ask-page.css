@@ -330,6 +330,28 @@
   padding: var(--gap-sm) var(--ask-inset);
   text-align: start;
 }
+/* Two short answers of a list share one line; one that stands alone takes the whole line. */
+.fy-ask-page__answers[data-listed]:has(> [data-half]) {
+  flex-flow: row wrap;
+}
+.fy-ask-page__answers[data-listed] > .fy-ask-choice[data-half] {
+  flex: 1 1 0;
+  justify-content: center;
+  width: auto;
+  text-align: center;
+}
+.fy-ask-page__answers[data-listed] > .fy-ask-choice[data-half] .fy-ask-choice__words {
+  flex: none;
+}
+/* The others of such a list are as low as they can be, a few words stand beside the name: all of them fit on a phone's first screen. */
+.fy-ask-page__answers[data-listed]:has(> [data-half]) > .fy-ask-choice:not([data-half]) {
+  padding-block: var(--gap-xs);
+}
+.fy-ask-page__answers[data-listed]:has(> [data-half]) > .fy-ask-choice:not([data-half]) .fy-ask-choice__words {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: var(--gap-sm);
+}
 /* The word a risky yes needs, right above its button. */
 .fy-ask-confirm {
   display: flex;

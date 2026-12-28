@@ -96,25 +96,25 @@ describe('what a yes that lasts lets through', () => {
   test('the question says what the long buttons open, and who reads it', async () => {
     const w = everyday();
     await w.gh(COMMENT);
-    expect(labels(w)).toEqual(['Allow once', 'For 1 hour', 'For today', 'No']);
+    expect(labels(w)).toEqual(['Allow once', 'No', 'For 1 hour', 'For today']);
     const input = w.raised.at(-1);
     // The number stands beside what it belongs to, in the order it is sent.
     expect(input?.why).toContain('gh issue comment\n  -R acme/app 12\n  --body');
     // Under the button itself, so that nobody has to open anything to know how far it goes.
-    expect(input?.options?.[1]?.description).toBe(
+    expect(input?.options?.[2]?.description).toBe(
       'Also what comes later in Pull requests, issues and CI in acme/app. Never approving, asking for changes, another base, deleting a branch or running again. Everybody can read what it writes at once, before you do.',
     );
     const more = input?.tabs?.[0]?.body;
     expect(more).toContain(
       'later in “Pull requests, issues and CI” in `acme/app`, without asking. Never approving, asking',
     );
-    expect(more).toContain('- **For today** ends at the next midnight of this computer.');
+    expect(more).toContain('- **For today** ends at the next midnight of the ferret’s computer.');
     checkNoticeWords(input as never);
     const own = everyday();
     own.github['/repos/acme/app'] = { default_branch: 'main', visibility: 'private', private: true };
     await own.gh(PIN);
     expect(labels(own)).toHaveLength(4);
-    expect(own.raised.at(-1)?.options?.[1]?.description).toBe(
+    expect(own.raised.at(-1)?.options?.[2]?.description).toBe(
       'Also what comes later in Labels, pin and lock in acme/app.',
     );
   });
@@ -426,6 +426,7 @@ describe('what the page shows, and Take back', () => {
     await w.gh(PIN);
     expect(w.raised.at(-1)?.options).toEqual([
       { label: 'Allow once' },
+      { label: 'No' },
       {
         label: 'For 1 hour',
         description:
@@ -433,9 +434,9 @@ describe('what the page shows, and Take back', () => {
       },
       {
         label: 'For today',
-        description: expect.stringMatching(/^The same, until 12:00 AM \S+$/u),
+        // Which midnight, in words: a clock of this computer would be wrong on a device in another zone.
+        description: 'The same, until midnight on its computer.',
       },
-      { label: 'No' },
     ]);
   });
 });
