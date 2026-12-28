@@ -177,6 +177,8 @@ export function QuickKeyForm({
   const harness: HarnessKind = lockedTool ? lock : (harnesses[0] ?? preset.harness);
   /** The key lives only in the field's own value: read from here on submit, never held in React state. */
   const field = useSecretField();
+  /** The key without the space or line break it was copied with. */
+  const pasted = (): string => field.read().trim();
   const inputId = useId();
   /** Set synchronously the moment a submit starts: a second click in the same tick finds it taken. */
   const inFlight = useRef(false);
@@ -227,7 +229,7 @@ export function QuickKeyForm({
 
   /** Files the key (when asked to), empties the field, then adds the login. */
   const fileAndAdd = async (write: 'new' | 'replace' | 'keep', vaultName: string): Promise<void> => {
-    if (write !== 'keep' && field.read() === '') {
+    if (write !== 'keep' && pasted() === '') {
       // The field was emptied while the question stood (the page went to the background): nothing is filed, and it is said.
       setAsking(false);
       changes.refuse(KEY_EMPTIED);
@@ -237,7 +239,7 @@ export function QuickKeyForm({
     if (write !== 'keep') {
       changes.clear();
       try {
-        if ((await saveSecret(client, vaultName, field.read(), write === 'replace')) === 'exists') {
+        if ((await saveSecret(client, vaultName, pasted(), write === 'replace')) === 'exists') {
           // Saved from somewhere else since the Vault was asked: the same question as if it had been there all along.
           setAsking(true);
           return;
@@ -258,7 +260,7 @@ export function QuickKeyForm({
       await addLogin(name);
       return;
     }
-    if (field.read() === '') return;
+    if (pasted() === '') return;
     changes.clear();
     let held: ReadonlySet<string>;
     try {
@@ -268,7 +270,7 @@ export function QuickKeyForm({
       changes.refuse(refusalSentence(error));
       return;
     }
-    const issue = keyTextIssue(field.read(), held);
+    const issue = keyTextIssue(pasted(), held, preset.origin !== 'built-in');
     if (issue !== undefined) {
       changes.refuse(issue);
       return;
@@ -278,7 +280,7 @@ export function QuickKeyForm({
       // taken in the same moment from another device.
       let vaultName: string;
       try {
-        vaultName = await saveUnderFreeName(client, baseName, field.read(), held);
+        vaultName = await saveUnderFreeName(client, baseName, pasted(), held);
       } catch (error) {
         changes.refuse(refusalSentence(error));
         return;
@@ -376,7 +378,7 @@ export function QuickKeyForm({
         >
           {/* On a phone: Add as wide as the page, and under it the two quiet buttons side by side. Wide: one row. */}
           <div className="flex w-full gap-2 sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none">
-            <Button type="button" data-quick-key-more="" onClick={() => onMore(field.read())}>
+            <Button type="button" data-quick-key-more="" onClick={() => onMore(pasted())}>
               More fields…
             </Button>
             <Button type="button" onClick={onCancel}>
