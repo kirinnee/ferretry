@@ -7,7 +7,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   2. Read everything open: `fy agenda all`; in full what a wish may touch (`fy agenda show <id> --yaml`).
   3. Place every wish where it belongs, else new. Unclear, and the difference matters: an item that asks.
   4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. What they order to hold from now on ("Always use metric.") is a rule: `fy agenda rule add "<their whole sentence>"`; a newer one: `fy agenda rule replace R2 "<it>"`. What you learn from a correction is a lesson.
-- **Every such message ends on an item.** It belongs to an open one: rewrite that one, never a "noted" item beside it. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none.
+- **Every such message ends on an item.** It belongs to an open one: rewrite that one, never a second "noted" item beside it. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none.
 - **Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?"), compared in a table. The same subject, or an "and", is no reason.
 - **An answer starts with their exact words:** `> <question>`, an empty line, the answer. One quote per question, also in a reply on an item and in `tabs`.
 - **Before you end the turn:** `fy agenda all`, read every item: is every answer on one, small ones too?

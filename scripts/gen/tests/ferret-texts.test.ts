@@ -32,9 +32,9 @@ const WORK_PARTS = [
 /**
  * What all of them together were on 25 Dec 2026, before the texts were cut by plugin (10,118), and 932 for two things the owner asked for on
  * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. How work goes (27 Dec 2026) folded
- * into that, but for 350: a ferret decides what the owner's feedback changes, and says when a job is hard to undo, and an answer stands where it was asked. A new rule folds an old one first.
+ * into that, but for 400: a ferret decides what the owner's feedback changes, and says when a job is hard to undo, and an answer stands where it was asked. A new rule folds an old one first.
  */
-const LIMIT = 11_400;
+const LIMIT = 11_450;
 
 const WITHOUT_TOPICS = [
   { on: ['agenda', 'board', 'loops'] },
