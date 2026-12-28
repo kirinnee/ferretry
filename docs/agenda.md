@@ -1245,6 +1245,17 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
+### The first tab is about 80 words
+
+`context`, `about`, `where` and `need` stand on the first tab together, so their words are counted together (`daemon/lib/topics/first-tab-words.ts`). The
+title, the choices, a form, the steps and the tabs are not counted. A ferret is told 80; over 90, `POST|PUT /v1/agendas` through the item door answers
+400 `invalid` with one sentence that names each part with its words (`the first tab has 122 words (context 61, about 12, where 40, need 9) and holds
+about 80: …`), before anything is stored. Counted is what is read: not the owner's own words quoted with `>`, not the address of a link, and two
+letters of Chinese or Japanese are one word.
+
+As with the headers: never for the owner, never for a daemon part that raises through the service, not on the older doors, and an item stored before
+the limit still opens whole and is answered. Only writing it back long is refused.
+
 **The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `context` is **Context**, `where` is
 **Where we are**. `basis` (1 to 320 characters, or `not-needed`) and `context` (1 to 600) are optional: not written, there is no key in the store and
 nothing is drawn, so an item from before has the parts it has. In the store `about` stays `premise` and `context` is `page.around` (a file may still
