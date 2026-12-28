@@ -1,10 +1,11 @@
 /**
  * ONE QUESTION THAT IS AN AGENDA OBJECT, AND HOW TO ANSWER IT, drawn by the core while Agenda is off: the yes to a plan, a result to read. The
- * reason it is asked and what a yes brings (it can spend money, it changes stored data) stand open, the rest (a whole plan) is folded; a result to
- * read is never folded. A choice takes the owner's words with it, and a risky yes counts only with
+ * reason it is asked and what a yes brings (it can spend money, it changes stored data) stand open, the rest is folded; a result to
+ * read is never folded, and neither is the text a yes is FOR: where the owner decides about a task (the Board's yes to a plan) the whole text stands
+ * open, and in the chat's small scrolling view, where it cannot be seen whole beside the answers, the yes is not offered: the way to the task is. A choice takes the owner's words with it, and a risky yes counts only with
  * its word typed. It holds no copy: the list reads again after an answer and the card goes with it.
  */
-import { WorkProse } from '@ferretry/app';
+import { ShownWhole, WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
 import { ferretSaysOf, type OpenQuestion } from '../../../contract/v2/index.ts';
@@ -62,8 +63,17 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
   const { text: now, cost } = pinned ? partedOf(where) : { text: where, cost: '' };
   const rest = agenda.context.trim();
   const isToRead = action.type === 'got-it';
+  // The owner DECIDES about a task (a choice about a task, from no ferret): the text of the plan is what the yes is for, so it stands open.
+  const decides = action.type === 'choice' && agenda.links.tasks.length > 0 && question.read.lead === undefined;
+  // ONE RULE: where the text a yes is for does not stand whole beside the answers, the card offers NO press (the core cannot tell which press is the yes): only the sentence and the way.
+  const elsewhere = decides && question.textElsewhere === true;
+  const tooLong = decides && pinned && !isShort(rest);
+  const held = elsewhere || tooLong;
+  // The text is looked at once it stands there (`ShownWhole`): a press waits for it.
+  const [shown, setShown] = useState(false);
   // What a ferret said of its task's result is what the owner must read BEFORE a press: never behind "Read all of it".
   const isResultOfTask = agenda.links.tasks.length > 0 && ferretSaysOf(rest) !== undefined;
+  const reading = decides && rest !== '' && !isResultOfTask && !shown;
 
   const send = (key: string, reply: QuestionReply): void => {
     setBusy(key);
@@ -127,7 +137,11 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
         />
       )}
-      {rest === '' || isResultOfTask ? null : isToRead || isShort(rest) ? (
+      {rest === '' || isResultOfTask ? null : decides ? (
+        <ShownWhole onShown={setShown} written={rest}>
+          <WorkProse docKey={`question:${id}:rest`} text={rest} />
+        </ShownWhole>
+      ) : isToRead || isShort(rest) ? (
         <WorkProse docKey={`question:${id}:rest`} text={rest} />
       ) : (
         <details className="min-w-0">
@@ -137,7 +151,14 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           <WorkProse docKey={`question:${id}:rest`} text={rest} />
         </details>
       )}
-      {pinned && action.type === 'choice'
+      {!held ? null : (
+        <p className={LINE} data-question-no-yes="">
+          {elsewhere
+            ? 'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. Open the task to read it and say yes there.'
+            : 'This text is too long to read whole in this small view, so there is no yes here. Open the task to read it and say yes there.'}
+        </p>
+      )}
+      {pinned && !held && action.type === 'choice'
         ? action.options.map(option =>
             option.detail === undefined ? null : (
               <p className={LINE} key={option.id}>
@@ -150,7 +171,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
         {cost === '' ? null : <WorkProse docKey={`question:${id}:cost`} text={cost} />}
         {answering === true ? (
           <p className={LINE}>Your answer is being put in place.</p>
-        ) : action.type === 'choice' ? (
+        ) : held ? null : action.type === 'choice' ? (
           <>
             {match === undefined ? null : (
               <label htmlFor={`${headingId}-word`} className="flex min-w-0 flex-col gap-1 text-cell text-fg-soft">
@@ -176,7 +197,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
                     busy={busy === option.id}
                     className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
                     data-warn-confirm={match?.yes === option.id ? '' : undefined}
-                    disabled={busy !== null || (match?.yes === option.id && typed.trim() !== match.text)}
+                    disabled={busy !== null || reading || (match?.yes === option.id && typed.trim() !== match.text)}
                     onClick={() => pick(option.id)}
                     type="button"
                     variant={option.id === action.recommended ? 'primary' : 'outline'}
