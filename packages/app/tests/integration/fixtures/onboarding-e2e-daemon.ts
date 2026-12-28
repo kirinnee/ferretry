@@ -145,6 +145,7 @@ export class FakeDaemon {
     const harnesses = [
       { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
       { key: 'codex', label: 'Codex', install: { found: true, version: '0.71.0' } },
+      { key: 'kiro', label: 'Kiro', install: { found: true, version: '1.0.0' }, accepts: ['api-key'] },
     ];
     // A machine is set up once it has a runtime: a fresh one has none, so a pairing opens its setup flow.
     return {
@@ -182,7 +183,7 @@ export class FakeDaemon {
     if (account !== undefined) return account;
     // "Which AI do you want to use?" lists the provider catalog: the REAL one (the shipped built-in presets, as
     // `GET /v1/logins/presets` answers them), so the picker is walked over the harness ids the wire really carries.
-    if (request.method === 'GET' && request.path === '/v1/logins/presets') return json(PROVIDER_PRESETS);
+    if (request.method === 'GET' && request.path === '/v1/logins/presets') return json({ ...PROVIDER_PRESETS, tools: [{ key: 'kiro', label: 'Kiro', accepts: ['api-key'] }] });
     // A machine that is already set up stays on its live home (the second pairing), which reads these two lists: none yet.
     if (request.method === 'GET' && request.path === '/v1/push/subscriptions') return json({ devices: [] });
     if (request.method === 'GET' && request.path === '/v1/warden/verdicts') return json([]);
