@@ -209,3 +209,72 @@ test('M4 a Claude transcript with spend trips the daily budget; the same ferret 
     await host.stop();
   }
 });
+
+/** One assistant line of a Claude transcript: the model it names and what it spent. */
+const spoke = (at: string, model: string, input: number, output: number): string =>
+  JSON.stringify({
+    type: 'assistant',
+    uuid: randomUUID(),
+    timestamp: at,
+    message: {
+      id: `request-${randomUUID()}`,
+      model,
+      content: [{ type: 'text', text: 'ok' }],
+      usage: {
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      },
+    },
+  });
+
+/** What Insights says of a ferret that ended with these lines in its transcript: its cost in USD micros, or why it has none. */
+const endedWith = async (lines: (at: string) => readonly string[]) => {
+  const { host } = await world();
+  try {
+    const started = await host.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': randomUUID() },
+      body: { folder: FOLDER, login: 'work' },
+    });
+    expect(started.status).toBe(201);
+    const { id } = started.json<{ id: string }>();
+    const binding = JSON.parse(host.rootText('agent-homes', `${id}/conversation.json`) ?? '{}') as { id?: string };
+    host
+      .state('claude-code')
+      .files.set(`history-pool/projects/-work-project/${binding.id}.jsonl`, `${lines(host.clock.now()).join('\n')}\n`);
+    expect((await host.request('POST', `/v1/ferrets/${id}/stop`)).status).toBe(200);
+    await host.runJob('usage-ingest');
+    const answer = await host.request('GET', '/v1/usage/insights', { query: { q: '{}', session: id } });
+    const { results } = answer.json<{
+      results: { equivalentApiCostUsdMicros: number | null; costGap?: string | null; tokens: number | null }[];
+    }>();
+    expect(results).toHaveLength(1);
+    return results[0];
+  } finally {
+    await host.stop();
+  }
+};
+
+/** 1,200 input at $3 and 400 output at $15 a million tokens, in USD micros. */
+const COST = 9_600;
+
+test('a finished Claude ferret that met a limit and an API error costs what its one model spent', async () => {
+  const row = await endedWith(at => [
+    spoke(at, MODEL, 1200, 100),
+    spoke(at, '<synthetic>', 0, 0),
+    spoke(at, '<synthetic>', 0, 0),
+    spoke(at, MODEL, 0, 300),
+  ]);
+  expect(row).toMatchObject({ equivalentApiCostUsdMicros: COST, tokens: 1600 });
+  expect(row?.costGap ?? null).toBeNull();
+});
+
+test('a finished Claude ferret that ran a real second model has no price, never a guessed one', async () => {
+  const row = await endedWith(at => [spoke(at, MODEL, 1200, 100), spoke(at, 'claude-opus-4-5', 0, 300)]);
+  expect(row).toMatchObject({
+    equivalentApiCostUsdMicros: null,
+    tokens: 1600,
+    costGap: 'missing_pricing_model',
+  });
+});
