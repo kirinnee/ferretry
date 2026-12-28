@@ -3,7 +3,7 @@ import { FERRET_SIGNAL_KINDS } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { homeText } from '../../../daemon/lib/harness/launch.ts';
-import { taskAskCommand } from '../../../daemon/lib/harness/task-hook.ts';
+import { taskAskCommand } from '@ferretry/core-ferrets/contract';
 import {
   CLAUDE_CALL_RECORD_EVENT,
   CLAUDE_CALL_RECORD_TIMEOUT_SECONDS,

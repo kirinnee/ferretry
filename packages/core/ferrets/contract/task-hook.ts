@@ -194,10 +194,23 @@ export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: strin
   'exec 2>/dev/null',
   ...(event === 'prompt'
     ? ['( : <&0 ) && [ ! -t 0 ] && { exec 3<&0; cat <&3 3<&- >/dev/null & }']
-    : ['input=$(cat)', '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0', 'case $input in *commit*|*push*|*create*) ;; *) exit 0 ;; esac', `look=$(printf '%s\\n' "$input" | ${INSPECT})`, '[ "$look" = yes ] || exit 0']),
+    : [
+        'input=; while IFS= read -r line || [ -n "$line" ]; do input="$input$line\n"; done',
+        '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
+        'case $input in *commit*|*push*|*create*) ;; *) exit 0 ;; esac',
+        `look=$(printf '%s\\n' "$input" | ${INSPECT})`,
+        '[ "$look" = yes ] || exit 0',
+      ]),
   '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
   'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
-  `away() { ${event === 'prompt' ? ':' : `printf '%s\\n' ${quote(AWAY)}`}; exit 0; }`,
+  `away() { ${event === 'prompt' ? ':' : [
+    'session="${FY_SESSION_ID:-}"',
+    'case $session in',
+    "  ''|*[!A-Za-z0-9_-]*) ;;",
+    '  *) (set -C; : > "$home/run/task-hook-away-$session") || exit 0 ;;',
+    'esac',
+    `printf '%s\\n' ${quote(AWAY)}`,
+  ].join('\n')}; exit 0; }`,
   '[ -n "$token" ] && [ -n "$home" ] || exit 0',
   'command -v curl >/dev/null 2>&1 || away',
   'case "$token" in *[!A-Za-z0-9_-]*) away ;; esac',

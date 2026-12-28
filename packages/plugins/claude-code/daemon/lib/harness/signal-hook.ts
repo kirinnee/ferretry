@@ -31,9 +31,8 @@
  * from the credential and WHEN from its own clock, and refuses a body that says anything more.
  */
 
-import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV, taskAskCommand, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
 import { turnDoneCommand } from './turn-done-hook.ts';
-import { taskAskCommand } from './task-hook.ts';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
 const REPORT_URL = 'http://localhost/v1/ferrets/hook-event';

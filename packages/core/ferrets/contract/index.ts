@@ -30,6 +30,7 @@ export * from './say-nothing.ts';
 export * from './history.ts';
 export * from './job-keeping.ts';
 export * from './hooks.ts';
+export { taskAskCommand } from './task-hook.ts';
 export * from './ids.ts';
 export * from './ended-why.ts';
 export * from './last-words.ts';

@@ -8,11 +8,10 @@
  * is the exact completion event, unlike Claude's SessionStart:compact. The shared contract has no start/tool kind yet.
  */
 import { createHash } from 'node:crypto';
-import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { taskAskCommand, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
 import { launchFlagsKept } from '../../contract/index.ts';
 import { tomlInline } from './toml.ts';
 import { compareVersions } from './update/version.ts';
-import { taskAskCommand } from './task-hook.ts';
 
 /**
  * The only folders the report takes `curl` from: those only the system's own administrator can write. A hook runs outside the sandbox
