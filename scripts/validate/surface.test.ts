@@ -10,6 +10,7 @@ import {
   type Row,
   currentSurface,
   flagNamesOf,
+  baseListOf,
   judge,
   originalList,
   readBase,
@@ -157,6 +158,41 @@ describe('the breaking gate is red for a command, a flag or a route that goes wi
     expect(originalList(() => '')).toEqual([]);
   });
 
+  test('a verb of a later round deleted with its row: the list of the base still has it, so it is red', () => {
+    const run = (args: readonly string[]): string => {
+      if (args[0] === 'rev-parse') return 'abc\n';
+      if (args[0] === 'show' && args[1] === 'origin/rebuild/5.0-after:config/surface.tsv')
+        return '# h\nkind\tid\nverb\ttask move\nverb\ttask later\n';
+      if (args[0] === 'log') return 'aaa\n';
+      return '# h\nkind\tid\nverb\ttask move\n';
+    };
+    const against = baseListOf(run, undefined);
+    expect(against.problem).toBeUndefined();
+    const found = judge([verb('task move')], [verb('task move')], [], table, holds(), against.rows);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('verb "task later" is gone from the program');
+  });
+
+  test('a base that is named and not in this clone is red with a sentence; an unnamed one falls back to the first copy', () => {
+    const none = (args: readonly string[]): string =>
+      args[0] === 'log' ? 'aaa\n' : args[0] === 'show' ? '# h\nkind\tid\nverb\ttask move\n' : '';
+    expect(baseListOf(none, 'origin/gone').problem).toContain('the base origin/gone is not in this clone');
+    expect(baseListOf(none, undefined).problem).toBeUndefined();
+    expect(baseListOf(none, undefined).rows).toEqual([{ kind: 'verb', id: 'task move' }]);
+  });
+
+  test('where the base has no list yet (its first landing), the first commit of the list stands in', () => {
+    const run = (args: readonly string[]): string =>
+      args[0] === 'rev-parse'
+        ? 'abc\n'
+        : args[0] === 'log'
+          ? 'aaa\n'
+          : args[1] === 'aaa:config/surface.tsv'
+            ? '# h\nkind\tid\nverb\ttask loop\n'
+            : '';
+    expect(baseListOf(run, 'origin/x').rows).toEqual([{ kind: 'verb', id: 'task loop' }]);
+  });
+
   test('a new verb the base list does not know is red until the list is written again', () => {
     const found = judge([verb('task move')], [verb('task move'), verb('task show')], [], table, holds());
     expect(found).toEqual([
@@ -212,7 +248,9 @@ describe('the refusal itself: every removed verb and flag, typed through the rea
 describe('the program, against the committed base list', () => {
   test('every row the base list holds is still there or is removed with the whole new command; nothing is new', () => {
     const { table, rows } = currentSurface(routesOfSnapshot(root));
-    const found = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, git), originalList(git));
+    const against = baseListOf(git, process.env.FY_CHECK_BASE || undefined);
+    expect(against.problem).toBeUndefined();
+    const found = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, git), against.rows);
     expect(found).toEqual([]);
   });
 });

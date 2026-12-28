@@ -13,14 +13,18 @@
  * 3. a removed line for something the program still has (it is not removed);
  * 4. a verb, flag or route the program has that the base list does not know (run `--write`: the list is the new base).
  *
- * `bun scripts/validate/surface.ts --write` rewrites the base list from the program (it refuses while 1 to 3 are red). The
- * What this does NOT see, said openly: a word that stays and MEANS something else (a flag kept with a new sense) is not seen; and
- * "some source holds the sentence" is no proof that the refusal PRINTS it, so each piece still needs its own row that types the old
- * word and reads the answer. The base list only grows: `--write` keeps every row it ever held (a removed row stays, with its line),
- * and the OLDEST committed copy of the list is read too, so a row deleted by hand together with its verb is still red.
+ * `bun scripts/validate/surface.ts --write` rewrites the base list from the program (it refuses while 1 to 3 are red); the list only
+ * grows: a row that went stays, with its removed line. The program's surface is read from what `fy` is built with: the verb table
+ * (`buildVerbTable`, the shell's own lines, the plugins' and the old spellings that still answer) and `scripts/validate/route-security.json`.
  *
- * program's surface is read from what `fy` is built with: the verb table (`buildVerbTable`, the shell's own lines, the plugins'
- * and the old spellings that still answer) and `scripts/validate/route-security.json`.
+ * What the list is compared with, so it cannot be talked down by deleting a row together with its verb: the list of the BASE of the
+ * change, found the way the route snapshot finds its base (`FY_CHECK_BASE`, else `origin/rebuild/5.0-after`). A NAMED base that is not
+ * in this clone is red with a sentence. Where the base has no list yet (the list's own first landing) the list as its first commit
+ * wrote it stands in.
+ *
+ * What this does NOT see, said openly: a word that stays and MEANS something else (a flag kept with a new sense), an argument that
+ * becomes needed, a value of a flag that is no longer taken, what `fy` prints for `--json`; and "some source holds the sentence" is
+ * no proof that the refusal PRINTS it, so each piece still needs its own row that types the old word and reads the answer.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -112,6 +116,33 @@ export const originalList = (run: (args: readonly string[]) => string): readonly
     const [kind, ...id] = line.split('\t');
     return { kind: kind as Kind, id: id.join('\t') };
   });
+};
+
+export interface BaseList {
+  readonly rows: readonly Row[];
+  /** A sentence when the base the change is compared with cannot be found. */
+  readonly problem?: string;
+}
+
+/** The list of the base of the change, found like the route snapshot's base; the first landing falls back to the list's first commit. */
+export const baseListOf = (run: (args: readonly string[]) => string, named: string | undefined): BaseList => {
+  const ref = named ?? 'origin/rebuild/5.0-after';
+  const first = originalList(run);
+  const known = run(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim() !== '';
+  if (!known)
+    return named === undefined
+      ? { rows: first }
+      : {
+          rows: first,
+          problem: `the base ${ref} is not in this clone, so nothing proves no row was deleted with its verb; fetch it`,
+        };
+  const shown = run(['show', `${ref}:${BASE_LIST}`]);
+  if (shown.trim() === '') return { rows: first };
+  const rows = dataLines(shown).map(line => {
+    const [kind, ...id] = line.split('\t');
+    return { kind: kind as Kind, id: id.join('\t') };
+  });
+  return { rows: [...new Map([...first, ...rows].map(row => [key(row), row] as const)).values()] };
 };
 
 const BASE_HEAD = [
@@ -239,7 +270,11 @@ if (import.meta.main) {
     }
   };
   const { table, rows } = currentSurface(routesOfSnapshot(root));
-  const original = originalList(run);
+  const named =
+    process.env.FY_CHECK_BASE === undefined || process.env.FY_CHECK_BASE === '' ? undefined : process.env.FY_CHECK_BASE;
+  const against = baseListOf(run, named);
+  const original = against.rows;
+  if (against.problem !== undefined) console.error(`❌ surface: ${against.problem}`);
   const findings = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run), original).filter(
     line => !line.includes('is new and'),
   );
@@ -256,6 +291,6 @@ if (import.meta.main) {
   } else {
     const all = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run), original);
     for (const line of all) console.error(`❌ surface: ${line}`);
-    process.exit(all.length === 0 ? 0 : 1);
+    process.exit(all.length === 0 && against.problem === undefined ? 0 : 1);
   }
 }
