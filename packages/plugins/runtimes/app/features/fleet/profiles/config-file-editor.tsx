@@ -146,6 +146,11 @@ export function ConfigFileEditor({
   const written = useRef(false);
   /** The text the last save sent: what the held edit is, to tell words typed after it from it. */
   const savedText = useRef<string | undefined>(undefined);
+  /** The text this sheet last took from the machine: what the draft is measured against when an answer comes. */
+  const knownText = useRef('');
+  /** The newest draft, read AFTER a read of the file ends: words typed while the machine was answering are not lost. */
+  const newestDraft = useRef('');
+  newestDraft.current = draft;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` is the Reload trigger
   useEffect(() => {
@@ -160,7 +165,8 @@ export function ConfigFileEditor({
           return;
         }
         setLoad({ status: 'ready', file });
-        setDraft(file.exists ? file.text : (starter ?? file.text));
+        knownText.current = file.exists ? file.text : (starter ?? file.text);
+        setDraft(knownText.current);
         setEtag(file.etag);
         setSave({ status: 'idle' });
       },
@@ -181,7 +187,10 @@ export function ConfigFileEditor({
     if (load.status !== 'ready' || draft !== load.file.text) return;
     readConfigFile(client, path).then(
       file => {
+        // Typed while the machine was answering: the draft stays, and the next save says the file moved.
+        if (newestDraft.current !== knownText.current) return;
         setLoad({ status: 'ready', file });
+        knownText.current = file.text;
         setDraft(file.text);
         setEtag(file.etag);
       },
@@ -209,16 +218,26 @@ export function ConfigFileEditor({
   const answered = (): void => {
     readConfigFile(client, path).then(
       file => {
+        // What this sheet saved, or else what it read last: anything typed on top of that is the person's and is never thrown
+        // away by an answer, from this device or another, however long the read took.
+        const baseline = savedText.current ?? knownText.current;
+        const typed = newestDraft.current !== baseline;
+        const before = load.status === 'ready' ? load.file.text : knownText.current;
         setLoad({ status: 'ready', file });
-        setEtag(file.etag);
-        // Words typed after the save are never thrown away by an answer: they stay, on top of the newer file.
-        if (savedText.current !== undefined && draft !== savedText.current) {
+        if (typed) {
+          // The newer file is the base only when it is what this sheet knew or saved; a third hand's change keeps the old etag, so
+          // the next Save says the file moved instead of going over it.
+          if (file.text === baseline || file.text === before) setEtag(file.etag);
+          knownText.current = file.text;
+          savedText.current = undefined;
           setSave({ status: 'kept' });
           return;
         }
         setDraft(file.text);
+        setEtag(file.etag);
+        knownText.current = file.text;
         // Said only when what is in effect is the text that was saved; after a No it is the older one and nothing was applied.
-        if (file.text === draft) {
+        if (file.text === newestDraft.current) {
           setSave({ status: 'applied' });
           onChanged('applied');
         } else setSave({ status: 'idle' });
