@@ -574,6 +574,13 @@ describe('config/plugins.yaml (§3.6)', () => {
       'turns voice on (its off line was removed)',
     ]);
     expect(PluginsConfig.loosens({ plugins: {} }, { plugins: { voice: 'off' } })).toEqual([]);
+    // Loops come on by their own line alone, and that line waits for the owner; a line of the watches moves nothing where they are on.
+    const place = { names: () => [], startsOff: (id: string) => id === 'rounds' };
+    const before = { work: 'on' as const, plugins: {} };
+    expect(PluginsConfig.loosens(before, { work: 'on', plugins: { rounds: 'on' } }, place)).toEqual(['turns Loops on']);
+    expect(PluginsConfig.loosens(before, { work: 'on', plugins: { loops: 'on' } }, place)).toEqual([]);
+    const off = { work: 'on' as const, plugins: { loops: 'off' as const } };
+    expect(PluginsConfig.loosens(off, { work: 'on', plugins: { loops: 'on' } }, place)).toEqual(['turns Watches on']);
   });
 });
 

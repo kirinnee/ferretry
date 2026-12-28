@@ -3,14 +3,8 @@ import { useOptionalRouter, useRead } from '@ferretry/app';
 import { Button, RouteLink, useNow } from '@ferretry/app/ui';
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
-import {
-  type Finding,
-  LoopsEndpoints,
-  type RoundDetail,
-  classifyWithReason,
-  isSmallNote,
-  stepBackLine,
-} from '../../contract/index.ts';
+import { type Finding, type RoundDetail, classifyWithReason, isSmallNote, stepBackLine } from '@ferretry/plugin-loops/contract';
+import { LoopsEndpoints } from '../../contract/index.ts';
 import { ageLabel, runText, watchFacts } from '../lib/detail-view.ts';
 
 function Findings({

@@ -7,7 +7,7 @@
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
-import { type LoopsAskCard, LoopsEndpoints, WATCH_APPROVAL_ON_AGENDA, type WatchRow } from '../../../contract/index.ts';
+import { type LoopsAskCard, WATCH_APPROVAL_ON_AGENDA, WatchEndpoints, type WatchRow } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { pacific } from '../../views/pacific.ts';
@@ -272,7 +272,7 @@ export function WatchCard({
   readonly approvalOn?: boolean;
 }): ReactNode {
   const { state, reload } = useLiveRead(
-    () => endpointsClient(LoopsEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
+    () => endpointsClient(WatchEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
     [client, card.task],
   );
   if (state.kind === 'reading')

@@ -160,6 +160,27 @@ export type SwitchedText =
 export type StartsOff = (id: string) => boolean;
 const noneStartsOff: StartsOff = () => false;
 
+/**
+ * Two plugins a person knows by another word than their id: the plugin `loops` runs the WATCHES, and LOOPS are the plugin `rounds`, which is
+ * off until its own line says otherwise. What is said about a switch names them as the screens do.
+ */
+const SPOKEN: Readonly<Record<string, string>> = { loops: 'Watches', rounds: 'Loops' };
+/** The word a person reads for a plugin id: the id itself for every other one. */
+export const spokenPlugin = (id: string): string => SPOKEN[id] ?? id;
+
+/**
+ * What is said beside a switch of `loops`, whose id still says what the plugin `rounds` is: on is watches alone, off ends both.
+ * `roundsOn`: loops are on already, so nobody has to be told the way.
+ */
+export const switchNote = (id: string, to: 'on' | 'off', binary: string, roundsOn: boolean): string | undefined =>
+  id !== 'loops'
+    ? undefined
+    : to === 'off'
+      ? 'This ends the watches, and loops with them.'
+      : roundsOn
+        ? undefined
+        : `For loops: ${binary} plugin on rounds`;
+
 /** The file with `ids` turned `to`: only the keys that change. */
 function switchedFile(
   before: PluginsFile,

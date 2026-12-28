@@ -7,7 +7,7 @@ import {
   type RoundsAnswer,
   type Ruling,
   type VerdictAnswer,
-} from '../../contract/index.ts';
+} from '@ferretry/plugin-loops/contract';
 
 export const renderFindings = (answer: FindingsAnswer): string =>
   `${[
