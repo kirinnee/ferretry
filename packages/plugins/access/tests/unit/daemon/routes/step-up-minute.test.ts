@@ -9,6 +9,7 @@ import {
   ChallengeLedger,
   type PasskeyStore,
   type PasskeyVerifierPort,
+  type SpentProofStepUpAct,
   StepUpRegistry,
   StepUpService,
   type StoredPasskey,
@@ -100,10 +101,10 @@ function machine() {
     { subjectOf: subject => subject as never },
   );
   const ask = (key: string, body: unknown) => respond(routes, key, { body: JSON.stringify(body), device: phone });
-  /** A real passkey: options for no act, then the assertion. */
+  /** A real unlock (the machine asks each device to unlock on opening, and the minute lives only under a live unlock): options, then the assertion. */
   const passkey = async () => {
-    expect((await ask('POST /v1/step-up/options', { origin: ORIGIN })).status).toBe(200);
-    const granted = await ask('POST /v1/step-up', {
+    expect((await ask('POST /v1/unlock/options', { origin: ORIGIN })).status).toBe(200);
+    const granted = await ask('POST /v1/unlock', {
       credentialId: 'AQIDBA',
       clientDataJSON: 'Y2xpZW50',
       authenticatorData: 'YXV0aA',
@@ -129,9 +130,9 @@ describe('the minute through the real route, for every act that every caller mus
         await world.passkey();
         const yes = await world.minute(act, subject);
         expect(yes.status).toBe(200);
-        expect(world.service.claimFresh(phone, act, `${subject.slice(0, -1)}b`)).toBe(false);
-        expect(world.service.claimFresh(phone, act, subject)).toBe(true);
-        expect(world.service.claimFresh(phone, act, subject)).toBe(false);
+        expect(world.service.claimFresh(phone, act as SpentProofStepUpAct, `${subject.slice(0, -1)}b`)).toBe(false);
+        expect(world.service.claimFresh(phone, act as SpentProofStepUpAct, subject)).toBe(true);
+        expect(world.service.claimFresh(phone, act as SpentProofStepUpAct, subject)).toBe(false);
       });
       it(`${act} gets no yes before a passkey, nor once the minute is over`, async () => {
         const world = machine();
@@ -141,7 +142,7 @@ describe('the minute through the real route, for every act that every caller mus
         const late = await world.minute(act, subject);
         expect(late.status).toBe(403);
         expect(JSON.parse(late.body).code).toBe('step_up_no_minute');
-        expect(world.service.claimFresh(phone, act, subject)).toBe(false);
+        expect(world.service.claimFresh(phone, act as SpentProofStepUpAct, subject)).toBe(false);
       });
     } else {
       it(`${act} STANDS ON THE LIST: even inside the minute the route refuses and nothing is granted`, async () => {
@@ -150,7 +151,7 @@ describe('the minute through the real route, for every act that every caller mus
         const refused = await world.minute(act, subject);
         expect(refused.status).toBe(403);
         expect(JSON.parse(refused.body).code).toBe('step_up_no_minute');
-        expect(world.service.claimFresh(phone, act, subject)).toBe(false);
+        expect(world.service.claimFresh(phone, act as SpentProofStepUpAct, subject)).toBe(false);
       });
     }
   }
