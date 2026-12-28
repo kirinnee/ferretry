@@ -7,6 +7,7 @@ import {
   behindDashes,
   bun,
   byName,
+  evaluates,
   everyWord,
   file,
   interpreter,
@@ -170,7 +171,7 @@ const CLOUD_READS =
   /^(?:describe|list|ls|get|show|help|version|head|search|batch-get|lookup|explain|validate|diff|logs?|tail|read|top|status|whoami|completion|filter|history|tree|view|cluster-info|api-resources|api-versions|wait|manifests|can-i|current-context|info|preview|plan)(?:-|$)/u;
 const CLOUD_KEYS = /secret|password|token|credential|access-key|decrypt|kubeconfig/iu;
 /** A cluster names a secret by its kind; `token-service` is only a name. */
-const CLUSTER_KEYS = /(?:^|[,/])secrets?(?:$|[,/])/u;
+const CLUSTER_KEYS = /(?:^|[,/])secrets?(?:$|[,/.])/iu;
 
 /**
  * The program of a cloud or a cluster: its looking verbs go, a word it is not known by asks, and so does one that names a key. `verb`: where the
@@ -360,10 +361,7 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ['wrangler', verbs('dev|types|check|whoami|version|docs|tail', 'cloud')],
   ['netlify', NETLIFY],
   ['vercel', evenBare('cloud', NETLIFY)],
-  ...every(
-    'fly flyctl heroku railway supabase firebase stripe sst serverless sls cdk sam eksctl flux nomad consul',
-    cloud('any'),
-  ),
+  ...every('fly flyctl heroku railway stripe sst serverless sls cdk sam eksctl flux nomad consul', cloud('any')),
   ...every('ansible ansible-playbook', verbs('--version', 'cloud')),
   ['gsutil', verbs('ls|cat|du|stat|hash|version|help', 'cloud', ['-o', '-u', '-i'])],
   ['bq', verbs('ls|show|head|version|help|wait', 'cloud')],
@@ -373,7 +371,19 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ...every('kubectx kubens', verbs('', 'cloud')),
   ['skaffold', verbs('version|config|diagnose|render|schema|lint', 'cloud')],
   ['eb', verbs('status|list|logs|events|health', 'cloud')],
-  ...every('kops istioctl velero firebase-tools neonctl neon', cloud('any')),
+  ...every('kops istioctl velero neonctl neon', cloud('any')),
+  ...every(
+    'firebase firebase-tools',
+    verbs('emulators:.*|serve|init|help|open|.*:(?:list|get|log|sdkconfig)', 'cloud'),
+  ),
+  [
+    'supabase',
+    verbs('start|stop|status|init|gen|test|services', 'cloud', [], {
+      db: verbs('start|lint|diff|pull|dump|test', 'cloud', [], { reset: asks('empties') }),
+      migration: verbs('new|list|up|squash', 'cloud'),
+      functions: verbs('serve|new|list', 'cloud'),
+    }),
+  ],
   // MinIO's client; the file manager of the same name takes none of these words.
   ['mc', but({ rm: 'cloud', rb: 'cloud', mb: 'cloud', cp: 'cloud', mv: 'cloud', mirror: 'cloud', admin: 'cloud' })],
   // Another agent spends a login of its own.
@@ -472,7 +482,7 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ],
   ['launchctl', verbs('list|print|blame', 'system')],
   ['service', verbs('--status-all', 'system')],
-  ['brew', verbs('list|ls|info|search|outdated|deps|config|doctor|--prefix|uses|leaves|desc|cat', 'system')],
+  ['brew', verbs('list|ls|info|search|outdated|deps|config|doctor|shellenv|--prefix|uses|leaves|desc|cat', 'system')],
   ['apt', verbs('list|show|search|policy', 'system')],
   ['defaults', verbs('read|domains|find|help', 'system')],
   ['crontab', run => (joined(run.args) === '-l' ? undefined : run.judge.stop('system'))],
@@ -570,7 +580,7 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ['watch', watches],
   ...every('sh bash zsh dash', shell),
   ...every('source .', file),
-  ['eval', run => (run.args.every(arg => arg.known) ? run.judge.script(joined(run.args)) : undefined)],
+  ['eval', evaluates],
   ['trap', script(run => operands(run.args)[0])],
   ['direnv', direnv],
   ['nix', nix],

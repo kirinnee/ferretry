@@ -1,6 +1,6 @@
 /** What writes, moves, removes and unpacks files: judged by where they lie. */
 import type { Arg } from './judge.ts';
-import { UNKNOWN } from './places.ts';
+import { isPrecious, UNKNOWN } from './places.ts';
 import { leads, long, operands, operandsFrom, short, type Check, valuesOf } from './run.ts';
 
 export const removes: Check = run => {
@@ -16,7 +16,13 @@ export const copies: Check = run => {
   const into = valuesOf(run.args, '-t', '--target-directory');
   const paths = operands(run.args, ['-t', '--target-directory', '-m', '-o', '-g', '-S']);
   if (run.name === 'mv') for (const path of into.length > 0 ? paths : paths.slice(0, -1)) run.judge.writes(path);
-  for (const path of into.length > 0 ? into : paths.slice(-1)) run.judge.writes(path);
+  for (const to of into.length > 0 ? into : paths.slice(-1)) {
+    run.judge.replaces(to);
+    // Into a folder it keeps its name there.
+    for (const from of into.length > 0 ? paths : paths.slice(0, -1))
+      if (isPrecious(from.text))
+        run.judge.replaces({ ...to, text: `${to.text}/${from.text.slice(from.text.lastIndexOf('/') + 1)}` });
+  }
 };
 
 export const modes: Check = run => {
@@ -138,27 +144,30 @@ export const xargs: Check = run => {
     (options.some(arg => /^(?:-i|--replace)$/u.test(arg.text)) ? '{}' : undefined);
   // `git clean` by another name.
   const from = run.judge.pipedFrom ?? '';
-  if (removesIt(rest)) {
-    if (/^git ls-files\b.* (?:-o|--others)\b/u.test(from)) run.judge.losesNew();
-    else if (/^(?:git ls-files|ls|rg --files)$/u.test(from)) run.judge.removes(HERE, true);
-    else if (from.startsWith('find ')) {
-      const { roots, whole } = found(
+  const files = from.startsWith('find ')
+    ? found(
         from
           .split(' ')
           .slice(1)
           .map(text => ({ text, known: true })),
-      );
-      if (whole) for (const root of roots) run.judge.removes(root, true);
-    }
+      )
+    : undefined;
+  if (removesIt(rest)) {
+    if (/^git ls-files\b.* (?:-[a-z]*o[a-z]*|--others)(?: |$)/u.test(from)) run.judge.losesNew();
+    else if (/^(?:git ls-files|ls(?: -\w+)?|rg --files)$/u.test(from)) run.judge.removes(HERE, true);
+    else if (files?.whole === true) for (const root of files.roots) run.judge.removes(root, true);
   }
-  // Names listed from here lie here.
-  const each = run.judge.listsHere(run.judge.pipedFrom ?? '') ? `./${UNKNOWN}` : UNKNOWN;
-  leads(
-    run,
-    mark === undefined || mark === ''
-      ? [...rest, { text: each, known: false }]
-      : rest.map(word => standsFor(word, mark, each)),
-  );
+  // Names listed from here lie here, and those a `find` looked for have the name it looked for.
+  const names = files?.roots.map(root => files.each(root).text) ?? [
+    run.judge.listsHere(from) ? `./${UNKNOWN}` : UNKNOWN,
+  ];
+  for (const each of names)
+    leads(
+      run,
+      mark === undefined || mark === ''
+        ? [...rest, { text: each, known: false }]
+        : rest.map(word => standsFor(word, mark, each)),
+    );
 };
 
 export const cd: Check = run => {
@@ -205,7 +214,7 @@ export const rsync: Check = run => {
 
 export const dd: Check = run => {
   for (const arg of run.args) {
-    if (arg.text.startsWith('of=')) run.judge.writes({ ...arg, text: arg.text.slice(3) });
+    if (arg.text.startsWith('of=')) run.judge.replaces({ ...arg, text: arg.text.slice(3) });
     if (arg.text.startsWith('if=')) run.judge.reads({ ...arg, text: arg.text.slice(3) });
   }
 };

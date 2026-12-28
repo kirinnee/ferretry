@@ -155,8 +155,10 @@ export const but =
   };
 
 export const writesAll: Check = run => {
+  const fromStart = run.name === 'truncate' || (run.name === 'tee' && !short(run, 'a') && !long(run, '--append'));
   for (const path of operands(run.args, ['-m', '--mode', '-d', '-t', '-r', '--reference', '-s', '--size']))
-    run.judge.writes(path);
+    if (fromStart) run.judge.replaces(path);
+    else run.judge.writes(path);
 };
 
 /** Where a program is told to put what it makes. */

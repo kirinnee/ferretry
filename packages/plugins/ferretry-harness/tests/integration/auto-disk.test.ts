@@ -265,6 +265,20 @@ describe('work that git has not kept', () => {
     write('lib/.env');
     should(await says('rm -rf lib')).equal('lose-work');
     should(await says('rm lib/.env')).equal('lose-work');
+    // Written over is as gone as removed; what adds to it, and one that is not there yet, goes.
+    write('lib/.env.example');
+    for (const over of [
+      'cp lib/.env.example lib/.env',
+      'cp ../other/.env lib',
+      ': > lib/.env',
+      'echo A=1 >| lib/.env',
+      'truncate -s 0 lib/.env',
+      'echo A=1 | tee lib/.env',
+      'dd if=/dev/zero of=lib/.env count=1',
+    ])
+      should(await says(over)).equal('lose-work');
+    for (const fine of ['echo A=1 >> lib/.env', 'echo A=1 | tee -a lib/.env', 'cp lib/.env.example lib/.env.test'])
+      should(await says(fine)).equal('goes');
     should(await says('rm -f lib/.env.example lib/never.db')).equal('goes');
     write('dist/.env');
     should(await says('rm -rf dist')).equal('goes');
@@ -330,6 +344,10 @@ describe('work that git has not kept', () => {
   it('asks when the folder it changes to is not there', async () => {
     should(await says('cd nowhere; rm -rf src')).equal('unread');
     should(await says('mkdir -p there; cd there; rm -rf src')).equal('goes');
+    should(await says('rm -rf "$PWD"/{lib,src}')).equal('lose-work');
+    should(await says("rm -rf '{lib,src}' \"$PWD\"/'{lib,src}'")).equal('goes');
+    should(await says('ls -A | xargs rm -rf')).equal('delete-many');
+    should(await says('git ls-files -zo | xargs -0 rm')).equal('lose-work');
     should(await says('cd lib; rm a.ts')).equal('goes');
   });
 });

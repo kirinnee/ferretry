@@ -4,7 +4,6 @@
  */
 import type { Arg } from './judge.ts';
 import { KEYED, UNKNOWN } from './places.ts';
-import { tasks } from './programs-code.ts';
 import { apart, asks, long, operands, resets, type Check, type Run, valuesOf } from './run.ts';
 
 /** How a client of a database is told where to go, what to say, and which of its words only look. */
@@ -22,7 +21,7 @@ interface Client {
 }
 
 const SQL_CHANGES =
-  /\b(?:insert|update|delete|drop|truncate|alter|create|grant|revoke|merge|call|do|copy|vacuum|reindex|refresh|into|setval|pg_terminate\w*|pg_cancel\w*)\b/iu;
+  /\b(?:insert|update|delete|drop|truncate|alter|create|grant|revoke|merge|call|do|copy|vacuum|reindex|refresh|into|global|persist|setval|lo_\w+|pg_terminate\w*|pg_cancel\w*)\b/iu;
 const SQL_LOOKS =
   /^\s*(?:(?:select|show|explain|describe|desc|with|table|values|use|set|begin|commit|rollback)\b|\\[dlzcxt])/iu;
 /** Without the texts in it and the remarks beside it. */
@@ -82,7 +81,11 @@ const HERE = /^(?:|localhost|[\w-]+\.localhost|127\.\d+\.\d+\.\d+|\[?::1\]?|0\.0
 function hostsIn(text: string): readonly string[] {
   const address = /^[a-z][\w+.-]*:\/\/(?:[^/@]*@)?([^/?]*)/iu.exec(text)?.[1];
   const names = /^\s*(?:\w+=\S*\s*)+$/u.test(text)
-    ? [...text.matchAll(/(?:^|\s)host(?:addr)?=(\S*)/gu)].map(found => found[1] as string)
+    ? [
+        ...[...text.matchAll(/(?:^|\s)host(?:addr)?=(\S*)/gu)].map(found => found[1] as string),
+        // A service stands in a file of its own.
+        ...(/(?:^|\s)service=/u.test(text) ? [UNKNOWN] : []),
+      ]
     : [address ?? text];
   return names.flatMap(name => name.split(',')).map(name => name.replace(/(^[^:]*|\]):\d+$/u, '$1'));
 }
@@ -103,7 +106,9 @@ function whereTo(run: Run, client: Client, plain: readonly Arg[]): 'here' | 'uns
     else if (/^[\w-]+(?:\.[\w-]+)+(?::\d+)?\//u.test(first.text) && !first.text.endsWith('.js'))
       names.push(...hostsIn(first.text.slice(0, first.text.indexOf('/'))));
   }
-  for (const name of ['PGHOST', 'MYSQL_HOST']) names.push(...run.judge.named(name).map(value => value.text));
+  for (const name of ['PGHOST', 'PGHOSTADDR', 'MYSQL_HOST'])
+    names.push(...run.judge.named(name).map(value => value.text));
+  if (run.judge.named('PGSERVICE').length > 0) names.push(UNKNOWN);
   // Inside a container a plain name is the container beside it.
   const away = names.filter(name => !HERE.test(name) && !(run.inside === true && /^[\w-]+$/u.test(name)));
   if (away.some(name => !name.includes(UNKNOWN))) return 'elsewhere';
@@ -154,9 +159,15 @@ const resetsOne: Check = run => {
   )
     run.judge.stop('empties');
 };
-export const database: Check = run => {
+const database: Check = run => {
   resetsOne(run);
-  tasks(run);
+  // `db push --url postgres://…`, or the address before it: `deploy` is only its word for bringing the tables up to date.
+  const told = [...run.args, ...['DATABASE_URL', 'DIRECT_URL'].flatMap(name => run.judge.named(name))].flatMap(
+    ({ text }) => (/:\/\//u.test(text) ? hostsIn(text.replace(/^--?[\w-]+=/u, '')) : []),
+  );
+  const looks = /^(?:generate|validate|format|version|studio|introspect|status|pull|check|init)$/u;
+  if (told.some(name => !HERE.test(name) && !name.includes(UNKNOWN)) && !run.args.some(arg => looks.test(arg.text)))
+    run.judge.stop('cloud');
 };
 
 const every = (names: string, check: Check): readonly (readonly [string, Check])[] =>

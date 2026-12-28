@@ -4,7 +4,7 @@
  * the agent runs; after a restart it is asked.
  */
 import { lstat } from 'node:fs/promises';
-import { UNKNOWN, within } from '../lib/places.ts';
+import { isUnknown, UNKNOWN, within } from '../lib/places.ts';
 
 /** The most names remembered, and the most a pattern may stand for. */
 const MAX_MADE = 5_000;
@@ -28,7 +28,7 @@ export async function newPiece(path: string, folder: string): Promise<string | u
     if (piece === '') continue;
     at = `${at}/${piece}`;
     // A name of which nothing is known could be any name.
-    if (piece.replaceAll(UNKNOWN, '') === '') return undefined;
+    if (isUnknown(piece)) return undefined;
     if (!(await isThere(at))) return at;
   }
   return undefined;

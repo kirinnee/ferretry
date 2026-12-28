@@ -8,9 +8,11 @@
  */
 import {
   absolute,
+  ANSWERED,
   FILED,
   holdsEveryKey,
   holdsKey,
+  isPrecious,
   KEYED,
   LOADED,
   namesKey,
@@ -26,7 +28,16 @@ import {
 import { anyOther, PROGRAMS } from './programs.ts';
 import { releases } from './run.ts';
 import type { AutoRule as Rule } from '../../../contract/index.ts';
-import { type Part, plainText, readShell, type SimpleCommand, type Step, type Word } from './shell-read.ts';
+import {
+  closed,
+  OPENS,
+  type Part,
+  plainText,
+  readShell,
+  type SimpleCommand,
+  type Step,
+  type Word,
+} from './shell-read.ts';
 
 /** One word as the program gets it, as far as the text says. */
 export interface Arg {
@@ -55,7 +66,7 @@ export interface Relied {
    * `stand`: the folder must be there, for a delete behind it names no folder. `changed`: every change git has not kept in this work tree would be
    * lost; `new`: every file git does not know beneath the path would be.
    */
-  readonly act: 'read' | 'write' | 'remove' | 'remove-all' | 'link' | 'stand' | 'changed' | 'new';
+  readonly act: 'read' | 'write' | 'over' | 'remove' | 'remove-all' | 'link' | 'stand' | 'changed' | 'new';
 }
 
 export interface Verdict {
@@ -79,7 +90,7 @@ const KEY_NAME =
 
 /** Programs that show what stands in a file or in a value handed to them. */
 const SHOWS =
-  /^(?:cat|bat|head|tail|less|more|nl|tac|rev|cut|paste|join|comm|sort|uniq|column|fold|[efz]?grep|zcat|rg|ag|ack|sed|gsed|awk|gawk|mawk|perl|jq|yq|xxd|od|hexdump|strings|base(?:32|64)|diff|cmp|colordiff|delta|vim?|nano|openssl|echo|printf|tee|logger|curl|wget|http|https|gh)$/u;
+  /^(?:cat|bat|head|tail|less|more|nl|tac|rev|cut|paste|join|comm|sort|uniq|column|fold|[efz]?grep|zcat|rg|ag|ack|sed|gsed|awk|gawk|mawk|perl|jq|yq|xxd|od|hexdump|strings|base(?:32|64)|diff|cmp|colordiff|delta|vim?|nano|openssl|echo|printf|logger|curl|wget|http|https|gh)$/u;
 /** Of those: programs that look through whole folders, and the ones that begin with a pattern or a program text. */
 const SEARCHES = /^(?:[efz]?grep|rg|ag|ack)$/u;
 const LOOKS_FOR = /^(?:[efz]?grep|rg|ag|ack|jq|yq|g?sed|[gm]?awk)$/u;
@@ -128,6 +139,8 @@ export class Judge {
   private given = new Map<string, readonly Arg[]>();
   /** A file is handed to the command now read (`< a.sql`). */
   private redirected = false;
+  /** The heredoc the command before the pipe was given (`cat <<EOF | sh`). */
+  private pipedDoc: string | undefined;
   readonly relies: Relied[] = [];
   readonly pushes: Push[] = [];
 
@@ -213,6 +226,15 @@ export class Judge {
   get pipedFrom(): string | undefined {
     return this.upstream;
   }
+  /** What a shell behind a pipe is given to run: read when the text stands here, a file of the project goes, anything else is unread. */
+  fromPipe(): void {
+    const from = this.upstream;
+    if (from === undefined) return;
+    if (/^(?:curl|wget)\b/u.test(from)) this.stop('loaded');
+    const file = /^cat (\S+)$/u.exec(from)?.[1];
+    if (file !== undefined) this.starts(known(file));
+    else this.inner((/^cat\s*$/u.test(from) ? this.pipedDoc : saidPlainly(from)) ?? this.stop('unread'));
+  }
   /** Whether something comes in from a file or a pipe. */
   get isFed(): boolean {
     return this.redirected || this.upstream !== undefined;
@@ -250,6 +272,7 @@ export class Judge {
   private steps(steps: readonly Step[]): void {
     for (const step of steps) if (step.kind === 'function') this.functions.add(step.name);
     let before: string | undefined;
+    let doc: string | undefined;
     for (const step of steps) {
       if (step.kind === 'open') {
         this.outer.push(this.scope);
@@ -259,9 +282,12 @@ export class Judge {
         this.scope.vars.set(step.name, this.args(step.values));
       } else if (step.kind === 'command') {
         this.upstream = step.piped ? (before ?? '') : undefined;
+        this.pipedDoc = step.piped ? doc : undefined;
         const said = this.command(step);
         // `sort`, `head` and their kind hand on what they get.
-        before = step.piped && HANDS_ON.test(said) ? before : said;
+        const handsOn = step.piped && HANDS_ON.test(said);
+        before = handsOn ? before : said;
+        doc = handsOn ? doc : step.heredoc;
       }
     }
   }
@@ -278,7 +304,8 @@ export class Judge {
       }
       for (const file of this.args([target])) {
         if (op === '<') this.reads(file);
-        else this.writes(file);
+        else if (op.endsWith('>>')) this.writes(file);
+        else this.replaces(file);
       }
     }
     const alone = command.words.length === 0;
@@ -392,6 +419,13 @@ export class Judge {
     this.relies.push({ path: this.opened(file), act: 'write' });
   }
 
+  /** The file is written from its beginning: what stood in a key file or a database is gone. */
+  replaces(file: Arg): void {
+    this.writes(file);
+    if (isPrecious(file.text) && this.path(file) !== undefined)
+      this.relies.push({ path: this.opened(file), act: 'over' });
+  }
+
   reads(file: Arg): void {
     this.showsKey(file);
     const at = this.path(file);
@@ -469,7 +503,7 @@ export class Judge {
 
   /** The words a program gets: every value a variable may have here, words cut where the shell cuts them. */
   args(words: readonly Word[], cut = true): readonly Arg[] {
-    return words.flatMap(word => this.valuesOf(word).flatMap(value => (cut ? cutUp(value, word) : [value])));
+    return words.flatMap(word => this.valuesOf(word).flatMap(value => (cut ? cutUp(value, word) : [shut(value)])));
   }
 
   private valuesOf(word: Word): readonly Arg[] {
@@ -528,6 +562,10 @@ export class Judge {
     if (texts.join(' ') === 'git rev-parse --show-toplevel') return [known(this.place.folder)];
     if (/^git rev-parse (?:-q |--verify )*HEAD$/u.test(texts.join(' '))) return [known('HEAD')];
     if (texts[0] === 'nproc' || texts[0] === 'date') return [known('0')];
+    const said = saidPlainly(texts.join(' '));
+    if (said !== undefined) return [known(said.replace(/(^|\s)~(?=\/|\s|$)/gu, `$1${this.place.home}`))];
+    // `eval "$(direnv export bash)"`: made to be run.
+    if (SHELL_WORDS.test(texts.join(' '))) return [UNSURE];
     if (texts[0] === 'curl' || texts[0] === 'wget') return [{ text: UNKNOWN + LOADED, known: false }];
     if (texts[0] === 'cat' || texts[0] === '<') return [{ text: UNKNOWN + FILED, known: false }];
     if (steps !== undefined && steps.length > 0 && steps[0]?.kind === 'command') {
@@ -542,9 +580,18 @@ export class Judge {
       )
         return [{ text: `./${UNKNOWN}`, known: false }];
     }
-    return [UNSURE];
+    return [{ text: UNKNOWN + ANSWERED, known: false }];
   }
 }
+
+/** What `echo` or `printf` says when nothing in it has to be worked out. */
+const saidPlainly = (command: string): string | undefined => {
+  const said = /^(?:echo(?: -n)?|printf) (.+)$/su.exec(command)?.[1];
+  return said === undefined || /^-|[\\%\u{E000}-\u{E004}]/u.test(said) ? undefined : said;
+};
+/** Programs whose answer is meant for the shell that asks. */
+const SHELL_WORDS =
+  /^(?:direnv|ssh-agent|gpg-agent|brew|fnm|nvm|nodenv|pyenv|rbenv|goenv|asdf|mise|rtx|starship|zoxide|atuin|opam|conda|mamba|micromamba|minikube|docker-machine|luarocks|dircolors|thefuck|keychain)\b|^\S+ (?:shellenv|env|init|hook|activate|completions?)\b/u;
 
 /** Behind a pipe they hand on some of the lines they get, and none of their own. */
 const HANDS_ON = /^(?:sort|uniq|head|tail|[efz]?grep|tee|cat|tac|shuf)\b/u;
@@ -552,31 +599,38 @@ const NOTHING: Word = { parts: [], quoted: false };
 
 /** One value as the shell hands it on: cut at blanks and braces where no quotes stand. */
 function cutUp(value: Arg, word: Word): readonly Arg[] {
-  if (word.quoted) return [value];
-  if (!word.parts.some(part => part.kind === 'variable') || !/^$|\s/u.test(value.text)) return braced(value, false);
-  return value.text
-    .split(/\s+/u)
+  if (
+    word.quoted ||
+    !word.parts.some(part => part.kind === 'variable' || part.kind === 'answer') ||
+    !/^$|\s/u.test(value.text)
+  )
+    return braced(value).map(shut);
+  return shut(value)
+    .text.split(/\s+/u)
     .filter(piece => piece !== '')
     .map(text => ({ ...value, text }));
 }
 
-/** `{a,b}` in a word without quotes. */
-function braced(arg: Arg, quoted: boolean): readonly Arg[] {
-  if (quoted || !arg.text.includes('{')) return [arg];
-  const range = /^([^{]*)\{(-?\d+)\.\.(-?\d+)(?:\.\.-?\d+)?\}(.*)$/su.exec(arg.text);
+const shut = (arg: Arg): Arg => ({ ...arg, text: closed(arg.text) });
+
+/** `{a,b}` where no quotes stand around it, also behind a piece that has them (`"$PWD"/{a,b}`). */
+function braced(arg: Arg): readonly Arg[] {
+  if (!arg.text.includes(OPENS)) return [arg];
+  const range = /^([^\u{E010}]*)\u{E010}(-?\d+)\.\.(-?\d+)(?:\.\.-?\d+)?\}(.*)$/su.exec(arg.text);
   if (range !== null) {
     const [, before = '', from = '0', to = '0', after = ''] = range;
     const least = Math.min(Number(from), Number(to));
     const count = Math.abs(Number(to) - Number(from)) + 1;
     if (count > MAX_RANGE) return [{ text: `${before}${UNKNOWN}${after}`, known: false }];
     return Array.from({ length: count }, (_none, at) =>
-      braced({ ...arg, text: `${before}${least + at}${after}` }, false),
+      braced({ ...arg, text: `${before}${least + at}${after}` }),
     ).flat();
   }
-  const found = /^([^{]*)\{([^{}]*,[^{}]*)\}(.*)$/su.exec(arg.text);
+  // The innermost first: `{a,{b,c}}`.
+  const found = /^(.*)\u{E010}([^\u{E010}}]*,[^\u{E010}}]*)\}(.*)$/su.exec(arg.text);
   if (found === null) return [arg];
   const [, before = '', middle = '', after = ''] = found;
-  return middle.split(',').flatMap(piece => braced({ ...arg, text: before + piece + after }, false));
+  return middle.split(',').flatMap(piece => braced({ ...arg, text: before + piece + after }));
 }
 
 export type { Place };

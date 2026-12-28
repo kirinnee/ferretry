@@ -22,7 +22,7 @@ export const curl: Check = given => {
       ' ',
     );
   for (const path of valuesOf(run.args, '-o', '--output', '-D', '--dump-header', '-c', '--cookie-jar', '--output-dir'))
-    if (path.text !== '-') judge.writes(path);
+    if (path.text !== '-') judge.replaces(path);
   const addresses = [...operands(run.args, taking), ...valuesOf(run.args, '--url')];
   for (const file of addresses) if (/^file:/iu.test(file.text)) judge.reads({ ...file, text: file.text.slice(7) });
   for (const address of addresses) readsPage(address, rule => judge.stop(rule));

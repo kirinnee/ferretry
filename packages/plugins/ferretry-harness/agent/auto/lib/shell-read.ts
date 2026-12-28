@@ -83,6 +83,10 @@ const SHAPES: ReadonlySet<string> = new Set([
 
 class Unreadable extends Error {}
 
+/** A `{` outside quotes: only there does the shell open `{a,b}`. */
+export const OPENS = '\u{E010}';
+export const closed = (text: string): string => text.replaceAll(OPENS, '{');
+
 /** The word as plain text when nothing in it is left to the shell. */
 export const plainText = (word: Word): string | undefined => {
   let text = '';
@@ -90,7 +94,7 @@ export const plainText = (word: Word): string | undefined => {
     if (part.kind !== 'text') return undefined;
     text += part.text;
   }
-  return text;
+  return closed(text);
 };
 
 class Reader {
@@ -517,7 +521,7 @@ class Reader {
         add({ kind: 'glob', text: char });
         this.at += 1;
       } else {
-        add({ kind: 'text', text: char });
+        add({ kind: 'text', text: char === '{' ? OPENS : char });
         this.at += 1;
       }
     }

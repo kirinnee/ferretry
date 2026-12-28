@@ -120,6 +120,11 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (!isKept) return stops('lose-work');
         continue;
       }
+      if (act === 'over') {
+        const at = (await really(path)) ?? path;
+        if (!made.covers(at) && !isBuilt(at, place.folder) && (await isThere(at))) return stops('lose-work');
+        continue;
+      }
       const at = act.startsWith('remove')
         ? await reallyNamed(path)
         : act === 'link'

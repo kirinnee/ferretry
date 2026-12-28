@@ -29,6 +29,10 @@ export const UNKNOWN = '\u{E000}';
 export const KEYED = '\u{E001}';
 export const FILED = '\u{E002}';
 export const LOADED = '\u{E003}';
+/** …or what another program answers (`$(printf …)`): a shell that is handed this runs a text nobody has read. */
+export const ANSWERED = '\u{E004}';
+/** Whether nothing at all is known of the text. */
+export const isUnknown = (text: string): boolean => /^[\u{E000}-\u{E004}]*$/u.test(text);
 
 /** Where every computer keeps things thrown away. */
 export const SCRATCH: readonly string[] = ['/tmp', '/private/tmp', '/var/tmp'];

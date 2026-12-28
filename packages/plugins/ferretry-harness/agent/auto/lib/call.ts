@@ -29,7 +29,11 @@ export function judgeCall(call: Call, place: Place): Verdict {
         return judge.script(command);
       }
       if (call.name === 'apply_patch') return patch(text('patchText') ?? '', judge);
-      if (call.kind === 'edit') return file === undefined ? judge.stop('unread') : judge.writes(arg(file));
+      if (call.kind === 'edit') {
+        if (file === undefined) return judge.stop('unread');
+        // `write` takes the place of what stood there, `edit` changes a piece of it.
+        return call.name === 'write' ? judge.replaces(arg(file)) : judge.writes(arg(file));
+      }
       if (call.kind === 'fetch') {
         const address = text('url');
         return address === undefined ? judge.stop('unread') : readsPage(arg(address), rule => judge.stop(rule));

@@ -4,6 +4,7 @@ import type { Arg } from './judge.ts';
 import { LOADED } from './places.ts';
 import {
   isFlag,
+  joined,
   leads,
   long,
   operands,
@@ -29,22 +30,34 @@ export const shell: Check = run => {
   }
   const [first, ...rest] = run.args.slice(at).filter(arg => arg.text !== '--');
   if (told) {
-    if (first?.text.includes(LOADED) === true) run.judge.stop('loaded');
-    if (first?.known === true) run.judge.inner(first.text);
+    if (first !== undefined) text({ ...run, args: [first] });
   } else if (first !== undefined && !short(run, 's')) file({ ...run, args: [first, ...rest] });
   else if (run.heredoc !== undefined) run.judge.inner(run.heredoc);
-  else fromPipe(run);
+  else run.judge.fromPipe();
 };
 
-/** It reads its program from the pipe: a page of the web is a stranger's. */
-const fromPipe = (run: Run): void => {
-  if (/^(?:curl|wget)\b/u.test(run.judge.pipedFrom ?? '')) run.judge.stop('loaded');
+/** A text a shell is told to run: read when it stands here. What the web or another program answers was read by nobody. */
+const text = (run: Run): void => {
+  const told = joined(run.args);
+  if (told.includes(LOADED)) run.judge.stop('loaded');
+  // Where a command stands: behind `echo` it is only a word.
+  if (/(?:^|[;&|({\n])\s*\u{E000}\u{E004}/u.test(told)) run.judge.stop('unread');
+  run.judge.inner(told);
+};
+/** `eval …`: in this very shell. */
+export const evaluates: Check = run => {
+  if (run.args.every(arg => arg.known)) run.judge.script(joined(run.args));
+  else text(run);
 };
 
 /** A script by its file: only its name is read, and whether this ferret has just loaded it. */
 export const file: Check = run => {
   const script = operands(run.args)[0];
-  if (script === undefined || script.text === '-') return run.heredoc === undefined ? fromPipe(run) : undefined;
+  if (script === undefined || script.text === '-') {
+    // It reads its program from the pipe: a page of the web is a stranger's.
+    if (run.heredoc === undefined && /^(?:curl|wget)\b/u.test(run.judge.pipedFrom ?? '')) run.judge.stop('loaded');
+    return;
+  }
   if (releases(script.text)) run.judge.stop('publish');
   run.judge.starts(script);
 };
