@@ -85,7 +85,7 @@ describe('the commands a ferret is taught', () => {
       ...files('docs', each => each.endsWith('.md')),
       ...files('scripts', each => each.endsWith('.ts')),
     ])
-      for (const match of read(path).matchAll(/agenda add\b([^`\n]*)/gu)) {
+      for (const match of read(path).matchAll(/agenda add\b([^`)\n]*)/gu)) {
         named += 1;
         const strange = [...(match[1] as string).matchAll(/(?<=\s)--?([a-zA-Z][\w-]*)/gu)]
           .map(each => each[1] as string)
