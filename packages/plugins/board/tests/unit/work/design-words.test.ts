@@ -67,6 +67,20 @@ describe('the item about a design', () => {
       'Version 2 counts until you say yes to this one.',
     );
   });
+  test('the first page stands there by its letters, as a plan does, and still reads as a page', () => {
+    const first = '# The garden\n\n- **Once** a day\n- <b>at</b> six <!-- or seven -->\n\n[the list](https://garden.example/other)\n';
+    const body = designItemWords(item({}, { first })).tabs[0]?.body ?? '';
+    expect(body).toContain('# The garden\n\n- **Once** a day');
+    expect(body).toContain('- &lt;b>at&lt;/b> six &lt;!-- or seven -->');
+    expect(body).toContain('\\[the list](<https://garden.example/other>)');
+    expect(body).not.toContain('goes on');
+  });
+  test('a long first page ends between two lines, and a code block open there is closed', () => {
+    const first = `# Rain\n\n\`\`\`text\n${'water once a day\n'.repeat(2_000)}\`\`\`\n`;
+    const body = designItemWords(item({}, { first })).tabs[0]?.body ?? '';
+    expect(body).toContain('water once a day\n```\n\n---\n\nThis page goes on on the task’s page.');
+    expect(body.length).toBeLessThanOrEqual(20_000);
+  });
   test('stays inside what a tab may hold, with a hundred long names and a long first page', () => {
     const pages = Array.from({ length: 100 }, (_, at) => ({ ...page(`p${String(at)}`), title: 'x'.repeat(120) }));
     const body =

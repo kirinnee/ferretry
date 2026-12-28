@@ -6,20 +6,16 @@
  * every text that is approved (`contract/work/plan-letters.ts`).
  */
 
-import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
-import { everySignSeen } from '@ferretry/std';
+import { clipAtWord, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
 import {
   type ApprovalReason,
   asWritten,
-  longerThanAny,
   newDecisionsIn,
-  type OpenedCode,
   type RiskTag,
   specSectionList,
   undecidedIn,
-  type WrittenLine,
-  writtenLines,
 } from '../../../contract/index.ts';
+import { writtenPages } from './written-pages.ts';
 
 export interface PlanItemInput {
   /** The task's name, in one line. */
@@ -56,7 +52,6 @@ const GOAL_LENGTH = 140;
 const DECISIONS_SHOWN = 3;
 /** Room kept in every tab for the program's own lines and a code block closed and opened again. */
 const TAB_ROOM = MAX_ITEM_TAB_BODY - 500;
-const LINE_ROOM = Math.floor(TAB_ROOM / 5) - 100;
 /** All pages together: an item keeps its tabs a second time as plain text, and that text has a limit of its own. */
 const PAGES_ROOM = 56_000;
 
@@ -148,60 +143,8 @@ const whatWillBeDone = (markdown: string): string => {
   ].join('\n');
 };
 
-const LINE_END = /\r\n|\r|\n/u;
-/** The longest line, cut before it is written: a sign written out is five at most (`&amp;`), so the line still fits a page and no sign is parted from what it stands for. */
-const cutLines = (text: string): string =>
-  everySignSeen(text)
-    .split(LINE_END)
-    .flatMap(line => {
-      const pieces = [];
-      for (let rest = line; ; ) {
-        const piece = clipText(rest, LINE_ROOM);
-        pieces.push(piece);
-        rest = rest.slice(piece.length);
-        if (rest === '') return pieces;
-      }
-    })
-    .join('\n');
-
-/**
- * The lines as pages, none longer than a tab may be: the whole plan, never a part of it. A code block that runs over the end of a page is closed there
- * and opened again on the next.
- */
-const pagesOf = (written: readonly WrittenLine[]): readonly string[] => {
-  const pages: string[] = [];
-  let lines: string[] = [];
-  let size = 0;
-  let open: OpenedCode | undefined;
-  const turn = (): void => {
-    if (open !== undefined) lines.push(open.mark);
-    pages.push(lines.join('\n'));
-    lines = open === undefined ? [] : [open.line];
-    size = open === undefined ? 0 : open.line.length + 1;
-  };
-  for (const { text, opens, closes } of written) {
-    if (size > 0 && size + text.length + 1 > TAB_ROOM) turn();
-    lines.push(text);
-    size += text.length + 1;
-    if (closes === true) open = undefined;
-    else if (opens !== undefined) open = opens;
-  }
-  pages.push(lines.join('\n'));
-  return pages;
-};
-
-/** The whole text as one code block, whose mark is longer than any the text holds. */
-const asCode = (text: string): string => {
-  const mark = longerThanAny(text);
-  return `${mark}\n${text}\n${mark}`;
-};
-
 const planTabs = (markdown: string): PlanItemWords['tabs'] => {
-  const text = markdown.trim() === '' ? 'The plan is empty.' : cutLines(markdown);
-  const written = pagesOf(writtenLines(text));
-  // A plan made almost only of marks doubles when each is shown. A code block shows them all without that.
-  const pages =
-    written.reduce((sum, page) => sum + page.length, 0) > PAGES_ROOM ? pagesOf(writtenLines(asCode(text))) : written;
+  const pages = writtenPages(markdown.trim() === '' ? 'The plan is empty.' : markdown, TAB_ROOM, PAGES_ROOM);
   const title = (at: number): string => (at === 0 ? 'Plan' : `Plan, part ${String(at + 1)}`);
   return pages.map((page, at) => ({
     id: at === 0 ? 'plan' : `plan-${String(at + 1)}`,

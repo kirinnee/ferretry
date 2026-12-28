@@ -2,9 +2,10 @@
  * THE WORDS OF "APPROVE THE DESIGN" (pure). The yes is for ONE stored version, so every word here is read from that version: its list of pages, its
  * decisions and its first page. Words of a ferret stand behind "The design says" and are written so that Markdown hides nothing of them.
  */
-import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
+import { asWritten } from '../../../contract/index.ts';
 import type { DesignItem } from './design-ports.ts';
-import { asWritten } from './plan-item.ts';
+import { writtenPages } from './written-pages.ts';
 
 export interface DesignItemWords {
   readonly premise: string;
@@ -39,7 +40,10 @@ const listOf = (item: DesignItem): string => {
     lines.push(`- &${item.task.id}/${page.id} ${asWritten(page.title)}`);
   }
   const text = lines.join('\n').trim();
-  return text.length <= LIST_ROOM ? text : `${clipText(text, LIST_ROOM)}\n\nThe list goes on on the task’s page.`;
+  // Cut between two lines, never inside a name.
+  return text.length <= LIST_ROOM
+    ? text
+    : `${text.slice(0, text.lastIndexOf('\n', LIST_ROOM)).trimEnd()}\n\nThe list goes on on the task’s page.`;
 };
 
 const decisionsOf = (item: DesignItem): readonly string[] => {
@@ -68,8 +72,8 @@ export const designItemWords = (item: DesignItem): DesignItemWords => {
   const count = pagesWord(content.pages.length);
   const list = listOf(item);
   const head = `Version ${String(item.version)}, ${count}. Your yes is for this version.`;
-  const first = clipText(item.first, MAX_ITEM_TAB_BODY - LIST_ROOM - 1_500);
-  const cut = first.length < item.first.length ? '\n\nThis page goes on on the task’s page.' : '';
+  const [first = '', ...rest] = writtenPages(item.first, MAX_ITEM_TAB_BODY - LIST_ROOM - 1_500);
+  const cut = rest.length > 0 ? '\n\n---\n\nThis page goes on on the task’s page.' : '';
   return {
     premise: `The design for ${name} waits for your yes: ${count}.`,
     context: 'Say whether this is how it shall be. All its pages are in the tab Design of the task.',
