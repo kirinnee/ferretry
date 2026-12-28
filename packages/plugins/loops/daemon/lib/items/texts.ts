@@ -101,13 +101,9 @@ export const aloneItemTitle = (taskTitle: string | undefined): string => {
 };
 export const aloneItemWhy = (): string =>
   'Its ferret may run this on its own, so nobody was asked. Stop ends it with one press.';
-export const aloneItemContext = (facts: {
-  readonly command: string;
-  readonly everySec: number;
-  readonly until: string | undefined;
-}): string =>
+export const aloneItemContext = (facts: { readonly everySec: number; readonly until: string | undefined }): string =>
   [
-    `It runs: ${plainWords(facts.command)}`,
+    'Its check runs on this machine. What it runs is on the card.',
     `How often: every ${String(facts.everySec)} seconds.`,
     facts.until === undefined
       ? 'Until: stopped.'

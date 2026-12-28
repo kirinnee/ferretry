@@ -345,7 +345,7 @@ export class OwnerItems {
             kind: 'notice',
             title: aloneItemTitle(task?.title),
             why: aloneItemWhy(),
-            context: aloneItemContext({ command: watch.command, everySec: watch.everySec, until: watch.until }),
+            context: aloneItemContext({ everySec: watch.everySec, until: watch.until }),
             urgency: 0,
             about: { kind: 'task', ref: watch.task },
             raisedBy: 'daemon',

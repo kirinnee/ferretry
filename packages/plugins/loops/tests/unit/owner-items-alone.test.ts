@@ -10,7 +10,7 @@ const started = (over = {}) => {
 };
 
 describe('the quiet line of a watch its ferret started for itself', () => {
-  test('one notice that asks nothing, keyed by the start, with the command, how often and until when; raised once', async () => {
+  test('one notice that asks nothing, keyed by the start, how often and until when, and no command in its words; raised once', async () => {
     const r = started({ command: './check-oak.sh', everySec: 300, until: '2026-12-24T18:00:00.000Z' });
     await r.items.reconcile();
     await r.items.reconcile();
@@ -19,7 +19,7 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     expect(loopsAskCardOf(r.raised[0]?.key)).toEqual({ kind: 'alone', task: 'F12', generation: 1 });
     expect(r.raised[0]?.input.kind).toBe('notice');
     const context = String(r.raised[0]?.input.context);
-    expect(context).toContain('./check-oak.sh');
+    expect(context, 'no command in the words of an item').not.toContain('check-oak');
     expect(context).toContain('every 300 seconds');
     expect(context).toContain('Dec 24, 2026, 10:00 AM Pacific');
   });
