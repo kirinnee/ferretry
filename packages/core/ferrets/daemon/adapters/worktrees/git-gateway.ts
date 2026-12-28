@@ -84,39 +84,54 @@ export class GitWorktreeGateway {
     return result.exitCode === 0 ? stripFinalLineFeed(decodeGitOutput(result)) : undefined;
   }
 
+  /**
+   * The checkout's root, its Git directory and the repository's common one, or `undefined` outside a work tree. ONE Git child answers
+   * all of it: a page of a hundred repositories asks this of every checkout, and each child costs a second one for the kernel's check.
+   */
+  async #folders(cwd: string): Promise<readonly [string, string, string] | undefined> {
+    const asked = await this.runner.run({
+      cwd,
+      args: [
+        'rev-parse',
+        '--path-format=absolute',
+        '--is-inside-work-tree',
+        '--show-toplevel',
+        '--absolute-git-dir',
+        '--git-common-dir',
+      ],
+    });
+    const [inside, root, gitDir, commonDir, ...more] = stripFinalLineFeed(decodeGitOutput(asked)).split('\n');
+    if (asked.exitCode !== 0) {
+      // Git says `false` in a bare repository or inside `.git`, and only then fails to name a root.
+      if (!asked.timedOut && (inside === 'false' || asked.stderr.includes('not a git repository'))) return undefined;
+      requireGitExit('git rev-parse', asked);
+    }
+    if (inside !== 'true') return undefined;
+    if (root !== undefined && gitDir !== undefined && commonDir !== undefined && more.length === 0)
+      return [root, gitDir, commonDir];
+    // A folder whose NAME holds a line feed cannot be told apart in one answer: each is asked for alone.
+    const one = async (action: string, ...question: readonly string[]): Promise<string> =>
+      stripFinalLineFeed(decodeGitOutput(await runGit(this.runner, cwd, ['rev-parse', ...question], action)));
+    return [
+      await one('git repository root', '--path-format=absolute', '--show-toplevel'),
+      await one('git directory', '--absolute-git-dir'),
+      await one('git common directory', '--path-format=absolute', '--git-common-dir'),
+    ];
+  }
+
   async inspect(cwd: string): Promise<GitCheckoutSnapshot> {
     const observedAt = this.clock.nowIso();
     if ((await this.fileSystem.type(cwd)) === 'missing') return { repo: false, kind: 'missing', observedAt };
     const canonicalCwd = await this.fileSystem.realPath(cwd);
-    const inside = await this.runner.run({ cwd: canonicalCwd, args: ['rev-parse', '--is-inside-work-tree'] });
-    if (inside.exitCode !== 0) {
-      if (!inside.timedOut && inside.stderr.includes('not a git repository')) {
-        return { repo: false, kind: 'not_git', observedAt };
-      }
-      requireGitExit('git rev-parse', inside);
-    }
-    if (stripFinalLineFeed(decodeGitOutput(inside)) !== 'true') {
-      return { repo: false, kind: 'not_git', observedAt };
-    }
-
-    const [rootResult, gitDirResult, commonDirResult] = await Promise.all([
-      runGit(
-        this.runner,
-        canonicalCwd,
-        ['rev-parse', '--path-format=absolute', '--show-toplevel'],
-        'git repository root',
-      ),
-      runGit(this.runner, canonicalCwd, ['rev-parse', '--absolute-git-dir'], 'git directory'),
-      runGit(
-        this.runner,
-        canonicalCwd,
-        ['rev-parse', '--path-format=absolute', '--git-common-dir'],
-        'git common directory',
-      ),
-    ]);
-    const worktreeRoot = await this.fileSystem.realPath(stripFinalLineFeed(decodeGitOutput(rootResult)));
-    const gitDir = await this.fileSystem.realPath(stripFinalLineFeed(decodeGitOutput(gitDirResult)));
-    const commonDir = await this.fileSystem.realPath(stripFinalLineFeed(decodeGitOutput(commonDirResult)));
+    const folders = await this.#folders(canonicalCwd);
+    if (folders === undefined) return { repo: false, kind: 'not_git', observedAt };
+    const [worktreeRoot, gitDir, commonDir] = await Promise.all(
+      folders.map(async folder => await this.fileSystem.realPath(folder)) as [
+        Promise<string>,
+        Promise<string>,
+        Promise<string>,
+      ],
+    );
     const records = await this.list(canonicalCwd);
     const current = await canonicalRecord(this.fileSystem, records, worktreeRoot);
     if (current === undefined) {

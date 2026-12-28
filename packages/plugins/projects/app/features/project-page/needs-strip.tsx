@@ -8,6 +8,7 @@ import {
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
 } from '../../../contract/index.ts';
+import { useSilentFor } from './use-silent.ts';
 import { type NeedKind, needItems, NO_NEEDS, type NeedsReading, sameReading } from './needs-model.ts';
 
 /** How many things the strip names before "N more". */
@@ -18,7 +19,7 @@ const NEEDS_SHOWN = 4;
  * own row with a sign and an arrow ("checkout: CI fails on main", "#118 needs your Yes to merge", "Tansy asks you"), and a press goes
  * there. At most four, then "3 more". No heading, and it is not on the page when nothing is wrong. Each source says which of four it is
  * (ready, failed, hidden, loading), so a read that failed never looks like "nothing": the strip is off the page only when every source it
- * has is ready and empty. The ferrets that ask come in from the Ferrets plugin (`extra`), named once here.
+ * has is ready and empty, or has not answered yet. The ferrets that ask come in from the Ferrets plugin (`extra`), named once here.
  */
 export function NeedsStrip({
   daemon,
@@ -57,7 +58,7 @@ export function NeedsStrip({
       ? [createElement(checks.source as never, { key: 'checks', project, daemon, report: reportChecks })]
       : []),
   ];
-  const shown = needItems(offered, reading);
+  const shown = needItems(offered, reading, useSilentFor());
   const rows: readonly ProjectNeedItem[] = [
     ...shown.flatMap(item => [
       ...(item.rows ?? []),
