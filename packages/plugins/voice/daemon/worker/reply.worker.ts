@@ -14,6 +14,7 @@
 import initSherpa from 'sherpa-onnx/sherpa-onnx-wasm-nodejs.js';
 import { createOfflineTts, type OfflineTts } from 'sherpa-onnx/sherpa-onnx-tts.js';
 import { resample24to16 } from '../lib/reply/resample.ts';
+import { stretched } from '../lib/reply/stretch.ts';
 import type { ReplyReply, ReplyRequest } from '../lib/reply/protocol.ts';
 import { readPinned } from './pinned.ts';
 import { speakableText } from '../lib/reply/lexicon-extra.ts';
@@ -27,7 +28,7 @@ declare const self: {
   postMessage(reply: ReplyReply, transfer?: ArrayBuffer[]): void;
 };
 
-type Generate = (text: string, speaker: number) => { samples: Float32Array; sampleRate: number };
+type Generate = (text: string, speaker: number, speed: number) => { samples: Float32Array; sampleRate: number };
 
 let generate: Generate | undefined;
 /** The lexicon each line is rewritten against, held while the voice is loaded (`lexicon-extra.ts`). */
@@ -64,7 +65,7 @@ async function loadWasm(request: Extract<ReplyRequest, { kind: 'load'; engine: '
     ruleFars: '',
     maxNumSentences: 1,
   });
-  generate = (text, speaker) => tts.generate({ text, sid: speaker, speed: 1.0 });
+  generate = (text, speaker, speed) => tts.generate({ text, sid: speaker, speed });
   heapBytes = module.HEAPU8.length;
   return performance.now() - started;
 }
@@ -93,13 +94,18 @@ async function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine:
       maxNumSentences: 1,
     }),
   );
-  generate = (text, speaker) => addon.offlineTtsGenerate(tts, { text, sid: speaker, speed: 1.0 });
+  generate = (text, speaker, speed) => addon.offlineTtsGenerate(tts, { text, sid: speaker, speed });
   // The native engine's memory is the process's growth while it loaded (a worker shares its process's resident size).
   heapBytes = Math.max(0, process.memoryUsage().rss - before);
   return performance.now() - started;
 }
 
-function speak(text: string, speaker: number): { samples: Float32Array; speakMs: number; unspoken: number } {
+function speak(
+  text: string,
+  speaker: number,
+  speed: number,
+  stretch: number,
+): { samples: Float32Array; speakMs: number; unspoken: number } {
   if (generate === undefined || words === undefined) throw new Error('the reply voice is not loaded');
   const started = performance.now();
   // Every word sherpa is given has sounds, or it would be skipped; and a line with no word at all is never handed to it,
@@ -107,10 +113,11 @@ function speak(text: string, speaker: number): { samples: Float32Array; speakMs:
   const line = speakableText(text, words.lexicon, words.channel);
   if (line.words === 0)
     return { samples: new Float32Array(0), speakMs: performance.now() - started, unspoken: line.unspoken };
-  const made = generate(line.text, speaker);
+  const made = generate(line.text, speaker, speed);
   // The model's own rate is 24 kHz; anything else would be resampled wrongly, so it is refused rather than guessed at.
   if (made.sampleRate !== 24_000) throw new Error('the reply voice answered at an unexpected sample rate');
-  return { samples: resample24to16(made.samples), speakMs: performance.now() - started, unspoken: line.unspoken };
+  const samples = stretched(resample24to16(made.samples), stretch);
+  return { samples, speakMs: performance.now() - started, unspoken: line.unspoken };
 }
 
 async function answer(request: ReplyRequest): Promise<{ reply: ReplyReply; transfer: ArrayBuffer[] }> {
@@ -133,7 +140,7 @@ async function answer(request: ReplyRequest): Promise<{ reply: ReplyReply; trans
       await collectNative();
       return { reply: { id: request.id, ok: true, kind: 'release' }, transfer: [] };
     case 'speak': {
-      const made = speak(request.text, request.speaker);
+      const made = speak(request.text, request.speaker, request.speed ?? 1, request.stretch ?? 1);
       return {
         reply: { id: request.id, ok: true, kind: 'speak', ...made },
         transfer: [made.samples.buffer as ArrayBuffer],

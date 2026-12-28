@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NonNegativeFiniteSchema } from '@ferretry/std';
+import { REPLY_SPEED_MAX } from './config.ts';
 import { VoiceEngineStateSchema, VoiceFailureSchema, VoiceRuntimeSchema } from './engine.ts';
 
 /**
@@ -41,6 +42,8 @@ export const ReplyVoiceViewSchema = z.strictObject({
   selfTest: ReplyVoiceSelfTestSchema.optional(),
   /** Which engine runs the voice; present once it is installed. */
   runtime: VoiceRuntimeSchema.optional(),
+  /** Only when it is slower than the speed asked for: the highest speed this computer makes speech at without holes, and speaks at now. */
+  keepsUpTo: z.number().min(1).max(REPLY_SPEED_MAX).optional(),
 });
 export type ReplyVoiceView = z.infer<typeof ReplyVoiceViewSchema>;
 

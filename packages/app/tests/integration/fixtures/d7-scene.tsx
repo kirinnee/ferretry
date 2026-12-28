@@ -14,6 +14,7 @@
  *   ?title=<text>           the ferret page's ferret carries that task name (the header's name panel)
  *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?longProject=1 (one project named by a single long word)
  *   ?agenda=off             the machine's Agenda plugin is off (the Inbox page without an Agenda); `window.__switchAgenda(on)` throws the switch while the page is open
+ *   ?github=1               the machine's project is on GitHub, and every place's words link to it (`github-links-daemon.ts`)
  *   ?look=default           a fresh browser's own look (Paint); every other scene starts on Studio by name (support/browser/studio-start.ts)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).
@@ -33,13 +34,16 @@ import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
-import { answerFor, CONVERSATION_ROWS } from './d7-daemon.ts';
+import { answerFor as d7Answer, CONVERSATION_ROWS } from './d7-daemon.ts';
+import { GITHUB_ROWS, githubAnswer } from './github-links-daemon.ts';
 import { conversationSync } from './conversation-sync.ts';
 import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const surfaces = generated.surfaces;
+const github = params.get('github') === '1';
+const answerFor = github ? githubAnswer : d7Answer;
 
 const unanswered: string[] = [];
 (window as unknown as { __fakeRequests: string[] }).__fakeRequests = unanswered;
@@ -160,7 +164,7 @@ const runtime: ShellRuntime = new ShellRuntime({
   address: window,
 });
 // `?style=<id>&palette=<id>&mode=light|dark`: open the app already wearing that look (the stored preference the picker would write).
-conversationSync(runtime, CONVERSATION_ROWS);
+conversationSync(runtime, github ? GITHUB_ROWS : CONVERSATION_ROWS);
 
 const storage = memoryStore();
 startOnStudio(storage);

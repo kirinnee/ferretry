@@ -2,7 +2,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { apiCall, closedRow, type GhRules, ghRows, type GitAccount, onlyLooks } from '../../../contract/index.ts';
 import { repositoryPath } from '../../../contract/repository.ts';
 import { projectWriteRefusal } from './policy.ts';
-import { commandFlags } from '../../lib/gh-flags.ts';
+import { commandFlags, wordsFit } from '../../lib/gh-flags.ts';
 import { closedSentence } from '../gh-run/gh-policy.ts';
 
 /** What a ferret may say beside its question. Another header can change what is asked (`X-HTTP-Method-Override` makes a DELETE of a POST). */
@@ -14,6 +14,8 @@ const apiHeaders = (argv: readonly string[]): readonly string[] =>
     arg === '-H' || arg === '--header' ? [argv[at + 1] ?? ''] : arg.startsWith('--header=') ? [arg.slice(9)] : [],
   );
 
+const ONE_NAME =
+  'Refused: this command names one thing beside its flags (for release delete-asset the tag and the file). It uploads no file.';
 const UNKNOWN_WRITE =
   'Refused: this API write is not a supported project repository operation. Use a project PR, issue or CI command.';
 
@@ -32,7 +34,7 @@ function repositorySelectors(argv: readonly string[]): readonly string[] | undef
 }
 
 /** All repository selectors count: a PR/issue URL overrides -R in gh, so checking -R alone is insufficient. */
-function commandTargets(argv: readonly string[], fallback: string | undefined): readonly string[] | undefined {
+export function commandTargets(argv: readonly string[], fallback: string | undefined): readonly string[] | undefined {
   const selectors = repositorySelectors(argv);
   const flags = commandFlags(`${argv[0]} ${argv[1]}`);
   if (selectors === undefined || flags === undefined) return undefined;
@@ -69,6 +71,7 @@ export function ghWriteRefusal(
   const closed = rows === undefined ? undefined : closedRow(rows, rules);
   if (closed !== undefined) return closedSentence(closed, rules);
   if (rows !== undefined && onlyLooks(rows)) return undefined;
+  if (!wordsFit(argv)) return ONE_NAME;
   const api = argv[0] === 'api';
   const path = api ? /^repos\/([^/]+\/[^/]+)\/./iu.exec(apiCall(argv)?.resource ?? '')?.[1] : undefined;
   const repository = path === undefined ? undefined : repositoryPath(path);
