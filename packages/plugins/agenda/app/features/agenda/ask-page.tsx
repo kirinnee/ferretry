@@ -71,7 +71,7 @@ import {
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { openNumberFacts } from '../../lib/number-facts.ts';
-import { answerEnd, answerTone, askReference, topicReference } from '@ferretry/core-asks/contract/v2';
+import { answerEnd, answerTone, askReference, saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { yesWords } from '../../lib/yes-end.ts';
