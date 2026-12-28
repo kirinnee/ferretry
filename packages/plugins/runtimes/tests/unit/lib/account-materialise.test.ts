@@ -12,6 +12,7 @@ import {
   RUNTIME_STATE_DIRECTORY,
 } from '../../../daemon/lib/account/materialise.ts';
 import { type AccountModel, type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { launchModelEnvironment } from '../../../daemon/lib/launch-model.ts';
 import { starterModelsOf } from '../../../daemon/lib/models/catalog.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation } from '../../../daemon/lib/provisioning.ts';
@@ -1153,6 +1154,48 @@ describe('materialiseFleet', () => {
         should(text ?? '').not.containEql('lit');
       });
 
+      it('should give a hand-made login with another address and an opus value a fable slot of the same model', () => {
+        const exported = (env: Record<string, string>, claudeEnv: Record<string, string>) =>
+          wrapperExports(
+            wrapperOf(plan(login(agent, { ANTHROPIC_AUTH_TOKEN: SECRET_VALUE, ...env }, claudeEnv)), 'claude-loge'),
+          );
+        const maker = { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' };
+        // another address + opus value: fable follows it
+        should(exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4' })).containEql({
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 'glm-5.4',
+        });
+        // another address, no opus value: as today
+        should(exported(maker, {})).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        // the person’s own fable stays
+        should(
+          exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4', ANTHROPIC_DEFAULT_FABLE_MODEL: 'mine' }),
+        ).containEql({
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 'mine',
+        });
+        // an opus value that is itself a Claude name: that proxy serves Claude and may serve the real Fable, so nothing is written
+        for (const name of ['claude-opus-5-6', 'anthropic/claude-opus-5-6'])
+          should(exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: name })).not.have.property(
+            'ANTHROPIC_DEFAULT_FABLE_MODEL',
+          );
+        // Claude’s own address, and no address: as today
+        should(
+          exported(
+            { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' },
+            { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6' },
+          ),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        should(exported({}, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'kimi-k3' })).not.have.property(
+          'ANTHROPIC_DEFAULT_FABLE_MODEL',
+        );
+        // a cloud (Foundry: no address, the person’s own deployments): as today
+        should(
+          exported({ CLAUDE_CODE_USE_FOUNDRY: '1' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'my-deployment' }),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        should(
+          exported({ ...maker, CLAUDE_CODE_USE_FOUNDRY: '1' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'my-deployment' }),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+      });
+
       it('should leave the catalog’s tier slots (model pins) in the process environment only', () => {
         // Act
         const result = plan(
@@ -1414,6 +1457,75 @@ describe('materialiseFleet', () => {
         },
       });
 
+    // TWO PLACES THAT MUST AGREE: the launcher script and the launch that reads the published row. Each login kind, with a Claude opus
+    // and with a maker's: a Claude name writes no fable in either; a maker's model is written by at least one, and the same by both.
+    describe.each([
+      ['a login made by hand', undefined],
+      ['a custom gateway', 'custom-gateway'],
+      ['LiteLLM', 'litellm'],
+      ['GLM', 'zai-glm'],
+      ['OpenRouter', 'openrouter'],
+    ] as const)('the script and the launch agree on fable: %s', (_label, preset) => {
+      const wrapperExports = (wrapper: string): Record<string, string> =>
+        Object.fromEntries(
+          [...wrapper.matchAll(/^export ([A-Z0-9_]+)='([^']*)'$/gm)].map(match => [match[1], match[2]] as const),
+        );
+      const run = (opus: string) => {
+        const result = plan(
+          modelOf({
+            credentials: {
+              loge: {
+                harness: 'claude',
+                store: 'environment',
+                ...(preset === undefined ? {} : { preset }),
+                env: {
+                  ANTHROPIC_BASE_URL: 'https://gateway.example.test/anthropic',
+                  ANTHROPIC_AUTH_TOKEN: '${secret:GATEWAY_KEY}',
+                  ANTHROPIC_DEFAULT_OPUS_MODEL: opus,
+                },
+              },
+            },
+            runtimes: { 'claude-loge': { credential: 'loge', profile: 'default' } },
+          }),
+          { modelCatalogs: sources },
+        );
+        const exported = wrapperExports(wrapperOf(result, 'claude-loge'));
+        const account = result.manifest.accounts[0] as NonNullable<(typeof result.manifest.accounts)[number]>;
+        return {
+          script: exported.ANTHROPIC_DEFAULT_FABLE_MODEL,
+          launch: launchModelEnvironment(account)?.ANTHROPIC_DEFAULT_FABLE_MODEL,
+          opus: exported.ANTHROPIC_DEFAULT_OPUS_MODEL,
+        };
+      };
+      it('a Claude opus value writes no fable in either place, unless the maker’s own list pins it', () => {
+        const { script, launch, opus } = run('claude-opus-5-6');
+        if (preset === 'openrouter' || preset === 'zai-glm') {
+          // The list pins the slots itself and lays them over the person's value: fable is the list's opus, in both places.
+          should(script).equal(opus);
+          if (launch !== undefined) should(launch).equal(script);
+        } else {
+          should(script).be.undefined();
+          should(launch).be.undefined();
+        }
+      });
+      it('a maker’s opus value gives fable that model, and where both write it they write the same', () => {
+        const { script, launch, opus } = run('glm-5.4');
+        const effective = launch ?? script;
+        should(effective).not.be.undefined();
+        if (script !== undefined && launch !== undefined) should(launch).equal(script);
+        should(effective).equal(opus);
+      });
+    });
+
+    it('should keep a fable model the person wrote on the login to the letter', () => {
+      const wrapper = wrapperOf(
+        plan(glmModel({ ANTHROPIC_DEFAULT_FABLE_MODEL: 'my-fable' }), { modelCatalogs: sources }),
+        'claude-default',
+      );
+      should(wrapper).containEql("export ANTHROPIC_DEFAULT_FABLE_MODEL='my-fable'");
+      should(wrapper).not.containEql("ANTHROPIC_DEFAULT_FABLE_MODEL='glm-5.3'");
+    });
+
     it("should offer the login's catalog, launch on its default and pin the tier slots over a stale copy", () => {
       // Act — the login file still holds the tier pin an older preset copied into it
       const result = plan(glmModel({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-4.6' }), { modelCatalogs: sources });
@@ -1422,6 +1534,8 @@ describe('materialiseFleet', () => {
       const wrapper = wrapperOf(result, 'claude-default');
       should(wrapper).containEql("export ANTHROPIC_DEFAULT_OPUS_MODEL='glm-5.3'");
       should(wrapper).containEql("export ANTHROPIC_DEFAULT_HAIKU_MODEL='glm-5.3-flash'");
+      // `fable` follows `opus`, so it never leaves for this login under Claude's own name.
+      should(wrapper).containEql("export ANTHROPIC_DEFAULT_FABLE_MODEL='glm-5.3'");
       should(wrapper).not.containEql('glm-4.6');
       should(wrapper).containEql("'--model' 'glm-5.3'");
       const account = result.manifest.accounts[0];
