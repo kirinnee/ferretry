@@ -11,7 +11,7 @@
  * approval) and what a program raises never comes through here.
  */
 import { NoEffectError } from '@ferretry/kernel/contract';
-import { type ItemDocument, NOT_NEEDED, plainContext } from '../../contract/v2/item-page.ts';
+import { type ItemDocument, plainContext } from '../../contract/v2/item-page.ts';
 import type { AgendaCreate } from '../../contract/v2/topics.ts';
 import { digestOf } from '../../contract/v2/receipts.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from './sub-ferret/index.ts';
@@ -143,9 +143,10 @@ const picked = (label: string | undefined, why: string | undefined): string | un
 
 /** An item file, whole: every part its writer filled in. */
 export function wordsOfItem(item: ItemDocument): RaisedWords {
-  const { title, about, where } = item;
+  const { title, overview, now } = item;
   return wordsOfParts('item', title, [
-    ...[about, where].map(part => (part === NOT_NEEDED ? undefined : part)),
+    overview.map(({ label, text }) => `${label}: ${text}`).join('\n'),
+    now,
     plainContext(item, { topic: item.topic ?? 'A1', tabTitles: {} }),
     optionLines(item.options),
     picked(item.recommended, item.why),

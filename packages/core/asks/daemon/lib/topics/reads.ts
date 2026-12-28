@@ -44,6 +44,8 @@ import {
   type StoredAgenda,
 } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
+import { roundsWithReply } from './rounds-with-reply.ts';
+import { planSaidCounts, type SaidCount, talkCount } from './talk.ts';
 
 /**
  * A topic: its words and tabs, and its agendas (the open ones on top, newest first, then the latest closed ones; `moreClosed` says
@@ -149,22 +151,9 @@ export async function readAgenda(
     throw new AskForbiddenError(ANSWER_IN_APP);
   }
   const stored = JSON.parse(object.body_json) as StoredAgenda;
-  // The owner's reply is stamped on the round it answered, and stays there once the agenda is archived: only a real answer is a
-  // reply (a dismissal is not, and a dismissed agenda is read as one: `closedAs`).
   const closedAs = closedAsOf(row);
-  const rounds = stored.rounds.map(
-    (round, index): AgendaRound =>
-      index === stored.rounds.length - 1 && closedAs === 'answered' && round.reply === undefined
-        ? {
-            ...round,
-            reply: {
-              at: row.closed_at as never,
-              by: row.answered_by ?? 'owner',
-              answer: JSON.parse(row.answer_json as string) as never,
-            },
-          }
-        : round,
-  );
+  const rounds = roundsWithReply(row, stored);
+  const talk = talkCount((await ctx.deps.store.rows<SaidCount>(planSaidCounts(row.id))) ?? [], rounds);
   const topic = idText(object.topic_id as number);
   return {
     id: idText(row.id),
@@ -188,6 +177,7 @@ export async function readAgenda(
     // Beside `agenda`, never inside it: a reader that knows no page drops the neighbour, and the plain `agenda` above is all it reads.
     ...(stored.page === undefined ? {} : { page: stored.page }),
     action: (rounds.at(-1) as AgendaRound).action,
+    ...(talk === 0 ? {} : { talk }),
     ...(object.request_json === null
       ? {}
       : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),

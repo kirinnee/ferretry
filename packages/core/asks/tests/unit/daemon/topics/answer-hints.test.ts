@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ANSWER_ON_ITEM, agendaDiscussMessage } from '../../../../contract/index.ts';
 import { renderAgendaList } from '../../../../cli/lib/item-render.ts';
@@ -14,7 +15,7 @@ import manifest from '../../../../manifest.ts';
 
 /**
  * "Answer the owner on the item" is taught in six places. Each says it with ONE sentence ({@link ANSWER_ON_ITEM}), and what that sentence
- * teaches is RUN here through the real door: the new kind takes the answer in `where` and refuses an `answer:` key, so a hint that still
+ * teaches is RUN here through the real door: the new kind takes the answer in `now` and refuses an `answer:` key, so a hint that still
  * said "add an `answer:` line" would send a ferret to an exit 1.
  */
 const NOW = () => new Date().toISOString();
@@ -52,20 +53,21 @@ afterAll(async () => await rig.dispose());
 const send = async (method: string, path: string, who: object, body?: unknown) =>
   await call({ method, path, headers: who as never, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
-const CHOICE_ITEM = (topic: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title: 'Pick a relay',
-  type: 'choice',
-  options: [{ label: 'Small' }, { label: 'Large' }],
-  recommended: 'Small',
-  why: 'It is cheaper.',
-  about: 'The relay size is open.',
-  where: 'Both sizes fit the budget.',
-  need: 'not-needed',
-  tabs: 'not-needed',
-  after: 'The relay is ordered.',
-  ...over,
-});
+const CHOICE_ITEM = (topic: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title: 'Pick a relay',
+    type: 'choice',
+    options: [{ label: 'Small' }, { label: 'Large' }],
+    recommended: 'Small',
+    why: 'It is cheaper.',
+    about: 'The relay size is open.',
+    where: 'Both sizes fit the budget.',
+    need: 'Pick one.',
+    tabs: 'not-needed',
+    after: 'The relay is ordered.',
+    ...over,
+  });
 
 const raise = async (who: string) => {
   const topic = (
@@ -98,8 +100,8 @@ const put = async (who: string, id: string, etag: string, item: object) => {
 };
 
 describe('the one sentence', () => {
-  test('names the three places an answer goes: where, why for a -k info item, an answer: line only without type:', () => {
-    expect(ANSWER_ON_ITEM).toContain('in `where`');
+  test('names the three places an answer goes: now, why for a -k info item, an answer: line only without type:', () => {
+    expect(ANSWER_ON_ITEM).toContain('in `now`');
     expect(ANSWER_ON_ITEM).toContain('`-k info` item: in `why`');
     expect(ANSWER_ON_ITEM).toContain('an item without `type:`: in `context`, plus an `answer:` line');
   });
@@ -128,7 +130,7 @@ describe('the one sentence', () => {
 });
 
 describe('what the sentence teaches, run through the real door', () => {
-  test('a new item takes the answer in where, stays open and waiting; an answer: key is refused', async () => {
+  test('a new item takes the answer in now, stays open and waiting; an answer: key is refused', async () => {
     const who = 'f-hint-1';
     const made = await raise(who);
     const refused = await send('PUT', `/v1/agendas/${made.id}`, agentIn(who), {

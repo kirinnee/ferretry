@@ -475,7 +475,7 @@ describe('config_read / config_validate / config_write', () => {
       ferretStanding,
     );
     expect(answer.summary).toContain('Only the owner confirms it');
-    expect(answer.summary).toContain('need: "Look at the held change to voice.yaml."');
+    expect(answer.summary).toContain('\\n\\nLook at the held change to voice.yaml."\n');
     expect(answer.summary).not.toContain('--confirms');
     const throwing = agentConfig({
       ...sources,

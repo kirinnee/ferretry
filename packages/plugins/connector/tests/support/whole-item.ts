@@ -1,20 +1,23 @@
 import { ItemDocumentSchema, projectItem } from '@ferretry/core-asks/contract/v2';
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import type { DelegateRequest, DelegateResponse } from '@ferretry/kernel/contract';
 import { ok } from './mcp-fixtures.ts';
 
 /** An item of the new form as the daemon answers it whole: made by Asks' own schema and projection, so it cannot drift from them. */
 export function wholeItem(item: Readonly<Record<string, unknown>>, over: Readonly<Record<string, unknown>> = {}) {
-  const document = ItemDocumentSchema.parse({
-    topic: 'A3',
-    title: 'Region choice',
-    type: 'got-it',
-    about: 'The relay needs a home.',
-    where: 'The relay is built.',
-    need: 'Which region should the relay use?',
-    tabs: 'not-needed',
-    after: 'I set the relay up there.',
-    ...item,
-  });
+  const document = ItemDocumentSchema.parse(
+    itemFile({
+      topic: 'A3',
+      title: 'Region choice',
+      type: 'got-it',
+      about: 'The relay needs a home.',
+      where: 'The relay is built.',
+      need: 'Which region should the relay use?',
+      tabs: 'not-needed',
+      after: 'I set the relay up there.',
+      ...item,
+    }),
+  );
   const { premise, whereWeAre, context, rounds, links, page } = projectItem(document, { topic: 'A3', tabTitles: {} });
   return {
     id: 'A12',
