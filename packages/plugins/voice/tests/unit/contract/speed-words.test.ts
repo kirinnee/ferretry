@@ -6,7 +6,7 @@ test('a turn that is only a wish about the speed is one', () => {
     for (const said of ['Speak faster!', 'Can you talk a bit faster?', 'Okay, read much faster'])
       expect(speedAsked(said, over)).toBe('faster');
     expect(speedAsked('Please speak a little slower.', over)).toBe('slower');
-    for (const said of ['Normal speed.', 'Back to normal speed, please.', 'Speak at normal speed'])
+    for (const said of ['Back to normal speed, please.', 'Speak at normal speed', 'Talk normal speed'])
       expect(speedAsked(said, over)).toBe('normal');
   }
 });
@@ -17,6 +17,8 @@ test('the bare word is a wish over the reply only: after it, it may be the answe
     ['a bit faster please', 'faster'],
     ['Slower.', 'slower'],
     ['uh slower', 'slower'],
+    ['Normal speed.', 'normal'],
+    ['At normal speed, please', 'normal'],
   ] as const) {
     expect(speedAsked(said, true)).toBe(step);
     expect(speedAsked(said, false)).toBeUndefined();
