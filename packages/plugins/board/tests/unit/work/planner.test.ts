@@ -495,6 +495,69 @@ describe('a task that changed after the plan was made is judged again from its o
   });
 });
 
+describe('a cost nobody knows under a spend limit', () => {
+  const ON = {
+    dispatch: 'on' as const,
+    capacity: { machine: { usdPerDay: 5 }, projects: { [PROJECT]: { usdPerDay: 3 } } },
+  };
+  const doubt = (noPrice: number, uncertain: number, ...named: string[]) => ({
+    noPrice,
+    named: named.map(ferret => ({ ferret })),
+    uncertain,
+  });
+  const reads =
+    (over: SpentToday['doubt'], projectMicros = 0): PlannerPorts['spent'] =>
+    async () => ({
+      machineMicros: projectMicros,
+      byProjectMicros: new Map([[PROJECT, projectMicros]]),
+      ...(over === undefined ? {} : { doubt: over }),
+    });
+  const plans = async (spent: PlannerPorts['spent'], goesOn?: () => Promise<boolean>, work: object = ON) =>
+    await rig([named('F1')], work, {
+      dispatching: true,
+      spent,
+      ...(goesOn === undefined ? {} : { goesOn }),
+    }).planner.preview();
+
+  test('starts nothing until the owner says go on, and names every ferret once over the scopes', async () => {
+    const both = reads({
+      machine: doubt(2, 1, 'amber', 'birch'),
+      projects: new Map([[PROJECT, doubt(1, 0, 'amber')]]),
+    });
+    for (const goesOn of [undefined, async () => false]) {
+      const report = await plans(both, goesOn);
+      expect(report.plan?.assign).toEqual([]);
+      expect(report.plan?.stalled).toMatchObject([{ card: 'F1', code: 'no-price' }]);
+      expect(report.noPrice).toEqual({ count: 2, ferrets: [{ ferret: 'amber' }, { ferret: 'birch' }], uncertain: 1 });
+    }
+    const told = await plans(both, async () => true);
+    expect(told.plan?.assign).toMatchObject([{ card: 'F1' }]);
+    expect(told.noPrice).toBeUndefined();
+  });
+
+  test('a project alone is held the same way, and the owner’s word does not hide what counts as the most it can be', async () => {
+    const mine = { projects: new Map([[PROJECT, doubt(1, 1, 'amber')]]) };
+    expect((await plans(reads(mine))).plan?.stalled).toMatchObject([{ code: 'no-price' }]);
+    const over = (await plans(reads(mine, 3_000_000), async () => true)).plan?.stalled[0];
+    expect(over).toMatchObject({ code: 'spend', why: expect.stringContaining('known only as "at least"') });
+  });
+
+  test('the owner is not asked for a word when every ferret has a price, nor while the board starts nothing by itself', async () => {
+    let asked = 0;
+    const goesOn = async (): Promise<boolean> => {
+      asked += 1;
+      return false;
+    };
+    const priced = await plans(reads({ machine: doubt(0, 1), projects: new Map() }), goesOn);
+    expect([priced.plan?.assign.length, priced.noPrice]).toEqual([1, undefined]);
+    const off = await plans(reads({ machine: doubt(1, 0, 'amber'), projects: new Map() }), goesOn, {
+      ...ON,
+      dispatch: 'off',
+    });
+    expect([off.plan?.assign.length, off.noPrice, asked]).toEqual([1, undefined, 0]);
+  });
+});
+
 describe('a spend that cannot be read keeps the last stall', () => {
   const MACHINE_LIMIT = { capacity: { machine: { usdPerDay: 1 } } };
   const spend =
