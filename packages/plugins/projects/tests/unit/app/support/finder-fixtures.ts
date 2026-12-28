@@ -26,9 +26,9 @@ export const summaryOf = (
     ...overrides,
   });
 
-/** An index that hit the 50,000 cap, with what the banner names. */
+/** An index that hit the 100,000 cap, with what the banner names. */
 export const CAPPED = summaryOf({
-  indexed: 50_000,
+  indexed: 100_000,
   coverage: 'partial',
   skipped: [
     { reason: 'truncated', count: 1_200 },
