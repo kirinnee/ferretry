@@ -14,8 +14,8 @@ import { OUR_HOOKS, ourTrust } from '../support/signal-trust.ts';
 describe('Codex native Warden readings', () => {
   test('installs no SessionStart hook at all, so nothing is printed into a Codex conversation after /clear (declared gap)', () => {
     expect(Object.keys(CODEX_SIGNAL_HOOKS)).not.toContain('SessionStart');
-    // Every hook it does install only reports: no command prints text for the model (a report is silent and backgrounded).
-    for (const groups of Object.values(CODEX_SIGNAL_HOOKS))
+    // State reports remain silent. The two task hooks can add context or refuse a hand-over.
+    for (const groups of [CODEX_SIGNAL_HOOKS.Stop, CODEX_SIGNAL_HOOKS.PermissionRequest, CODEX_SIGNAL_HOOKS.PreCompact, CODEX_SIGNAL_HOOKS.PostCompact])
       for (const group of groups) for (const hook of group.hooks) expect(hook.command).toContain('--output /dev/null');
   });
 
@@ -28,7 +28,8 @@ describe('Codex native Warden readings', () => {
       PostCompact: 'compaction-done',
     } as const;
     // Act / Assert
-    expect(Object.keys(CODEX_SIGNAL_HOOKS)).toEqual(Object.keys(expected));
+    expect(Object.keys(CODEX_SIGNAL_HOOKS)).toEqual([...Object.keys(expected), 'UserPromptSubmit', 'PreToolUse']);
+    expect(CODEX_SIGNAL_HOOKS.PreToolUse[0].matcher).toBe('Bash');
     for (const event of Object.keys(expected) as (keyof typeof expected)[]) {
       const subject = CODEX_SIGNAL_HOOKS[event];
       expect(subject).toEqual([{ hooks: [{ type: 'command', command: codexSignalCommand(expected[event]) }] }]);
@@ -82,6 +83,11 @@ describe('Codex native Warden readings', () => {
     expect(theirs.Stop).toEqual([own]);
   });
 
+  test.each(['UserPromptSubmit', 'PreToolUse'] as const)('keeps the person’s %s hook first and approves only ours', event => {
+    const result = overlay(['-c', `hooks.${event}=${tomlInline([own])}`]);
+    expect(result.hooks).toEqual({ ...CODEX_SIGNAL_HOOKS, [event]: [own, ...CODEX_SIGNAL_HOOKS[event]], state: ourTrust({ [event]: 1 }) });
+  });
+
   test('combines dotted keys in every config flag spelling, with repeated keys taking the last value', () => {
     for (const flags of [
       ['-c', `hooks.Stop=${tomlInline([own])}`],
@@ -112,11 +118,11 @@ describe('Codex native Warden readings', () => {
     expect(overlay([`-chooks.Stop=${tomlInline([own])}`, '-chooks={}']).hooks).toEqual(OUR_HOOKS);
   });
 
-  test('approves our four texts at their places and no hook of the person, however many stand before ours', () => {
+  test('approves our six texts at their places and no hook of the person, however many stand before ours', () => {
     const flags = [`-chooks.Stop=${tomlInline([own, own])}`, `-chooks.SessionStart=${tomlInline([own])}`];
     const hooks = overlay(flags).hooks as { state: Record<string, unknown> };
     expect(hooks.state).toEqual(ourTrust({ Stop: 2 }));
-    expect(Object.keys(hooks.state)).toHaveLength(4);
+    expect(Object.keys(hooks.state)).toHaveLength(6);
     // A copy of our own text the person put in is theirs: it stands at another place, and only ours is approved.
     const copied = overlay([`-chooks.Stop=${tomlInline(CODEX_SIGNAL_HOOKS.Stop)}`]).hooks as typeof hooks;
     expect(Object.keys(copied.state)).not.toContain('/<session-flags>/config.toml:stop:0:0');
@@ -168,7 +174,7 @@ describe('Codex native Warden readings', () => {
   });
 });
 
-describe('whether a Codex reads the approval of our four hooks as meant', () => {
+describe('whether a Codex reads the approval of our six hooks as meant', () => {
   const PLACES = Object.keys(ourTrust({ Stop: 1 }));
   const commands = Object.values(CODEX_SIGNAL_HOOKS).map(groups => groups[0].hooks[0].command);
   const listed = () => [
@@ -188,12 +194,12 @@ describe('whether a Codex reads the approval of our four hooks as meant', () => 
     expect(codexSignalCheckArguments('0.169.0')).toEqual([]);
   });
 
-  test('is a yes only when all four are trusted and on and the stranger is not trusted', () => {
+  test('is a yes only when all six are trusted and on and the stranger is not trusted', () => {
     expect(codexSignalHooksTrusted(answer(listed()))).toBe(true);
     // A hook of the machine's own configuration beside them is not our business.
     const managed = { key: '/etc/codex/x:stop:0:0', command: 'x', enabled: true, trustStatus: 'managed' };
     expect(codexSignalHooksTrusted(answer([...listed(), managed]))).toBe(true);
-    for (const at of [1, 2, 3, 4])
+    for (const at of [1, 2, 3, 4, 5, 6])
       for (const change of [
         { trustStatus: 'modified' },
         { trustStatus: 'untrusted' },

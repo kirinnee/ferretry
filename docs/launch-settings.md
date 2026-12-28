@@ -749,6 +749,28 @@ between event sweeps), under the same `events` switches in `warden.yaml`: `turn-
 ferret" is "sweep now".
 
 The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them keeps the old ones until Restart CLI; the fixed layer is Ferretry’s own and never marks a ferret **Restart needed** (`outdatedReasons` in `launch-basis.ts`).
+
+Both harnesses also ask `POST /v1/ferrets/hook-ask` on that socket, with the same credential. At `UserPromptSubmit`, a
+second command sends only `{"event":"prompt"}` and adds the daemon's reminder to the model's context, separately from
+the person's words. It drains the prompt without sending it. A `PreToolUse` hook on `Bash` (also Codex's hook name for
+its shell tools) looks locally at **only `tool_input.command`**. For `git commit`, `git push` or `gh pr create` in command
+position, it sends only `{"event":"hand-over"}`; the daemon can refuse it until the task is triaged. Reading commands,
+other Git operations, amend, dry runs, tag-only pushes, deletion pushes, quoted arguments, here-document bodies and
+`fy` arguments ask nothing. No prompt, command, branch or folder is sent or saved by these hooks.
+
+Each ask has a 1 s connection limit and 2 s total limit. A missing credential or home says nothing. Missing `curl`, a
+daemon that is away or late, or a non-200 answer leaves the prompt unchanged. A hand-over goes through with this
+message, at most once per session (an empty `task-hook-away` marker in the ferret's own session folder remembers it and
+is removed with that folder by the existing ferret cleanup):
+“Ferretry did not answer, so this went through without a look at its task.” A Claude background job asks nothing.
+Existing hooks keep their order and results. Ferrets already running keep their launch's hooks until their next start;
+this fixed-layer change never adds **Restart needed**.
+
+A commit continuing a merge, cherry-pick, revert or rebase also goes through: the local look checks Git's state folder,
+including a plain `-C` or `cd` before the commit. If it cannot establish that folder, it allows the command. This is a
+reminder at recognised hand-overs, not a shell interpreter: aliases, scripts, `sh -c "git commit"`, and unrecognised
+runners or Git directory overrides can pass without asking. The two harnesses use one shared shell text in
+`packages/core/ferrets/contract/task-hook.ts`.
 Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
 are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
 sweep forward). **Codex sends `turn-done`, `waiting-permission` and both compaction kinds** from four hooks that

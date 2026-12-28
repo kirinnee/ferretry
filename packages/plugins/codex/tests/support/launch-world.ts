@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
+import { FERRET_SESSIONS_FOLDER, type LaunchSpec, type Runner, type RunSpec } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
@@ -31,7 +31,7 @@ const escalation = {
 };
 
 /** A Responses endpoint that answers one word and keeps what it was asked. */
-export function loopbackModel() {
+export function loopbackModel(shellCommand?: string) {
   const asked: string[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -46,7 +46,9 @@ export function loopbackModel() {
         status: 'completed',
         content: [{ type: 'output_text', text: 'hi', annotations: [] }],
       };
-      const item = body.includes(ASKS_PERMISSION) ? escalation : said;
+      const item = shellCommand !== undefined && !body.includes('call-task')
+        ? { type: 'function_call', id: 'fc-task', call_id: 'call-task', name: 'exec_command', arguments: JSON.stringify({ cmd: shellCommand, max_output_tokens: 1000 }) }
+        : body.includes(ASKS_PERMISSION) ? escalation : said;
       const response = { id: `response-${asked.length}`, object: 'response', created_at: 1, model: 'fake-model' };
       const usage = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };
       const events = [
@@ -94,6 +96,8 @@ export interface LaunchWorldOptions {
   readonly homeFiles?: (root: string) => Readonly<Record<string, string>>;
   /** `skip` (absent) never asks. */
   readonly permissionMode?: 'skip' | 'auto';
+  readonly modelCommand?: string;
+  readonly taskHooks?: { readonly prompt: string; readonly deny?: string };
 }
 
 /**
@@ -107,6 +111,8 @@ export function launchWorld({
   signalHooksTrusted,
   homeFiles = () => ({}),
   permissionMode = 'skip',
+  modelCommand,
+  taskHooks,
 }: LaunchWorldOptions) {
   const version = Bun.spawnSync([binary, '--version']).stdout.toString().trim().replace('codex-cli ', '');
   const root = mkdtempSync(join(tmpdir(), 'fy-first-'));
@@ -118,18 +124,29 @@ export function launchWorld({
   mkdirSync(work);
   mkdirSync(join(root, 'bin'));
   symlinkSync(shell, join(root, 'bin', 'sh'));
-  const { asked, server } = loopbackModel();
+  const { asked, server } = loopbackModel(modelCommand);
   writeFileSync(join(home, 'config.toml'), loopbackConfig(server.port ?? 0));
   // What `prepareHome` leaves: with it the launch names the file, and a window that stopped on that would never reach the model.
   writeFileSync(join(home, 'fy-compact-prompt.md'), 'summarise');
   for (const [name, text] of Object.entries(homeFiles(root))) writeFileSync(join(home, name), text);
   // The daemon's own socket, as the report hooks find it: what each report said, and whether it came with the credential.
   const reports: string[] = [];
+  const taskAsks: unknown[] = [];
   mkdirSync(join(root, 'fy-home', 'run'), { recursive: true });
+  mkdirSync(join(root, 'fy-home', FERRET_SESSIONS_FOLDER, 'first'), { recursive: true });
   const daemon = Bun.serve({
     unix: join(root, 'fy-home', 'run', 'fyd.sock'),
     async fetch(request) {
       const known = request.headers.get('authorization') === `Bearer ${SIT_TOKEN}`;
+      if (known && new URL(request.url).pathname === '/v1/ferrets/hook-ask') {
+        const body = await request.json() as { event?: string };
+        taskAsks.push(body);
+        if (body.event === 'prompt' && taskHooks !== undefined)
+          return Response.json({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: taskHooks.prompt } });
+        if (body.event === 'hand-over' && taskHooks?.deny !== undefined)
+          return Response.json({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: taskHooks.deny } });
+        return new Response('{}');
+      }
       const { kind } = (await request.json()) as { kind: string };
       reports.push(known && new URL(request.url).pathname === '/v1/ferrets/hook-event' ? kind : `refused: ${kind}`);
       return new Response('{}');
@@ -191,7 +208,7 @@ export function launchWorld({
     const made = tmux(
       ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
       ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],
-      ...['-e', `HOME=${root}`, '-e', `FY_HOME=${join(root, 'fy-home')}`, '-e', `FY_SESSION_TOKEN=${SIT_TOKEN}`],
+      ...['-e', `HOME=${root}`, '-e', `FY_HOME=${join(root, 'fy-home')}`, '-e', `FY_SESSION_TOKEN=${SIT_TOKEN}`, '-e', 'FY_SESSION_ID=first'],
       ...spec.command,
     );
     if (made.exitCode !== 0) throw new Error(made.stderr.toString());
@@ -229,6 +246,8 @@ export function launchWorld({
     asked,
     commands,
     reports,
+    taskAsks,
+    daemonAway: () => daemon.stop(true),
     pane,
     send,
     type,

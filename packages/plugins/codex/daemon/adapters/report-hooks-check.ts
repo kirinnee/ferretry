@@ -24,13 +24,14 @@ export interface ReportHooksCheckPorts {
 }
 
 /**
- * Asks a Codex executable itself, before any launch carries our report hooks, whether it trusts exactly those four. The form of a
+ * Asks a Codex executable itself, before any launch carries our report hooks, whether it trusts exactly those six. The form of a
  * trust entry is Codex's own and undocumented, so a release may change it; a launch that carried hooks such a release does not trust
  * would stop at "Hooks need review" before it took the ferret's task. `hooks/list` runs no hook, and the child sees only
  * {@link probeEnvironment}: a home of this check's own that no login is ever put in, and every proxy pointed at nothing.
  */
 export class HostReportHooksCheck implements ReportHooksCheck {
   #saidOff = false;
+  #saidUntrusted = new Set<string>();
 
   constructor(private readonly ports: ReportHooksCheckPorts) {}
 
@@ -42,11 +43,13 @@ export class HostReportHooksCheck implements ReportHooksCheck {
       const result = await this.#hooksList(binary, overlay);
       if (result === undefined) return undefined;
       const trusted = codexSignalHooksTrusted(result);
-      if (!trusted)
+      const executable = `${binary}:${version}`;
+      if (!trusted && !this.#saidUntrusted.has(executable)) {
+        this.#saidUntrusted.add(executable);
         this.ports.warn(
           `Codex ${version} does not read the approval of Ferretry's own hooks as expected; its ferrets start without them`,
         );
-      else await this.#sayWithoutCurl();
+      } else if (trusted) await this.#sayWithoutCurl();
       return trusted;
     } catch {
       return undefined;
