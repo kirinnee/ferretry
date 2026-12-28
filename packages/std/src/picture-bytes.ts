@@ -90,8 +90,9 @@ function rasterOf(bytes: Uint8Array): Raster | undefined {
   return undefined;
 }
 
-/** A picture written into a drawing. Its first bytes are enough: the size stands there (a JPEG's within these, or it counts as unknown). */
-const WRITTEN_IN = /data:image\/(?:png|jpe?g|gif|webp)[^,"'<>]{0,64};base64,([A-Za-z0-9+/\s]{16,87380})/giu;
+/** The most files a drawing may carry in itself, and as much of each as is looked at: a JPEG says its size after up to that much else. */
+const MAX_WRITTEN_IN = 500;
+const LOOKED_AT = 400_000;
 
 /** Every byte as one character: enough to find a drawing's own words, which are plain letters, and it never fails. */
 const letters = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
@@ -123,18 +124,72 @@ const lengthOf = (tag: string, name: string): number | undefined => {
   return said === undefined ? undefined : Number(said);
 };
 
+/** Letters may be spelled by their number, in the markup (`&#100;`) and in a style (`\64 `), and an address drops its line ends. */
+const spelledOut = (text: string): string => {
+  // A "<" that is spelled is a letter of the address, not the start of the next element.
+  const letter = (code: number): string => (code === 0x3c ? '&lt;' : code < 0x110000 ? String.fromCodePoint(code) : '');
+  return text
+    .replace(/&#(?:x([0-9a-f]{1,8})|([0-9]{1,8}));/giu, (_, hex?: string, ten?: string) =>
+      letter(hex === undefined ? Number(ten) : Number.parseInt(hex, 16)),
+    )
+    .replace(/\\([0-9a-f]{1,6})\s?/giu, (_, hex: string) => letter(Number.parseInt(hex, 16)))
+    .replace(/[\t\n\r]/gu, '');
+};
+
+/** The bytes of a file written into an address (`data:…,…`), as many as are looked at. */
+function writtenBytes(kind: string, written: string): Uint8Array {
+  const plain = written
+    .slice(0, LOOKED_AT)
+    .replace(/%([0-9a-f]{2})/giu, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+  const isBase64 = /;\s*base64\s*$/iu.test(kind);
+  const text = isBase64 ? atob(whole(/^[A-Za-z0-9+/\s]*/u.exec(plain)?.[0] ?? '')) : plain;
+  return Uint8Array.from(text, letter => letter.charCodeAt(0) & 0xff);
+}
+
+/** How the pictures begin that a browser may know and this reader has no size for: a cut one, BMP, ICO, AVIF, a file of UTF-16. */
+const HEADS = ['\u0089PNG', 'GIF8', '\u00ff\u00d8', 'RIFF', 'BM', '\0\0\u0001\0', '\u00ff\u00fe', '\u00fe\u00ff'];
+const beginsAsPicture = (bytes: Uint8Array): boolean =>
+  HEADS.some(head => says(bytes, 0, head)) ||
+  says(bytes, 4, 'ftyp') ||
+  // Another drawing, or a page: anything written in markup.
+  /^(?:\u00ef\u00bb\u00bf)?\s*(?:<|&lt;)/u.test(letters(bytes.subarray(0, 4096))) ||
+  /^\s{4096}/u.test(letters(bytes.subarray(0, 4096)));
+
+/**
+ * How many points the pictures written into a drawing have, found by what they ARE and not by what their address calls them (a font is no
+ * picture and counts nothing). `undefined`: one of them does not say, so the drawing is not drawn either.
+ */
+function pointsInside(text: string): number | undefined {
+  const plain = spelledOut(text);
+  const address = /data:([^,<]*)(,?)/giu;
+  const rest = /[^"'<>)]*/uy;
+  let points = 0;
+  let count = 0;
+  for (let found = address.exec(plain); found !== null; found = address.exec(plain)) {
+    if (found[2] === '') continue;
+    count += 1;
+    if (count > MAX_WRITTEN_IN) return undefined;
+    rest.lastIndex = address.lastIndex;
+    const written = rest.exec(plain)?.[0] ?? '';
+    address.lastIndex += written.length;
+    const bytes = writtenBytes(found[1] ?? '', written);
+    const inner = rasterOf(bytes);
+    if (inner !== undefined) points += inner.width * inner.height;
+    else if (beginsAsPicture(bytes)) return undefined;
+  }
+  return points;
+}
+
 function svgOf(bytes: Uint8Array): PictureRead {
   const text = letters(bytes);
   const tag = svgTag(text);
-  if (tag === undefined) return { kind: 'unknown' };
+  // Names of its own (`<!ENTITY`) can unfold without end, and hide what this reader looks for.
+  if (tag === undefined || /<!entity/iu.test(text)) return { kind: 'unknown' };
+  const inside = pointsInside(text);
+  if (inside === undefined) return { kind: 'unknown' };
   const width = lengthOf(tag, 'width');
   const height = lengthOf(tag, 'height');
-  let points = (width ?? 0) * (height ?? 0);
-  for (const [, written = ''] of text.matchAll(WRITTEN_IN)) {
-    const inner = rasterOf(Uint8Array.from(atob(whole(written)), letter => letter.charCodeAt(0)));
-    if (inner !== undefined) points += inner.width * inner.height;
-  }
-  if (points > MAX_PICTURE_PIXELS) return { kind: 'too_large_to_draw' };
+  if ((width ?? 0) * (height ?? 0) + inside > MAX_PICTURE_PIXELS) return { kind: 'too_large_to_draw' };
   return {
     kind: 'picture',
     type: 'image/svg+xml',

@@ -135,6 +135,8 @@ describe('a picture', () => {
     for (const url of [
       `https://api.github.com/repos/o/r/contents/a.png`,
       `https://api.github.com/repos/o/r/contents/../actions/secrets?ref=${COMMIT}`,
+      // Resolved, this one would be an ordinary file of another name.
+      `https://api.github.com/repos/o/r/contents/a/../b.png?ref=${COMMIT}`,
       `https://api.github.com/repos/o/r/actions/secrets?ref=${COMMIT}`,
       `http://api.github.com/repos/o/r/contents/a.png?ref=${COMMIT}`,
       `https://evil.example/repos/o/r/contents/a.png?ref=${COMMIT}`,

@@ -68,6 +68,8 @@ describe('what a file is, by its own bytes', () => {
       text('<html><svg></svg></html>'),
       text('<svgs>'),
       text('<!DOCTYPE svg [<!ENTITY a "<image/>">]><svg>&a;</svg>'),
+      // The list of names hidden behind something that reads as a drawing.
+      text('<!DOCTYPE svg [<!--><svg --><!ENTITY a "aaaa">]><svg>&a;</svg>'),
       png(0, 10),
       png(10, 10).slice(0, 20),
       Uint8Array.from([0xff, 0xd8, 0xff, 0xda, ...rest(20)]),
@@ -91,6 +93,37 @@ describe('what a file is, by its own bytes', () => {
     const some = `<image href="data:image/png;base64,${base64(png(6_000, 3_000))}"/>`;
     expect(readPicture(text(`<svg>${some}${some}</svg>`)).kind).toBe('picture');
     expect(readPicture(text(`<svg>${some}${some}${some}</svg>`))).toEqual(huge);
+  });
+
+  test('a picture written into a drawing is found however its address is spelled, and one that does not say its size is not drawn', () => {
+    const drawn = (address: string): string => readPicture(text(`<svg><image href="${address}"/></svg>`)).kind;
+    const large = base64(png(50_000, 50_000));
+    for (const address of [
+      `d&#97;ta:im&#x61;ge/png;base64,${large}`,
+      `da&#10;ta:image/png;base64,${large}`,
+      `DATA:text/plain;charset=x;base64,${large}`,
+      `data:image/png;a='${'b'.repeat(3_000)}';base64,${large}`,
+      `data:;base64,%${large.charCodeAt(0).toString(16)}${large.slice(1)}`,
+      `data:image/gif,${[...gif(65_000, 65_000)].map(byte => `%${byte.toString(16).padStart(2, '0')}`).join('')}`,
+    ])
+      expect(drawn(address), address.slice(0, 40)).toBe('too_large_to_draw');
+    const style = `<svg><style>p{background:url(\\64 ata:image/png;base64,${large})}</style></svg>`;
+    expect(readPicture(text(style)).kind).toBe('too_large_to_draw');
+    for (const inner of ['<svg xmlns="x"/>', 'BM and more', `${String.fromCharCode(0x89)}PNG and no size`])
+      expect(drawn(`data:image/png;base64,${btoa(inner)}`), inner).toBe('unknown');
+    for (const inner of [`%3Csvg width='1'/%3E`, '&lt;svg/>', '&#60;!-- far --&#62;&#60;svg/>', '%20%20%3Cx:svg/%3E'])
+      expect(drawn(`data:image/svg+xml,${inner}`), inner).toBe('unknown');
+    // What is no picture counts nothing: a font, and words.
+    expect(drawn(`data:font/woff2;base64,${btoa('wOF2 and its letters')}`)).toBe('picture');
+    expect(readPicture(text('<svg><title>The data: tides, by hour &#8217;</title></svg>')).kind).toBe('picture');
+    expect(drawn(`data:image/png;base64,${base64(png(10, 10))}`)).toBe('picture');
+  });
+
+  test('five megabytes of addresses, or of numbers, are looked through once', () => {
+    const from = performance.now();
+    for (const piece of ['data:,', 'data:', '&#100;ata:;base64,', '&#', '%'])
+      readPicture(text(`<svg>${piece.repeat(Math.floor(5_000_000 / piece.length))}</svg>`));
+    expect(performance.now() - from).toBeLessThan(5_000);
   });
 
   test('a part of a larger memory is read from where it begins', () => {

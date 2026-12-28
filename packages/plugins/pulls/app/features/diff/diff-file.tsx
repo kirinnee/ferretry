@@ -49,13 +49,13 @@ function GithubLink({ url, label }: { readonly url: string | undefined; readonly
 }
 
 /** What a file with no hunks to draw says, and why: GitHub sends no `patch` for a binary or a very large file. */
-function Hollow({ file, picture }: { readonly file: PullFile; readonly picture: boolean }) {
+function Hollow({ file, onDrawn }: { readonly file: PullFile; readonly onDrawn: (() => void) | undefined }) {
   const renameOnly = file.status === 'renamed' && file.additions === 0 && file.deletions === 0;
-  if (picture && !renameOnly)
+  if (onDrawn !== undefined && !renameOnly)
     return (
       <p className="m-0 flex flex-wrap items-center gap-sm px-3 py-2 text-meta text-muted" data-diff-hollow="picture">
         A picture has no lines to show.
-        <Button onClick={() => diffView.set({ drawn: true })} size="sm">
+        <Button onClick={onDrawn} size="sm">
           Show Rendered
         </Button>
         <GithubLink label="Open on GitHub" url={file.url} />
@@ -213,7 +213,18 @@ export function DiffFile({
       ) : drawn && !asCode && contentOf !== undefined && isMarkdownPath(file.path) ? (
         <RenderedFile contentOf={contentOf} file={file} split={split} />
       ) : file.patch === undefined || file.patch === '' ? (
-        <Hollow file={file} picture={picture} />
+        <Hollow
+          file={file}
+          onDrawn={
+            picture
+              ? () => {
+                  diffView.set({ drawn: true });
+                  // Also when Rendered was chosen all along, and only the way to a line had this file show its code.
+                  setAsCode(false);
+                }
+              : undefined
+          }
+        />
       ) : large && !showLarge ? (
         <p className="m-0 px-3 py-2 text-meta text-muted">
           This is a large diff.{' '}

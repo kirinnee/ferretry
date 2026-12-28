@@ -344,6 +344,20 @@ describe('pictures in the Files tab', () => {
     await unmount();
   });
 
+  it('one that shows its code because a link led to a line of it is drawn by its own button', async () => {
+    viewport(1280);
+    diffView.set({ drawn: true });
+    const reach = { path: 'img/boat.png', side: 'right', line: undefined } as const;
+    const { container, unmount } = await mount(
+      <PullFilesView client={fakeClient(ANSWERS, [], PICTURES)} number={7} project={P} reach={reach} repo={REPO} />,
+    );
+    await ready(container);
+    const boat = card(container, 'img/boat.png');
+    await interact(() => must(boat.querySelector<HTMLElement>('[data-diff-hollow] button'), 'Show Rendered').click());
+    await settleUntil(() => boat.querySelectorAll('img').length === 2, 'the pictures', interact);
+    await unmount();
+  });
+
   it('are read three at a time, and a failed one is asked again', async () => {
     let under = 0;
     let most = 0;
