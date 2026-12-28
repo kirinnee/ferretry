@@ -41,9 +41,9 @@ export const isUntouched = (task: Task): boolean =>
   task.files.length === 0 &&
   task.history.every(event => event.type === 'created');
 
-/** What a write of a task that was out of sight stores: the task as everybody sees it. */
+/** What a write of a task that was out of sight stores: the task as everybody sees it, also when that very write triages it. */
 export const shown = (before: Task | undefined, next: Task): Task =>
-  before !== undefined && isHeldReady(before) && isHeldReady(next) ? withDefaultVisibility(next) : next;
+  before !== undefined && isHeldReady(before) ? withDefaultVisibility(next) : next;
 
 /** One of the owner's messages, and when they sent it. */
 export interface HisMessage {
