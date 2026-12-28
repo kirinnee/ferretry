@@ -11,10 +11,46 @@ interface Split {
 /** Judged once per index (an index is rebuilt, never edited), so a keystroke never re-judges fifty thousand names. */
 const judged = new WeakMap<readonly SessionFileIndexEntry[], Split>();
 
+/** How many names are judged before the daemon is given its turn again: a few milliseconds of work. */
+export const NAMES_AT_ONCE = 1_000;
+
+/** Judges the names from `from` up to `to` into the two lists, in the index's own order. */
+function judge(
+  files: readonly SessionFileIndexEntry[],
+  from: number,
+  to: number,
+  base: SecretPathBase | undefined,
+  into: { readonly plain: SessionFileIndexEntry[]; readonly withHidden: SessionFileIndexEntry[] },
+): void {
+  for (const file of files.slice(from, to)) {
+    const visibility = visibilityOf(file.path, base);
+    if (visibility === 'secret') continue;
+    into.withHidden.push(file);
+    if (visibility === 'plain') into.plain.push(file);
+  }
+}
+
+/**
+ * Judges a new index in slices, before anybody asks for it: judging sixty thousand names in one go holds every other answer
+ * of the daemon for a third of a second. `breathe` hands the loop back between two slices.
+ */
+export async function prepareListing(
+  files: readonly SessionFileIndexEntry[],
+  base: SecretPathBase | undefined,
+  breathe: () => Promise<void>,
+): Promise<void> {
+  const split = { plain: [], withHidden: [] };
+  for (let from = 0; from < files.length; from += NAMES_AT_ONCE) {
+    if (from > 0) await breathe();
+    judge(files, from, from + NAMES_AT_ONCE, base, split);
+  }
+  judged.set(files, split);
+}
+
 /**
  * The names the Files route may answer from `files`, in the index's own order. A secret name (`visibilityOf`: the ONE
  * predicate the build also applies) is NEVER returned, whatever `showHidden` says — so an index that held one for any reason
- * still never answers it. A dot-entry is returned only with `showHidden`.
+ * still never answers it. A dot-entry is returned only with `showHidden`. An index nobody prepared is judged here.
  */
 export function listable(
   files: readonly SessionFileIndexEntry[],
@@ -23,15 +59,9 @@ export function listable(
 ): readonly SessionFileIndexEntry[] {
   let split = judged.get(files);
   if (split === undefined) {
-    const plain: SessionFileIndexEntry[] = [];
-    const withHidden: SessionFileIndexEntry[] = [];
-    for (const file of files) {
-      const visibility = visibilityOf(file.path, base);
-      if (visibility === 'secret') continue;
-      withHidden.push(file);
-      if (visibility === 'plain') plain.push(file);
-    }
-    split = { plain, withHidden };
+    const whole = { plain: [], withHidden: [] };
+    judge(files, 0, files.length, base, whole);
+    split = whole;
     judged.set(files, split);
   }
   return showHidden ? split.withHidden : split.plain;

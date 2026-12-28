@@ -8,6 +8,7 @@ import type { Instant } from '@ferretry/std';
 import { ProjectFilesAnswerSchema } from '../../../contract/index.ts';
 import type { ProjectIndex } from '../../../daemon/features/files/build.ts';
 import { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
+import { listable, NAMES_AT_ONCE, prepareListing } from '../../../daemon/features/files/listing.ts';
 import { type FilePlace, filesRoute } from '../../../daemon/features/files/routes.ts';
 import { isHiddenPath, isSecretPath, visibilityOf } from '../../../daemon/features/folders/fence.ts';
 import { fakeMachine, registryOver } from './support.ts';
@@ -249,5 +250,41 @@ describe('GET /v1/projects/:id/files — what it lists', () => {
       IN_HOME,
     )(callWith({ showHidden: 'yes' }, id)).catch((error: { status: number; code: string }) => error);
     expect(refused).toMatchObject({ status: 400, code: 'invalid_show_hidden' });
+  });
+});
+
+describe('a new index is judged in slices before anybody asks', () => {
+  const entries = (count: number) =>
+    Array.from({ length: count }, (_, at) => {
+      const name = at % 10 === 0 ? '.hidden' : at % 10 === 1 ? 'id_rsa' : `f${String(at)}.ts`;
+      return { path: `d${String(at)}/${name}`, name };
+    });
+  const run = async (count: number) => {
+    const files = entries(count);
+    let turns = 0;
+    await prepareListing(files, undefined, async () => {
+      turns += 1;
+    });
+    return { files, turns };
+  };
+
+  test('the daemon has its turn between two slices, and never for a small index', async () => {
+    expect((await run(NAMES_AT_ONCE)).turns).toBe(0);
+    expect((await run(NAMES_AT_ONCE + 1)).turns).toBe(1);
+    expect((await run(NAMES_AT_ONCE * 3)).turns).toBe(2);
+    expect((await run(0)).turns).toBe(0);
+  });
+
+  test('the two lists are exactly those of an index judged in one go, and are not judged again', async () => {
+    const { files } = await run(NAMES_AT_ONCE * 2 + 7);
+    const inOneGo = [...files];
+
+    for (const showHidden of [false, true]) expect(listable(files, showHidden)).toEqual(listable(inOneGo, showHidden));
+    expect(listable(files, false).some(file => file.name === '.hidden' || file.name === 'id_rsa')).toBe(false);
+    expect(listable(files, true).some(file => file.name === 'id_rsa')).toBe(false);
+    expect(listable(files, true).some(file => file.name === '.hidden')).toBe(true);
+    // A name put in after the judging is not in the answer: the lists made before are the ones answered.
+    files.push({ path: 'late.ts', name: 'late.ts' });
+    expect(listable(files, false).some(file => file.name === 'late.ts')).toBe(false);
   });
 });
