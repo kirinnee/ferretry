@@ -38,6 +38,9 @@ export const boardPath = (_daemonId?: DaemonId, daemon?: string): string => `${d
  */
 export const taskPagePath = (taskId: string, daemon?: string): string =>
   `${daemonAddress(daemon)}/task/${encodeURIComponent(taskId)}`;
+/** One page of a task's design, on the task's own page (`use-doc-place.ts` reads `page`). */
+export const designPagePath = (taskId: string, page: string): string =>
+  `${taskPagePath(taskId)}?${new URLSearchParams({ tab: 'design', page }).toString()}`;
 /** The machine and the task a task's own address names, or undefined for any other address. */
 export const taskOfPath = (to: string): { readonly daemon: string; readonly task: string } | undefined => {
   const [, daemon, id] = TASK_ADDRESS.exec(to) ?? [];

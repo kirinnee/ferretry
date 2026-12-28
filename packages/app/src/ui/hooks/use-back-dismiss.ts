@@ -13,6 +13,16 @@ const markerOf = (state: unknown): unknown =>
   typeof state === 'object' && state !== null ? (state as Record<string, unknown>)[MARKER] : undefined;
 
 /**
+ * Whether the reader stands on an entry that an open layer added only to catch Back. The layer takes it back as it closes (a
+ * `popstate` a moment later), so a press that closes the layer AND goes somewhere waits for that step before it goes. An entry left by a
+ * layer of before a reload is none: nothing will take it back.
+ */
+export const standsOnBackEntry = (): boolean => {
+  const marker = markerOf(window.history.state);
+  return typeof marker === 'string' && layers.includes(marker);
+};
+
+/**
  * Handle in-app platform close requests without depending on skippable history entries. A required
  * answer stays open, even when the browser consumes its watcher with a non-cancelable close request.
  * Watchers are never re-armed: a later real browser departure belongs to the Requests host, which
