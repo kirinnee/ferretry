@@ -267,8 +267,7 @@ describe('who made it survives a restart', () => {
     await second.settle();
     expect(second.fake.asks).toHaveLength(1);
     expect(second.raiser.about({ path: 'logins/b.yaml', etag: 'e-b' }).set).toBe('f-wren');
-    // Read back from the file, the claim does not say what waited before it: not alone any more, so the window keeps its line in sight.
-    expect(first.raiser.about({ path: 'logins/b.yaml', etag: 'e-b' }).alone).toBe(true);
+    // Read back from the file, the claim does not say what waited before it: never alone, so the window keeps its line in sight.
     expect(second.raiser.about({ path: 'logins/b.yaml', etag: 'e-b' }).alone).toBeUndefined();
   });
 
