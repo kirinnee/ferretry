@@ -85,8 +85,7 @@ export function isAgendaConversationSlotProps(props: unknown): props is AgendaCo
 export const AGENDA_DECISION_ACTION_SLOT = 'agenda.decision-action' as const;
 
 /**
- * The spec or the cards of a task an item shows by reference (a `from-work` tab of an item). Reserved here in the contract round of the item page;
- * nobody fills it yet, Board does later. The `subject` is the item's ask id; the props are {@link AgendaItemWorkSlotProps}. A machine with no
+ * A document (spec, plans, discovery, result) or the cards of a task an item shows by reference (a `from-work` tab of an item). Board fills it. The `subject` is the item's ask id; the props are {@link AgendaItemWorkSlotProps}. A machine with no
  * panel here shows the one line the plain version carries ("See the spec of &F12").
  */
 export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
@@ -132,10 +131,30 @@ export interface AgendaItemWorkSlotProps {
   /** The task whose spec or cards are shown, such as `F12`. */
   readonly task: string;
   /** What of the task is shown. */
-  readonly kind: 'spec' | 'cards';
+  readonly kind: 'spec' | 'plans' | 'discovery' | 'result' | 'cards';
   /** Changes whenever the item did: what a panel read is read again on it. */
   readonly stamp: string;
+  /**
+   * Who says the yes to a spec that waits for one: the panel's own Approve (`here`, and when left out), or the item (`host`): its buttons ARE the
+   * approval, so the panel draws no button and no word about it.
+   */
+  readonly approve?: 'here' | 'host';
+  /**
+   * Told what the panel shows of a spec whenever that moves: `version` is the text ON SCREEN, `newest` the one the board holds (higher while the
+   * reader has not opened it) and `canApprove` whether this caller's yes to the version on screen would be taken. `null`: there is no spec to show.
+   */
+  readonly onSpec?: (seen: SpecSeen | null) => void;
 }
+
+/** The spec a panel in {@link AGENDA_ITEM_WORK_SLOT} has on screen. */
+export interface SpecSeen {
+  readonly task: string;
+  readonly version: number;
+  readonly newest: number;
+  readonly canApprove: boolean;
+}
+
+const ITEM_WORK_KINDS: readonly unknown[] = ['spec', 'plans', 'discovery', 'result', 'cards'];
 
 /** A narrowing for a panel in {@link AGENDA_ITEM_WORK_SLOT}: the props are untyped at the shell, so the panel checks what it reads. */
 export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWorkSlotProps {
@@ -144,8 +163,10 @@ export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWo
   return (
     typeof candidate.item === 'string' &&
     typeof candidate.task === 'string' &&
-    (candidate.kind === 'spec' || candidate.kind === 'cards') &&
-    typeof candidate.stamp === 'string'
+    ITEM_WORK_KINDS.includes(candidate.kind) &&
+    typeof candidate.stamp === 'string' &&
+    (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
+    (candidate.onSpec === undefined || typeof candidate.onSpec === 'function')
   );
 }
 

@@ -6,12 +6,15 @@
  * (`GET /v1/board/ids`), made through the half's one store, kept live by `board.changed`, and shared by every reader. Nothing is
  * read until a text on screen holds a `&F12` (`watch`), and the address is built under the daemon this hook was built for, so a
  * reference can never open another machine's board.
+ *
+ * A press opens the task as a tab beside the chat on screen (`here`); where there is none (a phone, a page that is no chat) it goes to the
+ * task's own page, which is also what a new tab opens.
  */
 
-import type { AppHookContext, AppHookProviders, ReferenceProof } from '@ferretry/app';
+import { type AppHookContext, type AppHookProviders, type ReferenceProof, showTaskHere } from '@ferretry/app';
 import { CardIdSchema } from '../contract/index.ts';
 import { THIS_MACHINE } from './lib/machine.ts';
-import { boardTaskPath } from './lib/paths.ts';
+import { taskPagePath } from './lib/paths.ts';
 import { type BoardRuntime, boardRuntimeOf } from './views/runtime.ts';
 
 /** The canonical id a written one names (`f12` is `F12`), or nothing for text that is not an id. */
@@ -20,7 +23,11 @@ const canonicalId = (written: string): string | undefined => {
   return parsed.success ? parsed.data : undefined;
 };
 
-const taskProof = (runtime: BoardRuntime, daemon: string): ReferenceProof => {
+export const taskProof = (
+  runtime: Pick<BoardRuntime, 'store'>,
+  daemon: string,
+  show: typeof showTaskHere = showTaskHere,
+): ReferenceProof => {
   const { store } = runtime;
   return {
     scope: 'machine',
@@ -36,9 +43,13 @@ const taskProof = (runtime: BoardRuntime, daemon: string): ReferenceProof => {
         ? { key: id, state: 'open' }
         : undefined;
     },
+    here: key => {
+      const id = canonicalId(key);
+      return id !== undefined && show({ daemon, task: id });
+    },
     href: key => {
       const id = canonicalId(key);
-      return id === undefined ? undefined : boardTaskPath(undefined, id, daemon);
+      return id === undefined ? undefined : taskPagePath(id, daemon);
     },
   };
 };
