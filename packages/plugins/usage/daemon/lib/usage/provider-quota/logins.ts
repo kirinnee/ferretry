@@ -38,7 +38,11 @@ export function providerQuotaLogins(list: LoginList, presets: ProviderPresetCata
           (preset?.variables ?? []).map(variable => variable.value),
           plainValuesOf(environment.variables),
         ),
-        addresses: loginAddressHosts(environment.variables, environment.codexProvider?.baseUrl),
+        addresses: loginAddressHosts(
+          environment.variables,
+          environment.codexProvider?.baseUrl,
+          preset?.origin === 'built-in' ? preset.id : undefined,
+        ),
         unverified: (preset?.unverified.length ?? 0) > 0,
         agent: login.id,
         ...(login.disabled === undefined ? {} : { disabled: true as const }),

@@ -91,7 +91,7 @@ const CODEX_OWN_KEY_VARIABLES: readonly string[] = ['OPENAI_API_KEY', 'CODEX_API
  * the template gives it as a `${secret:NAME}` reference. Names only (a template never holds a value). A login may carry OTHER secrets on
  * purpose for the commands a ferret runs (a `GITHUB_TOKEN`): those are not the key and stay as they are.
  */
-function codexKeyVariables(env: Readonly<Record<string, string>>, keyVariable?: string): readonly string[] {
+export function codexKeyVariables(env: Readonly<Record<string, string>>, keyVariable?: string): readonly string[] {
   if (keyVariable !== undefined) return [keyVariable];
   return CODEX_OWN_KEY_VARIABLES.filter(name => env[name]?.includes('${secret:') === true);
 }

@@ -41,6 +41,17 @@ const files = new Map<string, LoginFile>([
       harness: 'claude-code',
       store: 'environment',
       preset: 'deepseek',
+      claude: {
+        env: { ANTHROPIC_AUTH_TOKEN: '${secret:MY_DEEPSEEK}', ANTHROPIC_BASE_URL: 'https://api.deepseek.com' },
+      },
+    } as LoginFile,
+  ],
+  [
+    'ds-elsewhere',
+    {
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'deepseek',
       claude: { env: { ANTHROPIC_AUTH_TOKEN: '${secret:MY_DEEPSEEK}', ANTHROPIC_BASE_URL: 'https://x' } },
     } as LoginFile,
   ],
@@ -154,6 +165,8 @@ test('dsh is handed the one DeepSeek variable and nothing else of the login', as
   expect(await kinds.endpoint.env('ds', 'dsh')).toEqual({ DEEPSEEK_API_KEY: REFERENCE });
   // A login written for Claude Code's endpoint alone: dsh is given the same secret under dsh's own name.
   expect(await kinds.endpoint.env('ds-claude-only', 'dsh')).toEqual({ DEEPSEEK_API_KEY: '${secret:MY_DEEPSEEK}' });
+  // The same login at another address is refused with one sentence.
+  await expect(kinds.endpoint.env('ds-elsewhere', 'dsh')).rejects.toThrow("dsh uses DeepSeek's own address");
   // Another provider's key written beside it never rides along.
   expect(await kinds.endpoint.env('ds-shared', 'dsh')).toEqual({ DEEPSEEK_API_KEY: '${secret:SHARED_DS}' });
 });
