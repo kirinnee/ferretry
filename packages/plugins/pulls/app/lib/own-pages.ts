@@ -10,9 +10,6 @@ import { pageOfThing } from './open-thing.ts';
 import { projectReposOf, repoKey } from './project-repos.ts';
 import type { Thing } from './thing.ts';
 
-/** The most answers kept made; a chat of more links makes them again. */
-const MAX_MADE = 2_000;
-
 /** The thing a link names, in the project it was found in and as that project spells the repository. */
 export function thingOfLink(
   link: GithubLink,
@@ -45,7 +42,6 @@ export function thingOfLink(
 
 export function ownPagesFor({ client, daemon }: { readonly client: PullsClient; readonly daemon: string }): OwnPages {
   const places = projectReposOf(client);
-  const made = new Map<string, OwnPage | undefined>();
   const make = (href: string, place: LinkPlace): OwnPage | undefined => {
     const link = githubLink(href);
     const { answer } = places.known(place);
@@ -56,14 +52,8 @@ export function ownPagesFor({ client, daemon }: { readonly client: PullsClient; 
   };
   return {
     claims: href => githubLink(href) !== undefined,
-    find: (href, place) => {
-      const key = JSON.stringify([place, places.known(place).version, href]);
-      if (made.has(key)) return made.get(key);
-      if (made.size >= MAX_MADE) made.clear();
-      const page = make(href, place);
-      made.set(key, page);
-      return page;
-    },
+    version: place => places.known(place).version,
+    find: make,
     watch: (place, listener) => places.watch(place, listener),
   };
 }

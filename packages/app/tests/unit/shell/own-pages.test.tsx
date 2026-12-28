@@ -16,6 +16,7 @@ const place = { daemon: 'studio', machine: 'studio', online: true } as never;
 
 function pagesOf({ beside = false }: { readonly beside?: boolean } = {}) {
   const asked: { place: LinkPlace; href: string }[] = [];
+  const looks = { count: 0 };
   const shown: string[] = [];
   const listeners = new Set<() => void>();
   let known = false;
@@ -29,9 +30,12 @@ function pagesOf({ beside = false }: { readonly beside?: boolean } = {}) {
   };
   const pages: OwnPages = {
     claims: href => href.startsWith('https://github.com/'),
+    version: () => (known ? 1 : 0),
+    // A page made anew at every look, as the real one is.
     find: (href, at) => {
+      looks.count += 1;
       asked.push({ place: at, href });
-      return known && href === OURS && 'ferret' in at && at.ferret === 'f1' ? page : undefined;
+      return known && href.startsWith(OURS) && 'ferret' in at && at.ferret === 'f1' ? { ...page } : undefined;
     },
     watch: (_place, listener) => {
       listeners.add(listener);
@@ -43,7 +47,7 @@ function pagesOf({ beside = false }: { readonly beside?: boolean } = {}) {
       known = true;
       for (const listener of listeners) listener();
     });
-  return { pages, asked, shown, listeners, learn };
+  return { pages, asked, shown, listeners, learn, looks };
 }
 
 const draw = async (pages: unknown, children: ReactNode) =>
@@ -160,6 +164,32 @@ describe('a link in a ferret’s words', () => {
       true,
       false,
     ]);
+    await view.unmount();
+  });
+
+  test('2,500 different links on one page are all ours, and the page then stands still', async () => {
+    const { pages, learn, looks } = pagesOf({ beside: true });
+    const hrefs = Array.from({ length: 2_500 }, (_, index) => `${OURS}${String(index)}`);
+    let draws = 0;
+    const Counted = ({ href }: { readonly href: string }) => {
+      draws += 1;
+      return <TextLink href={href}>x</TextLink>;
+    };
+    const view = await draw(
+      pages,
+      <LinkPlaceProvider ferret="f1">
+        {hrefs.map(href => (
+          <Counted href={href} key={href} />
+        ))}
+      </LinkPlaceProvider>,
+    );
+    await learn();
+    expect(view.container.querySelectorAll('[data-own-page]')).toHaveLength(2_500);
+    const before = { draws, looks: looks.count };
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    expect({ draws, looks: looks.count }).toEqual(before);
+    // One look for each link before the project was known, and one after.
+    expect(looks.count).toBe(5_000);
     await view.unmount();
   });
 

@@ -46,7 +46,9 @@ export interface OwnPage {
 export interface OwnPages {
   /** Whether an address is one of the kinds this provider has pages for. Pure: it reads nothing. */
   readonly claims: (href: string) => boolean;
-  /** The page of a claimed address for this place, or `undefined`: not of this project, or not known (yet). The same object until the answer changes. */
+  /** Which answer `find` gives for this place now: the same value until it would give another one. */
+  readonly version: (place: LinkPlace) => string | number;
+  /** The page of a claimed address for this place, or `undefined`: not of this project, or not known (yet). */
   readonly find: (href: string, place: LinkPlace) => OwnPage | undefined;
   /** Says when an answer for this place may have changed, and keeps what the answers rest on read while somebody listens. */
   readonly watch: (place: LinkPlace, listener: () => void) => () => void;
@@ -54,7 +56,7 @@ export interface OwnPages {
 
 const isOwnPages = (value: unknown): value is OwnPages => {
   const given = value as Partial<OwnPages> | undefined | null;
-  return typeof given?.claims === 'function' && typeof given.find === 'function' && typeof given.watch === 'function';
+  return (['claims', 'version', 'find', 'watch'] as const).every(name => typeof given?.[name] === 'function');
 };
 
 const Place = createContext<LinkPlace | null>(null);
@@ -91,8 +93,11 @@ export function useOwnPage(href: string | undefined): OwnPage | undefined {
     (listener: () => void) => (claimed ? pages.watch(place, listener) : never()),
     [claimed, pages, place],
   );
-  const read = (): OwnPage | undefined => (claimed ? pages.find(href, place) : undefined);
-  return useSyncExternalStore(watch, read, read);
+  // What is watched is a plain value, never the page itself: however many links stand on a page, a look at one changes nothing for another.
+  const read = () => (claimed ? pages.version(place) : undefined);
+  const version = useSyncExternalStore(watch, read, read);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` names the answer `find` gives
+  return useMemo(() => (claimed ? pages.find(href, place) : undefined), [claimed, pages, href, place, version]);
 }
 
 /** Whether a press is the plain one: not a new tab or window asked of the browser, and not taken already. */
