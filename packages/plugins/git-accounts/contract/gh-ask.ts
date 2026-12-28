@@ -8,7 +8,16 @@ import { defineState } from '@ferretry/kernel/contract';
 import { GH_ROWS, type GhRow, type GhRules } from './gh-acts.ts';
 
 /** The rows a question can be asked for. Every other row at Ask me is refused with its sentence, as before. */
-export const ASKING_ROWS = ['workflow', 'release', 'variable', 'delete'] as const satisfies readonly GhRow[];
+export const ASKING_ROWS = [
+  'work',
+  'draft',
+  'branch',
+  'label',
+  'workflow',
+  'release',
+  'variable',
+  'delete',
+] as const satisfies readonly GhRow[];
 
 /** The rows of a command that stand at Ask me and can be asked. While the file is damaged nothing is asked: every row that writes is closed. */
 export const askedRows = (rows: readonly GhRow[], rules: GhRules): readonly GhRow[] =>
