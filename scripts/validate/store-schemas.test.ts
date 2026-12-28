@@ -518,6 +518,7 @@ describe('the real tree', () => {
     for (const id of [
       'asks:asks.sqlite',
       'board:board.sqlite',
+      'board:designs.sqlite',
       'ferrets:lineage.sqlite',
       'loops:loops.sqlite',
       'kernel:receipts.db',
