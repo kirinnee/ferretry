@@ -103,6 +103,7 @@ import { PageChangeAnnouncer } from './page-change.ts';
 import { TARGET_POLL_MS, TargetWatch } from './target-watch.ts';
 import { inspectedAround } from './capture/around.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
+import { castMsParam } from './ack-pacer.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -1404,18 +1405,10 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     case 'stopScreencast':
       await casts.stop(text(params.pageId, 'pageId'));
       return {};
-    case 'screencastPace': {
+    case 'screencastPace':
       // The time between pictures the page's cast wants, from the daemon: Chrome is held to it. Bounded; anything else is refused.
-      if (
-        typeof params.castMs !== 'number' ||
-        !Number.isFinite(params.castMs) ||
-        params.castMs < 0 ||
-        params.castMs > 1_000
-      )
-        throw new Error('castMs must be from 0 to 1000');
-      casts.setPace(text(params.pageId, 'pageId'), params.castMs);
+      casts.setPace(text(params.pageId, 'pageId'), castMsParam(params.castMs));
       return {};
-    }
     case 'ackFrame': {
       if (typeof params.ackId !== 'number') throw new Error('ackId is required');
       // Cast events are acknowledged exactly once on receipt, including a held event.

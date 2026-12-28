@@ -16,12 +16,12 @@ export const PICTURE_CHOICE_WORDS: Readonly<Record<PictureChoice, { readonly lab
   {
     automatic: {
       label: 'Automatic',
-      line: 'The crisp picture when the page is still, 15 pictures a second while it moves, fewer when your connection is slow.',
+      line: 'The crisp picture when the page is still, up to 15 pictures a second while it moves, fewer when your connection is slow.',
     },
     sharp: {
       label: 'Sharp',
-      line: 'The crisp picture whenever the page stands still; 15 pictures a second while it moves.',
+      line: 'The crisp picture whenever the page stands still; up to 15 pictures a second while it moves.',
     },
     smooth: { label: 'Smooth', line: 'Up to 30 pictures a second at home, 15 on the way.' },
-    save: { label: 'Save data', line: '5 pictures a second while it moves, and the crisp one when it stops.' },
+    save: { label: 'Save data', line: 'About 3 pictures a second, saves work and data.' },
   };

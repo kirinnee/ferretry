@@ -46,6 +46,7 @@ export class Screencasts {
     this.rearm = new CastRearm({
       restart: async (page, id) => await this.start(page, ports.viewport(id)),
       epoch: id => this.epochs.get(id),
+      pace: id => this.paces.get(id) ?? 0,
       queue: ports.queue,
       usedUp: id => ports.send({ type: 'screencast-stopped', pageId: id }),
       timers: ports.timers,

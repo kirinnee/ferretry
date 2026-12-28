@@ -22,6 +22,16 @@ export interface AckPacerPorts {
   readonly castMs: () => number;
 }
 
+/** The most a cast's pace may ask for between two pictures: one second. */
+export const MAX_CAST_MS = 1_000;
+
+/** The time between pictures a request names: a number from 0 to a second, and nothing else. */
+export function castMsParam(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > MAX_CAST_MS)
+    throw new Error(`castMs must be a number from 0 to ${String(MAX_CAST_MS)}`);
+  return value;
+}
+
 /** How much of the newest measure of Chrome's own time counts: half, so one slow frame does not set the pace for the next ten. */
 const LATENCY_WEIGHT = 0.5;
 
@@ -46,12 +56,16 @@ export class AckPacer {
     this.drain();
   }
 
-  /** The cast ended: no acknowledgement is sent for what still waits, and no timer is left. */
+  /**
+   * The cast ended (the last viewer left, the page stopped, or the cast starts again): every frame still waiting is acknowledged now, so Chrome is never
+   * left holding a frame nobody answered and a picture that goes on from here cannot freeze. No timer is left.
+   */
   end(): void {
+    if (this.ended) return;
     this.ended = true;
-    this.waiting.length = 0;
     if (this.timer !== undefined) this.ports.timers.clear(this.timer as never);
     this.timer = undefined;
+    for (const sessionId of this.waiting.splice(0)) this.ports.send(sessionId);
   }
 
   /** The pace changed: what waits is looked at again under it. */
