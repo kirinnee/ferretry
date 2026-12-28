@@ -279,8 +279,15 @@ describe('a ferret runs kubectl on a real host', () => {
     const one = kubectl(host, 'scale', 'deploy/pump', '--replicas=2');
     const other = kubectl(host, 'scale', 'deploy/pump', '--replicas=2');
     const question = await openQuestion(store);
+    const both = Promise.all([one, other]);
     await press(store, question.id, 'Allow once');
-    const answers = await Promise.all([one, other]);
+    // The run that did not get the yes asks anew and would wait on the person for its whole wait: it is answered No, so the row ends.
+    const second = await Promise.race([
+      openQuestion(store, [question.id]).catch(() => undefined),
+      both.then(() => undefined),
+    ]);
+    if (second !== undefined) await press(store, second.id, 'No');
+    const answers = await both;
     expect(answers.filter(answer => answer.stdout === 'ran scale deploy/pump --replicas=2\n')).toHaveLength(1);
     expect(await readFile(ran, 'utf8')).toBe('get pods\nscale deploy/pump --replicas=2\n');
   }, 90_000);
@@ -327,7 +334,8 @@ describe('a ferret runs kubectl on a real host', () => {
     const waiting = kubectl(host, 'scale', 'deploy/pump', '--replicas=2').catch(() => undefined);
     const question = await openQuestion(store);
     await hosts.pop()?.stop();
-    await waiting;
+    // A host that stopped does not answer the run that was parked on it (its wait ended with the clock): the row does not wait for it.
+    void waiting;
     const again = await boot2(store);
     await press(store, question.id, 'Allow once');
     // The press ran nothing: the command is the ferret's to try again, and the yes is waiting for exactly it.
