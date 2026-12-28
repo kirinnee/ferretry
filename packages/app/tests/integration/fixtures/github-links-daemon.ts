@@ -242,6 +242,12 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
     repos: [{ repo: REPO, ci: 'failing', word: 'CI fails' }],
     elsewhere: [],
   },
+  [`/v1/pulls/names/${PROJECT}`]: {
+    pulls: [
+      { repo: { owner: REPO.owner, name: REPO.name }, number: 42, title: 'Water the beds by a timer', ci: 'failing' },
+    ],
+    runs: [{ repo: { owner: REPO.owner, name: REPO.name }, id: 1002, name: 'Garden checks', ci: 'failing' }],
+  },
   [`${REPO_AT}/42`]: PULL_PAGE,
   [`${REPO_AT}/42/files`]: FILES,
   [`${REPO_AT}/42/threads`]: THREADS,
