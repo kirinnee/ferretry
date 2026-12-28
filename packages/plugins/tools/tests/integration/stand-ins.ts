@@ -83,6 +83,18 @@ export function asksStandIn(store: StubAsksV2Store) {
           optionsRaised.set(String(ref), input.options ?? []);
           return ref;
         };
+      // The stub's agenda lives at a fixed date and the host's clock is the real one: every row is read as raised just now, or a question would be
+      // taken as long expired the moment it is pressed.
+      if (name === 'show')
+        return async (...args: Parameters<typeof view.show>) => {
+          const row = await view.show(...args);
+          return row === undefined ? row : { ...row, at: new Date().toISOString() };
+        };
+      if (name === 'find')
+        return async (...args: Parameters<typeof view.find>) => {
+          const found = await view.find(...args);
+          return { ...found, rows: found.rows.map(row => ({ ...row, at: new Date().toISOString() })) };
+        };
       const member: unknown = Reflect.get(target, name, target);
       return typeof member === 'function' ? member.bind(target) : member;
     },
