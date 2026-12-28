@@ -153,6 +153,8 @@ export function paneProcessHost(
     ...(platform === 'linux'
       ? {
           processOf: async (pid: number) => await processSnapshotOf(pid, procRoot),
+          commandOf: async (pid: number) =>
+            (await readFile(join(procRoot, String(pid), 'cmdline'), 'utf8').catch(ifGone))?.replaceAll('\0', ' '),
           ownedProcess: async (pid: number, ferret: string) => {
             const row = await processSnapshotOf(pid, procRoot);
             if (row === undefined) return undefined;

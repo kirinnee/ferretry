@@ -5,7 +5,7 @@ import type { PaneProcessHost } from '../../../../daemon/adapters/tmux/tmux-runn
 const owned = 'ferretry-agent-own-1.scope';
 const other = 'ferretry-agent-other-1.scope';
 const path = (scope: string) => `/fleet/${scope}`;
-type Row = { pid: number; start: number; ppid: number; scope: string };
+type Row = { pid: number; start: number; ppid: number; scope: string; argv?: string };
 
 function world(rows: Row[], children: number[] = []) {
   const live = new Map(rows.map(row => [row.pid, row]));
@@ -14,6 +14,7 @@ function world(rows: Row[], children: number[] = []) {
   const host = {
     startOf: async (pid: number) => live.get(pid)?.start,
     processOf: async (pid: number) => live.get(pid),
+    commandOf: async (pid: number) => live.get(pid)?.argv,
     ownedProcess: async (pid: number, ferret: string) => {
       const current = live.get(pid);
       return ferret === 'own' && current?.scope === path(owned) ? { ...current } : undefined;
@@ -473,11 +474,11 @@ test('A STOP MUST STOP: the person’s own browser, opened by the ferret, keeps 
     [row(10, 1), inGroup(11, 10, browser), row(12, 11), inGroup(13, 11, browser), row(14)],
     [11, 12, 13, 14],
   );
-  const left: string[] = [];
-  await patient(w, await nameDoomed(w.host, [10], owned, 'own', (pid, group) => left.push(`${pid} ${group}`)));
+  const left: number[] = [];
+  await patient(w, await nameDoomed(w.host, [10], owned, 'own', pid => left.push(pid)));
   expect(w.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:14']);
   expect([...w.live.keys()]).toEqual([11, 12, 13]);
-  expect(left).toEqual([`11 ${browser}`]);
+  expect(left).toEqual([11]);
 });
 
 test('A STOP MUST STOP: a browser that takes its own group while the stop is on is left alone too', async () => {
@@ -493,4 +494,45 @@ test('A STOP MUST STOP, LIMITS OFF: a pane inside a desktop terminal’s group i
   const w = world([inGroup(10, 1, terminal), inGroup(11, 10, terminal)], [11]);
   await patient(w, await nameDoomed(w.host, [10], undefined, 'own'));
   expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+});
+
+test('A STOP MUST STOP: a browser that a test or a tool drives takes the same group, and is ended with the ferret', async () => {
+  for (const flag of [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    '--remote-debugging-pipe',
+    '--enable-automation',
+  ]) {
+    const driven = { ...inGroup(11, 10, 'app-browser-11.scope'), argv: `/usr/bin/browser ${flag} about:blank` };
+    const w = world([row(10, 1), driven, row(12, 11)], [11, 12]);
+    await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
+    expect(w.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGTERM:12']);
+  }
+});
+
+test('A STOP MUST STOP: the look after the window closed does not find the helpers of the person’s browser in the ferret’s group', async () => {
+  // xdg-open is gone, so no pane leads to the browser: only its helpers, in the ferret's group, are met.
+  const w = world([row(10, 1), inGroup(11, 5, 'app-browser-11.scope'), row(12, 11), row(13, 12), row(77, 1)]);
+  const left = new Set<number>();
+  const name = async (roots: Parameters<typeof nameDoomed>[1]) =>
+    await nameDoomed(w.host, roots, owned, 'own', pid => left.add(pid));
+  await endDoomed(w.host, await name([10]), 'fy-own', async () => {}, { stepMs: 5, pollMs: 1 }, name);
+  expect(w.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:77']);
+  expect([...w.live.keys()]).toEqual([11, 12, 13]);
+  expect([...left]).toEqual([11]);
+  // The same browser driven by a test: its helpers are the ferret's.
+  const test = world([
+    row(10, 1),
+    { ...inGroup(11, 5, 'app-browser-11.scope'), argv: 'browser --headless' },
+    row(12, 11),
+  ]);
+  await test.end(await nameDoomed(test.host, [10], owned, 'own'));
+  expect(test.signals.toSorted()).toEqual(['SIGTERM:10', 'SIGTERM:12']);
+});
+
+test('A STOP MUST STOP: a browser whose command cannot be read is taken for the person’s', async () => {
+  const w = world([row(10, 1), inGroup(11, 10, 'app-browser-11.scope')], [11]);
+  w.host.commandOf = async () => await Promise.reject(new Error('EMFILE'));
+  await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
+  expect(w.signals).toEqual(['SIGTERM:10']);
 });

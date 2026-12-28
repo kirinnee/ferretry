@@ -24,6 +24,7 @@ export class SessionStop {
   readonly #byHandle = new Map<RunnerHandle, string>();
   /** What the last stop of a session could not end. */
   readonly #left = new Map<string, readonly DoomedProcess[]>();
+  readonly #spared = new Map<string, number>();
   constructor(
     private readonly options: TmuxRunnerOptions,
     private readonly readFacts: (handle: RunnerHandle) => Promise<PaneFacts | undefined>,
@@ -200,11 +201,19 @@ export class SessionStop {
             .map(line => Number(line.trim()))
             .filter(pid => Number.isSafeInteger(pid) && pid > 1)),
     ];
-    return await nameDoomed(host, [...new Set(roots)], await this.scopeToSweep(session, ferret), ferret, (pid, group) =>
-      this.options.log?.warn(
-        `Left running below ${session}: pid ${String(pid)} (${group}) looks like a program of your own, not the ferret's`,
-        { session },
-      ),
+    const scope = await this.scopeToSweep(session, ferret);
+    return await nameDoomed(host, [...new Set(roots)], scope, ferret, pid => this.leftRunning(session, pid));
+  }
+
+  /** One line for the person, once for each program: its number, never its command line (addresses and keys can stand in there). */
+  private leftRunning(session: string, pid: number): void {
+    if (this.#spared.get(session) === pid) return;
+    this.#spared.set(session, pid);
+    this.options.log?.warn(
+      `Left running below ${session}: pid ${String(pid)} looks like a browser of your own, not the ferret's`,
+      {
+        session,
+      },
     );
   }
 
@@ -257,7 +266,10 @@ export class SessionStop {
         session,
         ms => this.sleepFor(ms),
         this.options.treeEnd ?? DEFAULT_TREE_END_TIMES,
-        async roots => (roots.length === 0 && scope === undefined ? [] : await nameDoomed(host, roots, scope, ferret)),
+        async roots =>
+          roots.length === 0 && scope === undefined
+            ? []
+            : await nameDoomed(host, roots, scope, ferret, pid => this.leftRunning(session, pid)),
       );
     } catch (error) {
       if (error instanceof StillRunningError) this.#left.set(session, error.left);

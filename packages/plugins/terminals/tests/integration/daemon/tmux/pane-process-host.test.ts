@@ -186,3 +186,12 @@ test('without a procfs, a `ps` that fails says nothing about a process that runs
   await expect(host.startOf(process.pid)).rejects.toThrow(`could not read process ${String(process.pid)}`);
   expect(await host.startOf(4_194_305)).toBeUndefined();
 });
+
+test.skipIf(process.platform !== 'linux')(
+  'the command of a process is its words, and nothing for one that is gone',
+  async () => {
+    const host = paneProcessHost({} as SpawnPort);
+    expect(await host.commandOf?.(process.pid)).toContain('bun');
+    expect(await host.commandOf?.(2 ** 22 + 5)).toBeUndefined();
+  },
+);
