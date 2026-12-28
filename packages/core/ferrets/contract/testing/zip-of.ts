@@ -1,7 +1,10 @@
 /** A small zip the way GitHub's release job writes one: each file deflated, its sizes only in the directory at the end. */
-import { deflateRawSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { deflateRaw } from 'node:zlib';
 
-export interface ZipFile {
+const deflated = promisify(deflateRaw);
+
+interface ZipFile {
   readonly name: string;
   readonly bytes: Uint8Array;
   /** The whole Unix mode, file kind included. */
@@ -16,7 +19,7 @@ export async function zipOf(files: readonly ZipFile[], comment = ''): Promise<Ui
   let at = 0;
   for (const file of files) {
     const name = Buffer.from(file.name);
-    const body = file.stored === true ? Buffer.from(file.bytes) : deflateRawSync(file.bytes);
+    const body = file.stored === true ? Buffer.from(file.bytes) : await deflated(file.bytes);
     const method = file.stored === true ? 0 : 8;
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);

@@ -44,7 +44,7 @@ export function GhProgramLine({ client }: { readonly client: PluginClient }): Re
   return (
     <div className="grid min-w-0 justify-items-start gap-sm" data-gh-program="failed">
       <p className="m-0 min-w-0 break-words text-ui text-warn" role="status">
-        Ferrets cannot open pull requests yet: {program.reason} Ferretry also tries again by itself.
+        Ferrets cannot open pull requests yet. {program.reason} Ferretry tries again by itself.
       </p>
       <button className="kt-btn" disabled={busy} onClick={() => void again()} type="button">
         Try again

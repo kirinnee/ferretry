@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { oneFileOfZip } from '../../contract/pinned-zip.ts';
-import { zipOf } from '../support/zip-of.ts';
+import { zipOf } from '../../contract/testing/index.ts';
 
 const FILE = 0o100755;
 const program = new TextEncoder().encode('#!/bin/sh\necho hello\n'.repeat(500));

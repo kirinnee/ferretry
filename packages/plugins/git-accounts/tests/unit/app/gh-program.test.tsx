@@ -44,7 +44,7 @@ describe('the gh of a linked project', () => {
     let state: GhProgram = { state: 'failed', reason: 'gh could not be installed: the disk is full.' };
     const { root, calls } = await draw(() => state);
     expect(root.textContent).toStartWith(
-      'Ferrets cannot open pull requests yet: gh could not be installed: the disk is full. Ferretry also tries again by itself.',
+      'Ferrets cannot open pull requests yet. gh could not be installed: the disk is full. Ferretry tries again by itself.',
     );
     state = { state: 'getting', receivedMb: 0, totalMb: 14 };
     await click(buttonNamed(root, 'Try again'));

@@ -8,6 +8,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import { nodeFs } from '@ferretry/kernel/host';
 import { bindProgram } from '../../../../../core/kernel/host/paths.ts';
 import { shimScript } from '../../../daemon/features/gh-shim/shim.ts';
@@ -41,7 +42,8 @@ test('R1: a linked pane uses the user-owned ~/.local/bin client beside its runni
     ),
   );
   // The pane gets the shim (this made-up computer has no gh, so a sentence about that may stand beside it).
-  expect((await run.parts()).filter(part => part.kind === 'pane-env')).toHaveLength(1);
+  const parts = (await run.parts()) as readonly LaunchPart[];
+  expect(parts.filter(part => part.kind === 'pane-env')).toHaveLength(1);
   const result = Bun.spawnSync([join(run.folder.path, 'shims/gh'), 'pr', 'list'], {
     env: { HOME: home, PATH: '/absent' },
   });
