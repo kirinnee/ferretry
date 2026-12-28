@@ -1,6 +1,6 @@
 /** The documents of a task, made from what it holds, and the one view that draws them. Every word is invented. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { specBytes } from '../../../contract/index.ts';
 import { discoveryText, plansText, resultText } from '../../../app/lib/task-documents.ts';
 import { WorkDocument } from '../../../app/views/detail/work-document.tsx';
@@ -105,7 +105,7 @@ describe('the document view', () => {
     expect(root.querySelector('nav, .fy-work-state, .fy-work-doc__actions')).toBeNull();
   });
 
-  it('lists several pages in their groups, opens and closes the list, says which page is shown and which is still read', async () => {
+  it('lists several pages in their groups, says which page is shown and which is still read', async () => {
     const opened: string[] = [];
     const draw = (page?: string) => (
       <WorkDocument
@@ -125,13 +125,10 @@ describe('the document view', () => {
     expect(root.querySelector('.fy-work-doc__actions')?.textContent).toBe('Yes');
     expect(root.querySelector('.fy-work-doc__group-name')?.textContent).toBe('Pages');
     expect(root.querySelector('.fy-work-doc__mark')?.textContent).toBe('new');
-    const here = must(root.querySelector<HTMLButtonElement>('.fy-work-doc__here'), 'the row that opens the list');
-    expect([here.textContent, here.getAttribute('aria-expanded')]).toEqual(['Why', 'false']);
-    await interact(() => here.click());
-    expect(here.getAttribute('aria-expanded')).toBe('true');
+    expect(root.querySelector('.fy-work-doc__here')?.textContent).toBe('Why');
     const look = [...root.querySelectorAll<HTMLButtonElement>('.fy-work-doc__page')][1];
     await interact(() => look?.click());
-    expect([opened, here.getAttribute('aria-expanded')]).toEqual([['look'], 'false']);
+    expect(opened).toEqual(['look']);
     await view.render(draw('look'));
     expect(root.querySelector('.fy-work-doc__text')?.textContent).toBe('It is blue.');
     expect(root.querySelector('[aria-current="page"]')?.textContent).toContain('How it looks');

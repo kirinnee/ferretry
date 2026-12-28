@@ -507,6 +507,7 @@ export const PeerMessageLabelSchema = z.enum(PEER_MESSAGE_LABELS);
 export const SendRequestSchema = z.strictObject({
   message: z.string().min(1),
   attachmentIds: z.array(z.string()).optional(),
+  attachmentNames: z.array(z.string().max(255)).optional(),
   now: z.boolean().optional(),
   replyExpected: z.boolean().optional(),
   /**

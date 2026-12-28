@@ -34,9 +34,24 @@ export interface ReferenceFences {
   }) => ReactNode | null;
 }
 
+/** A link from one page of a document to another page of the SAME document, proved by the document that holds both. */
+export interface PageLink {
+  /** The page's own name, for the reader who asks where the link goes. */
+  readonly title: string;
+  /** The page's address in this app: what a new tab opens. A plain press never uses it. */
+  readonly href: string;
+  readonly open: () => void;
+}
+
 /** Everything a Markdown reader needs to prove and to open a reference. */
 export type ReferenceSurface = Omit<MarkdownProps, 'text' | 'className' | 'copyable'> & {
   readonly fences?: ReferenceFences;
+  /**
+   * Lent only by a document of several pages, round the text of the page it shows: what a relative link written there (`rain.md#why`)
+   * stands for, or `null` when it is no page of this document (it is then its words). It names no file, no address and no other
+   * document. A chat never lends it.
+   */
+  readonly pageLink?: (href: string) => PageLink | null;
 };
 
 /** Nothing proved and nothing openable: reference-shaped text stays prose. */

@@ -40,7 +40,8 @@ describe('outboxSender', () => {
     await sender.send('s1', { message: 'thank you' }, 'req-1');
     expect(sent).toEqual([['s1', { message: 'thank you' }, 'req-1']]);
     const id = await sender.upload('s1', { name: 'hi.txt', type: 'text/plain', blob: new Blob(['hi']) });
-    expect(id).toBe('att_1');
+    // The id, and the name the store gave it (so a send names the file only when that differs from what the box called it).
+    expect(id).toEqual({ id: 'att_1', filename: 'hi.txt' });
     expect(calls).toEqual([['POST /v1/ferrets/:ferretId/attachments', { ferretId: 's1' }]]);
   });
 });

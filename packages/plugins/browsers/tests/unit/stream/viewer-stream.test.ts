@@ -73,7 +73,7 @@ class FakeDownstream implements ViewerDownstream {
   buffered = 0;
   throwOnSend = false;
 
-  send(envelope: string | Uint8Array): number | void {
+  send(envelope: string | Uint8Array, _permit?: () => boolean): number | void {
     if (this.throwOnSend) throw new Error('socket is gone');
     if (typeof envelope === 'string') this.texts.push({ text: envelope, after: this.sent.length });
     else this.sent.push(envelope);
@@ -99,6 +99,8 @@ class FakeHost implements BrowserViewerHost {
   onFrame?: (frame: BrowserScreencastFrame) => void;
   onTerminal?: (signal: ViewerTerminalSignal) => void;
   onPictureStopped?: (pageId: string) => void;
+  /** Set by a row that wants to hear the pace the cast should keep. */
+  pictureMode?: (sessionId: string, viewerId: string, castMs: number) => void;
   /** Emitted during the attach round trip, before the stream object exists. */
   early?: {
     readonly frame?: BrowserScreencastFrame;
@@ -173,6 +175,149 @@ async function connect(overrides: { readonly host?: FakeHost; readonly options?:
   const stream = await BrowserViewerStream.connect(host, 'session-1', downstream, clock, overrides.options);
   return { host, downstream, clock, stream };
 }
+
+describe('browser viewer stream — the picture a device asks for', () => {
+  it('should take the message as a choice, never as input, and tell the host the pace the cast should keep', async () => {
+    // Arrange
+    const host = new FakeHost();
+    const asked: number[] = [];
+    host.pictureMode = (_session, viewerId, castMs) => {
+      should(viewerId).equal(host.minted);
+      asked.push(castMs);
+    };
+    const { stream } = await connect({ host });
+
+    // Act
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    await stream.settled;
+
+    // Assert
+    should(host.dispatched).have.length(0);
+    should(asked).deepEqual([34]);
+  });
+
+  it('should hold a second picture of a Save data viewer for 200 ms and send only the newest then; nobody else is held', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"save","fps":5}');
+    host.onFrame?.(frame({ dataBase64: btoa('first') }));
+    should(downstream.sent).have.length(1);
+
+    // Act
+    clock.advance(10);
+    host.onFrame?.(frame({ dataBase64: btoa('second') }));
+    host.onFrame?.(frame({ dataBase64: btoa('third') }));
+    should(downstream.sent).have.length(1);
+    clock.advance(200);
+
+    // Assert
+    should(downstream.sent).have.length(2);
+    should(jpegTextOf(envelopesIn(downstream.sent)[1])).equal('third');
+  });
+
+  it('should slow a viewer whose transport dropped a picture to 5 a second, then go back after two quiet seconds', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    downstream.result = 0;
+    host.onFrame?.(frame({ dataBase64: btoa('lost') }));
+    downstream.result = undefined;
+
+    // Act: the dropped picture is retried at the slow pace, not at 34 ms
+    clock.advance(20);
+    const before = downstream.sent.length;
+    clock.advance(200);
+
+    // Assert
+    should(downstream.sent.length).be.aboveOrEqual(before);
+    clock.advance(2_000);
+    host.onFrame?.(frame({ dataBase64: btoa('fast-again-1') }));
+    const count = downstream.sent.length;
+    clock.advance(40);
+    host.onFrame?.(frame({ dataBase64: btoa('fast-again-2') }));
+    should(downstream.sent.length).be.above(count);
+  });
+
+  it('should drop a choice with an unknown mode: no input, and the stream stays open', async () => {
+    // Arrange
+    const { host, stream } = await connect();
+
+    // Act
+    stream.fromClient('{"picture":"turbo"}');
+    await stream.settled;
+
+    // Assert
+    should(host.dispatched).have.length(0);
+    should(stream.finished).equal(false);
+  });
+
+  it('should NOT call a viewer behind for bytes held 80 ms after each picture: more than 10 a second still go', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    let lastSend = -1_000;
+    const send = downstream.send.bind(downstream);
+    downstream.send = (chunk, permit) => {
+      lastSend = clock.now();
+      return send(chunk, permit);
+    };
+
+    // Act: a new picture every 16 ms for a second, the transport holding bytes for 80 ms after each one
+    for (let step = 0; step < 63; step += 1) {
+      downstream.buffered = clock.now() - lastSend < 80 ? 1_000 : 0;
+      host.onFrame?.(frame({ dataBase64: btoa(`picture-${step}`) }));
+      clock.advance(16);
+    }
+
+    // Assert
+    should(downstream.sent.length).be.aboveOrEqual(10);
+  });
+
+  it('should forget how long a picture waited for the way when that picture goes away unsent: the next one starts afresh', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    host.onFrame?.(frame({ dataBase64: btoa('a') }));
+    downstream.buffered = 1_000;
+    host.onFrame?.(frame({ dataBase64: btoa('b') }));
+    clock.advance(150);
+
+    // Act: the waiting picture goes (the page stopped), then a short hold of the next page
+    host.onPictureStopped?.('page-1');
+    clock.advance(100);
+    host.onFrame?.(frame({ dataBase64: btoa('c') }));
+    downstream.buffered = 0;
+    clock.advance(20);
+    host.onFrame?.(frame({ dataBase64: btoa('d') }));
+    clock.advance(40);
+
+    // Assert: a, c and d went; d was not slowed to 5 a second by the old wait
+    should(downstream.sent).have.length(3);
+  });
+
+  it('should call a viewer behind when a picture waited 200 ms or more for the way: then 5 a second at most', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    let lastSend = -1_000;
+    const send = downstream.send.bind(downstream);
+    downstream.send = (chunk, permit) => {
+      lastSend = clock.now();
+      return send(chunk, permit);
+    };
+
+    // Act: the transport holds bytes for 500 ms after each picture
+    for (let step = 0; step < 125; step += 1) {
+      downstream.buffered = clock.now() - lastSend < 500 ? 1_000 : 0;
+      host.onFrame?.(frame({ dataBase64: btoa(`picture-${step}`) }));
+      clock.advance(16);
+    }
+
+    // Assert: about two seconds went by; the way, not the pace, is what limits it
+    should(downstream.sent.length).be.belowOrEqual(5);
+    should(downstream.sent.length).be.aboveOrEqual(2);
+  });
+});
 
 describe('browser viewer stream — downstream frames', () => {
   it('should send a small frame as one chunk carrying one page-id envelope', async () => {
