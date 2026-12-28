@@ -53,5 +53,6 @@ it('takes the still page at quality 80 and a moving one at 50', async () => {
 it('takes the still page at quality 80 also when the page was not looked at by the field guard first', async () => {
   const { capture, page, asked } = await fakePage(false);
   await capture.sharpFrame(page).catch(() => undefined);
+  expect(asked.length, 'a picture was asked for').toBeGreaterThan(0);
   expect(asked.map(each => each.quality).every(quality => quality === 80)).toBe(true);
 });

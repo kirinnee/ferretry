@@ -62,12 +62,12 @@ const sessionGone = (error: unknown): boolean =>
 /** The fields of a page and where they are: a picture is only good while neither changes. */
 const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan.hides]);
 
-/** One capture boundary for the worker's tools, live stream and recording stream. */
 /** The one picture a page sends once it has stood still: crisp enough to read small text, and only one. */
 export const SHARP_FRAME_QUALITY = 80;
 /** Every picture of a page in motion. */
 export const MOVING_FRAME_QUALITY = 50;
 
+/** One capture boundary for the worker's tools, live stream and recording stream. */
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
   private readonly pixels: CapturePixels;
