@@ -8,11 +8,12 @@
 import { usePluginOffered, useViewPlace } from '@ferretry/app';
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import { stopsBesideApprove, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
+import { type BoardResult, stopsBesideApprove, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
-import { DetailSection, Prose } from './board-detail-sections.tsx';
+import { ApprovedProse } from '../prose.tsx';
+import { DetailSection } from './board-detail-sections.tsx';
 
 /** The shared badge's tones: `quiet` is the plain badge (no tone). */
 const tone = (name: 'ok' | 'warn' | 'err' | 'accent' | 'quiet'): 'ok' | 'warn' | 'err' | 'accent' | undefined =>
@@ -176,7 +177,13 @@ function SpecSection({
       {view.markdown === null ? (
         <p className="fy-board-detail__quiet">The text of version {view.version} is not on this read.</p>
       ) : (
-        <Prose docKey={`task:${task.id}:spec:${String(view.version)}`} terms={task.terms} text={view.markdown} />
+        <div className="fy-board-detail__prose">
+          <ApprovedProse
+            docKey={`task:${task.id}:spec:${String(view.version)}`}
+            terms={task.terms}
+            text={view.markdown}
+          />
+        </div>
       )}
       <ol aria-label="Spec versions" className="fy-work-list" data-list="versions" reversed>
         {view.versions.map(line => (

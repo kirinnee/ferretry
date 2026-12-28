@@ -35,7 +35,7 @@ import { diffSections } from '../lib/spec-sections.ts';
 import { specView } from '../lib/work-detail.ts';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { TaskEmbed } from './embed.tsx';
-import { termedProse } from './prose.tsx';
+import { ApprovedProse } from './prose.tsx';
 import type { BoardRuntime } from './runtime.ts';
 
 /** What the Agenda hands the panel, written out as it names it (`AgendaItemWorkSlotProps`). Board imports nothing of Agenda's, and `scripts/gen/tests/plugins-that-pair.test.ts` pairs the two. */
@@ -91,7 +91,6 @@ function SpecText({
   readonly note: ReadNote | null;
 }) {
   const before = note !== null && (note.kind === 'newer' || note.kind === 'again') ? note.before : null;
-  const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const diff = useMemo(() => diffSections(before?.markdown ?? null, markdown), [before, markdown]);
   const changed = diff.sections.filter(section => section.change !== 'same');
   return (
@@ -130,7 +129,7 @@ function SpecText({
               {section.change}
             </span>
           )}
-          {draw(section.text)}
+          <ApprovedProse terms={task.terms} text={section.text} />
         </section>
       ))}
     </div>
