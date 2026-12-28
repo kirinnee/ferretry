@@ -892,6 +892,70 @@ describe('Nix is its own first step (E0)', () => {
     expect(state.presses).toEqual([{ tools: ['tmux'], password: undefined }]);
   });
 
+  describe('the daemon ended in the middle (point 27): Express says it, and where Nix is there it offers the press', () => {
+    /** Nix is in, tmux and git are not, no job: the shape the machine is left in when it ended during the Nix install. */
+    const ended = () =>
+      viewOf([nixRow('tmux', 'tmux', 'missing', false), nixRow('git', 'git', 'missing', false)], {
+        password: PASSWORD,
+        nix: look({ there: true, prelude: [] }),
+      });
+
+    it('on the working page: the sentence and the PRESS (no password), never "One line for you"', async () => {
+      sessionStorage.setItem(PLACE, JSON.stringify(READY));
+      sessionStorage.setItem(`${PLACE}:tools`, 'pressed');
+      const { client, state } = machineWithTools(ended());
+      await draw(client);
+      await wait(1_000);
+      expect(text()).not.toContain('One line for you');
+      expect(find('[data-express-restarted]')?.textContent).toContain('Ferretry was restarted while it installed.');
+      expect(field()).toBeNull();
+      expect(state.presses).toEqual([]);
+      await pressLabel('Install tmux and git');
+      expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined }]);
+    });
+
+    it('a person who went on to "What do you have?" sees the sentence there too, names what is missing, and one press brings it', async () => {
+      sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
+      sessionStorage.setItem(`${PLACE}:tools`, 'pressed');
+      const { client, state } = machineWithTools(ended());
+      await draw(client);
+      await wait(500);
+      expect(text()).toContain('What do you have?');
+      const said = find('[data-express-restarted]')?.textContent ?? '';
+      expect(said).toContain('Ferretry was restarted while it installed.');
+      expect(said).toContain('tmux and git are still missing.');
+      expect(state.presses).toEqual([]);
+      await pressLabel('Install tmux and git');
+      await pressLabel('Install tmux and git');
+      expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined }]);
+    });
+
+    it('says nothing when no press went out, or while a job runs, or when the person went on without', async () => {
+      for (const chosen of [undefined, 'declined'] as const) {
+        sessionStorage.clear();
+        sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
+        if (chosen !== undefined) sessionStorage.setItem(`${PLACE}:tools`, chosen);
+        const { client } = machineWithTools(ended());
+        await draw(client);
+        await wait(500);
+        expect(find('[data-express-restarted]')).toBeNull();
+        await dropView();
+      }
+      sessionStorage.clear();
+      sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
+      sessionStorage.setItem(`${PLACE}:tools`, 'pressed');
+      const running = machineWithTools(
+        viewOf([nixRow('tmux', 'tmux', 'missing', false)], {
+          nix: look({ there: true, prelude: [] }),
+          job: job('running', [{ id: 'tmux', state: 'installing' }]),
+        }),
+      );
+      await draw(running.client);
+      await wait(500);
+      expect(find('[data-express-restarted]')).toBeNull();
+    });
+  });
+
   it('"Skip for now" goes on without installing anything', async () => {
     const { client, state } = machineWithTools(here());
     await draw(client);
