@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
-import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
+import { buildRunVerbs } from '../../../rounds/cli/lib/run-commands.ts';
 import { CONFIG } from '../support/rounds-rig.ts';
 
 const ROW = {

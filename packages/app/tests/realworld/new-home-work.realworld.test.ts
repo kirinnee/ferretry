@@ -69,6 +69,7 @@ describe.skipIf(!on)('a new home shows Agenda, Board and Topics', () => {
         expect(switchOf(seen, 'Agenda')?.on, `Agenda is on; the switches: ${JSON.stringify(seen)}`).toBe(true);
         expect(switchOf(seen, 'Board')?.on, 'Board is on').toBe(true);
         expect(switchOf(seen, 'Topics')?.on, 'Topics is on').toBe(true);
+        expect(switchOf(seen, 'Watches')?.on, 'Watches are on').toBe(true);
         expect(switchOf(seen, 'Loops')?.on, 'Loops stays off').toBe(false);
         const names = async (): Promise<string[]> =>
           page.$$eval('a, button, [role="tab"], [role="link"]', nodes =>
