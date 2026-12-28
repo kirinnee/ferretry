@@ -71,6 +71,7 @@ const TO_COMPARED: Readonly<Record<string, string>> = {
   context: 'around',
   steps: 'fields',
   sections: 'fields',
+  recommended: 'recommendation',
 };
 
 /** An item's own name for a part, as the compare knows it (`about` is the premise, `where` is whereWeAre, `need` is the context, `context` is around). */
@@ -83,6 +84,7 @@ export const inItemWords = (sentence: string, fieldsName: 'fields' | 'steps' | '
     .replace(/(?<!tab:)\bwhereWeAre\b/gu, 'where')
     .replace(/(?<!tab:)\bcontext\b/gu, 'need')
     .replace(/(?<!tab:)\baround\b/gu, 'context')
+    .replace(/(?<!tab:)\brecommendation\b/gu, 'recommended')
     .replace(/(?<!tab:)\bfields\b/gu, fieldsName);
 
 type Written = Omit<ItemDocument, 'urgency' | 'newTopic'>;
