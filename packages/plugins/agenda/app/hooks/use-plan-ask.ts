@@ -15,6 +15,8 @@ export interface PlanOnPage {
   readonly plan: PlanAsk;
   readonly shown: PlanShown;
   readonly onSeen: (seen: SpecSeen | null) => void;
+  /** Told whether the item's own copy stands on the page whole. */
+  readonly onCopy: (whole: boolean) => void;
   readonly canApprove: boolean;
   /** The text the yes is for can be read nowhere on this page. */
   readonly unseen: boolean;
@@ -57,6 +59,8 @@ export function usePlanAsk(
     },
     [key],
   );
+  const [copied, setCopied] = useState<string | undefined>();
+  const onCopy = useCallback((whole: boolean) => setCopied(whole ? key : undefined), [key]);
   const silent = panel && plan !== undefined && shown.by === 'panel' && shown.seen === undefined;
   useEffect(() => {
     if (!silent) return undefined;
@@ -111,7 +115,8 @@ export function usePlanAsk(
     plan,
     shown,
     onSeen,
-    canApprove: planCanBeApproved(plan, shown, hasCopy),
+    onCopy,
+    canApprove: planCanBeApproved(plan, shown, hasCopy && copied === key),
     // Nothing was drawn and nothing will be: the page says so, or a button would be off with no reason beside it.
     unseen: shown.by === 'copy' && !hasCopy,
     newer: over

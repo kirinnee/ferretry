@@ -57,6 +57,15 @@ const roundOf = (tabs: unknown[], over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** A page of ours for one address, under the name its author gave it. */
+const OURS = 'https://github.com/octo/demo/pull/9';
+const PAGES = {
+  claims: (href: string) => href === OURS,
+  version: () => 1,
+  find: () => ({ name: 'Pull request octo/demo#9', to: '/p', here: () => false, label: () => '#9 The gate' }),
+  watch: () => () => undefined,
+};
+
 /** The newer item is looked for on a timer of no length: the page has to live through it. */
 const settle = async (): Promise<void> => {
   await spin();
@@ -72,6 +81,8 @@ const open = async (
     readonly closed?: boolean;
     readonly next?: boolean;
     readonly key?: string;
+    /** Another item than the Board's yes to a plan. */
+    readonly over?: Record<string, unknown>;
   } = {},
 ) => {
   const world = askWorld();
@@ -85,6 +96,7 @@ const open = async (
   } as const;
   world.daemon.asks.A9 = full(9, {
     ...item,
+    ...options.over,
     ...(options.closed === true ? { state: 'dismissed', closeReason: 'superseded' } : {}),
   } as never);
   world.daemon.agendas.A9 = roundOf(
@@ -105,7 +117,7 @@ const open = async (
       given.push(slot);
       tell = slot.onSpec;
     }
-    const { says = { task: 'F12', version: 4, newest: 4, canApprove: true } } = options;
+    const { says = { task: 'F12', version: 4, newest: 4, canApprove: true, whole: true } } = options;
     // biome-ignore lint/correctness/useExhaustiveDependencies: it says what it shows once, as it opens
     useEffect(() => {
       if (says !== 'nothing') slot?.onSpec?.(says);
@@ -115,7 +127,7 @@ const open = async (
   const shell = {
     runtime: {
       surfaces: [],
-      appHook: (): unknown => undefined,
+      appHook: (_daemon: string, name: string): unknown => (name === 'pulls.own-pages' ? PAGES : undefined),
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
@@ -175,7 +187,7 @@ describe('the plan in its item', () => {
     const { yes, change, tell } = await open({ says: 'nothing' });
     expect(yes()?.disabled).toBe(true);
     expect(change()?.disabled).toBe(false);
-    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true });
+    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
     expect(yes()?.disabled).toBe(false);
   });
 
@@ -195,7 +207,7 @@ describe('the plan in its item', () => {
   it('a newer version takes the yes away and leads to its own item', async () => {
     const { root, yes, tell, went } = await open({ next: true });
     expect(root.querySelector('[data-plan-newer]')).toBeNull();
-    await tell({ task: 'F12', version: 4, newest: 5, canApprove: false });
+    await tell({ task: 'F12', version: 4, newest: 5, canApprove: false, whole: true });
     expect(yes()?.disabled).toBe(true);
     expect(root.querySelector('[data-plan-newer]')?.textContent).toContain('This plan was rewritten');
     expect(root.querySelector('[data-plan-open-newer]')?.textContent).toBe('Read version 5');
@@ -209,6 +221,40 @@ describe('the plan in its item', () => {
     expect(root.querySelector('[data-plan-open-newer]')?.textContent).toBe('Read version 5');
   });
 
+  it('holds the yes until the Board’s view has the whole text on the page', async () => {
+    const { yes, change, tell } = await open({
+      says: { task: 'F12', version: 4, newest: 4, canApprove: true, whole: false },
+    });
+    expect(yes()?.disabled).toBe(true);
+    expect(change()?.disabled).toBe(false);
+    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
+    expect(yes()?.disabled).toBe(false);
+  });
+
+  it('looks at the item’s own copy too: one the page would show less of stands as plain code, and that is what the yes is for', async () => {
+    const good = await open({ panel: false });
+    expect(good.root.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
+    expect(good.yes()?.disabled).toBe(false);
+    await mounted?.unmount();
+    const tabs = [{ id: 'plan', title: 'Plan', body: 'Paint the shed. <!-- And dig up the bed. -->' }];
+    const short = await open({ panel: false, tabs });
+    expect(short.root.querySelector('[data-shown-whole="code"] pre')?.textContent).toContain('And dig up the bed.');
+    expect(short.yes()?.disabled).toBe(false);
+  });
+
+  it('names a link in a plan by its address, whatever its page is called; a ferret’s own item may say the name', async () => {
+    const tabs = [{ id: 'plan', title: 'Plan', body: `Merge ${OURS} first.` }];
+    const plan = await open({ panel: false, tabs, over: { from: 'f1' } });
+    expect(plan.root.querySelector('[data-item-looked-up]')?.textContent).toContain(`Merge ${OURS} first.`);
+    await mounted?.unmount();
+    const own = await open({
+      panel: false,
+      tabs,
+      over: { from: 'f1', raisedBy: 'agent', raiser: 'f1', raiseKey: undefined },
+    });
+    expect(own.root.querySelector('[data-item-looked-up]')?.textContent).toContain('Merge #9 The gate first.');
+  });
+
   it('a design with no copy and no view cannot be approved unread, and says so', async () => {
     const { root, yes, change } = await open({ key: 'board.design:F12:v2', tabs: [], says: null });
     expect(yes()?.disabled).toBe(true);
@@ -220,7 +266,7 @@ describe('the plan in its item', () => {
     const { root, given, yes } = await open({
       key: 'board.design:F12:v2',
       tabs: [],
-      says: { task: 'F12', version: 2, newest: 2, canApprove: true },
+      says: { task: 'F12', version: 2, newest: 2, canApprove: true, whole: true },
     });
     expect(given[0]?.kind).toBe('design');
     expect(root.querySelector('[data-board-view]')).not.toBeNull();

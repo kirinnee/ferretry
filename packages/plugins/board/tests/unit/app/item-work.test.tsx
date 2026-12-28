@@ -338,22 +338,22 @@ describe('the spec tab', () => {
     const seen: unknown[] = [];
     const w = world([withSpec(2, V2)]);
     const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onSpec: (at: unknown) => seen.push(at) });
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true, whole: true });
     w.tasks.set('F1', withSpec(3, V3));
     w.state.current = specState({ version: 3 });
     await changed(w, 'F1');
     // The text the reader has is still version 2, which the board has left: nothing can be approved until version 3 is read.
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false, whole: true });
     jest.useFakeTimers();
     try {
       await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
       await interact(() => flush());
       // A moment after the text changed under the reader a press is still not taken, here as in the panel's own button.
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false });
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false, whole: true });
       await interact(async () => {
         jest.advanceTimersByTime(APPROVE_SETTLE_MS);
       });
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true });
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true, whole: true });
     } finally {
       jest.useRealTimers();
     }

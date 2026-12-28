@@ -12,7 +12,7 @@ import { askWorld, full, page, row } from '../../support/app/ask-world.ts';
 
 const PLAN = { kind: 'spec', task: 'F12', version: 4 } as const;
 const START: PlanShown = { by: 'panel', seen: undefined };
-const seen = (version: number, newest = version) => ({ task: 'F12', version, newest, canApprove: true });
+const seen = (version: number, newest = version) => ({ task: 'F12', version, newest, canApprove: true, whole: true });
 
 describe('which item is the yes to a plan', () => {
   it('is told by who raised it and its key: the task, the version and what of it', () => {

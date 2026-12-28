@@ -31,7 +31,12 @@ describe('the waits of a plan’s item', () => {
     expect(now()?.canApprove).toBe(false);
     await wait();
     expect(now()?.shown).toEqual({ by: 'copy' });
+    // Only once that copy stands on the page whole.
+    expect(now()?.canApprove).toBe(false);
+    await interact(() => now()?.onCopy(true));
     expect(now()?.canApprove).toBe(true);
+    await interact(() => now()?.onCopy(false));
+    expect(now()?.canApprove).toBe(false);
   });
 
   it('a newer item that is found nowhere is looked for again, then said to be missing', async () => {

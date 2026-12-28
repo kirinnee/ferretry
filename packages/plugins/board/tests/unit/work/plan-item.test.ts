@@ -300,8 +300,8 @@ describe('the words of "Approve the plan"', () => {
         for (const tab of item.tabs) should((tab.body.match(/^```/gmu) ?? []).length % 2).equal(0);
       } else if (name === 'marks') {
         // Each mark written out would double it past the limit: it stands in a code block, on every page.
-        should(all.replaceAll(/^~{4}$|\n/gmu, '')).equal(markdown);
-        for (const tab of item.tabs) should((tab.body.match(/^~{4}$/gmu) ?? []).length).equal(2);
+        should(all.replaceAll(/^~{3}$|\n/gmu, '')).equal(markdown);
+        for (const tab of item.tabs) should((tab.body.match(/^~{3}$/gmu) ?? []).length).equal(2);
       } else should(all.replaceAll('\n', '')).equal(markdown);
     }
   });

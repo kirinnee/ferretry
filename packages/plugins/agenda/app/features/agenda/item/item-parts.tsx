@@ -31,6 +31,7 @@ import {
   PageGroupList,
   PageTabs,
   PanelSlot,
+  ShownWhole,
   pagePanelId,
   pageTabId,
   TopicMark,
@@ -395,6 +396,11 @@ export function ItemParts({
         >
           {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
             <PlanTab daemon={daemon} plan={plan} read={read} />
+          ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
+            // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
+            <ShownWhole key={`${read.id}:${tab.id}`} onShown={plan.onCopy} written={tab.body}>
+              <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+            </ShownWhole>
           ) : tab.kind === 'own' ? (
             <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
           ) : tab.kind === 'unknown' ? (

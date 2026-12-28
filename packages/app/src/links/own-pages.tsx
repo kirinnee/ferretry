@@ -88,10 +88,10 @@ const Stay = createContext(false);
 /**
  * AROUND A TEXT THAT IS APPROVED (a plan, a request, a question of rights): a link below keeps its address as its words, letter for letter.
  * A title is written by whoever opened the pull request, and in such a text it would stand in the sentence a person says yes to. The press
- * still opens the page here. Off unless a surface says so; whether a text is one of these is that surface's to know.
+ * still opens the page here. Off unless a surface says so; whether a text is one of these is that surface's to know (`when`, for a place that shows both kinds).
  */
-export function AddressesStay({ children }: { readonly children: ReactNode }) {
-  return <Stay.Provider value={true}>{children}</Stay.Provider>;
+export function AddressesStay({ when = true, children }: { readonly when?: boolean; readonly children: ReactNode }) {
+  return <Stay.Provider value={when}>{children}</Stay.Provider>;
 }
 
 /** Whether the links here keep their addresses. */

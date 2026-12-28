@@ -31,15 +31,18 @@ function SpecText({
   version,
   markdown,
   note,
+  onShown,
 }: {
   readonly task: TaskView;
   readonly version: number;
   readonly markdown: string;
   /** What this device knew when the version was drawn; `null` until known (nothing is said about earlier reads before then). */
   readonly note: ReadNote | null;
+  readonly onShown: (whole: boolean) => void;
 }) {
   const before = note !== null && (note.kind === 'newer' || note.kind === 'again') ? note.before : null;
   const diff = useMemo(() => diffSections(before?.markdown ?? null, markdown), [before, markdown]);
+  const parts = useMemo(() => diff.sections.map(section => section.text), [diff]);
   const changed = diff.sections.filter(section => section.change !== 'same');
   return (
     <div className="fy-item-work__text" data-spec-version={version}>
@@ -69,17 +72,21 @@ function SpecText({
             : null}
         </p>
       )}
-      {diff.sections.map(section => (
-        // The place of a section (its headings and its count) is one of a kind, so a repeated heading never shares a key.
-        <section className="fy-item-work__section" data-change={section.change} key={section.place}>
-          {section.change === 'same' ? null : (
-            <span className="kt-badge" data-tone={section.change === 'new' ? 'ok' : 'accent'}>
-              {section.change}
-            </span>
-          )}
-          <ApprovedProse terms={task.terms} text={section.text} />
-        </section>
-      ))}
+      <ApprovedProse onShown={onShown} parts={parts} terms={task.terms} text={markdown}>
+        {drawn =>
+          diff.sections.map((section, at) => (
+            // The place of a section (its headings and its count) is one of a kind, so a repeated heading never shares a key.
+            <section className="fy-item-work__section" data-change={section.change} key={section.place}>
+              {section.change === 'same' ? null : (
+                <span className="kt-badge" data-tone={section.change === 'new' ? 'ok' : 'accent'}>
+                  {section.change}
+                </span>
+              )}
+              {drawn[at]}
+            </section>
+          ))
+        }
+      </ApprovedProse>
     </div>
   );
 }
@@ -96,6 +103,8 @@ export interface SpecSeen {
   readonly newest: number;
   /** Whether this caller's yes to the version on screen would be taken now. */
   readonly canApprove: boolean;
+  /** Whether every sign of that version stands on the page (`ShownWhole`): a yes waits for it. */
+  readonly whole: boolean;
 }
 
 export interface SpecDocumentProps {
@@ -141,6 +150,7 @@ export function SpecDocument({
   const [noted, setNoted] = useState<{ readonly version: number; readonly note: ReadNote } | null>(null);
   // After the owner reads a newer version its Approve waits a moment (its place stays empty), and focus goes to the version line.
   const [settled, setSettled] = useState(true);
+  const [stands, setStands] = useState(false);
   const [focusNext, setFocusNext] = useState(false);
   const versionLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -171,14 +181,15 @@ export function SpecDocument({
   const version = shown?.version;
   const newest = live?.version;
   const written = shown !== null && shown.markdown !== '';
+  const whole = written && stands;
   // Only the version on screen can be said yes to, and only while it is also the version the board holds.
   const canApprove = !newer && view?.canApprove === true && view.version === version && settled;
   const seen = useRef(onSpec);
   seen.current = onSpec;
   useEffect(() => {
     if (written && version !== undefined && newest !== undefined)
-      seen.current?.({ task: task.id, version, newest, canApprove });
-  }, [task.id, version, newest, canApprove, written]);
+      seen.current?.({ task: task.id, version, newest, canApprove, whole });
+  }, [task.id, version, newest, canApprove, written, whole]);
   if (spec === undefined || shown === null || view === null) return null;
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.
   const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
@@ -200,6 +211,7 @@ export function SpecDocument({
               note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
               onApprove={approve}
               version={shown.version}
+              waits={!whole}
             />
           ) : (
             <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
@@ -216,6 +228,7 @@ export function SpecDocument({
                 <SpecText
                   markdown={shown.markdown}
                   note={noted !== null && noted.version === shown.version ? noted.note : null}
+                  onShown={setStands}
                   task={task}
                   version={shown.version}
                 />
