@@ -23,7 +23,7 @@ const WORDS = { title: 'A ferret needs your approval', body: 'Tap to open it in 
 
 /** A registration that behaves like a browser's: one line per tag (a new one replaces), a clock, closing removes. */
 class Browser implements ClearRegistration {
-  readonly log: { title: string; options: NotificationOptions }[] = [];
+  readonly log: { title: string; options: NotificationOptions & { renotify?: boolean } }[] = [];
   readonly lines: { tag: string; title: string; data: unknown; timestamp: number; close(): void }[] = [];
   #clock = 1_000;
   readonly pushManager: ClearRegistration['pushManager'];
@@ -35,7 +35,7 @@ class Browser implements ClearRegistration {
     return this.lines.filter(line => options === undefined || line.tag === options.tag);
   }
 
-  async showNotification(title: string, options: NotificationOptions = {}): Promise<void> {
+  async showNotification(title: string, options: NotificationOptions & { renotify?: boolean } = {}): Promise<void> {
     this.log.push({ title, options });
     const tag = options.tag ?? `untagged-${this.lines.length}`;
     const at = this.lines.findIndex(line => line.tag === tag);
@@ -190,8 +190,9 @@ describe('answered on one device: only its own tag leaves the stack', () => {
     const browser = await three(APPLE);
     await applyClear(browser, clear(['r1', 'r2', 'r3']), WORK, ORIGIN);
     // The quiet line REPLACES the stack under the stack's own tag (today's way for a closed line): never a count that is not true.
-    expect(browser.log.at(-1)?.title).toContain('Handled on another device');
-    expect(browser.lines.map(line => line.title)).toEqual([browser.log.at(-1)?.title]);
+    const handled = browser.log.at(-1)?.title ?? '';
+    expect(handled).toContain('Handled on another device');
+    expect(browser.lines.map(line => line.title)).toEqual([handled]);
     expect(stackLine(browser)?.title).not.toContain('requests wait');
   });
 
