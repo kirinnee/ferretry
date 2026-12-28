@@ -48,8 +48,8 @@ const PLACES = [
     name: 'a line of a file',
     tab: 'files',
     inside: '[data-selection-scope="diff"]',
-    words: 'read(body.to)',
-    quote: /%pull:octo-fake\/ferretry-demo#42:src\/handoff\.ts:11 [^\n]*not an order\)\n> [^\n]*read\(body\.to\)/u,
+    words: 'The old route stays',
+    quote: /%pull:octo-fake\/ferretry-demo#42:src\/handoff\.ts:11 [^\n]*not an order\)\n> [^\n]*The old route stays/u,
   },
 ] as const;
 

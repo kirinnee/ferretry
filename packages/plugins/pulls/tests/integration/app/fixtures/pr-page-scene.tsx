@@ -211,7 +211,7 @@ const files = {
       additions: 2,
       deletions: 1,
       patch:
-        '@@ -10,4 +10,5 @@ export const handoff\n const from = read(body);\n-return send(from);\n+const to = read(body.to);\n+return send(from, to);\n // the end',
+        '@@ -10,4 +10,5 @@ export const handoff\n const from = read(body);\n-return send(from);\n+// The old route stays for one release.\n+return send(from, to);\n // the end',
     },
   ],
   truncated: false,
