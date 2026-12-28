@@ -138,11 +138,12 @@ async function call(
   path: string,
   caller: 'ferret' | 'owner' | 'limited',
   body?: unknown,
+  query: readonly (readonly [string, string])[] = [],
 ) {
   const response = await host.dispatch({
     method,
     path,
-    query: queryFrom([]),
+    query: queryFrom(query),
     headers: headersFrom({ 'x-test-caller': caller, 'x-fy-request-id': crypto.randomUUID() }),
     arrival: testArrival(owner()),
     text: async () => (body === undefined ? '' : JSON.stringify(body)),
@@ -359,6 +360,8 @@ describe('a ferret runs kubectl on a real host', () => {
     }
     // A ferret never reads the page; a limited device (fleet use) may read it.
     expect((await call(host, 'GET', '/v1/tools/acts', 'ferret')).status).toBe(403);
-    expect((await call(host, 'GET', '/v1/tools/acts', 'limited')).status).not.toBe(403);
+    const read = await call(host, 'GET', '/v1/tools/acts', 'limited', undefined, [['project', 'ferretry']]);
+    expect(read.status, JSON.stringify(read.json)).toBe(200);
+    expect(read.json?.installs?.[0]?.rows?.length).toBe(5);
   }, 90_000);
 });
