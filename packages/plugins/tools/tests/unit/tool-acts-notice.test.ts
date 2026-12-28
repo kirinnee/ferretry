@@ -65,6 +65,15 @@ describe('the one notice of a project', () => {
     expect(told().sort()).toEqual(['p1', 'p3', 'p4']);
   });
 
+  test('one notice for the whole computer: a project that comes later is not announced again', async () => {
+    const installs: Record<string, ProjectToolsFile> = { p1: file('kubectl') };
+    const { notice, raised } = rig(installs, { kubectl: 'kubectl' });
+    await notice.pass();
+    installs.p3 = file('kubectl');
+    await notice.pass();
+    expect(raised).toHaveLength(1);
+  });
+
   test('a notice dismissed stays dismissed: the project stays written down as told', async () => {
     const first = rig({ p1: file('kubectl') }, { kubectl: 'kubectl' });
     await first.notice.pass();

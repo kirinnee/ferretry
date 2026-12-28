@@ -2,7 +2,7 @@
  * ONE NOTICE (point 129): the first time projects hold a tool with a login (kubectl, argocd, aws, …), the person is told, once, that a ferret
  * now asks before it changes things, reads passwords or keys, deletes, or runs a word nobody knows, and that looking at things runs by itself.
  * The rules apply at once and nothing waits for the notice; it only says what changed. Every project found in one pass is named in the SAME
- * notice, so a computer with eight projects is told once, not eight times. A notice the person dismissed is not raised again (its projects
+ * notice, so a computer with eight projects is told once, not eight times, and a project that holds such a tool later is not announced again. A notice the person dismissed is not raised again (its projects
  * are written down as told), and one that is still open is never raised twice (one key per notice).
  */
 import { type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
@@ -62,6 +62,8 @@ export class ToolActsNotice {
     if (asks === undefined) return;
     const read = await this.deps.state.read(TOOL_NOTICES_STATE).catch(() => undefined);
     const told = new Set(read?.ok === true ? (read.value?.told ?? []) : []);
+    // ONE notice for the whole computer (the owner's rule): once any project was told, the rest are not announced again.
+    if (told.size > 0) return;
     const programs = new Set<string>();
     const found: { readonly id: string; readonly name: string }[] = [];
     for (const [project, file] of this.deps.installs()) {
