@@ -10,7 +10,6 @@ import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import { isDecisionActionSlotProps, SPEC_APPROVE } from '../../../contract/index.ts';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
-import { boardTask } from './board-support.ts';
 
 ensureDom();
 

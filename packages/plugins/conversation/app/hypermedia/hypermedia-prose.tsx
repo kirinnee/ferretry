@@ -1,6 +1,7 @@
-import type { ProseProps, ProseTerm } from '@ferretry/app';
+import { type ProseProps, type ProseTerm, ReferenceSurfaceProvider, useReferenceSurface } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
-import { memo, useCallback, useId, useRef, useSyncExternalStore } from 'react';
+import { memo, type ReactNode, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
+import { PAGE_FENCES } from '../render/page-fences.ts';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
@@ -63,12 +64,21 @@ const INLINES: readonly InlineDef[] = [
  * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
  * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
  */
-export function ProvidedProse({ postProcessing, ...own }: ProseProps) {
+export function ProvidedProse({ postProcessing, illustrations, ...own }: ProseProps) {
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
-  // A stranger's `<voice>` is the text it is: nothing is cut out of it as a spoken line, and no plugin is handed it.
+  // Asked FIRST: a stranger's text is lent no door, on a page that draws neither. Its `<voice>` is the text it is: nothing is cut out of it as a
+  // spoken line, and no plugin is handed it.
   if (own.strangers !== undefined) return <HypermediaDocument {...own} />;
-  return <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
+  const prose = <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
+  return illustrations === true ? <PageDoor>{prose}</PageDoor> : prose;
+}
+
+/** A page that asked to draw illustrations is lent the narrower page door, on top of the surface it already has (never the chat's door). */
+function PageDoor({ children }: { readonly children: ReactNode }) {
+  const surface = useReferenceSurface();
+  const lent = useMemo(() => ({ ...surface, fences: PAGE_FENCES }), [surface]);
+  return <ReferenceSurfaceProvider surface={lent}>{children}</ReferenceSurfaceProvider>;
 }
 
 export interface HypermediaProseProps {
