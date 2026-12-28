@@ -74,11 +74,11 @@ permissions:
   strict: auto
 ```
 
-| Word         | In the app     | What happens                                                                      |
-| ------------ | -------------- | --------------------------------------------------------------------------------- |
-| `ask`        | Ask every time | A person is asked before each change and each command.                            |
-| `auto`       | Auto           | Local work and code run by themselves. A person is asked for what leaves or ends. |
-| `allow-once` | Never ask      | Nobody is asked.                                                                  |
+| Word         | In the app     | What happens                                                                            |
+| ------------ | -------------- | --------------------------------------------------------------------------------------- |
+| `ask`        | Ask every time | A person is asked before each change and each command.                                  |
+| `auto`       | Auto           | Local work and code run by themselves. A person is asked for what the list below names. |
+| `allow-once` | Never ask      | Nobody is asked.                                                                        |
 
 **Nothing said means `auto` for Strict and `allow-once` for Free.** What a file says stays, for both agents when it is one word. The
 setting is read at **every question**, so a changed one counts for a running ferret at its next question. A change that asks less is a
@@ -91,12 +91,13 @@ question (`_meta["ferretry.dev"].auto`). The daemon answers by the setting of no
 another worktree asks when another ferret, not a helper of this one, works there.
 
 **Local work and code run without a question, known word or not**: builds, tests, scripts, program text, packages, git inside the project,
-services of this computer. It asks before something leaves this computer or cannot be got back:
+services of this computer. It asks before deleting files that cannot be brought back, and before publishing, sending or changing something
+outside this computer:
 
 - deleting or writing outside the project: the home, another ferret's folder, the system. In `/tmp`, which every ferret shares, it deletes
   only what it was seen to make itself;
-- the project whole, or work git has not kept. Git is asked first: `git reset --hard`, or removing a folder, goes while nothing would be
-  lost. What a build makes again counts for nothing; an ignored key or database counts. No answer in five seconds asks;
+- the project whole, or work git has not kept, one file like many. Git is asked first: `git reset --hard`, `rm` or `find -delete` goes while
+  nothing would be lost, and so does what the ferret was seen to make itself, but not what it only moved. What a build makes again counts for nothing; an ignored key or database counts. No answer in five seconds asks;
 - a push to a main or release branch or by force, a release, a deploy;
 - showing or sending a key or a sign-in, sending data out;
 - a cloud or a cluster (`kubectl`, `helm`, `argocd`, `aws`, `gcloud`, `az`, `terraform` and their kind): looking goes, a change asks, and so
@@ -106,6 +107,9 @@ services of this computer. It asks before something leaves this computer or cann
 
 The question says why in one fixed sentence, never with a piece of the command. After a no the ferret reads the same sentence.
 A command that brings files or makes a link and uses them at once is sent back without a question: the ferret runs it in two steps.
+
+**What it does not ask about:** changing, overwriting or putting back a file (an edit, `>`, `cp` or `mv` onto it, `git restore` of a named file),
+also when git has not kept your last change; a key file or a database asks. Nor a push of the ferret's own branch, or reading from the web.
 
 **Tools of MCP servers run without a question** under Auto, whatever they do; under "Ask every time" they ask.
 

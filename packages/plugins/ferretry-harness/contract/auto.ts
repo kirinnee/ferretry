@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * AUTO: local work and code run without a question. It asks before something leaves this computer or cannot be got back. The agent looks at
+ * AUTO: local work and code run without a question. It asks before deleting what cannot be brought back, and before publishing or changing something outside. The agent looks at
  * each call before it runs (`agent/auto/`) and says beside its question what it found; the daemon answers by the setting of now. It is a help and no lock.
  *
  * WHY IT ASKS is this closed list. A question carries the rule's name and nothing of the command, and the sentence a person reads is always one of

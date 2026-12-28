@@ -16,12 +16,10 @@ import {
   holdsFolder,
   holdsKey,
   isBuilt,
-  isPrecious,
   type Place,
   removing,
   SCRATCH,
   sharedFolder,
-  UNKNOWN,
   within,
   writing,
 } from './lib/places.ts';
@@ -35,6 +33,8 @@ export interface AutoOptions {
   readonly vars: Readonly<Record<string, string>>;
   /** The transcript a ferret in free mode is told to edit. */
   readonly transcript?: string;
+  /** How many loaded files it keeps in mind, when not the usual number. */
+  readonly remembers?: number;
   /** The folders for things thrown away, when they are not the usual ones. */
   readonly scratch?: readonly string[];
 }
@@ -90,10 +90,9 @@ export function createAuto(options: AutoOptions): AutoLook {
    * Why a delete in the project asks: it would take what git has not kept. `whole`: with everything beneath, or `new`: only what git does not know.
    * `inside` takes the worktrees that go with it.
    */
-  const loses = async (at: string, whole: boolean | 'new', folder: string, inside: Set<string>): Promise<boolean> => {
+  const loses = async (at: string, whole: 'all' | 'new', folder: string, inside: Set<string>): Promise<boolean> => {
     if (made.covers(at)) return false;
-    if (whole === true && isBuilt(at, folder)) return !(await onlyBuilt(at, folder));
-    if (!whole) return !isBuilt(at, folder) && isPrecious(at) && (at.includes(UNKNOWN) || (await isThere(at)));
+    if (whole !== 'new' && isBuilt(at, folder)) return !(await onlyBuilt(at, folder));
     const loss = new Loss(path => made.covers(path));
     if (!(await (whole === 'new' ? loss.none(at, false) : loss.none(at)))) return true;
     for (const each of loss.inside) inside.add(each);
@@ -110,13 +109,15 @@ export function createAuto(options: AutoOptions): AutoLook {
     if (touches(at, strays)) return false;
     if (made.covers(at) || [...makes].some(each => within(at, each))) return true;
     const root = folderOf(at, place);
-    return root !== undefined && !(await loses(at, true, root, new Set()));
+    return root !== undefined && !(await loses(at, 'all', root, new Set()));
   };
 
   /** One look with what is known of other worktrees so far; `at` is the path that made it ask. */
   const look = async (call: Call, place: Place, inside: Set<string>): Promise<Verdict> => {
     const verdict = judgeCall(call, place);
-    for (const path of verdict.loaded) if (loaded.size < MAX_LOADED) loaded.add(path);
+    for (const path of verdict.loaded) loaded.add(path);
+    // The newest is what it starts next.
+    for (const oldest of loaded) if (loaded.size > (options.remembers ?? MAX_LOADED)) loaded.delete(oldest);
     if (verdict.rule !== undefined) return verdict;
     const stops = (rule: AutoRule, at?: string): Verdict => ({
       rule,
@@ -186,11 +187,11 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (moved === undefined || (await isOwn(moved, place, makes, strays))) {
           const first = await newPiece(at, root);
           if (first !== undefined) makes.add(first);
-        } else strays.add(await landsAt(moved, at, makes));
+        } else for (const lands of await landsAt(moved, at, makes, strays)) strays.add(lands);
       } else if (touches(at, strays)) return stops(shared === undefined ? 'lose-work' : 'delete-outside');
       else if (shared !== undefined) takes.add(at);
       else if (![...makes].some(each => within(at, each)))
-        if (await loses(at, act === 'remove-all', root, inside)) return stops('lose-work');
+        if (await loses(at, 'all', root, inside)) return stops('lose-work');
     }
     // Last, for a command may make a thing and remove it.
     for (const at of takes)
@@ -206,6 +207,7 @@ export function createAuto(options: AutoOptions): AutoLook {
 
   return async call => {
     const more: string[] = [];
+    await made.looksAgain();
     for (;;) {
       const place = await placeNow(more);
       const folders = new Set(more);
