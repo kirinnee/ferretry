@@ -9,8 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { AdmissionPort } from '@ferretry/core-gate/contract';
-import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { AdmissionPort, LIMITED_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
+import {
+  ferretStanding,
+  governedDeviceStanding,
+  ownerStanding,
+  StandInAdmission,
+} from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contract';
 import { bootHost, realAdapters, type RunningHost } from '@ferretry/kernel/host';
@@ -88,9 +93,7 @@ async function boot(store: StubAsksV2Store, again = false) {
         build: () => ({
           provides: {
             admission: Object.assign(
-              new StandInAdmission(request =>
-                request.headers.get('x-test-caller') === 'ferret' ? ferretStanding(ferretId('f1')) : ownerStanding(),
-              ),
+              new StandInAdmission(request => callerStanding(request.headers.get('x-test-caller'))),
               { judgeConfigWrite: () => 'apply' as const },
             ),
           },
@@ -121,7 +124,21 @@ async function boot(store: StubAsksV2Store, again = false) {
   return outcome.host;
 }
 
-async function call(host: RunningHost, method: string, path: string, caller: 'ferret' | 'owner', body?: unknown) {
+/** Who the request is from: the owner at the machine, a ferret's own token, or a paired device that holds the fleet to use and nothing else. */
+const callerStanding = (caller: string | null) =>
+  caller === 'ferret'
+    ? ferretStanding(ferretId('f1'))
+    : caller === 'limited'
+      ? governedDeviceStanding('phone', { grants: LIMITED_DEVICE_GRANTS })
+      : ownerStanding();
+
+async function call(
+  host: RunningHost,
+  method: string,
+  path: string,
+  caller: 'ferret' | 'owner' | 'limited',
+  body?: unknown,
+) {
   const response = await host.dispatch({
     method,
     path,
@@ -327,5 +344,21 @@ describe('a ferret runs kubectl on a real host', () => {
     expect(question.ask.why).toContain('it holds a Secret');
     await press(store, question.id, 'Allow once');
     expect((await run).stdout).toContain('apply -f key.yaml');
+  }, 90_000);
+
+  test('the rules and the take-back are for a person with the right to change them: a ferret and a limited device are refused by the Gate', async () => {
+    const store = new StubAsksV2Store();
+    const host = await boot(store);
+    await install(host);
+    const rule = { project: 'ferretry', tool: 'kubectl', install: 'work', kind: 'change', setting: 'on' };
+    for (const caller of ['ferret', 'limited'] as const) {
+      const set = await call(host, 'POST', '/v1/tools/acts', caller, rule);
+      expect([caller, set.status]).toEqual([caller, 403]);
+      const back = await call(host, 'POST', '/v1/tools/acts/take-back', caller, { id: 'any' });
+      expect([caller, back.status]).toEqual([caller, 403]);
+    }
+    // A ferret never reads the page; a limited device (fleet use) may read it.
+    expect((await call(host, 'GET', '/v1/tools/acts', 'ferret')).status).toBe(403);
+    expect((await call(host, 'GET', '/v1/tools/acts', 'limited')).status).toBe(200);
   }, 90_000);
 });
