@@ -1,0 +1,45 @@
+{
+ "name": "Nix step, real presses",
+ "on": {
+  "push": {
+   "branches": [
+    "nixstep/real-4"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "walk": {
+   "name": "real press ${{ matrix.mode }} on ${{ matrix.os }}",
+   "runs-on": "${{ matrix.os }}",
+   "timeout-minutes": 45,
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "include": [
+      {
+       "os": "ubuntu-24.04",
+       "mode": "kill"
+      },
+      {
+       "os": "ubuntu-24.04-arm",
+       "mode": "kill"
+      }
+     ]
+    }
+   },
+   "env": {
+    "SHA": "f3ca426609c5039abc3f0ed5aa13cd61cc327452",
+    "WALK_MODE": "${{ matrix.mode }}"
+   },
+   "steps": [
+    {
+     "name": "The walk",
+     "run": "uname -m\ncat > real-walk2.ts <<'TS_END'\n// ONE REAL PRESS of the Nix step as the daemon makes it: ONE sudo (asks for a password) carries Nix and Chrome, then the programs as the person with no sudo.\n// WALK_MODE: normal | google (Google is shut off: the root run's Chrome cannot come) | kill (the press's own process is killed in the middle of Nix).\nimport { NIX_INSTALLERS } from './packages/plugins/onboarding/daemon/lib/nix-pin.ts';\nimport { personScriptFor, rootScriptFor } from './packages/plugins/onboarding/daemon/lib/nix-recipes.ts';\n\nconst MODE = process.env.WALK_MODE ?? 'normal';\nconst PASSWORD = process.env.WALK_PW ?? '';\nconst home = process.env.HOME ?? '';\nconst dataHome = `${home}/.local/share/ferretry`;\nconst arm = process.arch === 'arm64';\nconst installer = NIX_INSTALLERS[arm ? 'linux-arm64' : 'linux-x64'];\nlet bad = 0;\nconst say = (text: string): void => console.log(`WALK ${text}`);\nconst check = (ok: boolean, text: string): void => {\n  say(`${ok ? 'OK ' : 'WRONG'} ${text}`);\n  if (!ok) bad += 1;\n};\nconst run = async (argv: string[], stdin?: string): Promise<{ code: number; out: string }> => {\n  const child = Bun.spawn(argv, { stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin), stdout: 'pipe', stderr: 'pipe', env: process.env });\n  const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);\n  return { code: await child.exited, out: `${out}\\n${err}` };\n};\nconst markers = (out: string): string[] => out.split('\\n').filter(line => line.startsWith('@@'));\nconst sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));\nsay(`mode ${MODE} on ${process.arch}`);\n\nconst file = '/tmp/ferretry-nix-installer';\nconst got = await run(['curl', '-fsSL', '--max-time', '300', '-o', file, installer.url]);\ncheck(got.code === 0, 'the pinned installer was downloaded as the person');\nconst noPass = await run(['sudo', '-n', 'true']);\ncheck(noPass.code !== 0, 'sudo really asks for a password (sudo -n true is refused)');\n\nconst script = rootScriptFor({ manager: 'apt', ids: ['tmux', 'git', 'chrome'], nix: true, downloaded: file, installer });\nif (script === undefined) throw new Error('no root script');\nconst argv = ['sudo', '-k', '-S', '-p', '', '--', '/bin/sh', '-c', script];\n\nif (MODE === 'kill') {\n  // The press runs in its own process (the daemon); that process is killed (SIGKILL) while Nix installs. The root run is already in sudo's hands.\n  await Bun.write('/tmp/press1.ts', `const c = Bun.spawn(${JSON.stringify(argv)}, { stdin: new TextEncoder().encode(${JSON.stringify(`${PASSWORD}\\n`)}), stdout: 'pipe', stderr: 'pipe' }); await Promise.all([new Response(c.stdout).text(), new Response(c.stderr).text(), c.exited]);`);\n  const daemon = Bun.spawn(['/opt/bun/bin/bun', '/tmp/press1.ts'], { stdout: 'ignore', stderr: 'ignore' });\n  let began = false;\n  for (let i = 0; i < 120 && !began; i += 1) {\n    await sleep(1000);\n    began = (await run(['sh', '-c', 'test -d /nix/store && ls /nix/store | head -1 | grep -q .'])).code === 0;\n  }\n  say(`Nix started to land (/nix/store has entries): ${began}`);\n  daemon.kill(9);\n  await daemon.exited;\n  say('the daemon (press process) was killed with SIGKILL in the middle of Nix');\n  let still = true;\n  for (let i = 0; i < 600 && still; i += 1) {\n    await sleep(2000);\n    still = (await run(['sh', '-c', \"pgrep -f '[f]lock -n 9' >/dev/null\"])).code === 0;\n  }\n  say(`the root run kept going after its parent died and has now ended: ${!still}`);\n  check(!still, 'the root run ended by itself (it does not hang behind a dead daemon)');\n  const nix = await run(['sh', '-c', '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; nix --version; ls -d /nix']);\n  check(nix.code === 0 && nix.out.includes('2.36.1'), `after it: Nix 2.36.1 answers in /nix: ${nix.out.trim().split('\\n').join(' ; ')}`);\n  const chrome = await run(['sh', '-c', 'command -v google-chrome-stable || command -v google-chrome || ls /opt/google/chrome/chrome']);\n  say(`after it: Chrome ${chrome.code === 0 ? 'is there' : 'is NOT there'} ${chrome.out.trim().split('\\n')[0]}`);\n} else {\n  const one = await run(argv, `${PASSWORD}\\n`);\n  say(`press markers (root run): ${markers(one.out).join(' | ')} (exit ${one.code})`);\n  check(markers(one.out).includes('@@nix ready'), 'Nix is ready after the root run');\n  if (MODE === 'google') {\n    check(markers(one.out).includes('@@failed chrome'), 'Google shut off: Chrome is named as failed');\n    const lines = one.out.split('\\n').filter(l => /chrome/i.test(l) && !l.startsWith('@@')).slice(0, 3).join(' / ').slice(0, 300);\n    say(`what the root run printed about Chrome: ${lines}`);\n  } else {\n    check(one.code === 0, 'the root run exited 0');\n    check(markers(one.out).includes('@@ok chrome'), 'Chrome is in');\n  }\n  const nix = await run(['sh', '-c', '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; nix --version; ls -d /nix']);\n  check(nix.code === 0 && nix.out.includes('2.36.1'), `Nix 2.36.1 answers as the person in /nix: ${nix.out.trim().split('\\n').join(' ; ')}`);\n}\n\n// the programs as the person: no sudo at all, no password (in kill mode this is \"what the next press does\": Nix is there, so no root run, only this)\nconst person = personScriptFor(dataHome, ['tmux', 'git']);\nif (person === undefined) throw new Error('no person script');\nconst two = await run(['/bin/sh', '-c', person]);\nsay(`person run markers: ${markers(two.out).join(' | ')} (exit ${two.code})`);\ncheck(two.code === 0, 'the person run exited 0');\nfor (const id of ['tmux', 'git']) check(markers(two.out).includes(`@@answers ${id}`), `${id} answers from Ferretry's own profile`);\ncheck(markers(two.out).includes('@@built'), 'the profile was built');\nsay(`END bad=${bad}`);\nprocess.exit(bad === 0 ? 0 : 1);\nTS_END\ncat > walk2.sh <<'SH_END'\nset -u\nif [ \"$WALK_MODE\" = google ]; then echo '127.0.0.1 dl.google.com' | sudo tee -a /etc/hosts >/dev/null; echo '::1 dl.google.com' | sudo tee -a /etc/hosts >/dev/null; fi\nsudo useradd -m -s /bin/bash walker\necho 'walker:made-up-pw-not-real-1' | sudo chpasswd\nprintf 'walker ALL=(ALL) ALL\\nDefaults:walker logfile=/var/log/walk-sudo.log\\nDefaults:walker !syslog\\n' | sudo tee /etc/sudoers.d/walker >/dev/null; sudo chmod 440 /etc/sudoers.d/walker\nsudo env BUN_INSTALL=/opt/bun bash -c 'curl -fsSL https://bun.sh/install | bash' >/dev/null 2>&1; sudo chmod -R a+rX /opt/bun\nsudo -u walker -H bash -c \"cd ~ && git clone -q https://github.com/kirinnee/ferretry.git repo && cd repo && git checkout -q $SHA && git log -1 --format='WALK at %h %s' | cut -c1-90 && /opt/bun/bin/bun install --frozen-lockfile >/dev/null 2>&1; echo installed=\\$?\"\nsudo -u walker -H bash -c 'cd ~/repo && cat > real-walk.ts' < real-walk2.ts\nsudo -u walker -H env WALK_MODE=\"$WALK_MODE\" WALK_PW='made-up-pw-not-real-1' bash -c 'cd ~/repo && timeout 1500 /opt/bun/bin/bun real-walk.ts'\necho \"WALK EXIT $?\"\nsudo cat /var/log/walk-sudo.log | sed -e 's/^.*: //' | cut -c1-160 | rg 'COMMAND=' | sed -e 's/COMMAND=\\(\\S*\\).*/COMMAND=\\1/' | sed -e 's/^/WALK SUDOLOG /'\nSH_END\nbash walk2.sh 2>&1 | tee walk.log\n"
+    }
+   ]
+  }
+ }
+}
