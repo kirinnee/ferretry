@@ -4023,7 +4023,7 @@ Every ferret merge is audited with the source of its consent (`topic-grant` with
 (person only, `secrets.configure` step-up, once per request id, recorded BEFORE it is sent and again with GitHub's answer, pinned
 to the head the page showed) through `GitAccountsApi.mergePull`, the seam's one `PUT`. Nothing counts as merged until GitHub
 says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have not passed", "stale head").
-A press on a **merge card** is the same act with more to match: the branch it goes into travels with it, and the daemon reads the pull
+A press on a **merge box** is the same act with more to match: the branch it goes into travels with it, and the daemon reads the pull
 request again right before it sends (project's switch, open, head, branch, way of merging, checks, reviews, order). **GAP, GitHub's limit:** it takes only the
 head with a merge, so a pull request turned to another branch in the moment between that read and the merge is not caught.
 Person merges through `fy gh` / `POST /v1/git-accounts/gh/run` also require `secrets.configure` and an atomic passkey claim;

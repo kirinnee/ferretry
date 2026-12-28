@@ -57,7 +57,7 @@ export const CARD_WORDS: Readonly<Record<Exclude<CardStand, 'ready'>, string>> =
 const Sha = z.string().regex(/^[0-9a-f]{7,64}$/u);
 const Count = z.number().int().nonnegative();
 
-/** `GET /v1/pulls/:project/:repo/:number/merge-card`. A title, a login and a branch are strangers' words: drawn as plain text. */
+/** `GET /v1/pulls/:project/:repo/:number/merge-box`. A title, a login and a branch are strangers' words: drawn as plain text. */
 export const MergeCardSchema = z.strictObject({
   repo: RepoRefSchema,
   number: z.number().int().positive(),

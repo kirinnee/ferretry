@@ -79,7 +79,7 @@ async function open(
   const sent: Sent[] = [];
   const client: PullsClient = {
     call: (async (route: string, init?: { body?: Record<string, unknown> }) => {
-      if (route.endsWith('/merge-card')) {
+      if (route.endsWith('/merge-box')) {
         await now.answers;
         return now.card;
       }

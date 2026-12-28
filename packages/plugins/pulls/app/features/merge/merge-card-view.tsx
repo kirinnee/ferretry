@@ -24,16 +24,16 @@ const CARD_METHOD: Readonly<Record<MergeMethod, string>> = {
   rebase: 'Rebased, commit by commit',
 };
 /** Checks that run or failed are said ON the button, which then does nothing. */
-export const HELD_BUTTON: Partial<Record<CardStand, string>> = {
+const HELD_BUTTON: Partial<Record<CardStand, string>> = {
   'checks-running': 'Checks running',
   'checks-failed': 'Checks failed',
   conflicts: 'Conflicts',
 };
 export const UNREVIEWED_WORDS = "The ferrets' review of this version is not finished.";
-export const FAILED_WORDS = 'GitHub lets it be merged all the same.';
+const FAILED_WORDS = 'GitHub lets it be merged all the same.';
 export const MOVED_WORDS = 'It changed since you looked.';
 export const NOT_THIS_DEVICE = 'This device may not merge. Merge on another one, or at the computer.';
-export const CARD_UNKNOWN_WORDS = 'GitHub did not answer, so it is not known whether this merged.';
+const CARD_UNKNOWN_WORDS = 'GitHub did not answer, so it is not known whether this merged.';
 
 /** A stranger's words as they are, with nothing unseen in them. */
 function Theirs({ children }: { readonly children: string }) {
@@ -43,7 +43,7 @@ function Theirs({ children }: { readonly children: string }) {
 const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /** The checks in one line. None is said as none: a repository without checks has not passed any. */
-export function checksLine(checks: MergeCard['checks']): {
+function checksLine(checks: MergeCard['checks']): {
   readonly words: string;
   readonly status: CiStatus;
 } {

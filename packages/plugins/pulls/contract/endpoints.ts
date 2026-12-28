@@ -182,7 +182,7 @@ export const PostEndpoints = endpoints({
 export const MergeEndpoints = endpoints({
   state: endpoint('GET /v1/pulls/:project/:repo/:number/merge-state', { response: MergeStateSchema, names }),
   /** What a merge card draws, read from GitHub anew at each asking; the daemon alone says whether it can merge. */
-  card: endpoint('GET /v1/pulls/:project/:repo/:number/merge-card', { response: MergeCardSchema, names }),
+  card: endpoint('GET /v1/pulls/:project/:repo/:number/merge-box', { response: MergeCardSchema, names }),
   /** Merges as the person's account, pinned to the head they saw. `202 unknown` when the call may have reached GitHub. */
   merge: endpoint('POST /v1/pulls/:project/:repo/:number/merge', {
     request: MergeRequestSchema,

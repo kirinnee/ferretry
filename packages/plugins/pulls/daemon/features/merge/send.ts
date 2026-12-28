@@ -71,7 +71,7 @@ export function refusalOf(status: number, body: unknown): Refused {
 }
 
 /** What a merge card says of the same answer: which account it was, and GitHub's own reason. */
-export function cardRefusalOf(status: number, body: unknown, login: string): Refused {
+function cardRefusalOf(status: number, body: unknown, login: string): Refused {
   const ours = refusalOf(status, body);
   const { code } = ours.refusal;
   if (code === PULLS_CODES.paused) return ours;

@@ -147,7 +147,7 @@ async function boot(
       standing = next;
     },
     read: async (): Promise<MergeCard> => {
-      const answer = await host.request('GET', `${BASE}/merge-card`);
+      const answer = await host.request('GET', `${BASE}/merge-box`);
       expect(answer.status).toBe(200);
       return MergeCardSchema.parse(answer.json());
     },
@@ -176,7 +176,7 @@ async function boot(
   };
 }
 
-describe('GET …/merge-card', () => {
+describe('GET …/merge-box', () => {
   test('the card holds what GitHub says, the way it merges and as whom, and no secret', async () => {
     const w = await boot();
     const card = await w.read();
@@ -376,7 +376,7 @@ describe('a press on a merge card', () => {
     w.as(ferretStanding('lead' as never));
     const answer = await w.press({ ferret: 'ferret-a' });
     expect(answer.status).toBe(403);
-    expect((await w.host.request('GET', `${BASE}/merge-card`)).status).toBe(403);
+    expect((await w.host.request('GET', `${BASE}/merge-box`)).status).toBe(403);
     expect(w.merges).toEqual([]);
   });
 
@@ -384,7 +384,7 @@ describe('a press on a merge card', () => {
     const w = await boot();
     // The passkey was given, so what refuses is the grant alone.
     w.as(governedDeviceStanding('phone', { grants: LIMITED_DEVICE_GRANTS, stepUp: true }));
-    const card = await w.host.request('GET', `${BASE}/merge-card`);
+    const card = await w.host.request('GET', `${BASE}/merge-box`);
     expect(card.status).toBe(403);
     expect(JSON.stringify(card.json())).not.toContain('Sort the baskets');
     expect((await w.press({ ferret: 'ferret-a' })).status).toBe(403);
@@ -392,7 +392,7 @@ describe('a press on a merge card', () => {
     const use = { use: true, configure: false };
     const reads = { ...LIMITED_DEVICE_GRANTS, filesystem: use, secrets: use };
     w.as(governedDeviceStanding('phone', { grants: reads, stepUp: true }));
-    expect((await w.host.request('GET', `${BASE}/merge-card`)).status).toBe(200);
+    expect((await w.host.request('GET', `${BASE}/merge-box`)).status).toBe(200);
     expect((await w.press({ ferret: 'ferret-a' })).status).toBe(403);
     expect(w.merges).toEqual([]);
     expect(w.told).toEqual([]);
@@ -401,7 +401,7 @@ describe('a press on a merge card', () => {
   test('a repository the project does not hold has no card and no merge', async () => {
     const w = await boot();
     const other = `/v1/pulls/${P1}/mallory~demo/7`;
-    expect((await w.host.request('GET', `${other}/merge-card`)).status).toBe(404);
+    expect((await w.host.request('GET', `${other}/merge-box`)).status).toBe(404);
     expect(w.merges).toEqual([]);
   });
 });

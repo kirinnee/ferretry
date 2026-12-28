@@ -118,7 +118,7 @@ function methodOf(repository: NonNullable<z.infer<typeof Answer>['repository']>)
 }
 
 /** Why it does not merge, the first reason that stands; `ready` only when GitHub itself says it can. */
-export function standOf(given: {
+function standOf(given: {
   readonly pull: Facts;
   readonly checks: Checks | undefined;
   readonly setting: MergeConsentSetting;

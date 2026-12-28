@@ -104,10 +104,10 @@ so no daemon travels with it. It is **inert until proved**: Pulls proves it for 
 account can read, the same rule as a link to GitHub. The number itself is not looked up, so drawing one asks GitHub nothing. Any other repository stays plain text.
 `octo/demo#7` alone is no reference: only the sign makes it one.
 
-**`%merge:octo/demo#7` is a card the person merges on.** Alone in a paragraph of a ferret's own message or its own agenda item, Pull requests draws
+**`%merge:octo/demo#7` is a merge box: the person merges on it.** Alone in a paragraph of a ferret's own message or its own agenda item, Pull requests draws
 it: title, branches, files, checks and the button, everything read from GitHub by the daemon and nothing worded by the ferret. Anywhere else (in a
 sentence, a quote, a list, a table, a tab, a fence, code, a file, a page, a comment of a stranger) it is what `%pull:octo/demo#7` is, and it never
-names a file. A surface draws cards only when it says that a text is the ferret's own (`mergeCards`); a text still arriving draws none.
+names a file. A surface draws merge boxes only when it says that a text is the ferret's own (`mergeCards`); a text still arriving draws none.
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten

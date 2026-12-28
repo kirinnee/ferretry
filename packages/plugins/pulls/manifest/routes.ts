@@ -225,8 +225,8 @@ export const PULLS_ROUTES = [
       none: 'whether a merge queue exists, a queue spot and a review decision of one pull request; never a token',
     },
   }),
-  // What a merge card in a chat or on the agenda draws. Every read of it asks GitHub anew.
-  route('GET /v1/pulls/:project/:repo/:number/merge-card', {
+  // What a merge box in a chat or on the agenda draws. Every read of it asks GitHub anew.
+  route('GET /v1/pulls/:project/:repo/:number/merge-box', {
     minimum: 'operator',
     caller: 'person',
     capability: PULLS_CAPS.read,
