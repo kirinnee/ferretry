@@ -67,6 +67,7 @@ s/\\\n//g
 s/(<<-?[[:blank:]]*)'([A-Za-z_][A-Za-z_0-9]*)'/\1\2/g
 s/(<<-?[[:blank:]]*)"([A-Za-z_][A-Za-z_0-9]*)"/\1\2/g
 s/('[^']*'|"[^"\\]*(\\.[^"\\]*)*"|\\.)/Q/g`;
+// The closing N comes by a replacement: a Mac's sed ends the text of its `a` command without a new line.
 const SHELL_TOKENS = String.raw`h
 s/^/L/
 p
@@ -76,9 +77,9 @@ W\1\
 /g
 s/^[[:blank:]]*//
 s/[[:blank:]]*$//
-p
-a\
-N`;
+s/$/\
+N/
+p`;
 
 const LOOK = String.raw`
 state=start; candidate=; found=; skip=; docs=; body=; comment=; git_folder=; uncertain=

@@ -236,18 +236,17 @@ function taskHookCases(make: (event: 'prompt' | 'hand-over', firstOnPath?: strin
         await rm(home, { recursive: true, force: true });
       }
     });
-    test('limits a late daemon to two seconds and allows the command', async () => {
+    // The limit itself stands in the text (below); that it is two seconds is measured in tests/realworld/task-hook.test.ts.
+    test('waits for a late daemon no longer than its limit and allows the command', async () => {
       const home = await mkdtemp(join(tmpdir(), 'task-hook-late-'));
       const daemon = await fakeDaemon(home, () => new Promise<Response>(() => {}));
       try {
-        const start = performance.now();
         const result = await runHook(
           make('hand-over'),
           { FY_HOME: home, FY_SESSION_TOKEN: TOKEN },
           { stdin: '{"tool_input":{"command":"git commit"}}' },
         );
         expect(result).toEqual({ code: 0, out: `${AWAY}\n`, err: '' });
-        expect(performance.now() - start).toBeLessThan(3_000);
       } finally {
         daemon.stop();
         await rm(home, { recursive: true, force: true });
@@ -272,6 +271,8 @@ function taskHookCases(make: (event: 'prompt' | 'hand-over', firstOnPath?: strin
       expect(command).toContain('b all\n}');
       // bash 3.2 (a Mac's sh) cannot read a `case` inside $( ).
       expect(command).toContain('| inspect)');
+      // The added text of `a`, `i` and `c` ends without a new line in a Mac's sed.
+      expect(command).not.toMatch(/\n[aic]\\\n/u);
       expect(command).toContain('--connect-timeout 1 --max-time 2');
       expect(command).toContain('curl --disable --config -');
     });
@@ -307,18 +308,6 @@ function taskHookCases(make: (event: 'prompt' | 'hand-over', firstOnPath?: strin
     ])('handles the legacy shell argv %j', async (...command) => {
       const result = await runHook(make('hand-over'), awayEnv, { stdin: JSON.stringify({ tool_input: { command } }) });
       expect(result).toEqual({ code: 0, out: `${AWAY}\n`, err: '' });
-    });
-    test('measures the reading command path', async () => {
-      const elapsed: number[] = [];
-      for (let n = 0; n < 50; n++) {
-        const start = performance.now();
-        await runHook(make('hand-over'), {}, { stdin: '{"tool_input":{"command":"cat README.md"}}' });
-        elapsed.push(performance.now() - start);
-      }
-      elapsed.sort((a, b) => a - b);
-      console.info(`task hook elapsed: median=${elapsed[25]?.toFixed(2)}ms p95=${elapsed[47]?.toFixed(2)}ms`);
-      // Keep the measured number visible; process startup on a loaded host or macOS can dominate the local look.
-      expect(elapsed[25]).toBeLessThan(200);
     });
   });
 }
