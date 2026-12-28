@@ -12785,6 +12785,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/watches/:task/heard",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/watches/:task/stop",
       "minimum": "operator",
       "caller": "any",

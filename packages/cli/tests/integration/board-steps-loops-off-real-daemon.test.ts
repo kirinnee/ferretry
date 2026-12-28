@@ -7,8 +7,8 @@ import { bootRealDaemon } from './support/real-daemon.ts';
 
 /**
  * THE LOOPS WORDS OF THE BOARD INSTRUCTION, with Loops switched off (the other half of `board-steps-loops-real-daemon.test.ts`, one daemon each so
- * every file stays far under the 30 s a test file may take): `round start`, `round show` and `watch start` say Loops is off, which is why the text
- * names no `round` or `watch` command.
+ * every file stays far under the 30 s a test file may take): `round start` and `round show` say Loops is off, which is why the text
+ * names no `round` command. A watch starts all the same.
  */
 
 setDefaultTimeout(180_000);
