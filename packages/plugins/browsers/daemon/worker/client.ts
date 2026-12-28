@@ -658,6 +658,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
     try {
       await start;
       cast.landed = true;
+      // A cast that has just started (or started again) is held to the pace the page already has.
+      if (this.frameIntervalMs === undefined) this.tellWorkerPace(pageId, cast.pace.current());
     } catch (error) {
       // Left meanwhile, or left and came back: this join is over, and a newer one has a start of its own still to come.
       if (cast.listeners.get(listener) !== join) throw error;
@@ -700,6 +702,11 @@ export class BrowserWorkerClient implements BrowserAutomation {
     } catch {
       // As with a frame: one failing viewer must not stop the reader.
     }
+  }
+
+  /** Tells the worker the time between pictures this page's cast wants, so Chrome itself is held to it. Best effort: an older worker, or a closed one, answers with nothing that matters. */
+  private tellWorkerPace(pageId: string, castMs: number): void {
+    void this.request('screencastPace', { pageId, castMs }).catch(() => undefined);
   }
 
   /** Ends the page's stream if its last viewer is gone. */
@@ -909,7 +916,9 @@ export class BrowserWorkerClient implements BrowserAutomation {
       },
     );
     const pace = new CastPace(this.clock, castMs => {
-      if (this.frameIntervalMs === undefined) governor.setMinInterval(castMs);
+      if (this.frameIntervalMs !== undefined) return;
+      governor.setMinInterval(castMs);
+      this.tellWorkerPace(pageId, castMs);
     });
     const cast: PageCast = {
       listeners,
