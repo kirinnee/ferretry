@@ -1,5 +1,5 @@
 /**
- * THE READS of the "Ask to merged" section: only routes that already exist, each answering under its own access check. A
+ * THE READS of the "From ask to merge" section: only routes that already exist, each answering under its own access check. A
  * refusal (401/403) is `denied`, anything else that went wrong is `failed`; neither is ever turned into an empty answer.
  * Nothing here is polled: the section reads once, when it is opened. Every list is bounded (the newest are kept) and what the
  * bound left out is said.

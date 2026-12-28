@@ -21,6 +21,8 @@ import {
   withoutDeliveryWrappers,
   wrapperOnlyWords,
 } from '../../../daemon/links/lib/conversation-text.ts';
+import { deriveTitle } from '../../../daemon/links/lib/conversation-title.ts';
+import { renderInitialAttachmentSection } from '../../../daemon/attachments/lib/initial-attachments.ts';
 import type { TranscriptEvent } from '../../../daemon/reader/lib/transcript/types.ts';
 
 const pointer = (path: string): string =>
@@ -95,6 +97,20 @@ describe('a hand-off document', () => {
       ),
     ).equal('Look at this');
     should(handoffDocumentMessage('Just a message\n')).equal('Just a message');
+  });
+
+  it('should take off the section a start with files appends, so the title is made from the person’s words, never from "Attachments"', () => {
+    // Arrange: the first message of a ferret started with a photo, as the start writes it (words, then Ferretry's own section).
+    const section = renderInitialAttachmentSection([
+      { filename: 'garden.jpg', mime: 'image/jpeg', bytes: 2048, file: '/state/sessions/s-1/attachments/garden.jpg' },
+    ]);
+    const document = `# Assigned task\n\nCount the red flowers in the garden photo\n${section}`;
+    // Act & Assert
+    should(handoffDocumentMessage(document)).equal('Count the red flowers in the garden photo');
+    const title = deriveTitle(handoffDocumentMessage(document), text => text) ?? '';
+    should(title).not.match(/attachments/iu);
+    should(title).match(/flowers/iu);
+    should(withoutDeliveryWrappers(`Count the red flowers\n${section}`)).equal('Count the red flowers');
   });
 });
 

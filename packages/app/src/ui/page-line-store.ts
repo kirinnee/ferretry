@@ -30,6 +30,10 @@ export interface PageLineWords {
   readonly detail?: string | undefined;
   /** An answer that also waits to be dismissed. */
   readonly stays?: boolean;
+  /** How long this answer stays before it leaves by itself, when that is not {@link PAGE_ANSWER_MS}. */
+  readonly leavesAfterMs?: number;
+  /** One button in the line (an Undo). The line stays: whoever said it says what came of the press, in the same place. */
+  readonly press?: { readonly label: string; readonly run: () => void };
   /** Runs when the person dismisses the line, never when it leaves by itself or is replaced. */
   readonly onDismiss?: () => void;
 }

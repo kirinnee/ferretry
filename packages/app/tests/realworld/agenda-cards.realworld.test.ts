@@ -12,7 +12,21 @@ const scene = visualScene({
   shots: 'CARDS',
 });
 
-const KINDS = ['permission', 'merge', 'merge12', 'closed-permission', 'spec', 'closed', 'notice', 'said'] as const;
+const KINDS = [
+  'permission',
+  'merge',
+  'merge12',
+  'closed-permission',
+  'spec',
+  'closed',
+  'notice',
+  'notice-todo',
+  'said',
+  'item-got-it',
+  'item-choice',
+  'item-form',
+  'item-long',
+] as const;
 
 describe('the cards of an agenda item', () => {
   for (const scheme of ['dark', 'light'] as const)
@@ -23,9 +37,11 @@ describe('the cards of an agenda item', () => {
             await run.goto(`/d/ws/agenda/zoe/A1?asks=1&cards=${kind}`);
             // A notice draws an empty "Got it" frame before its words arrive: wait for its words.
             await page.waitForSelector(
-              kind === 'notice' ? '[data-ask-part="about"]' : '[data-ask-part], [data-ask-answer]',
+              kind === 'notice' || kind === 'notice-todo'
+                ? '[data-ask-part="about"]'
+                : '[data-ask-part], [data-ask-answer]',
               {
-                timeout: kind === 'notice' ? 20_000 : 60_000,
+                timeout: kind === 'notice' || kind === 'notice-todo' ? 20_000 : 60_000,
               },
             );
             await settled(page, { within: 30_000 });
@@ -70,13 +86,18 @@ describe('the cards of an agenda item', () => {
               expect(cut, 'the facts are not cut').toBe(false);
               expect(await page.locator('.fy-ask-need__facts').innerText()).toContain('Line 12');
             }
-            if (kind === 'notice') {
+            if (kind === 'notice' || kind === 'notice-todo') {
               // This scene HAS a message box under the item: the notice's Got it stays on the box as today, and is not drawn a second time in the card.
               // (With no box it stands at the end of the first card: the unit row in ask-page.test.tsx.)
               const inCard = await page.evaluate(
                 () => document.querySelector('[data-ask-part="about"] [data-got-it]') !== null,
               );
-              expect(inCard, 'with a box, Got it is not in the card').toBe(false);
+              expect(inCard, 'Got it is not in the card').toBe(false);
+              const body = await page.evaluate(() => document.body.innerText);
+              const todo = 'Sign in again on Settings, then press Got it.';
+              expect(body.split(todo).length - 1, 'a notice with words of what to do says them once').toBe(
+                kind === 'notice-todo' ? 1 : 0,
+              );
               expect(
                 await page.getByRole('button', { name: 'Got it' }).count(),
                 'one Got it on the page, on the box',
@@ -85,6 +106,33 @@ describe('the cards of an agenda item', () => {
             if (kind === 'permission' || kind === 'merge' || kind === 'merge12') {
               expect(facts.factsBeforeButton, 'the facts stand before the first button').toBe(true);
               expect(facts.labels, 'a program asks: never "What you wanted"').not.toContain('What you wanted');
+            }
+            if (kind.startsWith('item-')) {
+              // No ask, no card; never a form or a button inside a top card; the first answer on the first screen.
+              const found = await page.evaluate(() => {
+                const first = document.querySelector<HTMLElement>(
+                  '.fy-ask-answers input, .fy-ask-answers textarea, .fy-ask-answers [data-answer], .fy-ask-answers button',
+                );
+                const box = first?.getBoundingClientRect();
+                return {
+                  there: first !== null,
+                  inCard: first?.closest('[data-seg]') !== null && first !== null,
+                  top: box?.top ?? null,
+                  view: window.innerHeight,
+                  needCard: document.querySelector('[data-seg="need"]') !== null,
+                  cardWords: [...document.querySelectorAll<HTMLElement>('[data-seg]')].map(
+                    each => each.innerText.length,
+                  ),
+                };
+              });
+              // A form stands in its own part; a choice's buttons and a Got it stand on the message box or in their own small frame.
+              if (kind === 'item-form') expect(found.there, 'the questions are there, under the cards').toBe(true);
+              expect(found.inCard, 'no field and no button inside a top card').toBe(false);
+              if (kind === 'item-got-it')
+                expect(found.needCard, 'an item that asks nothing has no need card').toBe(false);
+              else expect(found.needCard, 'an item that asks has its card').toBe(true);
+              if (kind === 'item-form')
+                expect(found.top ?? 9999, 'the first answer is on the first screen').toBeLessThan(found.view);
             }
             if (kind === 'closed' || kind === 'closed-permission') {
               const order = await page.evaluate(() => {

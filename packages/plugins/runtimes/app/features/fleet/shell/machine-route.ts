@@ -54,6 +54,13 @@ export const currentDaemon = (browser: Window = window): string | null => {
   }
 };
 
+/** Goes to an address of the app (a path) the way a followed link does: the router follows the browser's history. */
+export const goInApp = (href: string, browser: Window = window): void => {
+  if (!href.startsWith('/')) return;
+  browser.history.pushState({}, '', href);
+  browser.dispatchEvent(new PopStateEvent('popstate'));
+};
+
 /**
  * Moves inside the app without a reload: the app's router follows the browser's history. A plain click on an address
  * of the app (a path) is followed here; a modifier click, a middle click and a hash-only link are the browser's.

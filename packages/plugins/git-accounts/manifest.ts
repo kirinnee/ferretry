@@ -7,6 +7,7 @@ import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, panel, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AccountsGitView, GIT_VIEW_KEY, SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
+import { AccessPort } from './contract/others.ts';
 import {
   ProjectChanged,
   ProjectAccountsChanged,
@@ -74,6 +75,8 @@ export default definePlugin({
     board: BoardPort,
     loops: LoopsPort,
     sshAgents: SshAgentsPort,
+    // Which devices are paired now: a yes for an hour or a day ends with the device that gave it. Without Access no yes lasts.
+    access: AccessPort,
   },
   provides: { gitAccounts: GitAccountsPort },
 
@@ -143,9 +146,16 @@ export default definePlugin({
   },
 
   ui: {
-    settings: [settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 })],
+    settings: [
+      settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 }),
+      settingsTab('github', { icon: 'git-pull-request', group: 'sites', label: 'GitHub', order: 44 }),
+    ],
     // A computer's first page: an account GitHub no longer accepts (with Agenda on, Agenda draws its notice).
-    panels: [panel('home.needs', { id: 'signed-out', order: 22 })],
+    panels: [
+      panel('home.needs', { id: 'signed-out', order: 22 }),
+      // Conversation's slot by its name: what this ferret may do on GitHub without asking right now, with "Take back".
+      panel('conversation.above-composer', { id: 'gh-leaves', order: 36 }),
+    ],
   },
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
   // Accounts shows each connected account's public facts beside the saved sign-ins (W4-5, `accounts.git-view`): read-only.

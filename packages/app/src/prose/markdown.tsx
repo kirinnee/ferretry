@@ -27,7 +27,7 @@
  * whichever daemon happens to be in front of the reader. kteam's renderer called
  * `navigate('/session/' + id)` — the single-daemon destination.
  *
- * EXTERNAL LINKS are `ExternalLink` (`features/browser/external-link.tsx`), the
+ * EXTERNAL LINKS are `TextLink` (`ui/external-link.tsx`: a plain press on an address Ferretry has a page for opens that page), else the
  * same anchor every other outside link in the app is, so Settings › Appearance ›
  * "Open links in" decides where a tap goes: the reader's browser (the default)
  * or Ferretry's side panel. kteam wrapped them in `InAppBrowserLink` for the same
@@ -89,8 +89,9 @@ import { type ReferenceAnswers, useReferenceAnswers } from '../references/refere
 import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-share.ts';
 import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
-import { ExternalLink } from '../ui/external-link.tsx';
+import { TextLink } from '../ui/external-link.tsx';
 import { fenceLanguage, useHighlight } from './highlight.ts';
+import { CodeCopy } from './code-copy.tsx';
 import { CopyableFence, CopyableSpan } from './markdown-copy.tsx';
 import { MarkdownTable } from './markdown-table.tsx';
 import { remarkTableLabels } from './remark-table-labels.ts';
@@ -290,9 +291,9 @@ function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'
   const parsed = parseReferenceHref(href);
   if (parsed === null) {
     return (
-      <ExternalLink href={href} onClick={onClick} {...rest}>
+      <TextLink href={href} onClick={onClick} {...rest}>
         {children}
-      </ExternalLink>
+      </TextLink>
     );
   }
   const target = referenceHasTrustedOrigin(node, parsed, trustedResolvers);
@@ -372,7 +373,7 @@ function MarkdownCode({ node: _node, className: fenceClassName, children, ...res
 
 /**
  * A fence: a location block draws as its chip, every other fence is the ordinary `<pre>` (highlighted or escaped by
- * `code`), with a Copy button where the surface asked for one. Markdown draws NO illustration: a `fy-render` fence is
+ * `code`), with a quiet Copy at its corner, or the louder one where the surface asked for it (`copyable`: a command to run). Markdown draws NO illustration: a `fy-render` fence is
  * code here, on every surface; Conversation's `HypermediaProse` is the one reader that draws them.
  */
 function MarkdownPre({ node, children, ...rest }: ElementProps<'pre'>) {
@@ -381,7 +382,13 @@ function MarkdownPre({ node, children, ...rest }: ElementProps<'pre'>) {
   const fix = locationBody === null ? null : parseLocationBlock(locationBody);
   if (fix !== null) return <LocationChip fix={fix} />;
   const fence = <pre {...rest}>{children}</pre>;
-  if (copyable === undefined) return fence;
+  if (copyable === undefined)
+    return (
+      <div className="fy-code">
+        {fence}
+        <CodeCopy text={fenceText(node)} />
+      </div>
+    );
   return (
     <CopyableFence text={fenceText(node)} write={copyable}>
       {fence}
@@ -538,7 +545,8 @@ export const Markdown = memo(function Markdown({
         onTopicOpen?.(target.id, opener);
         break;
       case 'loop':
-        // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
+      case 'pull':
+        // No opener until the Loops screens (L4), and Pulls, lend one: a proved one is not yet a click target.
         break;
       case 'project':
         onProjectOpen?.(target.handle, opener);
@@ -568,6 +576,7 @@ export const Markdown = memo(function Markdown({
       case 'topic':
         return onTopicOpen !== undefined;
       case 'loop':
+      case 'pull':
         return false;
       case 'project':
         return onProjectOpen !== undefined;

@@ -1,45 +1,22 @@
-/* THE CARD DETAIL: one flowing page, a drawer beside the Board on a wide screen and a page of its own on a
-   phone. Plain sections under small muted headings: no boxes, no chevrons, no rails. Colours, sizes and radii
-   are tokens only; status is an icon and words. */
+/* THE TASK PAGE: one flowing page, a tab beside a chat or a page of its own. Plain sections under small muted
+   headings: no boxes, no chevrons, no rails. Colours, sizes and radii are tokens only; status is an icon and words. */
 
-.fy-board-detail__scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  justify-content: flex-end;
-}
-/* A task opened by its link is a page in the shell's main column: no overlay, so the navigation and the machine picker stay. */
-.fy-board-detail__scrim[data-mode='inline'] {
-  position: static;
-  display: block;
-}
-.fy-board-detail__scrim[data-mode='inline'] .fy-board-detail {
-  height: auto;
-}
-.fy-board-detail__backdrop {
-  position: absolute;
-  inset: 0;
-  background: var(--scrim);
-}
 .fy-board-detail {
   position: relative;
   display: flex;
-  width: min(36rem, 100%);
+  width: 100%;
   min-width: 0;
-  height: 100%;
   flex-direction: column;
-  border-inline-start: var(--stroke) solid var(--border-soft);
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-body);
   font-size: var(--text-md);
-  box-shadow: var(--shadow-popover);
 }
-.fy-board-detail[data-mode='page'] {
-  width: 100%;
-  border-inline-start: 0;
-  box-shadow: none;
+/* Beside the chat the task fills its tab and scrolls inside it, on the column's own ground. */
+.fy-board-detail[data-mode='tab'] {
+  height: 100%;
+  min-height: 0;
+  background: transparent;
 }
 .fy-board-detail__bar {
   display: flex;
@@ -74,9 +51,16 @@
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 4);
+  gap: calc(var(--space-unit) * 3);
   padding: var(--gap-md) var(--gap-md) var(--gap-md);
   overflow-y: auto;
+  container: task-page / inline-size;
+}
+/* A page of its own is as wide as a text is read well, with room for the list of a document's pages beside it. */
+.fy-board-detail[data-mode='page'] .fy-board-detail__content {
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
 }
 .fy-board-detail__empty {
   margin: 0;
@@ -131,6 +115,21 @@
   flex: none;
   align-items: center;
   gap: var(--gap-xs);
+}
+/* Beside a chat and on a phone the two are their signs, on the title's own line: the tabs then stand on the first screen. */
+@container task-page (max-width: 639.98px) {
+  .fy-board-detail__headline {
+    flex-wrap: nowrap;
+  }
+  .fy-board-detail__title {
+    flex: 1 1 0;
+  }
+  .fy-board-detail__tools {
+    gap: 0;
+  }
+  .fy-board-detail__tool-word {
+    display: none;
+  }
 }
 .fy-board-detail__meta {
   display: flex;
@@ -365,7 +364,7 @@ fieldset.fy-board-detail__chiprow {
   gap: calc(var(--space-unit) * 4);
 }
 
-/* A picture is drawn at its natural size, as on an agenda card, never stretched across a wide drawer; a chart fills the column. */
+/* A picture is drawn at its natural size, as on an agenda card, never stretched across a wide page; a chart fills the column. */
 .fy-board-detail .fy-render .fy-render-image:not([data-fy-render-sized='true']) {
   max-width: min(100%, 480px);
 }

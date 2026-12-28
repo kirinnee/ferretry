@@ -1,12 +1,13 @@
-import { Button, ExternalLink } from '@ferretry/app/ui';
+import { CodeCopy } from '@ferretry/app';
+import { Button, ExternalLink, TextLink } from '@ferretry/app/ui';
 import { type ReactNode, useMemo, useState } from 'react';
 import { VisibleRuns } from '../diff/visible-text.tsx';
 import { type Block, type Inline, parseVisible, visibleText } from './prose-model.ts';
 
 /**
  * GitHub text, drawn inert (E4). It is built only from the tree `parseProse` makes, as React elements: there is no
- * `dangerouslySetInnerHTML`, no `<img>`, no script, no raw tag (React escapes the text), and a link is the app's one `ExternalLink`
- * (a new tab, or wherever the "Open links in" setting says; never a Ferretry reference), and a hidden control character
+ * `dangerouslySetInnerHTML`, no `<img>`, no script, no raw tag (React escapes the text), and a link is the app's one `TextLink`
+ * (a new tab, or wherever the "Open links in" setting says; our own page for a pull request, run or issue of the same project; never a Ferretry reference), and a hidden control character
  * (a bidi override, a zero-width mark) is drawn as a visible chip, never passed on.
  *
  * An image is drawn as "image: <alt>" with a link to where the text lives on GitHub (`sourceUrl`), because opening a
@@ -36,9 +37,9 @@ function drawInline(nodes: readonly Inline[], sourceUrl: string, key = ''): Reac
         const label = node.children.map(child => (child.kind === 'text' ? child.text : '')).join('');
         return (
           <span key={id}>
-            <ExternalLink data-gh-link="" href={node.href} title={node.href}>
+            <TextLink data-gh-link="" href={node.href} title={node.href}>
               {drawInline(node.children, sourceUrl, `${id}.`)}
-            </ExternalLink>
+            </TextLink>
             {label === node.href ? null : (
               <>
                 {' '}
@@ -88,11 +89,14 @@ function drawBlocks(blocks: readonly Block[], sourceUrl: string, key = ''): Reac
         );
       case 'code':
         return (
-          <pre className="mono overflow-x-auto rounded-control bg-surface-2 p-sm text-meta" key={id}>
-            <code>
-              <VisibleRuns text={block.text} />
-            </code>
-          </pre>
+          <div className="fy-code" key={id}>
+            <pre className="mono overflow-x-auto rounded-control bg-surface-2 p-sm text-meta">
+              <code>
+                <VisibleRuns text={block.text} />
+              </code>
+            </pre>
+            <CodeCopy text={block.text} />
+          </div>
         );
       default:
         // a rule

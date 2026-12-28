@@ -51,6 +51,7 @@ import { isTopEscapeLayer, pushEscapeLayer } from './hooks/use-dialog-focus.ts';
 import { coarsePointer } from './lib/coarse-pointer.ts';
 import { cn } from './lib/class-names.ts';
 import { decideScroll, isReaderDriven, type ScrollPoint } from './lib/context-menu-scroll.ts';
+import { hasTopLayer, showInTopLayer } from './lib/top-layer.ts';
 
 export interface ContextMenuItem {
   readonly key: string;
@@ -217,32 +218,6 @@ export function filterMenuItems(items: readonly ContextMenuItem[], query: string
     heading = undefined;
   }
   return kept;
-}
-
-/** Whether this browser has the top layer for a popover: the layer is shown by hand (`showPopover`) and never dismisses itself. */
-const hasTopLayer = (): boolean =>
-  typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
-
-/** Whether the browser has this layer in its top layer now (a browser that cannot say has it not). */
-function inTopLayer(node: HTMLElement): boolean {
-  try {
-    return node.matches(':popover-open');
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Put the layer of an open menu into the top layer; a layer that is shown already is left alone. A browser that refuses loses the
- * popover mark: a holder with the mark that is not shown is hidden by the browser, without it the menu is drawn in the page, as before.
- */
-function showInTopLayer(node: HTMLElement | null): void {
-  if (node === null || !hasTopLayer() || !node.hasAttribute('popover') || inTopLayer(node)) return;
-  try {
-    node.showPopover();
-  } catch {
-    node.removeAttribute('popover');
-  }
 }
 
 /** What the top layer's own box looks like: no box at all (the browser gives a popover a margin, an edge, a fill and a size). */

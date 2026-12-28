@@ -91,7 +91,8 @@ export default provideToShell(
           | 'fork-row'
           | 'stuck-messages-row'
           | 'agenda-conversation'
-          | 'new-ferret-continue',
+          | 'new-ferret-continue'
+          | 'message-box',
       ) => lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
       return {
         screens: { chat: screen('chat'), queues: screen('queues') },
@@ -109,6 +110,7 @@ export default provideToShell(
           'stuck-messages-row': panel('stuck-messages-row'),
           'agenda-conversation': panel('agenda-conversation'),
           'new-ferret-continue': panel('new-ferret-continue'),
+          'message-box': panel('message-box'),
         },
         settings: {
           conversation: lazyComponent<SettingsProps>(

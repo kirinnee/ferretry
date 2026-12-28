@@ -44,6 +44,12 @@ const requireBrief = (request: Extract<AgendaActionRequest, { action: 'add' }>):
   );
 };
 
+/** The HTTP status a refusal carried, when it carried one. */
+const statusOf = (error: unknown): number | undefined =>
+  typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number'
+    ? error.status
+    : undefined;
+
 /**
  * Drives `fy agenda …` (and the deprecated `fy attention …`).
  *
@@ -79,8 +85,8 @@ export class AsksController {
     const open = snapshot.items.find(item => item.id === id);
     const resolved = snapshot.resolved.find(item => item.id === id);
     const listed = open ?? resolved;
-    const found =
-      listed !== undefined && isAgendaHeader(listed) ? await this.gateway.readItem?.(sessionId, id) : listed;
+    // The lists are a window on the board (the open and the resolved ones it holds); an item that is not in them is asked for by its number: the same read `show --yaml` does.
+    const found = listed === undefined || isAgendaHeader(listed) ? await this.#readById(sessionId, id) : listed;
     if (found === undefined) throw new Error(`no agenda item ${agendaReference(id)} in ${sessionId}`);
     if (options.tab !== undefined) {
       this.out.success(tabText(found, options.tab));
@@ -91,6 +97,16 @@ export class AsksController {
         ? JSON.stringify(found, null, 2)
         : renderAgendaItem(found, new Date(this.now()).toISOString()),
     );
+  }
+
+  /** An item read by its number: only the daemon's "not found" (404) says there is none; a busy or restarting daemon is an error as it is. */
+  async #readById(sessionId: string, id: string) {
+    try {
+      return await this.gateway.readItem?.(sessionId, id);
+    } catch (error) {
+      if (statusOf(error) === 404) return undefined;
+      throw error;
+    }
   }
 
   /** `show --yaml`: the item as the one document its raiser edits, then `put --file` writes it back. */

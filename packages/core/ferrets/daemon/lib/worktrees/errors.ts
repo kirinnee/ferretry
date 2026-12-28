@@ -14,6 +14,8 @@ export type WorktreeErrorCode =
   | 'invalid_session_id'
   | 'invalid_group'
   | 'invalid_common_directory'
+  /** The path is the `.git` FILE of a linked checkout: nothing is wrong with it, its repository is the one to ask. */
+  | 'linked_checkout'
   | 'invalid_ownership_token'
   | 'invalid_branch'
   | 'branch_in_use'

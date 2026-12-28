@@ -214,11 +214,12 @@ describe('git-accounts manifest', () => {
   const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
     manifest.actions.routes.map(route => [route.key, route]),
   );
-  test('declares the twenty-seven routes, each governed by an existing capability (no new one)', () => {
+  test('declares its routes, each governed by an existing capability (no new one)', () => {
     expect([...byKey.keys()].sort()).toEqual([
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'DELETE /v1/git-accounts/:id/repositories/copy/:job',
+      'DELETE /v1/git-accounts/gh-leaves/:ask',
       'DELETE /v1/git-accounts/merge-grants/:ferret',
       'GET /v1/git-accounts',
       'GET /v1/git-accounts/:id/backup',
@@ -226,9 +227,12 @@ describe('git-accounts manifest', () => {
       'GET /v1/git-accounts/:id/repositories',
       'GET /v1/git-accounts/:id/repositories/copy-state/:project',
       'GET /v1/git-accounts/:provider/device/:flowId',
+      'GET /v1/git-accounts/gh-acts',
+      'GET /v1/git-accounts/gh-leaves',
       'GET /v1/git-accounts/merge-consent/:project',
       'GET /v1/git-accounts/merge-grants',
       'GET /v1/git-accounts/project-keys',
+      'PATCH /v1/git-accounts/gh-acts',
       'POST /v1/git-accounts/:id/backup/restore',
       'POST /v1/git-accounts/:id/keys',
       'POST /v1/git-accounts/:id/repositories/copy',
@@ -251,6 +255,18 @@ describe('git-accounts manifest', () => {
       byKey.get('POST /v1/git-accounts/gh/run')?.caller,
     ]).toEqual(['use', 'any']);
     expect(byKey.get('GET /v1/git-accounts')?.capability?.axis).toBe('use');
+    // What stands allowed for a while: a person's to read and to take back.
+    for (const key of ['GET /v1/git-accounts/gh-leaves', 'DELETE /v1/git-accounts/gh-leaves/:ask'])
+      expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['use', 'person']);
+    // The page "GitHub": both are a person's; the press is configure (a ferret and a warden are refused before the body is read).
+    expect([
+      byKey.get('GET /v1/git-accounts/gh-acts')?.capability?.axis,
+      byKey.get('GET /v1/git-accounts/gh-acts')?.caller,
+    ]).toEqual(['use', 'person']);
+    expect([
+      byKey.get('PATCH /v1/git-accounts/gh-acts')?.capability?.axis,
+      byKey.get('PATCH /v1/git-accounts/gh-acts')?.caller,
+    ]).toEqual(['configure', 'person']);
     for (const key of [
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
