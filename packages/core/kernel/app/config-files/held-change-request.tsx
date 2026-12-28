@@ -25,6 +25,7 @@
 import {
   type BackgroundViewProps,
   daemonSettingsHref,
+  publishHeldFiles,
   type RequestCard,
   type RequestKind,
   useOptionalRouter,
@@ -32,7 +33,7 @@ import {
   useRegisterRequestKind,
 } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ConfigChanged } from '../../contract/index.ts';
 import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
@@ -374,7 +375,8 @@ export function heldChangeCard(
   const edited = movedSince(seen.first(daemon, pending.path, now), now);
   return {
     key,
-    ...(pending.ask === undefined ? {} : { ask: pending.ask }),
+    // No ask yet, or none on a machine whose Agenda is off: the card goes by its own key, so a page's "Decide" still finds it.
+    ask: pending.ask ?? key,
     pending: true,
     ...(pending.ownSave === true ? { own: true as const } : {}),
     // The key already holds the version (path and etag): a new text under a finger is a new card.
@@ -414,7 +416,11 @@ export function heldChangeKind(
   const reviewTo = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'kernel', 'files');
   return {
     list: async () => {
-      const status = await readConfigStatus(client);
+      // What could not be read is not known to wait: no page says it does.
+      const status = await readConfigStatus(client).catch((cause: unknown) => {
+        if (daemon !== undefined) publishHeldFiles(daemon, new Map());
+        throw cause;
+      });
       const bySet = new Map<string, ConfigPending[]>();
       for (const pending of status.pending)
         if (pending.set !== undefined) bySet.set(pending.set, [...(bySet.get(pending.set) ?? []), pending]);
@@ -423,22 +429,34 @@ export function heldChangeKind(
       // A maker's files are ONE card when there are two or more; one file stands as it always did.
       const together = (pending: ConfigPending): boolean =>
         pending.set !== undefined && (bySet.get(pending.set)?.length ?? 0) > 1;
+      /** Every held file with the name of the card that decides it: what the pages' own lines open (`WaitsForYourOk`). */
+      const held = new Map<string, string>();
+      const cardFor = (card: RequestCard, files: readonly ConfigPending[]): RequestCard => {
+        for (const file of files) held.set(file.path, card.ask ?? card.key);
+        return card;
+      };
       const single = status.pending
         .filter(pending => !together(pending))
-        .map(pending => heldChangeCard(client, pending, reviewTo, daemon, askPasskey, warningsOf(pending.path)));
+        .map(pending =>
+          cardFor(heldChangeCard(client, pending, reviewTo, daemon, askPasskey, warningsOf(pending.path)), [pending]),
+        );
       const sets = [...bySet]
         .filter(([, files]) => files.length > 1)
         .map(([set, files]) =>
-          heldSetCardOf(
-            client,
-            daemon ?? '',
-            set,
+          cardFor(
+            heldSetCardOf(
+              client,
+              daemon ?? '',
+              set,
+              files,
+              reviewTo,
+              askSetPasskey,
+              files.flatMap(file => warningsOf(file.path)),
+            ),
             files,
-            reviewTo,
-            askSetPasskey,
-            files.flatMap(file => warningsOf(file.path)),
           ),
         );
+      if (daemon !== undefined) publishHeldFiles(daemon, held);
       return [...sets, ...single];
     },
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),
@@ -476,5 +494,6 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
     [client, daemon, askPasskey, askSetPasskey],
   );
   useRegisterRequestKind(daemon, 'config-held', kind);
+  useEffect(() => () => publishHeldFiles(daemon, new Map()), [daemon]);
   return null;
 }

@@ -121,6 +121,7 @@ export {
   useTabMenuGesture,
 } from './shell/tab-menu-gesture.ts';
 export { openHeldRequest } from './shell/open-held-request.ts';
+export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
 export {
   type AskRef,
   openRequest,

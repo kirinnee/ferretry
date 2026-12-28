@@ -4,7 +4,8 @@
  * `POST /v1/config/discard` — and says so when the change moved.
  */
 import { describe, expect, it } from 'bun:test';
-import { type RequestKind, useRequestKinds } from '@ferretry/app';
+import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { interact, mount, must, ShellContext } from '@ferretry/app/testing';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
@@ -489,11 +490,11 @@ describe('the kind', () => {
     expect(w.calls).toEqual([{ route: 'GET /v1/config/status', init: {} }]);
   });
 
-  it('a card keeps the instant it was first seen, and has no ask when the daemon named none', () => {
+  it('a card keeps the instant it was first seen, and goes by its own key when the daemon named no ask', () => {
     const w = card(() => ({}));
     const bare = { path: 'a.yaml', etag: 'e', changes: ['x'] };
     const first = heldChangeCard(w.client, bare);
-    expect('ask' in first).toBe(false);
+    expect(first.ask).toBe('config-held:a.yaml@e');
     expect(heldChangeCard(w.client, bare).raisedAt).toBe(first.raisedAt);
   });
 
@@ -535,6 +536,88 @@ describe('the background source', () => {
     await drawn.unmount();
     await view.unmount();
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('what the pages hear of the files that wait', () => {
+  const twoOfOne = [
+    { path: 'logins/a.yaml', etag: 'e1', changes: ['x'], set: 'wren' },
+    { path: 'logins/b.yaml', etag: 'e2', changes: ['y'], set: 'wren', ask: 'A9' },
+  ];
+
+  it('each held file with the Request that decides it: files asked about together share one, and one with no ask goes by its card', async () => {
+    let held: readonly object[] = [pending, ...twoOfOne, { path: 'usage.yaml', etag: 'e3', changes: ['z'] }];
+    const w = card(route => (route === 'GET /v1/config/status' ? status(held) : {}));
+    let kinds: readonly RequestKind[] = [];
+    function Probe() {
+      kinds = useRequestKinds('daemon-1');
+      return null;
+    }
+    const files = ['voice.yaml', 'logins/a.yaml', 'logins/b.yaml', 'usage.yaml'];
+    const view = await mount(
+      <>
+        <HeldChangeSource daemon="daemon-1" client={w.client} />
+        <Probe />
+        {files.map(file => (
+          <WaitsForYourOk key={file} daemon="daemon-1" file={file} />
+        ))}
+      </>,
+    );
+    const opened = async (): Promise<readonly (string | undefined)[]> => {
+      const asks: (string | undefined)[] = [];
+      for (const button of view.container.querySelectorAll('button')) {
+        await interact(() => button.click());
+        asks.push(requestOpens.take('daemon-1'));
+      }
+      return asks;
+    };
+    let cards: Awaited<ReturnType<RequestKind['list']>> = [];
+    await interact(async () => {
+      cards = (await kinds[0]?.list()) ?? [];
+    });
+    const asks = await opened();
+    expect(asks).toEqual(['A7', 'A9', 'A9', 'config-held:usage.yaml@e3']);
+    // Every name a page opens is the name of a card the window has.
+    for (const ask of asks) expect(cards.map(each => each.ask)).toContain(ask);
+    // Decided, on this device or another: the lines go.
+    held = [];
+    await interact(async () => void (await kinds[0]?.list()));
+    expect(view.container.innerHTML).toBe('');
+    await view.unmount();
+  });
+
+  it('a read that fails says of no file that it waits, and neither does a machine that went', async () => {
+    let broken = false;
+    const w = card(route => {
+      if (broken) throw new Error('this machine did not answer');
+      return route === 'GET /v1/config/status' ? status([pending]) : {};
+    });
+    const line = await mount(<WaitsForYourOk daemon="daemon-2" file="voice.yaml" />);
+    let kinds: readonly RequestKind[] = [];
+    function Probe() {
+      kinds = useRequestKinds('daemon-2');
+      return null;
+    }
+    const view = await mount(
+      <>
+        <HeldChangeSource daemon="daemon-2" client={w.client} />
+        <Probe />
+      </>,
+    );
+    const read = async (): Promise<void> =>
+      await interact(async () => void (await kinds[0]?.list().catch(() => undefined)));
+    await read();
+    expect(line.container.textContent).toContain('Waiting for your OK');
+    broken = true;
+    await read();
+    expect(line.container.textContent).toBe('');
+    broken = false;
+    await read();
+    expect(line.container.textContent).toContain('Waiting for your OK');
+    await view.unmount();
+    await interact(() => undefined);
+    expect(line.container.textContent).toBe('');
+    await line.unmount();
   });
 });
 

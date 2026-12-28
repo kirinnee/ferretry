@@ -17,10 +17,10 @@ describe('the line a page draws for a change that waits for the person’s OK', 
     expect(JSON.stringify(view.toJSON())).not.toContain('Confirm');
   });
 
-  it('draws no button that does nothing when the machine gave no ask: it says it is in Requests', () => {
+  it('draws no button that does nothing: without a press it is the line alone', () => {
     const view = render(<HeldDecideLine />);
     expect(view.root.findAllByType('button')).toHaveLength(0);
-    expect(JSON.stringify(view.toJSON())).toContain('It is in Requests.');
+    expect(JSON.stringify(view.toJSON())).toContain('Waiting for your OK');
   });
 });
 

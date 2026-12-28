@@ -1467,6 +1467,21 @@ describe('a kind that registers after the modal has mounted', () => {
     }
   });
 
+  it('a Request decided a moment ago elsewhere opens nothing: a late press on "Decide" shows no window', async () => {
+    const world = rig([]);
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const vault = await mount(<Registrar daemon="m" id="v" kind={world.kind} />);
+    try {
+      await settle();
+      await interact(() => tappedAsks.want('m', 'A3'));
+      await settle();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await vault.unmount();
+      await host.unmount();
+    }
+  });
+
   it('gives a tap up at the deadline when a kind never answers, and shows the queue order', async () => {
     const before = TAP_WAIT.ms;
     TAP_WAIT.ms = 40;
