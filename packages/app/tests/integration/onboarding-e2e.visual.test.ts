@@ -409,6 +409,8 @@ describe('the first run, end to end', () => {
         expect(await agentBox('codex').isChecked(), 'Which AI: Codex is installed here, so it is ticked').toBe(true);
         await tab.locator('.fy-cl__more').click();
         await tab.waitForSelector('[data-agent-providers] [data-choice]');
+        await tab.locator('[data-agent-providers]').scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: `${shotsDir}/other-models-${variant.width}.png`, fullPage: true });
         const offered = async (): Promise<string[]> =>
           await tab
             .locator('[data-agent-providers] [data-choice]')
