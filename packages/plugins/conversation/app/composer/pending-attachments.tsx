@@ -87,7 +87,7 @@ export function PendingAttachmentStrip({
   return (
     <ul
       aria-label="Attached files"
-      className="flex min-w-0 list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b p-0 pb-1"
+      className="flex min-w-0 list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b px-1.5 pb-1 pt-2"
     >
       {entries.map(entry => {
         const encryption = isAttachmentEncryption(entry.view?.encrypted) ? entry.view.encrypted : undefined;
@@ -175,7 +175,7 @@ export function PendingAttachmentStrip({
             {held === undefined ? null : (
               <button
                 aria-label={`${labelOf(held.kind, held.number)}: put its mark in the message`}
-                className="absolute left-0.5 top-0.5 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-meta font-semibold leading-none text-on-accent before:absolute before:-inset-3 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="absolute -left-1.5 -top-1.5 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 text-meta font-semibold leading-none text-accent-fg before:absolute before:-inset-3 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 data-attachment-number={held.number}
                 onClick={() => onMark?.(entry)}
                 title={`Put [${labelOf(held.kind, held.number)}] in your words`}

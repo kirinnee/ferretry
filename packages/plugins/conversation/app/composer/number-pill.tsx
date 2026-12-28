@@ -11,7 +11,7 @@ export function NumberPill({ filename }: { readonly filename: string }) {
   return (
     <span
       aria-label={labelOf(held.kind, held.number)}
-      className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-meta font-semibold leading-none text-on-accent"
+      className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-meta font-semibold leading-none text-accent-fg"
       data-attachment-number={held.number}
       role="img"
     >
