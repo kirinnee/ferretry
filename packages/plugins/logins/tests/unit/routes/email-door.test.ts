@@ -177,6 +177,7 @@ const FERRET_ROUTES: Readonly<Record<string, string>> = {
   'GET /v1/models': 'model names only',
   'POST /v1/logins/:loginId/model-list/refresh': 'model names only',
   'POST /v1/logins/:loginId/model-list/force': 'model names only',
+  'GET /v1/logins/burn': 'instants, weighed percentages and login names only',
   'POST /v1/models/refresh': 'model names only',
   'POST /v1/models/local/refresh': 'model names only',
 };

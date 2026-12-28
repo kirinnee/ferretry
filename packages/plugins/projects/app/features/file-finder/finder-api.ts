@@ -25,6 +25,8 @@ export const findFiles = async (
   limit: number = DEFAULT_PROJECT_FILE_MATCHES,
   signal?: AbortSignal,
   showHidden = false,
+  /** A read nobody pressed for (a warm-up): it never asks the person for a passkey. */
+  quiet = false,
 ): Promise<ProjectFilesAnswer> =>
   ProjectFilesAnswerSchema.parse(
     await client.call(FILES_ROUTE, {
@@ -35,6 +37,7 @@ export const findFiles = async (
         ...(showHidden ? { showHidden: 'true' } : {}),
       },
       ...(signal === undefined ? {} : { signal }),
+      ...(quiet ? { quiet: true } : {}),
     }),
   );
 
