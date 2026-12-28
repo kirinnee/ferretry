@@ -349,6 +349,22 @@
 .fy-ask-at-foot__note:empty {
   display: none;
 }
+/* The way back to the note over a spec: one line, never more. While the note is in sight it keeps its room, so no button moves. */
+.fy-ask-need__below.fy-ask-note-line {
+  overflow: hidden;
+  flex: none;
+  max-width: 100%;
+  min-height: var(--control-h);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-ask-note-line[data-note-line='in-sight'] {
+  visibility: hidden;
+}
+/* Clear of the head above and of the answers below when the line leads here. */
+.fy-ask-note-card {
+  scroll-margin-block-end: 9rem;
+}
 /* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
 .kt-btn.fy-ask-choice {
   height: auto;
