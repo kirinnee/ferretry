@@ -469,10 +469,10 @@ export class FerretTasks {
       const from = delegation?.lead ?? start.parent;
       const brief = delegation?.brief ?? start.brief;
       if (delegation?.existing === true) return await this.handOver(delegation, start.ferret);
-      // A start with no delegation makes its own task only where the board is on.
+      // A start with no delegation makes its own task only where the board is on and takes tasks (an archived project's does not).
       if (
         delegation === undefined &&
-        !(await this.ports.switches.isOn(await this.ports.projectBoards.projectOf(start.ferret)))
+        !(await this.ports.switches.takesStarts(await this.ports.projectBoards.projectOf(start.ferret)))
       )
         return { notes: [] };
       const placed = await this.place(start.ferret);

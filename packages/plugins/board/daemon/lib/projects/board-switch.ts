@@ -19,6 +19,7 @@ import { type ArchivedBoards, refuseArchived } from '../board/archived.ts';
 /** Whether a board is on, as the turn-end check and a start ask it. */
 export interface BoardSwitchReader {
   isOn(projectId: BoardProjectId): Promise<boolean>;
+  takesStarts(projectId: BoardProjectId): Promise<boolean>;
 }
 
 /** One board's switch as the wire reads it; nobody switched it: on for a project, off for Unfiled. Pure. */
@@ -44,6 +45,11 @@ export class BoardSwitchService implements BoardSwitchReader {
 
   async isOn(projectId: BoardProjectId): Promise<boolean> {
     return (await this.read(projectId)).on;
+  }
+
+  /** Whether a start makes its own task here: the board is on, and its project is not archived (an archived one refuses every new task). */
+  async takesStarts(projectId: BoardProjectId): Promise<boolean> {
+    return (await this.isOn(projectId)) && (await this.archived?.(projectId)) === undefined;
   }
 
   /**

@@ -35,13 +35,13 @@ const world = async () => {
     base.ferrets.add({ id: ferretId(id), folder, createdAt: createdAt as never });
   /** One turn that edited a file, and its end; answers what the Board then said to it. */
   const edits = async (id: string): Promise<readonly string[]> => {
-    talk.setEvents(id, [
+    talk.setEvents(ferretId(id), [
       { kind: 'message', role: 'user', text: 'fix the gate' },
       { kind: 'tool-call', role: 'assistant', call: { id: 'e', name: 'Edit', input: { file_path: `${FOLDER}/a.ts` } } },
     ] as never);
     await base.observe('turn.ended', { ferret: id, turn: 't1', outcome: 'completed', endedAt: base.host.clock.now() });
     await base.host.settle();
-    return (await talk.sends(id)).sends.map(sent => sent.message).filter(text => text.startsWith(NUDGE));
+    return (await talk.sends(ferretId(id))).sends.map(sent => sent.message).filter(text => text.startsWith(NUDGE));
   };
   const starts = async (id: string, folder = FOLDER): Promise<void> => {
     await base.observe('ferret.started', {

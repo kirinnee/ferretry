@@ -92,9 +92,12 @@ describe('BoardSwitchService', () => {
       should(await service.remindsOf('unfiled', [AFTER])).be.false();
     });
 
-    it('never on an archived project’s board, which takes no task', async () => {
+    it('never on an archived project’s board, which takes no task, not even of a start', async () => {
+      should(await make().service.takesStarts(FERRETRY_ID)).be.true();
+      should(await make().service.takesStarts('unfiled')).be.false();
       const { service } = make(async () => 'ferretry');
       should(await service.remindsOf(FERRETRY_ID, [AFTER])).be.false();
+      should(await service.takesStarts(FERRETRY_ID)).be.false();
     });
   });
 
