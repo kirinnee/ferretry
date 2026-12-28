@@ -62,4 +62,4 @@ export const choicesOf = (kind: ActKind): readonly RowSetting[] =>
   loosestOf(kind) === 'on' ? ['off', 'ask', 'on'] : ['off', 'ask'];
 
 export const ACTS_SCOPE_SENTENCE =
-  'Ferretry sees only what runs through its tools. A command typed outside them, a wrapper under another name, or a tool with no login here is not seen.';
+  'Ferretry sees only what runs through its tools. A command typed outside them, a command run through another program or script, or a tool with no login here is not seen.';

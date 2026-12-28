@@ -91,7 +91,7 @@ describe('the Tools page: rows of a tool with a login', () => {
     expect(only?.rows.find(row => row.kind === 'look')?.choices).toEqual(['off', 'ask', 'on']);
     expect(only?.allowed.map(item => item.id)).toEqual(['g1']);
     expect(only?.allowed[0]?.text).toContain('Changes on');
-    expect(only?.allowed[0]?.text).toContain('2 times left');
+    expect(only?.allowed[0]?.text).toContain('2\u00a0times\u00a0left');
     expect(answer.scope).toContain('only what runs through its tools');
   });
 

@@ -100,6 +100,7 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
     book: new ToolAskBook(kernel.state, nowMs, closeAsk),
     asks: ports.asks,
     nameOf: async ferret => (await ports.ferrets.get(ferret as FerretId))?.name,
+    projectNameOf: async project => (await resolveProject(ports.projects, project).catch(() => undefined))?.name,
     midnight: ms => {
       const day = new Date(ms);
       day.setHours(24, 0, 0, 0);

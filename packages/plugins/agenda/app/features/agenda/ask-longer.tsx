@@ -83,7 +83,7 @@ function LongerGroup({ name, options, disabled = false, busy = false, onPick }: 
             type="button"
             variant="primary"
           >
-            {chosen?.label ?? 'Pick for whom and for how long'}
+            {chosen?.label ?? 'For which ferret, and how long?'}
           </Button>
         </div>
       )}

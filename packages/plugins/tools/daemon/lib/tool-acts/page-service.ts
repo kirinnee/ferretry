@@ -33,7 +33,7 @@ function allowedText(grant: Grant, nowMs: number, ferret?: string): string {
   const what = `${KIND_WORDS[grant.kind]} on ${targetWords(grant.target)}`;
   const left =
     grant.left !== undefined
-      ? `${String(grant.left)} ${grant.left === 1 ? 'time' : 'times'} left`
+      ? `${String(grant.left)}\u00a0${grant.left === 1 ? 'time' : 'times'}\u00a0left`
       : `${String(Math.max(1, Math.ceil(((grant.until ?? nowMs) - nowMs) / 60_000)))} min left`;
   const whom = grant.scope === 'project' ? 'this project' : `ferret ${ferret ?? 'no longer here'}`;
   return `${what} · ${left} · ${whom}`;

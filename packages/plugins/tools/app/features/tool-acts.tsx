@@ -4,7 +4,7 @@
  * once; the daemon's answer, or the owner's hold on a loosening, is what stays. Only Off and Ask me are offered where On cannot be.
  */
 import { SettingGroup } from '@ferretry/app';
-import { Badge, Button } from '@ferretry/app/ui';
+import { Button } from '@ferretry/app/ui';
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import { useState } from 'react';
 import {
@@ -96,7 +96,6 @@ export function ToolActs({ client, project }: { readonly client: ToolsClient; re
                 mark="row"
                 title={ROW_NAMES[row.kind]}
                 lines={said[key] === undefined ? [] : [said[key]]}
-                badge={<Badge tone={row.setting === 'off' ? 'warn' : 'accent'}>{WORDS[row.setting]}</Badge>}
                 action={
                   <fieldset
                     className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"

@@ -56,6 +56,22 @@ describe('the words of the question', () => {
     expect(raise.why).toContain('its content is not shown');
   });
 
+  test('the project is named by its name, the first line says it plainly, and a file ending in a line break counts real lines', () => {
+    const raise = raiseOf(
+      facts({
+        project: 'e15da84c-1e71-480f-a4b8-96d99aeb075b',
+        projectName: 'garden',
+        longer: undefined,
+        files: [{ name: 'a.yaml', bound: true, text: 'one\ntwo\n' }],
+      }),
+    );
+    expect(raise.why).toContain('login of the project `garden`');
+    expect(raise.why).not.toContain('e15da84c');
+    expect(raise.why).toContain('Allowing this lets the ferret change something.');
+    expect(raise.why).toContain('2 lines');
+    expect(raise.tabs?.map(tab => tab.name)).toContain('Show all 2 lines of a.yaml');
+  });
+
   test('where it acts could not be read: the question says so', () => {
     expect(raiseOf(facts({ target: undefined, longer: undefined })).why).toContain('could not be read');
   });
@@ -185,7 +201,7 @@ describe('what is shown of a file', () => {
     const everything = JSON.stringify(one?.raise);
     expect(everything).not.toContain('topsecret');
     expect(everything).toContain('(hidden, 9 characters)');
-    expect(everything).toContain('the namespaces stand in the file');
+    expect(everything).toContain('which namespace it acts in is written in the file');
     expect(one?.identity).not.toBe(other?.identity as string);
   });
 });

@@ -8,6 +8,8 @@ export interface QuestionFacts {
   readonly program: string;
   readonly args: readonly string[];
   readonly project: string;
+  /** The project's name, as a person knows it; the id when it is not known. */
+  readonly projectName?: string | undefined;
   readonly install: string;
   readonly ferretName: string | undefined;
   readonly kind: ActKind;
@@ -46,7 +48,8 @@ const clip = (text: string, max: number): string => (text.length <= max ? text :
 
 /** The cluster's address and the namespace, each whole. */
 function whereWords(target: string | undefined, cluster?: string): string {
-  if (target === undefined && cluster !== undefined) return `- On ${code(cluster)}, the namespaces stand in the file`;
+  if (target === undefined && cluster !== undefined)
+    return `- On ${code(cluster)}, which namespace it acts in is written in the file`;
   if (target === undefined) return '- Where it acts could not be read, so this yes is for once only.';
   const slash = target.lastIndexOf('/');
   const place = target.slice(slash + 1);
@@ -58,9 +61,9 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
   const who = facts.ferretName === undefined ? 'A ferret' : clip(facts.ferretName, 24);
   const command = [facts.program, ...facts.args].map(argText).join(' ');
   const lines: string[] = [
-    `**${facts.words}**\n`,
+    `**Allowing this lets the ferret ${DEED[facts.kind]}.**\n`,
     whereWords(facts.target, facts.cluster),
-    `- With the ${code(facts.install)} login of ${code(facts.project)}`,
+    `- With the ${code(facts.install)} login of the project ${code(clip(facts.projectName ?? facts.project, 60))}`,
   ];
   const tabs: { name: string; body: string }[] = [{ name: 'Exact command', body: block(command) }];
   const fileLines: string[] = [];
@@ -79,10 +82,12 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
         tabs.push({ name: clip(`What is shown of ${file.name}`, 40), body: block(file.text) });
       continue;
     }
-    const all = file.text.split('\n');
+    const split = file.text.split('\n');
+    // A text that ends in a line break has no further empty line: the count is of real lines.
+    const all = split.length > 1 && split[split.length - 1] === '' ? split.slice(0, -1) : split;
     const bytes = new TextEncoder().encode(file.text).length;
     fileLines.push(
-      `- ${code(clip(file.name, 60))}: ${all.length} lines, ${bytes} bytes, whole under “Show all ${all.length} lines”. A yes counts for this content only.`,
+      `- ${code(clip(file.name, 60))}: ${all.length} lines, ${bytes} bytes, whole under the tab “Show all ${all.length} lines of ${clip(file.name, 20)}”. A yes counts for this content only.`,
     );
     if (tabs.length <= FILE_TABS)
       tabs.push({ name: clip(`Show all ${all.length} lines of ${file.name}`, 40), body: block(file.text) });

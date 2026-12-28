@@ -62,7 +62,7 @@ export const ROW_NAMES: Readonly<Record<ActKind, string>> = {
   keys: 'Read passwords and keys',
   change: 'Change things',
   delete: 'Delete things',
-  unknown: 'Any other word of this tool',
+  unknown: 'Every other command of this tool',
 };
 
 const WORDS: Readonly<Record<RowSetting, string>> = { off: 'Off', ask: 'Ask me', on: 'On' };

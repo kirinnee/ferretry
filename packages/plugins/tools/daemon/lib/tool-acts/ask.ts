@@ -35,6 +35,8 @@ export interface ToolAskDeps {
   readonly asks: () => AsksApiV2 | undefined;
   /** The ferret's callsign; none: the question says "A ferret". */
   readonly nameOf: (ferret: string) => Promise<string | undefined>;
+  /** The project's name for its id (absent: the id is shown). */
+  readonly projectNameOf?: (project: string) => Promise<string | undefined>;
   /** The computer's next midnight after `ms`. */
   readonly midnight: (ms: number) => number;
   readonly nowMs: () => number;
@@ -110,6 +112,7 @@ export class ToolAsk {
       program: run.program,
       args: shown.args,
       project: run.project,
+      projectName: await this.deps.projectNameOf?.(run.project).catch(() => undefined),
       install: run.install,
       ferretName: await this.deps.nameOf(run.ferret).catch(() => undefined),
       kind: question.kind,

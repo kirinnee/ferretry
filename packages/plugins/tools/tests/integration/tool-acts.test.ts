@@ -314,7 +314,7 @@ describe('a ferret runs kubectl on a real host', () => {
     const first = await openQuestion(store);
     const shown = JSON.stringify(store.asks.get(first.id));
     expect(first.ask.why).toContain('app.yaml');
-    expect(first.ask.why).toContain('the namespaces stand in the file');
+    expect(first.ask.why).toContain('which namespace it acts in is written in the file');
     expect(shown).toContain('Show all 3 lines of app.yaml');
     expect(shown).toContain('colour: green');
     await press(store, first.id, 'Allow once');

@@ -32,3 +32,15 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Opened beside "Allow once" and "No": it takes a line of its own, and the two short answers share the line above it, never a strip a letter wide. */
+.fy-ask-page__answers:not([data-listed]):has(> .fy-ask-longer) {
+  flex-wrap: wrap;
+}
+.fy-ask-page__answers:not([data-listed]):has(> .fy-ask-longer) > .kt-btn.fy-ask-choice {
+  flex: 1 1 8rem;
+  min-width: 8rem;
+}
+.fy-ask-page__answers:not([data-listed]) > .fy-ask-longer {
+  flex: 1 0 100%;
+}
