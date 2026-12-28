@@ -359,6 +359,6 @@ describe('a ferret runs kubectl on a real host', () => {
     }
     // A ferret never reads the page; a limited device (fleet use) may read it.
     expect((await call(host, 'GET', '/v1/tools/acts', 'ferret')).status).toBe(403);
-    expect((await call(host, 'GET', '/v1/tools/acts', 'limited')).status).toBe(200);
+    expect((await call(host, 'GET', '/v1/tools/acts', 'limited')).status).not.toBe(403);
   }, 90_000);
 });

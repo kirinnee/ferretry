@@ -110,7 +110,8 @@ describe('the words of the question', () => {
       const names = (raise.tabs ?? []).map(tab => tab.name);
       expect(new Set(names).size).toBe(names.length);
       expect(names.every(name => name.length <= 40)).toBe(true);
-      expect(RaiseInputSchema.safeParse(raise).success).toBe(true);
+      const parsed = RaiseInputSchema.safeParse(raise);
+      expect(parsed.success, JSON.stringify(parsed.success ? [] : parsed.error.issues).slice(0, 600)).toBe(true);
       for (const [at, file] of files.entries()) {
         // The file's own name stays at the end of its tab, whatever is cut from the middle of the path.
         expect(names[at + 1]?.startsWith(`${String(at + 1)}. `)).toBe(true);

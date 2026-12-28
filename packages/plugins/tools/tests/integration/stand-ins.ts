@@ -4,8 +4,8 @@
  */
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { FerretsPort, LaunchParts, WorkFoldersPort } from '@ferretry/core-ferrets/contract';
+import { FakeFerrets, FakeWorkFolders, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { VaultPort, type SecretName } from '@ferretry/core-vault/contract';
 import { FakeRedaction, FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
 import { ChildEnvironmentPort, RedactionPort } from '@ferretry/kernel/contract';
@@ -18,7 +18,7 @@ const ferretsManifest = definePlugin({
   api: 5,
   core: true,
   kinds: [],
-  provides: { ferrets: FerretsPort },
+  provides: { ferrets: FerretsPort, workFolders: WorkFoldersPort },
   hooks: { offers: [{ hook: LaunchParts }] },
 });
 
@@ -43,7 +43,8 @@ export function ferretsStandIn(folder: string) {
   return implementDaemon(ferretsManifest, {
     build: ctx => {
       launchHooks.current = ctx.hooks as never;
-      return { provides: { ferrets } };
+      // The real roots fence a ferret's folder by this: a run for a ferret starts only inside the work folder it names.
+      return { provides: { ferrets, workFolders: new FakeWorkFolders(new Map([[ferretId('f1'), folder]])) } };
     },
   });
 }
