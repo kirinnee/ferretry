@@ -36,18 +36,33 @@ function computer(codes: readonly (number | 'throw')[], platform = 'linux') {
   return { order, asked, later };
 }
 
-test('the wrapper is proven around `true` once, by one question for starts that come together', async () => {
+test('each number is proven around `true` once, by one question for starts that come together', async () => {
   const { order, asked } = computer([0]);
   expect(await Promise.all([order.ferret(), order.ferret(), order.person()])).toEqual([FERRET, FERRET, PERSON]);
   expect(await order.ferret()).toEqual(FERRET);
-  expect(asked).toEqual([[...FERRET, 'true']]);
+  expect(asked).toEqual([
+    [...FERRET, 'true'],
+    [...PERSON, 'true'],
+  ]);
+});
+
+test('a container started with a number between the two: the ferret has its prefix, a person’s shell starts without one', async () => {
+  // Nobody inside may go below the container's own number, so `choom -n 500` ends with an error there and would close every shell at once.
+  const order = new EndOrder({
+    platform: 'linux',
+    now: () => 0,
+    commands: { execute: async argv => ({ code: argv.includes('800') ? 0 : 1, stdout: '', stderr: '' }) },
+  });
+  expect(await order.ferret()).toEqual(FERRET);
+  expect(await order.person()).toEqual([]);
+  expect(await order.ferret()).toEqual(FERRET);
 });
 
 test('without a `choom` that works nothing is put before a ferret, and it is asked again half a minute later', async () => {
   const { order, asked, later } = computer(['throw', 1, 0]);
   expect(await order.ferret()).toEqual([]);
   later(29_999);
-  expect(await order.person()).toEqual([]);
+  expect(await order.ferret()).toEqual([]);
   expect(asked).toHaveLength(1);
   later(1);
   expect(await order.ferret()).toEqual([]);

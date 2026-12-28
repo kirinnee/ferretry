@@ -235,7 +235,10 @@ at 200, the daemon and the ferrets alike, so the biggest was ended, and that is 
   `enabled: false` (it is not a limit). A number that cannot be set changes nothing and fails nothing.
 - **Everything a process starts inherits its number.** The Warden keeps the daemon's.
 - **Ferrets that ran before an update** get it from the new daemon at its first look, half a minute after it starts, with everything
-  under their pane. Terminals, jobs and Chrome that ran already get it at their next start.
+  under their pane. Terminals, jobs, Chrome and ferrets without a pane (the ACP runner) that ran already get it at their next start.
+- **A container with a number of its own** (`--oom-score-adj`) allows nothing below it. Each number is proven before it is used, so a shell
+  that may not have 500 starts without one.
+- **A `fyd` that a ferret starts for a test** lowers itself too and then stands beside the real one. That is only for people who build Ferretry.
 - **It is an order, not a lock.** A program of the same user may lower its own number again (down to 100 under systemd). Chrome does it
   for its page processes: they stand at 300, still before the daemon.
 - **A helper's end no longer stops the daemon.** systemd's own rule for a unit is `OOMPolicy=stop`: when one process of it is ended for

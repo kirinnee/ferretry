@@ -11,7 +11,6 @@ import type { CgroupCommandPort } from './ports.ts';
  */
 export const endOrderPrefix = (number: number): readonly string[] => ['choom', '-n', String(number), '--'];
 
-const PROBE: readonly string[] = [...endOrderPrefix(END_ORDER.ferret), 'true'];
 const ASK_AGAIN_MS = 30_000;
 
 export interface EndOrderPorts {
@@ -21,35 +20,55 @@ export interface EndOrderPorts {
 }
 
 export class EndOrder {
-  private works = false;
-  private refusedAt: number | undefined;
-  private asking: Promise<boolean> | undefined;
+  /** One proof for each number: a container started with a number of its own allows 800 and refuses 500, which lies below it. */
+  private readonly proofs = new Map<number, Proof>();
 
   constructor(private readonly ports: EndOrderPorts) {}
 
   /** What goes before a ferret's command. */
   async ferret(): Promise<readonly string[]> {
-    return (await this.usable()) ? endOrderPrefix(END_ORDER.ferret) : [];
+    return await this.prefix(END_ORDER.ferret);
   }
 
   /** What goes before the shell of a terminal a person opened. */
   async person(): Promise<readonly string[]> {
-    return (await this.usable()) ? endOrderPrefix(END_ORDER.person) : [];
+    return await this.prefix(END_ORDER.person);
   }
 
-  private async usable(): Promise<boolean> {
-    if (this.ports.platform !== 'linux') return false;
-    if (this.works) return true;
+  private async prefix(number: number): Promise<readonly string[]> {
+    if (this.ports.platform !== 'linux') return [];
+    let proof = this.proofs.get(number);
+    if (proof === undefined) {
+      proof = new Proof(endOrderPrefix(number), this.ports);
+      this.proofs.set(number, proof);
+    }
+    return (await proof.works()) ? endOrderPrefix(number) : [];
+  }
+}
+
+/** Whether one prefix works here, asked around `true`. */
+class Proof {
+  private proven = false;
+  private refusedAt: number | undefined;
+  private asking: Promise<boolean> | undefined;
+
+  constructor(
+    private readonly wrap: readonly string[],
+    private readonly ports: EndOrderPorts,
+  ) {}
+
+  async works(): Promise<boolean> {
+    if (this.proven) return true;
     if (this.refusedAt !== undefined && this.ports.now() - this.refusedAt < ASK_AGAIN_MS) return false;
     // Starts that come together share one question.
     this.asking ??= this.ports.commands
-      .execute(PROBE)
+      .execute([...this.wrap, 'true'])
       .then(
         result => result.code === 0,
         () => false,
       )
       .then(works => {
-        this.works = works;
+        this.proven = works;
         this.refusedAt = works ? undefined : this.ports.now();
         return works;
       })
