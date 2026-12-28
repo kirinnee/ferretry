@@ -38,14 +38,16 @@ const named = (need: ProjectNeed | undefined): readonly ProjectNeedItem[] | unde
 
 /**
  * The strip's items. Every offered source is one of four (ready, failed, hidden, loading): a ready zero and a hidden source
- * draw nothing, a loading one says it is checking, a failed one says it could not check (beside the last count it knew), and
+ * draw nothing, a loading one draws nothing yet (it appears once, when it has something), a failed one says it could not check (beside the last count it knew), and
  * a ready count is a button. No items at all means every offered source is ready and zero, and the strip is not on the page.
  */
 export const needItems = (offered: readonly NeedKind[], reading: NeedsReading): readonly NeedItem[] =>
   offered.flatMap((id): readonly NeedItem[] => {
     const source = reading[id] ?? { state: 'loading' as const };
     if (source.state === 'hidden') return [];
-    if (source.state === 'loading') return [{ id, note: `Checking ${SOURCE_WORDS[id]}…` }];
+    // A source that has not answered draws NOTHING: a box that said "Checking PRs… Checking asks…" came and went while the page filled
+    // and moved everything under it twice. What it finds appears once, when it is there.
+    if (source.state === 'loading') return [];
     if (source.state === 'failed') {
       const last = counted(id, source.last);
       const rows = named(source.last);
