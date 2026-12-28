@@ -36,7 +36,6 @@ const ActionSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('form'), fields: z.array(FieldSchema) }),
 ]);
-export type WholeAction = z.infer<typeof ActionSchema>;
 
 const ReplySchema = z.object({
   at: z.string(),
@@ -111,7 +110,7 @@ export const READ_FIRST = 'Read it whole first: an answer has a consequence.';
 
 declare const masked: unique symbol;
 /** A text the redaction door returned. */
-export type Masked = string & { readonly [masked]: true };
+type Masked = string & { readonly [masked]: true };
 type Clean = (text: string) => Promise<string>;
 
 interface MaskedOption {
