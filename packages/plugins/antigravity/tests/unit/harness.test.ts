@@ -140,25 +140,8 @@ async function fixture(
         ...(options.binary === null ? {} : { binary: options.binary ?? FAKE_AGY }),
       },
     },
-    start(program, args, spawnOptions) {
+    start(program, _args, spawnOptions) {
       starts.push({ program, options: spawnOptions });
-      // agy's own `usage` command: it answers at once, with the text the case names, or fails.
-      if (args[0] === 'usage')
-        return {
-          pid: 12346,
-          stdout: new ReadableStream({
-            start: controller => {
-              if (options.usageText !== undefined) controller.enqueue(new TextEncoder().encode(options.usageText));
-              controller.close();
-            },
-          }),
-          stderr: new ReadableStream({ start: controller => controller.close() }),
-          write: () => undefined,
-          kill: () => undefined,
-          exited: Promise.resolve(options.usageText === undefined ? 1 : 0),
-          pipes: [],
-          closePipes: () => undefined,
-        };
       return {
         pid: 12345,
         stdout: new ReadableStream({ start: controller => controller.close() }),
@@ -185,6 +168,16 @@ async function fixture(
           stderr: '',
         };
       if (program === LOCAL_AGY) return { exitCode: 0, signal: null, stdout: 'agy 1.5.7\n', stderr: '' };
+      // agy's own `usage` command (the kernel's run): it answers at once, with the text the case names, or fails.
+      if (args[0] === 'usage') {
+        starts.push({ program, options: spawnOptions });
+        return {
+          exitCode: options.usageText === undefined ? 1 : 0,
+          signal: null,
+          stdout: options.usageText ?? '',
+          stderr: '',
+        };
+      }
       // The real spawn port throws when the program does not exist (a configured path that is gone); so does this stand-in.
       throw new Error(`spawn ${program} ENOENT`);
     },
