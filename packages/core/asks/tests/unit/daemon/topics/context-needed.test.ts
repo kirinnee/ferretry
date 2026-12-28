@@ -120,12 +120,12 @@ describe('an item that asks says first what it is about', () => {
     const read = await topics.readAgenda(old.id as never, { existing: false });
     expect(read?.agenda.whereWeAre).toBe(`${long}\n\nPick one.`);
     const { newTopic: _made, ...rest } = item;
-    const put = async (next: object, who: object) =>
-      await send('PUT', `/v1/agendas/${old.id}`, who, {
+    const put = async (next: object, stillTrue: readonly string[]) =>
+      await send('PUT', `/v1/agendas/${old.id}`, agentIn(LEAD), {
         ...{ etag: read?.etag, item: { ...rest, topic: old.topic, ...next } },
-        stillTrue: ['overview', 'now', 'options', 'recommendation'],
+        stillTrue: ['overview', 'options', 'recommendation', ...stillTrue],
       });
-    expect(sentence(await put({ title: 'The door' }, agentIn(LEAD)))).toStartWith('now has ');
-    expect((await put({ now: `${CONTEXT}\n\nPick a colour.` }, agentIn(LEAD))).status).toBe(200);
+    expect(sentence(await put({ title: 'The door' }, ['now']))).toStartWith('now has ');
+    expect(jsonBody(await put({ now: `${CONTEXT}\n\nPick a colour.` }, []))).toMatchObject({ changed: true });
   });
 });
