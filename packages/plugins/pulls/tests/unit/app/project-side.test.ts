@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test';
+import { ensureDom } from '@ferretry/app/testing';
 import { ferretQuoteOf, withQuote } from '../../../app/features/compose/quote.ts';
+
+// These rows need a page's window; alone, no other file has made one yet.
+ensureDom();
 
 describe('a quote with where it is from', () => {
   const PULL = { repo: 'octo/demo', number: 9 };

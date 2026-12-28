@@ -121,7 +121,9 @@ describe('fy tidy', () => {
     expect(await t.verb('tidy', { yes: true })).toBe(1);
     expect(t.out[0]).toContain('&F1  A throwaway task — FAILED: the task is gone');
     expect(t.out[0]).toContain('closed 1 ask(s); 1 failed.');
-    expect(t.calls.at(-1)?.init?.body).toMatchObject({ note: 'tidy: the board is opt-in and this only tracked work' });
+    expect(t.calls.at(-1)?.init?.body).toMatchObject({
+      note: 'tidy: the board is off here and this only tracked work',
+    });
   });
   test('a failed ask close is said beside its reference, and the exit is not clean', async () => {
     const t = run({

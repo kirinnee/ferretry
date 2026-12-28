@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
+  DESIGN_LIMITS,
   type DesignContent,
   type DesignMissingAnswer,
   DesignMissingAnswerSchema,
@@ -17,13 +18,20 @@ import {
   DesignWriteAnswerSchema,
   type DesignWriteRequest,
   formatTaskRef,
-  NO_PICTURES_YET,
-  pictureLines,
+  pictureFault,
+  pictureTypeOf,
   type TaskId,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
-import { type DesignFolderReading, type FolderFile, PAGES_FILE, pagesYaml, readDesignFolder } from './design-folder.ts';
+import {
+  type DesignFolderReading,
+  type FolderFile,
+  PAGES_FILE,
+  pagesYaml,
+  pictureType,
+  readDesignFolder,
+} from './design-folder.ts';
 import { refuse } from './errors.ts';
 import type { BoardOutput } from './ports.ts';
 
@@ -102,21 +110,11 @@ export interface DesignDeps {
   readonly output: BoardOutput;
   readonly disk: DesignDisk;
   readonly binary: string;
-  /** Set where the app draws the pictures of a design: until then one with a picture is refused. */
-  readonly picturesShown?: true;
 }
 
 const TEXT = /(?:\.md|^pages\.yaml)$/u;
 const shaOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const pagesWord = (count: number): string => `${String(count)} page${count === 1 ? '' : 's'}`;
-/** What the ending of a picture says it is; the daemon looks at its bytes. */
-const pictureType = (path: string): DesignPicture['type'] | undefined => {
-  const ending = /\.([a-z]+)$/iu.exec(path)?.[1]?.toLowerCase();
-  if (ending === 'jpg') return 'jpeg';
-  return ending === 'png' || ending === 'jpeg' || ending === 'webp' || ending === 'gif' || ending === 'svg'
-    ? ending
-    : undefined;
-};
 
 export class DesignController {
   constructor(private readonly deps: DesignDeps) {}
@@ -272,24 +270,26 @@ export class DesignController {
     const texts = new Map<string, string>();
     for (const file of folder.files)
       if (TEXT.test(file.path)) texts.set(file.path, new TextDecoder().decode(await folder.read(file.path)));
-    if (this.deps.picturesShown !== true) this.refusePictures(path, folder.files, texts);
     const reading = readDesignFolder(folder.files, texts, task);
     for (const warning of reading.warnings) this.deps.output.diagnostic(`note: ${warning}`);
-    if (reading.faults.length > 0)
-      refuse([`${path} is not ready, nothing was sent:`, ...reading.faults.map(fault => `  ${fault}`)].join('\n'));
+    const faults = [...reading.faults, ...(await this.pictureFaults(folder, reading.pictures))];
+    if (faults.length > 0)
+      refuse([`${path} is not ready, nothing was sent:`, ...faults.map(fault => `  ${fault}`)].join('\n'));
     return { folder, reading };
   }
 
-  /** Every place at once: the files that are pictures, and the lines of the pages that show one. */
-  private refusePictures(path: string, files: readonly FolderFile[], texts: ReadonlyMap<string, string>): void {
-    const places = [
-      ...files.flatMap(file => (pictureType(file.path) === undefined ? [] : [file.path])),
-      ...[...texts].flatMap(([file, text]) =>
-        file === PAGES_FILE ? [] : pictureLines(text).map(line => `${file}:${String(line)}`),
-      ),
-    ];
-    if (places.length > 0)
-      refuse([`${path} is not ready, nothing was sent. ${NO_PICTURES_YET}`, ...places.map(at => `  ${at}`)].join('\n'));
+  /** What only the bytes say: a picture that is cut off, or another kind than its name says. One that is too large has its fault already. */
+  private async pictureFaults(folder: DesignFolder, pictures: readonly string[]): Promise<readonly string[]> {
+    const small = new Set(folder.files.flatMap(file => (file.bytes <= DESIGN_LIMITS.pictureBytes ? [file.path] : [])));
+    const faults: string[] = [];
+    for (const path of pictures.filter(each => small.has(each))) {
+      const bytes = await folder.read(path);
+      const [named, type] = [pictureType(path), pictureTypeOf(bytes)];
+      const fault =
+        pictureFault(bytes) ?? (type === named ? undefined : `this file is ${type ?? ''}: give it that ending`);
+      if (fault !== undefined) faults.push(`${path}: ${fault}`);
+    }
+    return faults;
   }
 
   private said(answer: DesignWriteAnswer, flags: DesignFlags, line: string): void {

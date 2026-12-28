@@ -404,8 +404,8 @@ export interface AnsweredAsk {
 }
 
 /**
- * What the opt-in rule reads to decide whether a ferret may make a task (`opt-in.ts`, docs/board.md § The board is
- * opt-in): each board's switch, its name, and the caller's own answered asks.
+ * What the opt-in rule reads to decide whether a ferret may make a task (`opt-in.ts`, docs/board.md § A project's board is on
+ * unless you turn it off): each board's switch, its name, and the caller's own answered asks.
  */
 export interface BoardOptIn {
   /** Whether the project's board is switched on. A switch that cannot be read throws; the rule reads that as off. */

@@ -574,6 +574,7 @@ export { absoluteTime, relativeTime, statusLabel } from './shared/time-labels.ts
 export {
   viewerClock,
   type ViewerClock,
+  viewerHour,
   viewerizeUtcStamps,
   viewerTime,
   viewerZoneLabel,

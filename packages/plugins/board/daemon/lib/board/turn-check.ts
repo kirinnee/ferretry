@@ -11,8 +11,8 @@ import { BoardError } from './errors.ts';
  * no focus task in an open lane, the ferret gets ONE queued message telling it to make one, or to record
  * why not with `fy task skip "<why>"`.
  *
- * - **Only where the board is on** (`board-switch.ts`). The board is opt-in, so a ferret on a board that is
- *   off has nothing to be told: most work needs no task.
+ * - **Only where the board is on** (`board-switch.ts`). A ferret on a board the owner turned off has
+ *   nothing to be told, and one from before boards were on by default is not told off for that work.
  * - **Evidence, not inference.** Only the turn's own tool calls count. A read-only turn (questions,
  *   research, a plan) never triggers it, however long.
  * - **At most once an hour per session.** The send id carries the hour, so a turn end observed twice (a

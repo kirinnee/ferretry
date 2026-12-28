@@ -1,6 +1,6 @@
 /** Account facts and the API on an account's behalf: the path allow-list, and removal that deletes keys first. */
 import { ApiError } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
+import { MAX_PICTURE_BYTES, milliseconds, readPicture } from '@ferretry/std';
 import {
   GIT_ACCOUNT_CODES,
   GIT_JOB_LOG_DEFAULT_BYTES,
@@ -18,8 +18,10 @@ import {
   type GitProvider,
   type GitApiAnswer,
   type GitApiCall,
+  type GitFileRef,
   type GitJobLog,
   type GitJobRef,
+  type GitPicture,
   type GitRunResult,
   type GhRow,
   type GitRunSpec,
@@ -216,6 +218,42 @@ export class GitAccountsService {
     if (answer.status === 401 || answer.status === 403)
       throw new ApiError(403, 'GitHub would not show that log to this account', GIT_ACCOUNT_CODES.providerRefused);
     throw new ApiError(502, 'GitHub could not give that log', GIT_ACCOUNT_CODES.providerRefused);
+  }
+
+  /** One picture at one commit (see `GitAccountsApi.picture`): the address is built here, and only a picture leaves. */
+  async picture(id: GitAccountId, file: GitFileRef): Promise<GitPicture> {
+    const plain = /^[A-Za-z0-9._-]{1,100}$/u;
+    const dots = (part: string): boolean => part === '' || part === '.' || part === '..';
+    const parts = file.path.split('/');
+    if (
+      !plain.test(file.owner) ||
+      !plain.test(file.repo) ||
+      dots(file.owner) ||
+      dots(file.repo) ||
+      file.path.length > 4096 ||
+      parts.some(dots) ||
+      !file.path.isWellFormed() ||
+      !/^[0-9a-f]{40,64}$/u.test(file.commit)
+    )
+      throw new ApiError(403, 'that is not a file Git accounts reads', GIT_ACCOUNT_CODES.invalidRequest);
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    const epoch = this.#epochOf(id);
+    const token = await this.#tokenOf(id);
+    const answer = await this.http.fileBytes({
+      url: `${forge.apiBase}/repos/${file.owner}/${file.repo}/contents/${parts.map(encodeURIComponent).join('/')}?ref=${file.commit}`,
+      bearer: token,
+      maxBytes: MAX_PICTURE_BYTES,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
+    });
+    if (answer.status === 200) {
+      if (answer.bytes === undefined) return { kind: 'too_large' };
+      const read = readPicture(answer.bytes);
+      return read.kind === 'picture' ? { ...read, bytes: answer.bytes } : read;
+    }
+    if (answer.status === 404) return { kind: 'absent' };
+    if (answer.status === 401 || answer.status === 403)
+      throw new ApiError(403, 'GitHub would not show that file to this account', GIT_ACCOUNT_CODES.providerRefused);
+    throw new ApiError(502, 'GitHub could not give that file', GIT_ACCOUNT_CODES.providerRefused);
   }
 
   /** The one PUT there is: a pull request's merge. Owner, name and sha are checked here, so no other path can be built. */

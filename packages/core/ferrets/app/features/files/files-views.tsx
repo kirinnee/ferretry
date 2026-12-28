@@ -16,16 +16,24 @@
 
 import { CornerLeftUp, FileText, Folder, Link2Off, Lock, RefreshCw, X } from 'lucide-react';
 import { useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { Loading as LoadingMark, trustedHighlight } from '@ferretry/app/ui';
+import { isPicturePath } from '@ferretry/std';
+import {
+  DiffLines,
+  DiffViewBar,
+  Loading as LoadingMark,
+  trustedHighlight,
+  useDiffView,
+  useSplitRoom,
+} from '@ferretry/app/ui';
 import {
   baseName,
+  diffHunks,
   entryRefusal,
   formatBytes,
   inertMasks,
   isMarkdownPath,
   joinRel,
   parentRel,
-  renderableDiffLines,
   sortFsEntries,
   statusChip,
   type ParsedDiff,
@@ -37,7 +45,6 @@ import {
   type FileLineSelection,
   type OpenFileTab,
 } from './files-tab-model.ts';
-import { highlightDiffRows } from './diff-syntax.ts';
 import { RichFilePreview, richFileKind } from './rich-file-preview.tsx';
 import type { FilesScope } from './scope.ts';
 import { langFromPath, useHighlight, WorkProse } from './seams.tsx';
@@ -244,54 +251,25 @@ export const BrowseList = ({ listing, dir, changes, onEnter, onOpenFile }: Brows
   );
 };
 
-/** `lang` (a highlighter id) colours the code of each row by syntax; none leaves the text plain. */
-export const DiffBody = ({ parsed, lang }: { parsed: ParsedDiff; lang?: string | undefined }) => {
-  const lines = useMemo(() => renderableDiffLines(parsed), [parsed]);
-  const highlight = useHighlight(lang);
-  const markup = useMemo(() => highlightDiffRows(lines, lang, highlight), [lines, lang, highlight]);
-  // Both number columns are as wide as the largest number any row carries (never narrower than four digits).
-  const digits = lines.reduce(
-    (most, line) => Math.max(most, String(Math.max(line.oldNo ?? 0, line.newNo ?? 0)).length),
-    4,
-  );
+/** Whether a changed file can be drawn, before and after: Markdown or a picture, by its name. */
+export const isDrawable = (path: string): boolean => isMarkdownPath(path) || isPicturePath(path);
+
+/** What a ferret changed in one file, in the app's one diff view: the same choices as a pull request's. */
+export const DiffBody = ({ parsed, path }: { parsed: ParsedDiff; path: string }) => {
+  const { notes, hunks } = useMemo(() => diffHunks(parsed), [parsed]);
+  const { split, wrap } = useDiffView();
+  const { box, room } = useSplitRoom(false);
   return (
-    <div className="kt-fs-code scroll-thin">
-      <div className="kt-fs-diff" style={{ '--kt-fs-digits': digits } as CSSProperties}>
-        {lines.map((line, at) => {
-          const html = markup[at] ?? null;
-          const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : '';
-          const isRow = line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx';
-          return (
-            <div
-              // Old/new line numbers plus the kind address a diff row exactly; the
-              // original keyed on array position, which reshuffles on a reload.
-              key={`${line.kind}:${line.oldNo ?? ''}:${line.newNo ?? ''}:${line.text}`}
-              className="kt-fs-diff-line"
-              data-kind={line.kind}
-            >
-              {isRow && (
-                <>
-                  <span className="kt-fs-gutter" aria-hidden="true">
-                    {line.oldNo ?? ''}
-                  </span>
-                  <span className="kt-fs-gutter" aria-hidden="true">
-                    {line.newNo ?? ''}
-                  </span>
-                </>
-              )}
-              {isRow && <span className="kt-fs-sign">{sign}</span>}
-              {html === null || line.text === '' ? (
-                // An empty row always holds a space, so copying a diff keeps its blank lines (inside a string or comment too).
-                <span className="kt-fs-diff-text">{line.text || ' '}</span>
-              ) : (
-                // The highlighter's own escaped markup, split per line (diff-syntax.ts); plain rows never reach here.
-                // biome-ignore lint/security/noDangerouslySetInnerHtml: highlighter output only, through the trusted-types policy
-                <span className="kt-fs-diff-text" dangerouslySetInnerHTML={{ __html: trustedHighlight(html) }} />
-              )}
-            </div>
-          );
-        })}
+    <div className="kt-fs-diff" ref={box}>
+      <div className="kt-fs-diff-bar">
+        <DiffViewBar drawable={isDrawable(path)} room={room} />
       </div>
+      {notes.map(note => (
+        <div className="kt-fs-diff-note" key={note}>
+          {note}
+        </div>
+      ))}
+      <DiffLines hunks={hunks} lang={langFromPath(path)} path={path} split={split && room} wrap={wrap} />
     </div>
   );
 };
