@@ -30,6 +30,8 @@ export interface ItemRoundProps {
   readonly children?: ReactNode;
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
   readonly plan?: PlanOnPage | undefined;
+  /** Given the place at the foot of the design's pages for the item's answers (`ItemPartsProps.onActions`). */
+  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
   /** The item is a ferret's own (no Request, not a right the program asks): its own tabs may draw illustrations (`ItemPartsProps.illustrations`). */
   readonly illustrations?: boolean | undefined;
 }
@@ -143,6 +145,7 @@ function Parts({
   onRefresh,
   children,
   plan,
+  onActions,
   renderTopicTab,
   topicPages,
   topicComing,
@@ -158,6 +161,7 @@ function Parts({
   return (
     <ItemParts
       daemon={runtime.connection.daemonId}
+      onActions={onActions}
       plan={plan}
       illustrations={illustrations}
       read={read}

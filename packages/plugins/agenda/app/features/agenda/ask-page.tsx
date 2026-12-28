@@ -33,7 +33,7 @@ import {
 } from 'react';
 import { useRequestComing, useRequestHeld, useRequestOnScreenTitle, viewerClock } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
   AGENDA_CONVERSATION_SLOT,
   AGENDA_ITEM_WORK_SLOT,
@@ -129,7 +129,7 @@ import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
-import { AfterLine, type AskChoice, AskNeed, choicesStandAlone } from './ask-need.tsx';
+import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
@@ -556,6 +556,8 @@ export function AskPage({
     planPage?.tabs.some(isPlanCopy) === true,
     useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT),
   );
+  /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
+  const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),
@@ -1141,6 +1143,18 @@ export function AskPage({
       wordy: answers.some(answer => answer.needsText),
     });
   const inDock = onBox;
+  /** An answer that wants words typed first keeps its field, so it stays in the item. */
+  const mayStandAtFoot =
+    open &&
+    !onBox &&
+    !itemAnswers &&
+    match === undefined &&
+    planOn?.plan.kind === 'design' &&
+    readyRound?.action.type === 'choice';
+  /** The answers of a design stand at the foot of its pages, in sight while they are read, for as long as those pages offer a place. */
+  const atFoot = mayStandAtFoot ? footPlace : null;
+  /** The buttons are elsewhere: the item says what each answer means. */
+  const asWords = inDock || atFoot !== null;
   /** A press that ALLOWS something, or a typed yes: he meets what the question stands on BEFORE the button, never after it. For plain choices "Based on" stays below. */
   const basisFirst = once.basis !== undefined && open && asksSomething && (allows || match !== undefined);
   const changeShown =
@@ -1410,7 +1424,7 @@ export function AskPage({
         becausePrefix={!program}
         // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
         choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
-        asWords={inDock}
+        asWords={asWords}
         disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
         titled={needTitled}
         confirm={
@@ -1427,7 +1441,7 @@ export function AskPage({
                 },
               }
         }
-        note={inDock ? undefined : note}
+        note={asWords ? undefined : note}
         owned={card}
         pressed={phase.kind === 'sending' ? pressed : null}
         whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
@@ -1452,7 +1466,7 @@ export function AskPage({
                 />
               </div>
             ) : null}
-            {program && needBoxDrawn && after !== undefined && !itemAnswers && !choicesStandAlone(choices, inDock) ? (
+            {program && needBoxDrawn && after !== undefined && !itemAnswers && !choicesStandAlone(choices, asWords) ? (
               <AfterLine words={after} />
             ) : null}
           </>
@@ -1543,6 +1557,20 @@ export function AskPage({
       />
     );
   const answersNode = open && shown !== undefined && asksSomething ? needNodeOf('answers') : null;
+  const footAnswers =
+    atFoot === null
+      ? null
+      : createPortal(
+          <div className="fy-ask-at-foot" data-ask-at-foot="">
+            <div className="fy-ask-at-foot__note">{note}</div>
+            <AskChoices
+              choices={choices}
+              disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
+              pressed={phase.kind === 'sending' ? pressed : null}
+            />
+          </div>,
+          atFoot,
+        );
 
   return (
     // Escape closes the page, unless a field in it has the focus.
@@ -1726,6 +1754,7 @@ export function AskPage({
                 <ItemRound
                   illustrations={ferretsOwn}
                   onRefresh={() => setRoundTurn(turn => turn + 1)}
+                  onActions={mayStandAtFoot ? setFootPlace : undefined}
                   plan={planOn}
                   read={readyRound}
                   runtime={runtime}
@@ -1805,6 +1834,7 @@ export function AskPage({
           </AddressesStay>
         </AskReferences>
       </article>
+      {footAnswers}
       {deck === undefined ? null : <DeckReporter deck={deck} id={id} later={deckLater} version={seenVersion} />}
       {drawsComposer && slot !== undefined ? (
         <div className="fy-ask-reply" data-ask-reply="" inert={still} onKeyDownCapture={pauseEnter}>
