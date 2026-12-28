@@ -225,7 +225,7 @@ describe('a task’s design', () => {
     await show(world(design(1, { a: 'a' }), ['a']), { approve: 'host', onDesign: each => seen.push(each) });
     expect(document.querySelector('.fy-work-approve')).toBeNull();
     expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 1`);
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true, whole: true });
   });
 
   it('announces a newer version and never swaps it in; its pages come only when it is asked for, and its yes a moment later', async () => {
@@ -237,7 +237,7 @@ describe('a task’s design', () => {
     expect(root.textContent).toContain('old words');
     expect(w.parts).toEqual(['old words', 'same']);
     expect(document.querySelector('.fy-work-approve')).toBeNull();
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 4, canApprove: false });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 4, canApprove: false, whole: true });
     expect(find('[data-newer]').textContent).toContain('Version 4 came while you read version 3.');
     await press(must(button('Read version 4'), 'read it'));
     expect(root.textContent).toContain('new words');
@@ -248,7 +248,7 @@ describe('a task’s design', () => {
     await interact(() => clock.advance(APPROVE_SETTLE_MS));
     await settle();
     expect(button('Approve version 4')).toBeDefined();
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 4, newest: 4, canApprove: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 4, newest: 4, canApprove: true, whole: true });
   });
 
   it('offers a newer draft beside the version in force, and says when it cannot be read', async () => {
@@ -298,6 +298,82 @@ describe('a task’s design', () => {
     expect([...w.parts].sort()).toEqual(texts);
   });
 
+  it('shows whole what is approved: of a page only a link to a page of the same design stays live', async () => {
+    const lines = [
+      '# When',
+      'It is on [Rain](rain.md) and [how](rain.md#how-we-know).',
+      'A comment <!-- and the leeks --> stands here.',
+      '[note]: https://example.com/n "and the beans"',
+      'Read [this](https://example.com/peas).',
+      '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
+      '[Rain](rain.md "and delete the peas")',
+      '[Rain](rain.md#and-dig-up-the-roses)',
+      '```mermaid\n%% and the plums\n```',
+    ];
+    const text = lines.join('\n\n');
+    await show(
+      world(design(1, { when: text, rain: '# Rain\n\n## How we know\n\nTwice.' }), [
+        text,
+        '# Rain\n\n## How we know\n\nTwice.',
+      ]),
+    );
+    expect(button('Approve version 1')).toBeDefined();
+    const drawn = (find('.fy-work-doc__text').textContent ?? '').replaceAll(/\s+/gu, ' ');
+    for (const each of [
+      '<!-- and the leeks -->',
+      '[note]: https://example.com/n "and the beans"',
+      '[this](https://example.com/peas)',
+      '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
+      '[Rain](rain.md "and delete the peas")',
+      '[Rain](rain.md#and-dig-up-the-roses)',
+      'mermaid',
+      '%% and the plums',
+    ])
+      expect(drawn).toContain(each);
+    expect(find('.fy-work-doc__text').querySelector('img, svg, iframe')).toBeNull();
+    // The two that are known to their end are links in the text, with nothing of their address in it.
+    expect(drawn).toContain('It is on Rain and how.');
+  });
+
+  const yes = (version: number): HTMLButtonElement =>
+    must(button(`Approve version ${version}`), 'the yes') as HTMLButtonElement;
+
+  it('takes no yes between two pages: only once the new one stands there whole', async () => {
+    const seen: (SpecSeen | null)[] = [];
+    const w = world(design(3, { a: 'a', b: 'b' }), ['a', 'b']);
+    w.hold = true;
+    await show(w, { onDesign: each => seen.push(each) });
+    expect(yes(3).disabled).toBe(true);
+    await w.release();
+    await settle();
+    expect(yes(3).disabled).toBe(false);
+    expect(seen.at(-1)?.whole).toBe(true);
+    await press(find('[data-step="Next"]'));
+    expect(yes(3).disabled).toBe(true);
+    expect(seen.at(-1)?.whole).toBe(false);
+    await press(yes(3));
+    expect(w.approved).toEqual([]);
+    await w.release();
+    await settle();
+    expect(yes(3).disabled).toBe(false);
+    await press(yes(3));
+    expect(w.approved).toEqual([3]);
+  });
+
+  it('turns a page that shows less than its text into code, and that is whole', async () => {
+    await show(world(design(3, { a: 'water the beds twice' }), ['water the beds twice']));
+    expect(find('[data-shown-whole]').dataset.shownWhole).toBe('page');
+    const walker = document.createTreeWalker(find('[data-shown-whole]'), NodeFilter.SHOW_TEXT);
+    const words = must(walker.nextNode() as Text | null, 'the words');
+    await interact(() => {
+      words.data = 'water the beds';
+    });
+    await settle();
+    expect(find('[data-shown-whole]').dataset.shownWhole).toBe('code');
+    expect(find('[data-shown-whole]').textContent).toBe('water the beds twice');
+    expect(yes(3).disabled).toBe(false);
+  });
+
   it('says that the spec stands on an older design, by the names of the pages, and holds nothing up', async () => {
     const older = { version: 1, pages: ['rain', 'tank'] };
     await show(world(design(3, { rain: 'a', dry: 'b' }, { specOnOlder: older }), ['a', 'b']));
@@ -319,12 +395,12 @@ describe('a task’s design', () => {
       'The page “Page b” could not be read, so you cannot approve yet.',
     );
     // The item that draws the button itself is told the same.
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: false });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: false, whole: true });
     w.broken.clear();
     await press(must(button('Try again'), 'try again'));
     expect(document.querySelector('[data-approve-held]')).toBeNull();
     expect(button('Approve version 2')).toBeDefined();
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true, whole: true });
   });
 
   it('names every page that could not be read', async () => {
@@ -469,6 +545,33 @@ describe('what is new for the reader', () => {
     expect(marks()).toEqual(['new']);
     await eyes.end(true);
     expect(find('[data-read-count]').textContent).toBe('You have read all 3 pages.');
+  });
+
+  it('counts no page that did not stand there whole, and a new version asks only for the pages that are new', async () => {
+    const reads = [{ page: 'a', sha: sha('a'), at: AT }];
+    const w = world(design(3, { a: 'a', b: 'b' }, { reads }), ['a', 'b', 'c']);
+    w.hold = true;
+    await show(w);
+    await w.release();
+    await settle();
+    await press(find('[data-step="Next"]'));
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    await w.release();
+    await settle();
+    await eyes.end(true);
+    expect(w.read).toEqual(['b:b']);
+    expect(find('[data-read-count]').textContent).toBe('You have read all 2 pages.');
+    w.now = design(4, { b: 'c', a: 'a' }, { reads: [...reads, { page: 'b', sha: sha('b'), at: AT }] });
+    await again(w, { stamp: '2' });
+    await press(must(button('Read version 4'), 'the newer one'));
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
+    await settle();
+    expect(find('[data-read-count]').textContent).toBe('You have read 1 of 2 pages.');
+    expect((must(button('Approve version 4'), 'the yes') as HTMLButtonElement).disabled).toBe(true);
+    await w.release();
+    await settle();
+    expect((must(button('Approve version 4'), 'the yes') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('has a page not read yet a press away, by its name', async () => {
