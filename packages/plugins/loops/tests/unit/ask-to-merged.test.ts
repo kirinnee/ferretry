@@ -41,7 +41,7 @@ const names = (view: ReturnType<typeof buildView>) => view.lanes.map(lane => lan
 describe('the section view', () => {
   test('says the whole time, the longest lane, shares that add to 100, and the three longest waits', () => {
     const view = buildView(facts());
-    expect(view.headline).toBe('1 day 4 h from task to merged. Longest: 22 h in Built.');
+    expect(view.headline).toBe('1 day 4 h from task to merge. Longest: 22 h in Built.');
     expect(view.rows.reduce((sum, row) => sum + row.share, 0)).toBe(100);
     expect(view.rows.reduce((sum, row) => sum + row.ms, 0)).toBe(28 * H);
     expect(view.rows.find(row => row.key === 'doing')?.striped).toBe(false);
@@ -54,7 +54,7 @@ describe('the section view', () => {
   test('the end is the entry into Done: to merged only with no work after the last merge, a closed PR does not count', () => {
     const merged = { number: 7, openedAt: T0 + 6 * H, mergedAt: T0 + 28 * H, state: 'merged' } as const;
     const closed = { number: 6, openedAt: T0 + 3 * H, mergedAt: null, state: 'closed' } as const;
-    expect(buildView(facts({ prs: [closed, merged] })).headline).toStartWith('1 day 4 h from task to merged.');
+    expect(buildView(facts({ prs: [closed, merged] })).headline).toStartWith('1 day 4 h from task to merge.');
     expect(buildView(facts({ prs: [merged, { ...closed, state: 'open' }] })).headline).toStartWith(
       'Open for 1 day 16 h.',
     );

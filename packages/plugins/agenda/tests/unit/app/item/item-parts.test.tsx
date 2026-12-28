@@ -1378,3 +1378,16 @@ describe('an answer being applied keeps the draft (read 5)', () => {
     expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
   });
 });
+
+describe('the item’s own tabs and illustrations', () => {
+  const tabs = [{ id: 'plan', title: 'Plan', body: 'A flow.' }];
+
+  it('a ferret’s own item asks for the page door, one that does not ask draws as plain text', async () => {
+    const asking = await draw(todoRound({ tabs }), { illustrations: true });
+    expect(asking.root.querySelector('[data-item-looked-up] [data-work-illustrations]')).not.toBeNull();
+    await mounted?.unmount();
+    const quiet = await draw(todoRound({ tabs }));
+    expect(quiet.root.querySelector('[data-item-looked-up] [data-work-illustrations]')).toBeNull();
+    expect(quiet.root.textContent).toContain('A flow.');
+  });
+});

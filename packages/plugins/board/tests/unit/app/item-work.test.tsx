@@ -6,6 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, type ReactElement } from 'react';
@@ -154,6 +155,35 @@ describe('the spec tab', () => {
       interact,
     );
     expect(w.approvals).toEqual([{ id: 'F1', version: 2 }]);
+  });
+
+  it('takes no press while the text does not stand on the page whole, and takes it once it does', async () => {
+    const w = world([withSpec(2, V2)]);
+    const root = await show(w, { task: 'F1', kind: 'spec' });
+    expect(approve(root)?.disabled).toBe(false);
+    // The text is being read again: what stands there is a stand-in.
+    const reading = document.createElement('span');
+    reading.setAttribute(PENDING_PROSE_ATTRIBUTE, '');
+    await interact(() => root.querySelector('[data-shown-whole]')?.append(reading));
+    await settleUntil(
+      () => approve(root)?.disabled === true,
+      () => 'the button still takes a press',
+      interact,
+    );
+    await interact(() => approve(root)?.click());
+    expect(w.approvals).toEqual([]);
+    await interact(() => reading.remove());
+    await settleUntil(
+      () => approve(root)?.disabled === false,
+      () => 'the button never took a press again',
+      interact,
+    );
+    await interact(() => approve(root)?.click());
+    await settleUntil(
+      () => w.approvals.length === 1,
+      () => 'no press',
+      interact,
+    );
   });
 
   it('says beside Approve, for a make task only, the real stops of rounds and nothing about money (as the task page and the agenda ask do)', async () => {

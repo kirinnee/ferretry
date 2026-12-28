@@ -40,6 +40,7 @@ import {
 } from '../../../shell.ts';
 import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
+import { PlanFirst, PlanPages } from '../plan-pages.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
@@ -101,6 +102,11 @@ export interface ItemPartsProps {
   readonly plan?: PlanOnPage | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
+  /**
+   * The item's own tabs may DRAW a diagram, a chart or an inline picture. Only an item a ferret raised for itself says so: in an item of the
+   * program ("Approve the plan") the tab's words are what the person says yes to, so a code block stands there as the code it is.
+   */
+  readonly illustrations?: boolean | undefined;
 }
 
 /** A topic's page the item itself does not name: a colon cannot be in a tab id, so it never takes one of the item's. */
@@ -287,6 +293,7 @@ export function ItemParts({
   topicPages = [],
   topicComing = false,
   plan,
+  illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
   const base = useId();
@@ -294,6 +301,9 @@ export function ItemParts({
   /** The group whose small list of pages is open, and the page last read in each group. */
   const [listed, setListed] = useState<string | undefined>();
   const [lastRead, setLastRead] = useState<Record<string, string>>({});
+  /** The pages of a plan's own copy that stood here whole, by item and tab: the next item's plan has pages of the same names. */
+  const [readPages, setReadPages] = useState<ReadonlySet<string>>(new Set());
+  const pageKey = (id: string): string => `${read.id}:${id}`;
   const written = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   // The Board's view shows the whole document in one tab, so only the first page of the item's own copy keeps its place in the row.
   const copies = plan === undefined ? [] : written.filter(isPlanCopy);
@@ -354,6 +364,17 @@ export function ItemParts({
       setListed(how === 'press' ? group.name.toLowerCase() : undefined);
     } else setListed(undefined);
   };
+  // The yes is held for a text on another tab than the one that is open.
+  const planTab = byPanel ?? copies[0];
+  const planFirst =
+    plan !== undefined &&
+    !plan.canApprove &&
+    plan.newer === undefined &&
+    read.state === 'open' &&
+    planTab !== undefined &&
+    tab !== undefined &&
+    tab !== byPanel &&
+    !copies.includes(tab);
   if (tabs.length === 0 && !topicComing) return <>{children}</>;
   return (
     <>
@@ -398,11 +419,30 @@ export function ItemParts({
             <PlanTab daemon={daemon} plan={plan} read={read} />
           ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
             // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
-            <ShownWhole key={`${read.id}:${tab.id}`} onShown={plan.onCopy} written={tab.body}>
-              <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
-            </ShownWhole>
+            <>
+              <ShownWhole
+                key={pageKey(tab.id)}
+                onShown={whole => {
+                  plan.onCopy(whole);
+                  if (whole)
+                    setReadPages(held => (held.has(pageKey(tab.id)) ? held : new Set([...held, pageKey(tab.id)])));
+                }}
+                written={tab.body}
+              >
+                <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+              </ShownWhole>
+              <PlanPages
+                onOpen={pick}
+                pages={copies.map(each => each.id)}
+                read={new Set(copies.map(each => each.id).filter(id => readPages.has(pageKey(id))))}
+              />
+            </>
           ) : tab.kind === 'own' ? (
-            <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+            <WorkProse
+              docKey={`agenda:${read.id}:tab:${tab.id}`}
+              text={tab.body}
+              {...(illustrations ? { illustrations } : {})}
+            />
           ) : tab.kind === 'unknown' ? (
             <p className="fy-item__line" data-item-unknown="" role="status">
               Update the app to see this page.
@@ -413,6 +453,7 @@ export function ItemParts({
           ) : (
             <WorkTab daemon={daemon} read={read} tab={tab} />
           )}
+          {planFirst ? <PlanFirst onOpen={() => pick(planTab.id)} /> : null}
         </div>
       </div>
     </>

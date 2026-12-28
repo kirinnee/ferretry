@@ -50,6 +50,11 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * read. It is required, because the shell's own Markdown is made for a ferret's words. A stable element, or the text is drawn again.
    */
   readonly strangers?: { readonly standIn: ReactNode };
+  /**
+   * The text is a page (a topic or agenda tab, a task's text) that may DRAW what the chat draws: a diagram, a chart, an inline picture.
+   * Conversation lends it a narrower door than the chat's (`render/page-fences.ts`); the shell's own Markdown never draws one. Absent: as before, such a block is code.
+   */
+  readonly illustrations?: boolean;
 };
 
 /** Nothing proved, nothing openable, no fence lent. */

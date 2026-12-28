@@ -863,6 +863,8 @@ export function AskPage({
   const notWanted =
     shown !== undefined &&
     !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
+  /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the plan") shows a code block as code. */
+  const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
@@ -1574,7 +1576,7 @@ export function AskPage({
         </div>
         <AskReferences ferret={subject.from} runtime={runtime}>
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
-          <AddressesStay when={shown !== undefined && !ownTabsDraw(shown, readyRound?.request)}>
+          <AddressesStay when={shown !== undefined && !ferretsOwn}>
             <div className="fy-ask-parts" inert={still}>
               {planOn?.newer === undefined ? null : (
                 <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
@@ -1718,6 +1720,7 @@ export function AskPage({
               )}
               {readyRound === undefined ? null : (
                 <ItemRound
+                  illustrations={ferretsOwn}
                   onRefresh={() => setRoundTurn(turn => turn + 1)}
                   plan={planOn}
                   read={readyRound}
@@ -1814,7 +1817,12 @@ export function AskPage({
           ) : null}
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
-      ) : null}
+      ) : (
+        // No message box here: what the page says at its foot stands at the foot of the item.
+        <div className="fy-ask-foot">
+          <PageStripPlace />
+        </div>
+      )}
     </section>
   );
 }

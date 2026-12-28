@@ -7,7 +7,7 @@ import type { PullPage, ReviewThread } from '../../../contract/index.ts';
 import { CiTab } from '../../../app/features/pr-page/ci-tab.tsx';
 import { Conversation, ENTRY_STEP } from '../../../app/features/pr-page/conversation.tsx';
 import { PullHeader } from '../../../app/features/pr-page/header.tsx';
-import { writtenOut } from '../../../app/features/diff/visible-text.tsx';
+import { hasControls, writtenOut } from '../../../app/features/diff/visible-text.tsx';
 import { COLLAPSED_CHARS, cutAtGap, SafeProse } from '../../../app/features/pr-page/safe-prose.tsx';
 import { ThreadCard } from '../../../app/features/threads/thread-card.tsx';
 
@@ -166,6 +166,15 @@ describe('what the chat’s own reader is given of a long text', () => {
     expect(writtenOut('a\u202Eb')).toBe('a⟨U+202E⟩b');
     expect(NO_RAW.test(writtenOut(CONTROLS.repeat(20)))).toBe(false);
     expect(writtenOut('\u200B'.repeat(150))).toEndWith('⟨50 more⟩');
+  });
+
+  it('knows the letters that carry a message nobody sees, and leaves a joined emoji and a script its joiner', () => {
+    expect(writtenOut('a\u2060b\u2064c\u00ADd\u{E0041}e\u001Bf')).toBe(
+      'a⟨U+2060⟩b⟨U+2064⟩c⟨U+00AD⟩d⟨U+E0041⟩e⟨U+001B⟩f',
+    );
+    for (const whole of ['\u{1F469}\u200D\u{1F467} and \u2764\uFE0F', '\u0646\u200C\u0647', 'one\n\ttwo\r\n', ''])
+      expect(writtenOut(whole)).toBe(whole);
+    expect([hasControls('plain'), hasControls('caf\u00E9'), hasControls('a\u2060b')]).toEqual([false, false, true]);
   });
 });
 

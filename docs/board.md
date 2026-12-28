@@ -603,20 +603,42 @@ line starts like a list item), and only an inline `` `span` `` is code — so an
 never an illustration and never a code block either; it reads as flattened text. The chat's richer reading belongs to Conversation
 ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). The reference grammar's proof-before-link gate
 ([reference-standard.md](reference-standard.md)) is not run here either: this renderer links every well-formed
-`&B`, `&F`, `&I` or `&C` id to its Board path without asking the daemon. The task detail reads top to bottom
-as an agenda item does, with nothing folded:
+`&B`, `&F`, `&I` or `&C` id to its Board path without asking the daemon.
 
-1. the title, with the **summary** as one line under it, then the **Status** ([The task's Status](#the-tasks-status)) when
-   it has one;
-2. **premise** and **context** as two soft tinted blocks, each label above its points (the agenda item's own
-   `Situation` and tokens); a repeated `--premise` / `--context` is one bullet each;
-3. the owner's **ask**, verbatim, with its clarifications (the ask, clarifications, history notes and terms are Markdown too);
-4. **How to test**: a list is drawn as numbered steps, each with a box the owner ticks as they go (on that screen
-   only — a tick is a reminder, never a verdict). Steps keep the number they were written with (a list that
-   starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a sub-heading above the steps
-   that follow, and text before the first step is the lead. The task draws no answer of its own: a spec
-   waiting for its yes is answered on its agenda ([The spec and its yes](#the-spec-and-its-yes));
-5. the **brief**, then the **terms** — and each term is also a dotted tap tip wherever the task's text uses it (every use; Conversation's prose view draws it, so with Conversation off, or while its view loads, the text shows no marks and the Terms table lists them; see [hypermedia.md](hypermedia.md)).
+**Where it opens.** A press on a task (a row of the Tasks panel, a `&F12` in a chat, a topic, the Board) opens it as a tab of its own beside the
+chat. On a phone, or with no chat on screen, it is its own page (`/d/<daemon>/task/<id>`) with Back, and Back brings the Board at the place it was.
+It never lies over another page.
+
+**The top is short and always there** (`app/views/detail/task-page.tsx`): the title with the **summary** as one line under it, the stage, who works on
+it and its open pull request; a question that waits for the owner's answer; then the **premise**, the **context** and the owner's **ask** (verbatim, with its
+clarifications) as small boxes. A repeated `--premise` / `--context` is one bullet each. A box shows two lines where it is wide and three where it is narrow, the rest behind "More"; one that was never
+written is not there.
+
+**Under it, one tab for each thing the task has** (`app/lib/task-tabs.ts`), in this order:
+
+| Tab        | What stands in it                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Task       | its **Status** ([The task's Status](#the-tasks-status)), **How to test** until there is a result, the **brief**, the review rounds and watch (Loops), the **terms** |
+| Spec       | the spec whole, the button for its yes, what changed since this device last read it, its versions                                                                   |
+| Plans      | the parts the spec splits the work into (its `## Plans`), and the tasks made from them                                                                              |
+| Discovery  | how it ended, what was learned, what is settled and what is open                                                                                                    |
+| Result     | what the ferret finished with (its `fy signal done`), what was done, **How to test**                                                                                |
+| Triage     | what triage decided, and the assumptions                                                                                                                            |
+| Related    | the parent, the sub-tasks, dependencies, pull requests and links, questions already answered                                                                        |
+| History    | everything that happened to it, newest first                                                                                                                        |
+| All fields | the rest: number, project, type, priority, dates, files                                                                                                             |
+
+It opens on the tab that matters at its stage: Discovery, Spec, Plans at work (Task when the work is one piece), Result once built. A task that moves on
+while it is read never changes the tab under the reader.
+
+Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
+([agenda.md](agenda.md)). They are made from what the task already holds: nothing is stored twice.
+
+**How to test**: a list is drawn as numbered steps, each with a box the owner ticks as they go (on that screen only — a tick is a reminder, never a
+verdict). Steps keep the number they were written with (a list that starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a
+sub-heading above the steps that follow, and text before the first step is the lead. A **term** is also a dotted tap tip wherever the task's text uses it
+(every use; Conversation's prose view draws it, so with Conversation off, or while its view loads, the text shows no marks and the Terms table lists
+them; see [hypermedia.md](hypermedia.md)).
 
 A good How to test says where to go, what to do and what the owner should see, on which machine and version:
 
@@ -1500,10 +1522,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   when it was (`links.prs[].specVersion`; none reads as version 1), so only a PR of the version that stands can build it. The branch and
   the old PRs stay. Rulings made under the old version are void: the loops plugin reads the spec version (a declared gap until the
   round runner reads it).
-- **Approve in place.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
-  sentences, so a button on the topic page's Decisions row is one line over them. The button itself is a declared gap: it is wired
-  once E16 (#3775, the topic page) lands.
-- **Declared gaps.** The Approve-in-place button waits for E16; a spec yes that
+- **One call for the yes.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
+  sentences. A row of a topic's Decisions names the version and leads to the plan ("Read the plan"): Approve stands only where the text does.
+- **Declared gaps.** A spec yes that
   waits only because the topic had no word is not re-read when the owner later answers `own` (the next write is).
 
 **The topic's word is also the merge grant (D18).** A topic that runs on its own lets the lead holding a task there merge its

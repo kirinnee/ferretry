@@ -161,7 +161,6 @@ it('draws every sign of any text, in both readers', async () => {
 
 it('turns the text into plain code by the look at the page alone, when it was not written for the page', async () => {
   for (const text of [
-    'the bed <!-- and the peas -->',
     '[the peas](https://garden.example)',
     '![the peas](https://garden.example/i.png)',
     'the bed\n\n[peas]: https://garden.example',
