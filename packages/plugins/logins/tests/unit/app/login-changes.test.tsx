@@ -241,6 +241,45 @@ describe('changing a login from its page', () => {
     await view.unmount();
   });
 
+  it('asks ONE question of a Codex Pro login, "how big is this Pro plan?", with three answers, and only of a Pro login', async () => {
+    const pro = (extra: Record<string, unknown> = {}) => {
+      const base = login({ id: 'codex-you', harness: 'codex', harnesses: ['codex'], ...extra });
+      return { ...base, status: { ...base.status, planType: 'pro' } };
+    };
+    let said: unknown;
+    const calls: Call[] = [];
+    const view = await openPage(
+      {
+        [LIST]: () => loginList({ ...pro(), ...(said === undefined ? {} : { codexProSize: said }) } as never),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => staged(call.body),
+        [APPLY]: () => {
+          said = 20;
+          return { outcome: 'applied' };
+        },
+      },
+      calls,
+    );
+    const asked = () => view.container.querySelector('[data-login-codex-size]');
+    expect(asked()?.getAttribute('data-login-codex-size')).toBe('ask');
+    expect(asked()?.textContent).toContain('How big is this Pro plan?');
+    for (const word of ['5x', '20x', 'I do not know']) expect(asked()?.textContent).toContain(word);
+    const answer = (word: string) =>
+      [...(asked()?.querySelectorAll('button, [role="radio"]') ?? [])].find(each => each.textContent === word) ?? null;
+    await click(answer('20x'), 'the answer 20x');
+    await until(() => asked()?.getAttribute('data-login-codex-size') === '20', 'the answer to read 20');
+    expect(calls.filter(call => call.route === STAGE).map(call => call.body)).toEqual([
+      { kind: 'login.codex-size', id: 'codex-you', size: 20 },
+    ]);
+    await view.unmount();
+  });
+
+  it('does not ask a Claude login, nor a Codex login that is not Pro', async () => {
+    const view = await openPage({ [LIST]: loginList(login()), [GRANTS]: OPEN });
+    expect(view.container.querySelector('[data-login-codex-size]')).toBeNull();
+    await view.unmount();
+  });
+
   it('says the mark is held for the owner when someone but the owner turned it on, and keeps it reading off', async () => {
     const view = await openPage({
       [LIST]: loginList(login()),

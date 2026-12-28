@@ -14,7 +14,7 @@
  *     decides who counts; this file asks it).
  *   - Only the kinds that have a login that counts are here: a kind with none draws nothing.
  */
-import { creditSizeOf, quotaTogether, quotaWhen } from './quota-together.ts';
+import { quotaTogether, quotaWhen } from './quota-together.ts';
 import type { LoginView } from './wire.ts';
 
 /** What one credit is, said once for each kind. */
@@ -67,11 +67,11 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
     const mine = rows.filter(row => row.kindId === id);
     if (mine.length === 0) continue;
     const sized = mine.flatMap(row => {
-      const size = creditSizeOf(id, row.size);
+      const size = row.creditSize;
       return size === undefined || row.week === undefined ? [] : [{ row, size, left: (size * row.week) / 100 }];
     });
     const notKnown = mine
-      .filter(row => creditSizeOf(id, row.size) === undefined)
+      .filter(row => row.creditSize === undefined)
       .map(row => ({ id: row.id, name: row.screen.name }));
     const total = sized.reduce((sum, each) => sum + each.size, 0);
     const left = sized.reduce((sum, each) => sum + each.left, 0);

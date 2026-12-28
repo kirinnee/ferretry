@@ -51,6 +51,7 @@ import {
   authorityRefusal,
   CardSwitch,
   AutoMoveControl,
+  CodexSizeControl,
   DisableControl,
   LabelEditor,
   RemoveZone,
@@ -384,6 +385,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         <LabelEditor login={login} machineName={machineName} changes={changes} reload={reload} />
         <DisableControl login={login} machineName={machineName} changes={changes} reload={reload} now={clock} />
         <AutoMoveControl login={login} changes={changes} reload={reload} />
+        <CodexSizeControl login={login} changes={changes} reload={reload} />
       </div>
 
       {daemon !== undefined && usesDrawn ? (

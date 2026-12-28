@@ -549,6 +549,7 @@ function changeKind(change: Exclude<LoginChange, { kind: 'login.signout' }>) {
     case 'login.env':
     case 'login.half':
     case 'login.auto-move':
+    case 'login.codex-size':
       return 'edited' as const;
   }
 }

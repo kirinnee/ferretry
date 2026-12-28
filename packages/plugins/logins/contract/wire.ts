@@ -26,6 +26,7 @@ import { copilotEnvIssues } from './copilot-provider.ts';
 import { opencodeEnvIssues } from './opencode-provider.ts';
 import { LoginRenewalSchema } from './renewal-wire.ts';
 import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
+import { CodexSizeChangeSchema, CodexSizeFileSchema, CodexSizeViewSchema } from './codex-size.ts';
 import {
   malformedSecretReference,
   secretReference,
@@ -522,6 +523,8 @@ export const LoginViewSchema = z.strictObject({
   /** Its spend budget, when it has one (`budget:` in its file). */
   budget: LoginBudgetSchema.optional(),
   allowAutoMove: AllowAutoMoveViewSchema,
+  /** What the person said of a Codex Pro login's size (5 or 20 Plus weeks, or "I do not know"); absent: not asked yet. */
+  codexProSize: CodexSizeViewSchema,
   /** Set by Clone on an empty slot: the machine it was copied from, by the name it gave itself. */
   clonedFrom: NonEmptyStringSchema.optional(),
   /** That machine's daemon id as the copying browser reported it, so a surface can name it by its own label. */
@@ -812,6 +815,7 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('login.enable'), id: NonEmptyStringSchema }),
   AutoMoveChangeSchema,
+  CodexSizeChangeSchema,
 ]);
 export type LoginChange = z.infer<typeof LoginChangeSchema>;
 
@@ -1426,6 +1430,7 @@ export const LoginFileSchema = z.strictObject({
   disabled: LoginDisabledFileSchema.optional(),
   budget: BudgetSchema.optional(),
   allowAutoMove: AllowAutoMoveFileSchema,
+  codexProSize: CodexSizeFileSchema,
   env: LoginEnvSchema.optional(),
   preset: z.string().min(1).max(64).optional(),
   cloudCredential: CloudCredentialReferenceSchema.optional(),

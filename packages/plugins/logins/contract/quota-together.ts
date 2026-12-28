@@ -148,6 +148,8 @@ export interface StatusRow {
   readonly plan: string;
   /** The size of the plan where the program says it ("Plus"), never made up. */
   readonly size?: string;
+  /** What the login is worth in credits (`creditSizeOf`: its plan word, or for a Codex Pro login what its person said); absent: not known. */
+  readonly creditSize?: number;
   readonly counts: boolean;
   readonly week?: number;
   readonly five?: number;
@@ -242,8 +244,16 @@ export const CODEX_PLAN_SIZES: Readonly<Record<string, number>> = { plus: 1 };
  * What one login is worth in CREDITS, the unit a kind is counted in (Claude: 1 credit = one week of Pro; Codex: 1 credit = one week
  * of Plus), from the plan word its own tool or maker states; `undefined` where there is none. A name is never turned into a size.
  */
-export function creditSizeOf(kindId: string, planWord: string | undefined): number | undefined {
+export function creditSizeOf(
+  kindId: string,
+  planWord: string | undefined,
+  proSize?: 5 | 20 | 'unknown',
+): number | undefined {
   const word = planWord?.toLowerCase();
+  // A Codex Pro login is worth what its person said (5 or 20 Plus weeks); with no answer, or "I do not know", it has no size. A refresh
+  // that reads no plan word keeps the answer in force; another plan word that is known ignores it.
+  if (kindId === 'chatgpt' && (word === 'pro' || word === undefined) && proSize !== undefined)
+    return proSize === 'unknown' ? undefined : proSize;
   const table = kindId === 'claude' ? CLAUDE_PLAN_SIZES : kindId === 'chatgpt' ? CODEX_PLAN_SIZES : undefined;
   return table !== undefined && word !== undefined && Object.hasOwn(table, word) ? table[word] : undefined;
 }
@@ -572,8 +582,8 @@ function fiveStopOf(
  * Claude by its plan word, ChatGPT by Plus; `undefined` where its plan does not say). A kind with no bars (another maker's key,
  * whichever program runs it) answers nothing.
  */
-function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'size'>): { readonly size: number | undefined } | undefined {
-  if (row.kindId === 'claude' || row.kindId === 'chatgpt') return { size: creditSizeOf(row.kindId, row.size) };
+function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'creditSize'>): { readonly size: number | undefined } | undefined {
+  if (row.kindId === 'claude' || row.kindId === 'chatgpt') return { size: row.creditSize };
   return undefined;
 }
 
@@ -654,6 +664,9 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         kindId: id,
         plan: block.label,
         ...(planType === undefined ? {} : { size: `${planType.charAt(0).toUpperCase()}${planType.slice(1)}` }),
+        ...(creditSizeOf(id, planType, login.codexProSize) === undefined
+          ? {}
+          : { creditSize: creditSizeOf(id, planType, login.codexProSize) as number }),
         counts: why === undefined,
         ...(why !== undefined || facts.left === undefined ? {} : { week: facts.left }),
         ...(why !== undefined || facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),

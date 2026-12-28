@@ -33,6 +33,10 @@ export function credentialOf(file: LoginFile): Credential {
 /** Every rule that spans two fields, as sentences naming the field; empty when the login is usable. */
 export function credentialIssues(credential: Credential): readonly string[] {
   const issues: string[] = [];
+  if (credential.codexProSize !== undefined && !isKind(credential.harness, 'codex'))
+    issues.push(
+      `"codexProSize" says how big a Codex Pro plan is — this login is for ${harnessName(harnessKey(credential.harness))}`,
+    );
   if (credential.store !== 'environment') {
     for (const field of [
       'env',

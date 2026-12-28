@@ -1110,6 +1110,7 @@ export class FleetCredentialsService {
       ...disabledField(entry.credential.disabled, this.deps.listCache?.now() ?? 0),
       ...budgetField(this.deps.budget?.view(entry.id)),
       ...(this.#marked(entry.id, entry.credential) ? { allowAutoMove: true as const } : {}),
+      ...(entry.credential.codexProSize === undefined ? {} : { codexProSize: entry.credential.codexProSize }),
       ...(entry.credential.clonedFrom === undefined ? {} : { clonedFrom: entry.credential.clonedFrom }),
       ...(entry.credential.clonedFromDaemon === undefined
         ? {}

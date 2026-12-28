@@ -1,10 +1,17 @@
 import { SecretNameSchema } from '@ferretry/core-vault/contract';
+import { milliseconds } from '@ferretry/std';
 import type { LoginId } from '../../contract/index.ts';
 import { LOGINS_CONFIG, LoginChanged, LoginsBudget, LoginsUsedBy } from '../../contract/index.ts';
+import { sweepCodexSizes } from '../lib/changes/codex-size-sweep.ts';
 import { loginChangesPort } from '../lib/changes/port.ts';
 import { LoginChangeService } from '../lib/changes/service.ts';
 import { changeRoutes } from '../lib/routes/changes.ts';
 import { type LoginsFeature, built } from './types.ts';
+
+/** How often the stored Codex Pro sizes are looked at against the plan word last read. */
+const CODEX_SIZE_SWEEP_INTERVAL_MS = 5 * 60_000;
+/** The kernel job that removes a Pro size when another plan word was read. */
+export const CODEX_SIZE_SWEEP_JOB = 'logins.codex-size-sweep';
 
 /**
  * LOGIN CHANGES: Logins OWNS its change routes: add, sign out, disable, enable, label, remove. A change edits this plugin's own
@@ -76,6 +83,25 @@ export default {
     });
     config.watchState(LOGINS_CONFIG, ({ name, state, etag }) => {
       if (name !== undefined) changes.moved(name, etag, state === 'absent');
+    });
+    // A Codex Pro size goes when ANOTHER plan word is really read (one key of the person's own file, its etag; theirs wins).
+    kernel.jobs.add({
+      id: CODEX_SIZE_SWEEP_JOB,
+      schedule: { every: milliseconds(CODEX_SIZE_SWEEP_INTERVAL_MS) },
+      lane: 'worker',
+      run: async () => {
+        const cleared = await sweepCodexSizes({
+          logins: async () => (await built(late.credentials, 'credentials service').list({ settled: true })).logins,
+          state: id => config.fileState(LOGINS_CONFIG, id).state,
+          etag: id => config.etag(LOGINS_CONFIG, id),
+          clear: async (id, ifMatch) =>
+            (await config.write(LOGINS_CONFIG, id, { patch: { codexProSize: undefined } }, { ifMatch })).kind ===
+            'written'
+              ? 'written'
+              : 'refused',
+        });
+        for (const id of cleared) log.info(`logins/${id}.yaml: the Pro size is gone, another plan was read`);
+      },
     });
     return {
       routes: changeRoutes(changes),

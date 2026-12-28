@@ -266,6 +266,52 @@ export function AutoMoveControl({ login, changes, reload }: Omit<PanelProps, 'ma
   );
 }
 
+const PRO_SIZES = [
+  { id: '5', label: '5x' },
+  { id: '20', label: '20x' },
+  { id: 'unknown', label: 'I do not know' },
+] as const;
+
+/**
+ * "How big is this Pro plan?": the ONE question about a Codex Pro login (OpenAI states Pro as 5x or 20x of Plus and nothing a login says
+ * tells which). Three answers, asked once: 5x, 20x, or "I do not know", which keeps the login counted apart and can be changed later
+ * in the same place. It loosens nothing, so it applies at once. Only a Codex login whose plan is Pro is asked.
+ */
+export function CodexSizeControl({ login, changes, reload }: Omit<PanelProps, 'machineName'>) {
+  if (login.harness !== 'codex' || login.status.planType?.toLowerCase() !== 'pro') return null;
+  const said = login.codexProSize;
+  const refusal = authorityRefusal(changes);
+  const say = async (id: string): Promise<void> => {
+    changes.clear();
+    const size = id === 'unknown' ? 'unknown' : id === '20' ? 20 : 5;
+    const result = await changes.apply({ kind: 'login.codex-size', id: login.id, size });
+    if (result.kind === 'applied') await reload();
+  };
+  return (
+    <div className="mt-3 flex flex-col gap-1" data-login-codex-size={said === undefined ? 'ask' : String(said)}>
+      <span className="text-ui font-semibold text-fg">How big is this Pro plan?</span>
+      <span className="text-meta leading-base text-muted">
+        OpenAI says Pro is 5x or 20x a Plus plan. Say which, so its credits are counted with the others; "I do not know"
+        keeps it counted apart, and you can change it here later.
+      </span>
+      <span className={cn('fy-lg-control', (changes.busy || refusal !== null) && 'pointer-events-none opacity-60')}>
+        <Segmented
+          label="Size of the Pro plan"
+          value={said === undefined ? '' : String(said)}
+          options={PRO_SIZES.map(entry => ({ id: entry.id, label: entry.label }))}
+          onChange={id => void say(id)}
+        />
+      </span>
+      {refusal === null ? null : <span className="text-cell leading-base text-muted">{refusal}</span>}
+      {changes.refusal === null ? null : (
+        <p role="status" className="m-0 text-cell leading-base text-warn" data-login-codex-size-note="">
+          {changes.refusal}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Sign out: the harness's own logout. Asks first, with the daemon's own sentence about who else it signs out. */
 export function SignOutZone({ login, machineName, changes, reload }: PanelProps) {
   const [asking, setAsking] = useState(false);

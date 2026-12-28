@@ -33,6 +33,26 @@ const codex = (id: string, plan: string | undefined, used: number, reset: number
   return { ...base, status: { ...base.status, planType: plan } } as LoginView;
 };
 
+describe('a Codex Pro login is worth what its person said', () => {
+  const pro = (id: string, plan: string | undefined, size: 5 | 20 | 'unknown' | undefined) =>
+    ({ ...codex(id, plan, 50, NOW + DAY), ...(size === undefined ? {} : { codexProSize: size }) }) as LoginView;
+  const total = (logins: LoginView[]) => creditsOf(logins, NOW, ZONE)[0];
+  it('counts Pro as 5 or 20 credits (a Plus week each) once said, with a refresh that gives back half of it', () => {
+    expect(total([pro('p5', 'pro', 5)])?.total).toBe(5);
+    expect(total([pro('p20', 'pro', 20)])?.total).toBe(20);
+    expect(total([pro('p5', 'pro', 5), pro('plus', 'plus', undefined)])).toMatchObject({ total: 6, counted: 2 });
+  });
+  it('counts it apart, never guessed, with no answer and with "I do not know"', () => {
+    expect(total([pro('p', 'pro', undefined)])?.total).toBeUndefined();
+    expect(total([pro('p', 'pro', 'unknown')])?.notKnown.map(each => each.id)).toEqual(['p']);
+  });
+  it('keeps counting the answer when a refresh read no plan word, and not for a word we do not know or another plan', () => {
+    expect(total([pro('p', undefined, 20)])?.total).toBe(20);
+    expect(total([pro('p', 'zeta', 20)])?.total).toBeUndefined();
+    expect(total([pro('p', 'plus', 20)])?.total).toBe(1);
+  });
+});
+
 describe('creditsOf', () => {
   /*
    * Claude: ada Ultra (10), 40 used = 60 left = 6 credits, refills Mon 10:00 AM and gives back 4.

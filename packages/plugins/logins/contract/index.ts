@@ -76,6 +76,7 @@ export * from './budget-words.ts';
 export * from './budget-place.ts';
 export * from './wire.ts';
 export { barsOf, barStarts, firstRead, ultrasNeeded } from './quota-burn.ts';
+export * from './codex-size.ts';
 export * from './quota-credits.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';

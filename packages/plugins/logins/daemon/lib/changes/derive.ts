@@ -523,6 +523,21 @@ export function deriveLoginChange(
         orphanedSecrets: [],
       };
     }
+    case 'login.codex-size': {
+      if (credentialOf(file).harness !== 'codex')
+        return refuse(`login ${change.id} is not a Codex login: only a Codex Pro login has a size to say`);
+      return {
+        writes: [{ id: change.id, patch: { codexProSize: change.size ?? undefined } }],
+        summary:
+          change.size === null
+            ? `Ask again how big the Pro plan of login ${change.id} is`
+            : change.size === 'unknown'
+              ? `Say that the size of the Pro plan of login ${change.id} is not known`
+              : `Say that the Pro plan of login ${change.id} is ${String(change.size)}x a Plus plan`,
+        consequences: [],
+        orphanedSecrets: [],
+      };
+    }
     case 'login.auto-move':
       return {
         writes: [{ id: change.id, patch: { allowAutoMove: change.allowed ? true : undefined } }],

@@ -325,6 +325,19 @@ describe('deriveLoginChange', () => {
     ).equal('no login ghost exists on this machine');
   });
 
+  it('should write the size of a Codex Pro login as one key, take it away with null, and refuse it at a login that is not Codex', () => {
+    const say = deriveLoginChange(FILES, { kind: 'login.codex-size', id: 'api', size: 20 }, facts());
+    should(say.writes).deepEqual([{ id: 'api', patch: { codexProSize: 20 } }]);
+    should(say.summary).equal('Say that the Pro plan of login api is 20x a Plus plan');
+    const dunno = deriveLoginChange(FILES, { kind: 'login.codex-size', id: 'api', size: 'unknown' }, facts());
+    should(dunno.writes).deepEqual([{ id: 'api', patch: { codexProSize: 'unknown' } }]);
+    const again = deriveLoginChange(FILES, { kind: 'login.codex-size', id: 'api', size: null }, facts());
+    should(again.writes).deepEqual([{ id: 'api', patch: { codexProSize: undefined } }]);
+    should(
+      refusal(() => deriveLoginChange(FILES, { kind: 'login.codex-size', id: 'work', size: 5 }, facts())),
+    ).containEql('is not a Codex login');
+  });
+
   it('should refuse to change a login that does not exist', () => {
     should(refusal(() => deriveLoginChange(FILES, { kind: 'login.enable', id: 'ghost' }, facts()))).equal(
       'no login ghost exists on this machine',
