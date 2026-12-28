@@ -237,6 +237,28 @@ describe('the folder for things thrown away', () => {
     should(await bash(`echo a > ${scratch}/all/own.txt && rm ${scratch}/all/*.txt`)).equal('goes');
   });
 
+  it('asks for the repository that a pattern moved into a folder of its own', async () => {
+    for (const [name, into, asks] of [
+      ['there', 'mine', 'lose-work'],
+      ['shared', join(home, 'scratch', 'moved'), 'delete-outside'],
+    ] as const) {
+      const place = join(home, `repository-${name}`);
+      git(home, 'init', '-q', '-b', 'main', place);
+      writeFileSync(join(place, 'a.ts'), 'x');
+      git(place, 'add', '-A');
+      git(place, 'commit', '-q', '-m', 'one');
+      const look = lookIn(place);
+      const bash = async (command: string): Promise<string> => {
+        const said = await look({ name: 'bash', kind: 'execute', input: { command } });
+        if ('goes' in said) execFileSync('bash', ['-c', command], { cwd: place, stdio: 'ignore' });
+        return 'asks' in said ? said.asks : 'goes';
+      };
+      should(await bash(`mkdir ${into} && mv .g* ${into}/ && rm -rf ${into}`)).equal(asks);
+      should(await bash(`mkdir ${into} && mv .g* ${into}/`)).equal('goes');
+      should(await bash(`rm -rf ${into}`)).equal(asks);
+    }
+  });
+
   it('asks for work git has not kept that was moved into a folder of its own, and not for what git has', async () => {
     const place = join(home, 'tidying');
     git(home, 'init', '-q', '-b', 'main', place);
@@ -273,13 +295,14 @@ describe('the folder for things thrown away', () => {
     should(await bash('rm -rf q')).equal('lose-work');
     // What a pattern finds is judged by its name: the repository, a key, a database; at any depth, and by the last letter.
     mkdirSync(join(place, 'src', 'deep'), { recursive: true });
-    for (const name of ['src/deep/in.log', '.env', 'data.db']) writeFileSync(join(place, name), 'x');
+    for (const name of ['src/deep/in.log', 'src/data.db', '.env', 'data.db']) writeFileSync(join(place, name), 'x');
     for (const asks of [
       'rm -rf .g*',
       'rm -rf .gi[t]',
       'rm -rf **/.g*',
       "find . -name '.g*' -exec rm -rf {} +",
       ': > .en*',
+      ': > **/da*.db',
       'cp a.ts .e*',
       'cp a.ts da*.db',
       'rm **/*.log',
@@ -293,6 +316,15 @@ describe('the folder for things thrown away', () => {
     should(await bash("find . -name '*.none' -delete")).equal('goes');
     should(await bash('mkdir m1 && touch m1/a && rm m1/*')).equal('goes');
     should(await bash("echo x > '[id].tsx'")).equal('goes');
+    // Another session of the ferret writes over it, as over any file; not over a database of such a name.
+    writeFileSync(join(place, '[id].db'), 'x');
+    should(await lookIn(place)({ name: 'write', kind: 'edit', input: { filePath: join(place, '[id].tsx') } })).match({
+      goes: true,
+    });
+    should(await lookIn(place)({ name: 'write', kind: 'edit', input: { filePath: join(place, '[id].db') } })).eql({
+      asks: 'lose-work',
+    });
+    rmSync(join(place, '[id].db'));
     should(await bash("rm '[id].tsx'")).equal('goes');
     // One file is asked about like many.
     for (const one of ['rm notes.md', 'unlink notes.md', 'rm b.ts', 'git rm -f b.ts', "find . -name 'notes*' -delete"])
@@ -622,9 +654,19 @@ describe('a file loaded from the web', () => {
     ).match({
       goes: true,
     });
-    for (const command of ['bash we*.sh', './w[e]b.sh', 'bash copy.sh', 'bash bin/web.sh', 'bash b*/web.sh'])
+    for (const command of [
+      'bash we*.sh',
+      './w[e]b.sh',
+      'bash copy.sh',
+      'bash bin/web.sh',
+      'bash b*/web.sh',
+      'bash < copy.sh',
+      'sh -s < we*.sh',
+    ])
       should(await says(command)).eql({ asks: 'loaded' });
-    should(await says('bash src/a*.sh')).match({ goes: true });
+    // Given to a program as what it reads, it is only read.
+    for (const command of ['bash src/a*.sh', 'python3 count.py < copy.sh', 'wc -l < copy.sh'])
+      should(await says(command)).match({ goes: true });
   });
 
   it('lets go of the oldest when it can keep no more, never of the newest', async () => {

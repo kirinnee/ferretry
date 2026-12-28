@@ -317,14 +317,17 @@ export class Judge {
     const written = this.relies.length;
     this.given = new Map();
     this.redirected = command.redirects.some(({ op }) => op.startsWith('<'));
+    const fed: Arg[] = [];
     for (const { op, target } of command.redirects) {
       if (op === '<<<') {
         this.args([target]);
         continue;
       }
       for (const file of this.args([target])) {
-        if (op === '<') this.reads(file);
-        else if (op.endsWith('>>')) this.writes(file);
+        if (op === '<') {
+          this.reads(file);
+          fed.push(file);
+        } else if (op.endsWith('>>')) this.writes(file);
         else this.replaces(file);
       }
     }
@@ -346,6 +349,9 @@ export class Judge {
       if (name === undefined) continue;
       this.scope.cwd = from;
       this.run(name, rest, command.heredoc);
+      // `bash < x`: no program is named, so what is fed to it is the program.
+      if (READS_PROGRAM.test(name.text) && rest.every(each => each.text.startsWith('-')))
+        for (const file of fed) this.starts(file);
       ends.add(this.scope.cwd);
       said = [name, ...rest].map(each => each.text).join(' ');
     }
@@ -682,6 +688,9 @@ const saidPlainly = (command: string): string | undefined => {
 /** Programs whose answer is meant for the shell that asks. */
 const SHELL_WORDS =
   /^(?:direnv|ssh-agent|gpg-agent|brew|fnm|nvm|nodenv|pyenv|rbenv|goenv|asdf|mise|rtx|starship|zoxide|atuin|opam|conda|mamba|micromamba|minikube|docker-machine|luarocks|dircolors|thefuck|keychain)(?= |$)|^\S+ (?:shellenv|env|init|hook|activate|completions?)(?= |$)/u;
+
+/** Without a file named, what they read is the program they run. */
+const READS_PROGRAM = /(?:^|\/)(?:(?:ba|da|z)?sh|node|deno|bun|python[\d.]*|ruby|php|perl)$/u;
 
 /** Behind a pipe they hand on some of the lines they get, and none of their own. */
 const HANDS_ON = /^(?:sort|uniq|head|tail|[efz]?grep|tee|cat|tac|shuf)\b/u;
