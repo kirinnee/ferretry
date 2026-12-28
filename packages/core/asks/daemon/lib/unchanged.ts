@@ -64,6 +64,9 @@ const textOf = (side: Compared, name: string): string =>
     ? squash(side.tabs?.find(tab => tab.name === name.slice(4))?.body ?? '')
     : asText(side[name as ComparedField]);
 
+/** A refusal saves nothing: the ferret reads that, so it does not stop thinking its words went in. */
+const NOTHING_SAVED = '(nothing is saved yet: your new words are in the file already, so put it again)';
+
 /** Why a field a ferret listed as still true is not: nothing was there before, nothing is written now, or the words changed; and what to do. */
 const notStill = (
   name: string,
@@ -71,10 +74,10 @@ const notStill = (
 ): string => {
   if (sides === undefined) return `${name} changed (or is empty), so it cannot be called still true`;
   if (textOf(sides.stored, name) === '')
-    return `${name} was empty before, so nothing still holds: take it out of --still-true and write it in full`;
+    return `${name} was empty before, so nothing still holds: take it out of --still-true and write it in full ${NOTHING_SAVED}`;
   if (textOf(sides.written, name) === '')
-    return `${name} is empty in your file, so nothing still holds: write it, or take it out of --still-true`;
-  return `${name} changed in your file, so it cannot be called still true: take it out of --still-true (nothing is saved yet; your new words are in the file already, so put it again)`;
+    return `${name} is empty in your file, so nothing still holds: write it, or take it out of --still-true ${NOTHING_SAVED}`;
+  return `${name} changed in your file, so it cannot be called still true: take it out of --still-true ${NOTHING_SAVED}`;
 };
 
 /**

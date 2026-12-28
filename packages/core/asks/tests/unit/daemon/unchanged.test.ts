@@ -74,6 +74,9 @@ describe('still true', () => {
       written: { tabs: [{ name: 'plan', body: 'b' }] },
     });
     should(tab).containEql('tab:plan changed in your file');
+    should(tab).containEql('nothing is saved yet');
+    should(empty).containEql('nothing is saved yet');
+    should(gone).containEql('nothing is saved yet');
   });
 });
 

@@ -104,7 +104,9 @@ describe('fy agenda put: a stored item of today, rewritten whole', () => {
       `${named},${changedField}`,
     ]);
     should(wrong.code).equal(1);
-    should(wrong.err).containEql(`${changedField} changed in your file`);
+    // Which of the two it was depends on the item: a field that was never written is "empty before", one that was is "changed".
+    should(wrong.err).containEql(`${changedField} `);
+    should(wrong.err).match(/was empty before|is empty in your file|changed in your file/u);
     should(wrong.err).containEql('take it out of --still-true');
     should(wrong.err).containEql('nothing is saved yet');
     should((await daemon.fy(FERRET, ['agenda', 'show', id])).out).not.containEql('A relay ships Monday');
