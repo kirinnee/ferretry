@@ -14,15 +14,16 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
-import { stopWatch } from '../../../contract/index.ts';
+import { MAX_WATCH_MESSAGES, stopWatch } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
 import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
-import { countsForTick, plan, settle } from './step.ts';
-import { MAX_UNSENT_WAKES, type UnsentWake, type WatchRecord, type WatchStore } from './store.ts';
+import { countsForTick, DAY_MS, once, plan, settle } from './step.ts';
+import type { UnsentWake, WatchRecord, WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
@@ -78,9 +79,15 @@ const findingOf = (message: string): string => {
   return comma < 0 ? tail : tail.slice(comma + 2);
 };
 
-/** True in every case: also for a wake kept because the plan rested (the lead was never away), and when the store was full the count is a floor. */
-const earlierSentence = (earlier: number, full: boolean): string =>
-  `${full ? `${earlier} or more earlier checks` : earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
+/** True in every case: also for a wake kept because the plan rested (the lead was never away). */
+const earlierSentence = (earlier: number): string =>
+  `${earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
+
+const waitingSentence = (task: string, count: number, more: boolean): string =>
+  `${String(count)}${more ? ' or more' : ''} ${count === 1 && !more ? 'finding' : 'findings'} since the last message ${count === 1 && !more ? 'is' : 'are'} in the Log: \`${SHOWN_COMMANDS.watchShow(task)}\`.`;
+
+/** Not "fy watch heard": the lead types that itself, and would lift its own limit. A new task: the Board finishes the one of a watch that was stopped. */
+const LAST_TODAY = `This is message ${String(MAX_WATCH_MESSAGES)} of ${String(MAX_WATCH_MESSAGES)} for today: what the checks find next waits in the Log. To hear more today, stop this watch and start one on a new task; it rests until the owner's yes.`;
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
@@ -230,13 +237,28 @@ export class WatchTimer {
       }
       if (await this.deps.topicClosed(newest.task)) continue;
       const earlier = same.length - 1;
-      // The store keeps the newest MAX_UNSENT_WAKES of a WATCH (not of a finding): when it was full, older ones were dropped, whatever they found.
-      const full = waiting.filter(wake => wake.task === newest.task).length >= MAX_UNSENT_WAKES;
-      const message = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier, full)}`;
+      const text = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier)}`;
+      const ticks = same.map(wake => wake.tickAt);
+      const message = await this.counted(newest.task, text, this.deps.clock.nowMs(), ticks);
       // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
       if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
-      for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);
+      for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt, wake !== newest);
     }
+  }
+
+  /**
+   * The message as it goes out now: what waited in the Log since the last one, and at the last one of the day that nothing more comes. Said at the send
+   * and never kept with a wake that is owed, for the count is another one when that goes out.
+   */
+  private async counted(task: string, message: string, nowMs: number, but: readonly number[] = []): Promise<string> {
+    const { told, waiting, more } = await this.deps.store.messages(task, nowMs - DAY_MS, but);
+    const last = told + 1 >= MAX_WATCH_MESSAGES;
+    return [
+      // On the last one "you hear at once" would not be true.
+      last ? message.replace(` ${once(task)}`, '') : message,
+      ...(waiting === 0 ? [] : [waitingSentence(task, waiting, more)]),
+      ...(last ? [LAST_TODAY] : []),
+    ].join(' ');
   }
 
   /** The Board's answer, or `undefined` when it cannot be read: an unreadable Board ends nothing. */
@@ -376,7 +398,8 @@ export class WatchTimer {
       verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
-      owed: await this.deps.store.owes(row.task),
+      told: (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
+      owed: await this.deps.store.owes(row.task, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS),
       last: (await this.deps.store.recent(row.task, 1))[0]?.reason,
       format: pacificTime,
     });
@@ -396,7 +419,11 @@ export class WatchTimer {
         wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');
       // A plan replaced while the check ran: the finding is not sent now, it is kept as owed and the check is recorded, so the lead hears it after
       // the yes and the window cannot count it as quiet.
-      if (taskAtSend === 'rest' || !(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
+      if (
+        taskAtSend === 'rest' ||
+        !(await this.send(approved.lead, sendId, await this.counted(row.task, message, epochMs(tick))))
+      )
+        unsent = { sendId, message };
     }
     if (control.signal.aborted) return undefined;
     const answer = await this.deps.store.record(row.task, row, {
