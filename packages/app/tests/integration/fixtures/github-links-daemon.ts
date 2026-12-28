@@ -333,6 +333,31 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
         text: request.query?.side === 'base' ? BEDS_BEFORE : BEDS,
         sha: 'c'.repeat(40),
       });
+    // The ferret's own change (Changes, Files): one Markdown file, its old text at `rev=head`, its new text in the folder.
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/changes')
+      return json({
+        repo: true,
+        branch: 'main',
+        changes: [{ path: 'docs/beds.md', status: ' M', additions: 1, deletions: 1 }],
+      });
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/file' && request.query?.path === 'docs/beds.md') {
+      const text = request.query.rev === 'head' ? BEDS_BEFORE : BEDS;
+      return json({ path: 'docs/beds.md', size: text.length, content: text });
+    }
+    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/diff')
+      return {
+        status: 200,
+        body: [
+          'diff --git a/docs/beds.md b/docs/beds.md',
+          '--- a/docs/beds.md',
+          '+++ b/docs/beds.md',
+          '@@ -1,1 +1,1 @@',
+          '-# The old beds',
+          '+# The beds and their hours',
+          '',
+        ].join('\n'),
+        headers: { 'content-type': 'text/plain' },
+      };
     const answer = ANSWERS[request.path];
     if (answer !== undefined) return json(answer);
     const under = base(request);
