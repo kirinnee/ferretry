@@ -211,7 +211,7 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     // Waits for you first (the stage the owner tests in), the stages in the board's order, Done folded with its number.
     expect(heads(root)).toEqual([
       'Waits for you:1',
-      'New:1',
+      'Triage:1',
       'Discovery:1',
       'Spec:1',
       'Ready:1',

@@ -258,7 +258,7 @@ describe('ChildrenList', () => {
     const root = await show(
       <ChildrenList lines={[{ task: fresh, laneName: 'Triage' }]} now={NOW} onOpen={() => undefined} />,
     );
-    expect(root.querySelector('li > span')?.textContent?.trim()).toBe('· New · stale');
+    expect(root.querySelector('li > span')?.textContent?.trim()).toBe('· Triage · stale');
   });
 });
 

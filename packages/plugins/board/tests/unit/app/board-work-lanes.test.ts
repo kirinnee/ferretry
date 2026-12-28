@@ -163,7 +163,7 @@ describe('a Work board', () => {
       ],
       NO_BOARD_FILTERS,
     );
-    // 2 read + 5 unread in the page that feeds Doing; Todo was read and has no more pages, so New is what it shows.
+    // 2 read + 5 unread in the page that feeds Doing; Todo was read and has no more pages, so Triage is what it shows.
     expect(laneOf(paged, 'doing')?.total).toBe(7);
     expect(laneOf(paged, 'doing')?.more).toBe(true);
     expect(laneOf(paged, 'new')?.total).toBe(0);
@@ -189,7 +189,7 @@ describe('a Work board', () => {
         ],
         NO_BOARD_FILTERS,
       );
-    // Only the Doing page was read: the New chip still says what the daemon holds, with or without the read set.
+    // Only the Doing page was read: the Triage chip still says what the daemon holds, with or without the read set.
     for (const model of [phone(new Set([laneKeyOf(PROJECT, 'doing')])), phone(undefined)]) {
       const chips = phoneLanes(model.groups[0] as never, true);
       expect(chips.find(chip => chip.id === 'new')?.count).toBe(3);
