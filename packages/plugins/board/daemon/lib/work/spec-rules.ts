@@ -8,6 +8,7 @@ import { taskAskedBy } from '../board/origin.ts';
 
 /** What the board knows of a task's topic: the owner's word and the suggestions he pinned. */
 export interface TopicFields {
+  readonly title?: string | undefined;
   readonly autonomy: 'own' | 'ask' | undefined;
   readonly pinned: readonly { readonly id: string; readonly text: string }[];
 }
