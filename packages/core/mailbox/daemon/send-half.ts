@@ -342,11 +342,20 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /**
    * The pane as the tracker looks at it. The tracker holds the MASKED words of a send (the transcript is masked), but the
    * pane is not: a send that carried a secret would be seen nowhere. So the pane is asked for the row's own words, found
-   * by the send id the tracker names.
+   * by the send id the tracker names. An ARCHIVED ferret has no pane, and opening it would bring it back: the look says it cannot
+   * be read, so what is still open is settled from the transcript and the ferret's own state.
    */
+  const withPane = async (id: SessionId): Promise<void> => {
+    if (await isArchivedFerret(ferrets, id))
+      throw new SessionSendError('refused', `ferret ${id} is archived; it has no pane`);
+  };
   const trackedPane = {
-    observe: async (id: SessionId) => await lookAtPane.observe(id),
+    observe: async (id: SessionId) => {
+      await withPane(id);
+      return await lookAtPane.observe(id);
+    },
     heldAt: async (id: SessionId, text: string, sendId: string) => {
+      await withPane(id);
       const records = await ledger.list(id);
       const own = records.find(row => row.sendId === sendId);
       return await lookAtPane.heldAt(id, own?.matchText ?? own?.message ?? text);

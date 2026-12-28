@@ -172,6 +172,9 @@ export default implementDaemon(manifest, {
         if (change === 'removed') {
           native?.forget(parseSessionId(ferret));
           parts().send.turnForgotten(ferret);
+        } else if (change === 'archived') {
+          // It left the live list: a look now would open it, which counts as a write and brings it straight back.
+          parts().send.turnForgotten(ferret);
         } else {
           parts().send.turnLooked(ferret, state);
           native?.changed(parseSessionId(ferret));

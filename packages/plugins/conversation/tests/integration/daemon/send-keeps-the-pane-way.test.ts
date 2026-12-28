@@ -4,12 +4,14 @@ import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type {
   FerretHarness,
   FerretId,
+  FerretReading,
   FerretTailView,
   RunnerDelivery,
   TailSendAccess,
   TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { SendRecord } from '@ferretry/core-mailbox/contract';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
@@ -41,6 +43,13 @@ class CarriedFerrets extends FakeFerrets {
   readonly transcript: TranscriptEntry[] = [
     { id: 'a-0', role: 'assistant', text: 'ready', at: '2026-12-28T08:00:00.000Z' as Instant },
   ];
+  readonly talk = {
+    read: async () => this.transcript,
+    follow: () => {
+      throw new Error('unused');
+    },
+    find: async () => undefined,
+  } as unknown as FerretReading['transcript'];
   readonly gone = new Set<string>();
   readonly unknown = new Set<string>();
 
@@ -58,8 +67,16 @@ class CarriedFerrets extends FakeFerrets {
   readonly purgeDone = async (ferret: FerretId): Promise<boolean | undefined> =>
     this.unknown.has(ferret) ? undefined : this.gone.has(ferret);
 
+  /** The door that only reads: it hands out the talk and brings no archived ferret back. */
+  override async reading(ferret: FerretId): Promise<FerretReading | undefined> {
+    const known = await this.get(ferret);
+    return known === undefined ? undefined : { transcript: this.talk, transcriptBytes: async () => undefined };
+  }
+
   override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
     if ((await this.get(ferret)) === undefined) return undefined;
+    // The real door: opening an archived ferret brings it back to the live list.
+    await super.harness(ferret);
     return {
       processIdentity: async () => 'invented-process',
       deliver: async (delivery: RunnerDelivery) => {
@@ -75,13 +92,7 @@ class CarriedFerrets extends FakeFerrets {
       observe: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false }),
       heldAt: async () => ok(undefined),
       submitComposer: async () => ok('submitted' as const),
-      transcript: {
-        read: async () => this.transcript,
-        follow: () => {
-          throw new Error('unused');
-        },
-        find: async () => undefined,
-      },
+      transcript: this.talk,
     } as unknown as FerretHarness;
   }
 }
@@ -93,6 +104,7 @@ async function booted(state: StatePort = memoryStatePort(CONVERSATION_STATE), st
   const clock = fixedClock(start);
   /** Every use of the attempt ledger's file, by the port's own word for it. */
   const opened: string[] = [];
+  let made: Promise<{ readonly hooks?: object | undefined }> | undefined;
   const mailbox = {
     ...mailboxDaemon,
     build: (ctx: Parameters<NonNullable<typeof mailboxDaemon.build>>[0]) => {
@@ -109,7 +121,9 @@ async function booted(state: StatePort = memoryStatePort(CONVERSATION_STATE), st
           };
         },
       });
-      return build({ ...ctx, kernel: { ...ctx.kernel, state: watched } });
+      const half = build({ ...ctx, kernel: { ...ctx.kernel, state: watched } });
+      made = Promise.resolve(half);
+      return half;
     },
   } as typeof mailboxDaemon;
   const conversation = {
@@ -133,7 +147,14 @@ async function booted(state: StatePort = memoryStatePort(CONVERSATION_STATE), st
       await settle();
     }
   };
-  return { host, ferrets, opened, advance, state, api: () => host.provided(ConversationPort) };
+  /** What Ferrets says to the Mailbox when a ferret's state or place changes. */
+  const changed = async (payload: object): Promise<void> => {
+    const taker = ((await made)?.hooks as Record<string, (payload: object) => void> | undefined)?.['ferret.changed'];
+    if (taker === undefined) throw new Error('the Mailbox takes no ferret.changed');
+    taker(payload);
+    await settle();
+  };
+  return { host, ferrets, opened, advance, changed, state, api: () => host.provided(ConversationPort) };
 }
 
 const timesTyped = (ferrets: CarriedFerrets, words: string): number =>
@@ -205,6 +226,71 @@ test('a send an older release had given to the Tail host, and the one behind it,
   expect(w.opened).toEqual([]);
   await w.host.stop();
 });
+
+/** Sends a stopped ferret can still have open when it is archived, and what each must read once the looks are over. */
+const WATCHED: readonly {
+  readonly what: string;
+  readonly row: Partial<SendRecord>;
+  readonly said?: string;
+  readonly ends: readonly unknown[];
+}[] = [
+  {
+    what: 'typed, and never proved',
+    row: { fate: 'unaccounted', unaccountedReason: 'timeout' },
+    ends: ['unaccounted', 'timeout', undefined],
+  },
+  {
+    what: 'typed, never proved, and in the talk after all',
+    row: { fate: 'unaccounted', unaccountedReason: 'timeout' },
+    said: 'words before the end',
+    ends: ['delivered', undefined, undefined],
+  },
+  { what: 'typed, and still open', row: { fate: 'accepted' }, ends: ['unaccounted', 'ferret_ended', undefined] },
+  {
+    what: 'not delivered, and its sender not told yet',
+    row: {
+      fate: 'timed_out',
+      unaccountedReason: 'not_delivered',
+      senderKind: 'agent',
+      from: 'asker',
+      noticesOwed: [{ from: 'asker', sendId: 'before-the-end' }],
+    },
+    ends: ['timed_out', 'not_delivered', undefined],
+  },
+];
+
+for (const { what, row, said, ends } of WATCHED)
+  test(`an archived ferret stays archived through every look at a message ${what}`, async () => {
+    const state = memoryStatePort(CONVERSATION_STATE);
+    const ledger = new StateSendLedger(state, { now: () => START });
+    const w = await booted(state);
+    w.ferrets.add({ id: ferretId('asker'), state: 'idle' });
+    w.ferrets.setState(HERE, 'stopped');
+    w.ferrets.archive(HERE);
+    await ledger.accept(parseSessionId('here'), {
+      sendId: 'before-the-end',
+      message: 'words before the end',
+      matchText: 'words before the end',
+      acceptedAt: START,
+      acceptedTurn: 1,
+      fate: 'accepted',
+      path: 'native-inline',
+      ...row,
+    } as SendRecord);
+    if (said !== undefined) w.ferrets.transcript.push({ id: 'u-late', role: 'user', text: said, at: START });
+    // The archive says it, somebody reads where the message is, and the clock's own looks go on for ten minutes.
+    await w.changed({ ferret: HERE, state: 'stopped', change: 'archived' });
+    for (let look = 0; look < 10; look += 1) {
+      await w.api().sendRecord(HERE, 'before-the-end');
+      await w.advance(60);
+      expect([look, w.ferrets.archivedIds()]).toEqual([look, [HERE]]);
+    }
+    const [after] = await ledger.list(parseSessionId('here'));
+    expect([after?.fate, after?.unaccountedReason, after?.noticesOwed]).toEqual([...ends]);
+    // Nothing is typed to the archived one; only a sender that was owed the news hears it, once.
+    expect(w.ferrets.typed).toHaveLength(row.noticesOwed === undefined ? 0 : 1);
+    await w.host.stop();
+  });
 
 test('the clean-up of a home with 1,000 ferrets takes the files of the surely deleted ones and no other', async () => {
   const w = await booted();
