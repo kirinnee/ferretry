@@ -8,6 +8,7 @@ import type { DesignComment, TaskView } from '../../contract/index.ts';
 import type { CommentAct, CommentDone } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
+import { STILL_SAVING, useStillSaving } from './use-still-saving.ts';
 
 export interface DesignComments {
   readonly comments: readonly DesignComment[] | null;
@@ -19,11 +20,11 @@ export interface DesignComments {
 
 /**
  * What became of it. `other`: something else waited there than this window showed, so nothing was changed; the comment is shown as it is now.
- * `failed`: it could not be done, and `said` holds the sentence.
+ * `failed`: it could not be done, and why; `said` holds the sentence too.
  */
 export type CommentOutcome =
   | { readonly kind: 'done' }
-  | { readonly kind: 'failed' }
+  | { readonly kind: 'failed'; readonly why: string }
   | { readonly kind: 'other'; readonly why: string; readonly comment: DesignComment | null };
 
 export const useDesignComments = (
@@ -34,6 +35,7 @@ export const useDesignComments = (
   const [comments, setComments] = useState<readonly DesignComment[] | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const still = useStillSaving(busy);
   /** Only the newest question is answered on screen. */
   const asked = useRef(0);
   const read = useCallback(async (): Promise<void> => {
@@ -63,7 +65,7 @@ export const useDesignComments = (
       setBusy(false);
       if (!answer.ok) {
         setSaid(answer.error.message);
-        return { kind: 'failed' };
+        return { kind: 'failed', why: answer.error.message };
       }
       const done = answer.value;
       // What the machine holds now is on the screen before anybody is told: the reader sees both texts, or what became of the other one.
@@ -78,7 +80,7 @@ export const useDesignComments = (
     },
     [store, machine, task.id, read],
   );
-  return { comments, said, busy, act };
+  return { comments, said: still ? STILL_SAVING : said, busy, act };
 };
 
 const sentWords = (done: CommentDone): string | null => (done.kind === 'sent' ? (done.next ?? null) : null);
