@@ -250,6 +250,26 @@ describe('a ferret’s sign-in that waits for the person', () => {
     expect(homeNeedLines(typed, name).map(line => line.key)).toEqual(['machine:A3']);
   });
 
+  it('opens that very item on the machine’s own board for a Look on an item of the machine itself', () => {
+    const own = row(3, {
+      title: 'Type the code',
+      from: undefined,
+      type: 'input',
+      raiser: 'vault',
+      about: { kind: 'machine' },
+    });
+    expect(homeNeedLines([own], name)[0]).toMatchObject({
+      key: 'machine:A3',
+      act: 'Look',
+      to: { kind: 'ask', ferret: 'machine-agenda', ask: 'A3' },
+    });
+    // A sign-in that names no ferret opens its own item too, not the list.
+    expect(homeNeedLines([signIn(4, { from: undefined, about: { kind: 'machine' } })], name)[0]).toMatchObject({
+      key: 'sign-in:A4',
+      to: { kind: 'ask', ferret: 'machine-agenda', ask: 'A4' },
+    });
+  });
+
   it('is still said after the notice was put away while the code waits, by its small agenda', () => {
     expect(homeNeedLines([small(2)], name).map(line => [line.key, line.title])).toEqual([
       ['machine:A2', 'GitHub sign-in'],
