@@ -35,7 +35,7 @@ describe('the Board instruction', () => {
     const [head, , first] = BOARD_RULE.split('\n');
     expect(head).toBe('## How work goes here');
     expect(first).toBe(
-      '- **Every piece of work starts with triage:** type, size, risk, what is unknown. A plain question is just answered.',
+      '- **Every piece of work starts with triage:** type, size, risk, what is unknown. A plain question is just answered: no triage, no task.',
     );
     for (const word of [
       'Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer',

@@ -1,6 +1,6 @@
 ## How work goes here
 
-- **Every piece of work starts with triage:** type, size, risk, what is unknown. A plain question is just answered.
+- **Every piece of work starts with triage:** type, size, risk, what is unknown. A plain question is just answered: no triage, no task.
 - Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer, for something large also a design the owner approves, and the next tasks, or none.
 - Then the work, one or several tasks, each triaged too. **Make** changes something that stays. **Act** does something once. **Watch** looks again and again.
 - **Tiny**, a clear job whose plan takes longer than the work: do it, check it, tell the result. No yes, no plan. **Small or larger:** a spec first, and the owner's yes.

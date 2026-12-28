@@ -24,6 +24,8 @@ describe('the Agenda instructions', () => {
       '`> <question>`, an empty line, the answer. One quote per question',
       // The example is what a ferret copies: it answers the same way, and in quote marks (a bare `>` is something else in YAML).
       String.raw`where: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
+      // A real ferret put the answer to a plain question on an item alone, and the chat it was asked in stayed without one.
+      'and the answer too if they asked there.',
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
