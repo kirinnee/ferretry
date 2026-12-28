@@ -1,13 +1,14 @@
 /**
  * THE ANSWER THAT IS A FILE, with the bearer taken out. GitHub sends a file as one long base64 string, and the Vault check of ONE string
- * (`maskJson`) gives up on a long one, so a long file was never passed on. Here the same check reads the string in WINDOWS that overlap by
- * many times the longest credential, as `log-mask.ts` does for a log, and it reads it twice:
+ * (`maskJson`) gives up on a long one, so a long file was never passed on. That check still comes first, and what it finds is found. Then:
  *
- *   - as GitHub sent it, so whatever the check finds in the whole string it finds in a window of it;
- *   - as the file really is, decoded, which is what a person will read (a credential folded over two lines is whole here).
+ *   - the file as it really is, decoded, is read too: it is what a person will read (a credential folded over two lines is whole here);
+ *   - where the check gave up on the whole string, it reads the string as GitHub sent it in WINDOWS that overlap by many times the longest
+ *     credential, as `log-mask.ts` does for a log. The decoded file is always read so.
  *
- * A find in either, or a check that runs out of budget, replaces the WHOLE content: nothing is let through unchecked. Every other field of
- * the answer, and every answer that is not such a file, is checked as before. A file of a million characters takes about a second, so the
+ * A find in either, or a window the check gives up on, replaces the WHOLE content: nothing is let through unchecked. Every other field of
+ * the answer, and every answer that is not such a file, is checked as before. When only the TIME runs out the answer is refused instead (it
+ * throws): a replaced content is an answer, and whoever keeps answers would keep that one for good, for one slow moment of the computer. A file of a million characters takes about a second, so the
  * daemon gets its turn between two windows.
  */
 import { type EchoMask, maskJson, maskText, windowOverlap } from '@ferretry/core-vault/contract';
@@ -26,7 +27,7 @@ export const FILE_MASK_LIMITS: FileMaskLimits = { window: 12 * 1024, budgetMs: 5
 /** The most GitHub sends of a file in such an answer. */
 const MAX_FILE_BYTES = 1024 * 1024;
 
-/** Whether `text` holds the credential, or may: a check that cannot finish answers yes. */
+/** Whether `text` holds the credential, or may: a window the check gives up on answers yes. Throws when the time runs out. */
 export async function mayHold(
   text: string,
   around: EchoMask,
@@ -44,7 +45,7 @@ export async function mayHold(
     if (maskText(part, around) !== part) return true;
     if (at + window >= scan.length) return false;
     spent += limits.now() - started;
-    if (spent > limits.budgetMs) return true;
+    if (spent > limits.budgetMs) throw new Error('too long to check in the time it may take');
     await new Promise<void>(resolve => setImmediate(resolve));
   }
 }
@@ -67,7 +68,16 @@ function fileText(answer: unknown): { readonly content: string; readonly text: s
   }
 }
 
-/** One JSON answer, parsed and checked. Throws as `maskJson` does: not JSON, or too complex to check. */
+/** The answer checked in one piece, or undefined when the check gave up on it. */
+function maskWhole(text: string, around: EchoMask): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(maskJson(text, around)) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One JSON answer, parsed and checked. Throws as `maskJson` does: not JSON, or too much to check. */
 export async function maskAnswer(
   text: string,
   around: EchoMask,
@@ -76,7 +86,10 @@ export async function maskAnswer(
   const answer: unknown = JSON.parse(text);
   const file = fileText(answer);
   if (file === undefined) return JSON.parse(maskJson(text, around));
-  const rest = JSON.parse(maskJson(JSON.stringify({ ...(answer as object), content: '' }), around)) as object;
-  const held = (await mayHold(file.content, around, limits)) || (await mayHold(file.text, around, limits));
+  const whole = maskWhole(text, around);
+  const rest =
+    whole ?? (JSON.parse(maskJson(JSON.stringify({ ...(answer as object), content: '' }), around)) as object);
+  const found = whole === undefined ? await mayHold(file.content, around, limits) : whole.content !== file.content;
+  const held = found || (await mayHold(file.text, around, limits));
   return { ...rest, content: held ? around.mask : file.content };
 }

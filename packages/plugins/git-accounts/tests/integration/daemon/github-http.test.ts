@@ -178,7 +178,7 @@ describe('a request that carried a token never gets it echoed back', () => {
 
   test('a file of 200,000 characters is passed on whole; one that holds the bearer is not', async () => {
     const lines = Array.from(
-      { length: 4000 },
+      { length: 5000 },
       (_, at) => `Bed ${String(at)}: water at ${String(at % 24)}:00, see [the plan](${String(at)}.md)`,
     );
     const file = (text: string) => ({

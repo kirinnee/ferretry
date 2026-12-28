@@ -83,7 +83,28 @@ describe('a file of GitHub', () => {
         expect(await mayHold(sent(hiding(` ${TOKEN} `, place + shift).slice(0, 40_000)), around)).toBe(true);
   });
 
-  test('is not passed on when the token is in the base64 as it was sent, or in any other field', async () => {
+  test('is not passed on when only the base64 as it was sent spells the token, in a short file and in a long one', async () => {
+    // Plain words whose base64 IS the credential: the file itself never holds it, in no form.
+    const words = 'water the beds at six, then rest';
+    const spelled = Buffer.from(`${words}!`).toString('base64');
+    const own = echoMask([spelled], R);
+    for (const before of [LONG.slice(0, 300), LONG.slice(0, 99_999)]) {
+      const text = `${before}${words}!${LONG.slice(0, 300)}`;
+      expect(before.length % 3).toBe(0);
+      expect(await mayHold(text, own)).toBe(false);
+      expect(await maskAnswer(answer(text), own)).toMatchObject({ content: R });
+      expect(await maskAnswer(answer(text), around)).toMatchObject({ content: sent(text) });
+    }
+  });
+
+  test('is not passed on when today’s check of one string finds the token, however long its spelling is', async () => {
+    const blanks = '&#32;'.repeat(4000);
+    const spread = `a ${TOKEN.slice(0, 15)}${blanks}${TOKEN.slice(15)} b`;
+    expect(maskJson(answer(spread), around)).toContain(R);
+    expect(await contentOf(answer(spread))).toBe(R);
+  });
+
+  test('is not passed on when the token is in a content that is no strict base64, or in any other field', async () => {
     const letters = 'FAKEtokenOFlettersANDdigits0123456789abc'; // could be base64 itself
     const own = echoMask([letters], R);
     const body = JSON.stringify({
@@ -106,10 +127,15 @@ describe('a file of GitHub', () => {
     console.info(`base64-like, 200,000 letters: ${(performance.now() - began).toFixed(0)} ms`);
   });
 
-  test('is not passed on when the check runs out of its time', async () => {
+  test('is refused, not replaced, when only the time runs out: a replaced content would be kept as the answer', async () => {
     let now = 0;
     const slow = { ...FILE_MASK_LIMITS, budgetMs: 10, now: () => (now += 6) };
-    expect(await mayHold(LONG, around, slow)).toBe(true);
+    await expect(mayHold(LONG, around, slow)).rejects.toThrow('too long to check');
+    await expect(maskAnswer(answer(LONG), around, slow)).rejects.toThrow('too long to check');
+    // The next look, with time enough, has the file.
+    expect(await maskAnswer(answer(LONG), around)).toMatchObject({ content: sent(LONG) });
+    // A find comes before the clock.
+    expect(await maskAnswer(answer(`${TOKEN} ${LONG}`), around, slow)).toMatchObject({ content: R });
     expect(await mayHold('short', around, slow)).toBe(false);
   });
 
@@ -159,9 +185,9 @@ describe('any other answer', () => {
       ],
       ['a list', [{ type: 'file', encoding: 'base64', content: sent(LONG) }]],
     ] as const)
-      expect(maskAnswer(JSON.stringify(body), around), name).rejects.toThrow();
+      await expect(maskAnswer(JSON.stringify(body), around), name).rejects.toThrow();
     expect(await maskAnswer(JSON.stringify([{ a: `x ${TOKEN}`, b: 1 }]), around)).toEqual([{ a: R, b: 1 }]);
-    expect(maskAnswer('not JSON', around)).rejects.toThrow(SyntaxError);
+    await expect(maskAnswer('not JSON', around)).rejects.toThrow(SyntaxError);
   });
 
   test('holds nothing back when nothing was sent', async () => {
