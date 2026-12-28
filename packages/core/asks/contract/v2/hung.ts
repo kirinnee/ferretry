@@ -1,0 +1,76 @@
+/**
+ * AN ACT ON AN ITEM (owner, 28 Dec 2026: "embed the approve button"). A part of the program asks for a yes with a question of its own, as ever: its own
+ * raise key, version, answer and feed. New is only WHERE it stands: on the open item of the ferret that shows the same thing. There it is no row
+ * of its own in any list, and the item draws its button.
+ *
+ * THE PROGRAM SAYS WHAT IT IS, NEVER A FERRET: the thing is read from the raiser AND its raise key. A ferret only shows a thing on its item
+ * (`from-work: spec, task: F12`); it can neither write such a key nor say where a question stands.
+ */
+import { z } from 'zod';
+import { InstantSchema } from '@ferretry/std';
+import { AskIdSchema } from './ids.ts';
+
+/** `setting`, `merge` and `command` have their names already, so that a page draws them the day their raisers hang them. */
+export const HUNG_KINDS = ['spec', 'design', 'setting', 'merge', 'command'] as const;
+export type HungKind = (typeof HUNG_KINDS)[number];
+
+export interface HungThing {
+  readonly kind: HungKind;
+  /** `F12`. */
+  readonly thing: string;
+  /** Which version of it the yes is for. */
+  readonly version: number;
+}
+
+/** What the raise key of each says. Its raiser is part of it: the same key from anybody else is no act. */
+const KEYS: readonly { readonly raiser: string; readonly key: RegExp; readonly kind: HungKind }[] = [
+  { raiser: 'board', key: /^board\.spec:([A-Za-z0-9]+):v([1-9][0-9]*)(?::after-A[0-9]+)?$/u, kind: 'spec' },
+  { raiser: 'board', key: /^board\.design:([A-Za-z0-9]+):v([1-9][0-9]*)(?::after-A[0-9]+)?$/u, kind: 'design' },
+];
+
+/** The thing a question is the yes to, or `undefined`: it is no act and never stands on an item. */
+export function hungThingOf(question: {
+  readonly raiser: string;
+  readonly raiseKey: string | null | undefined;
+}): HungThing | undefined {
+  for (const { raiser, key, kind } of KEYS) {
+    const found = raiser === question.raiser ? key.exec(question.raiseKey ?? '') : null;
+    if (found?.[1] !== undefined) return { kind, thing: found[1], version: Number(found[2]) };
+  }
+  return undefined;
+}
+
+/** One act on an item, as a read of the item answers it: the ones that wait and the ones that are over. */
+export const HungActSchema = z.strictObject({
+  /** The question itself: a press answers it, by its own route and with the `version` below it. */
+  id: AskIdSchema,
+  kind: z.enum(HUNG_KINDS),
+  thing: z.string(),
+  /** The version of the thing. */
+  version: z.number().int().positive(),
+  /** The version of the QUESTION as it was read: a press names it, and it counts only while it is still that one. */
+  asked: z.number().int().positive(),
+  title: z.string(),
+  /** `resting`: the person wrote to the item, and its ferret reads that first. */
+  state: z.enum(['open', 'resting', 'ended']),
+  ended: z
+    .strictObject({
+      said: z.enum(['yes', 'no', 'other']),
+      /** The label that was pressed, and what was typed beside it. Empty: it ended without an answer. */
+      words: z.string(),
+      at: InstantSchema,
+      by: z.string().optional(),
+    })
+    .optional(),
+});
+export type HungAct = z.infer<typeof HungActSchema>;
+
+/** At most this many come with an item, the open ones first; `hungMore` says that there are more. */
+export const HUNG_ACTS_READ = 40;
+
+/** What the ferret is told under the person's words: they are no yes, and only its next word brings the button back. */
+export const nothingPressed = (waiting: number): string =>
+  `Ferretry: these words pressed no button. ${waiting === 1 ? 'One yes still waits' : `${waiting} yeses still wait`} on this item, and rests until you write the item again: say there whether it still counts ("Please press Approve"), or take that tab off. After a day without a word from you it stands on the agenda by itself.`;
+
+export const WORDS_FIRST = 'You wrote something. Your ferret reads it first. Show the button to press it now.';
+export const PRESS_FIRST = 'A question still waits on this item: say yes or no to it first, or write what you want.';

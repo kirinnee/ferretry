@@ -185,3 +185,72 @@ test('a notice that asks nothing holds nothing, and stays open for him to read; 
   expect([await stateOf(notice), await stateOf(other)]).toEqual(['open', 'open']);
   expect(w.warned).toEqual([]);
 });
+
+/** An item of the ferret's that only shows the spec of `task` and asks nothing itself. */
+const shows = async (task: string): Promise<string> =>
+  (
+    await topics.createItem(
+      'asks',
+      {
+        item: {
+          title: `The work of ${task}`,
+          type: 'got-it',
+          overview: [{ label: 'You wanted', text: 'A list of the garden' }],
+          now: 'The spec is written.\n\nRead it.',
+          after: 'Then I go on.',
+          tabs: [{ id: 'spec', 'from-work': 'spec', task }],
+        },
+      } as never,
+      meta('f1'),
+      { near: false, topicsOff: true },
+    )
+  ).id;
+
+// The second way proves the item's own tab: there the yes names no task, so nothing else can hold it.
+for (const [task, tasks, way] of [
+  ['F705', ['F705'], 'the yes names the task'],
+  ['F707', [], 'only the tab of the item does'],
+] as const)
+  test(`a yes that stands ON an item holds its task, though the item itself asks nothing; given there, the task goes on (${way})`, async () => {
+    const w = world(task);
+    const item = await shows(task);
+    const yes = await topics.raiseAgenda(
+      'board',
+      {
+        agenda: {
+          title: 'Approve the spec: The garden list',
+          premise: 'A list.',
+          context: '',
+          whereWeAre: 'It waits.',
+          rounds: [{ action: TRY_IT, after: 'Work starts.' }],
+          links: { tasks, artifacts: [] },
+        },
+        urgency: 1,
+      } as never,
+      { requestId: crypto.randomUUID(), raiseKey: `board.spec:${task}:v1` },
+      'f1',
+    );
+    const onItem = async () => (await topics.readAgenda(item as never, { existing: false }))?.hung;
+    expect((await onItem())?.map(act => [act.id as string, act.state])).toEqual([[yes as string, 'open']]);
+    await w.ends.tick();
+    expect(w.stage()).toBe('built');
+
+    const read = await topics.readAgenda(yes, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      yes,
+      { etag: read?.etag, reply: { type: 'choice', choice: 'works' } } as never,
+      meta('host'),
+    );
+    await w.ends.tick();
+    expect(w.stage()).toBe('done');
+    expect(await stateOf(item)).toBe('open');
+    expect(w.warned).toEqual([]);
+  });
+
+test('the same item with no yes on it holds nothing', async () => {
+  const w = world('F706');
+  await shows('F706');
+  await w.ends.tick();
+  expect(w.stage()).toBe('done');
+});

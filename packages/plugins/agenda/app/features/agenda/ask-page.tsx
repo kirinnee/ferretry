@@ -129,12 +129,15 @@ import {
   useAgendaRound,
 } from './agenda-round.tsx';
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
+import { useItemActs } from '../../hooks/use-item-acts.ts';
+import { actsWait, itemActTab } from '../../lib/item-acts.ts';
+import { bottomAct } from './item/item-acts.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { AnswersBelow } from './answers-below.tsx';
 import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
-import { DockAnswers } from './dock-answers.tsx';
+import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
 import { askFormFor, askFromOf, contextStandsFirst } from './ask-renderers.tsx';
 import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
@@ -431,6 +434,8 @@ export function AskPage({
   const extras = () => (subject?.raisedBy === 'agent' && ferret !== undefined ? composer()?.extras?.() : undefined);
   /** Why what stands in the box beside the words cannot go with an answer now, in one sentence; nothing when it can. */
   const heldBack = (): string | undefined => {
+    const unseen = composer()?.unseen?.();
+    if (unseen !== undefined) return unseen;
     if (composer()?.holdsMore?.() !== true) return undefined;
     const more = extras();
     return more === undefined ? HOLDS_MORE : 'wait' in more ? more.wait : undefined;
@@ -573,6 +578,31 @@ export function AskPage({
     { readonly item: string; readonly tab: string; readonly turn: number } | undefined
   >(undefined);
   const goTo = (tab: string): void => setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1 }));
+  /**
+   * The yes to a document stands on the item that shows it: whoever comes by its own address (a buzz, an old link) is led to that item. Only as the page opens:
+   * nobody is taken off a page they read or type on.
+   */
+  const led = useRef<string | undefined>(undefined);
+  const standsOn = round.kind === 'ready' && round.round.state === 'open' ? round.round.on : undefined;
+  const opened = round.kind === 'ready' && subject !== undefined;
+  useEffect(() => {
+    if (!opened || led.current === id) return;
+    led.current = id;
+    if (standsOn !== undefined && deck === undefined) onItem?.({ ...subject, id: standsOn });
+  }, [opened, id, standsOn, deck, onItem, subject]);
+  /** What is approved on this item: one thing at the bottom, several each in its own tab (`item/item-acts.tsx`). */
+  const acts = useItemActs(runtime, round.kind === 'ready' ? round.round : undefined, readAgain);
+  const act =
+    round.kind !== 'ready'
+      ? undefined
+      : bottomAct(
+          acts,
+          each => {
+            const tab = itemActTab(round.round, each);
+            if (tab !== undefined) goTo(tab);
+          },
+          each => itemTab !== '' && itemActTab(round.round, each) === itemTab,
+        );
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
   const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
   /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
@@ -715,6 +745,11 @@ export function AskPage({
   };
   /** Change on the Board's question: the box opens in place; the words already in the message box move into it, and no question comes. */
   const openChange = (): void => {
+    const unseen = composer()?.unseen?.();
+    if (unseen !== undefined) {
+      setHint(unseen);
+      return;
+    }
     if (composer()?.holdsMore?.() === true) {
       setHint(HOLDS_MORE);
       return;
@@ -897,10 +932,12 @@ export function AskPage({
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
+  // A "Got it" is no answer to something that waits for a yes: while one does, the item has no button of its own. Nor has a question that rests.
+  const actFirst = readyRound?.rests === true || (readyRound?.action.type === 'got-it' && actsWait(acts));
   const choices: readonly AskChoice[] = heldChange
     ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => navigate(heldChangeHref(daemon)) }]
     : readyRound !== undefined && open
-      ? itemAnswers
+      ? itemAnswers || actFirst
         ? []
         : roundChoices(readyRound, reply => {
             // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
@@ -1334,7 +1371,7 @@ export function AskPage({
               : 'Sent'}
         </p>
       ) : null}
-      {phase.kind === 'refused' ? (
+      {phase.kind === 'refused' && readyRound?.rests !== true ? (
         <p className="fy-ask-page__error" data-ask-refused="" role="alert">
           {phase.message}
         </p>
@@ -1842,6 +1879,8 @@ export function AskPage({
                       </NoteBeforeYes>
                     )
                   }
+                  acts={acts}
+                  onGo={goTo}
                   onRefresh={() => setRoundTurn(turn => turn + 1)}
                   todo={steps === undefined ? undefined : itemAskOf('answers')}
                   onActions={mayStandAtFoot ? setFootPlace : undefined}
@@ -1852,7 +1891,7 @@ export function AskPage({
                 >
                   <AgendaRoundRest
                     about={whyCards}
-                    whereWhole={planOn !== undefined && open}
+                    whereWhole={(planOn !== undefined && open) || actsWait(acts)}
                     answers={
                       <>
                         {itemAskOf('need')}
@@ -1950,6 +1989,7 @@ export function AskPage({
           {inDock ? <div className="fy-dock-note">{note}</div> : null}
           {belowLine}
           {askedLine}
+          {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {onBox ? (
             <DockAnswers
               choices={choices}
@@ -1965,6 +2005,7 @@ export function AskPage({
           <PageStripPlace />
           {belowLine}
           {askedLine}
+          {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
         </div>
       )}
     </section>

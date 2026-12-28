@@ -115,8 +115,11 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    **In the ferret's chat they stand on the message box too, without opening the item** (`chat-answers.tsx`): while EXACTLY ONE item of that ferret needs the owner, under its question in one line, which opens it.
    Only what the ferret asks for itself; never what gives a right (Asks' own list, `isRightQuestion`), and not when what is written about an answer (its detail, the question, what happens after it) says that it costs money, deletes or goes public. "Details" at the end of the question's line says that the item explains an answer. Where the box and the answers do not both fit (keyboard up, a file in the box), the answers fold away until they do and the line ends in "Answer": Send is never pushed off the screen (`hooks/use-foot-room.ts`). A press goes the page's own way (`hooks/use-give-answer.ts`), under the version it was drawn from; the words and files in
    the chat's box do not go along and stay there. A refusal puts the buttons back and says why. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
-   itself ("Answer this item", behind a small tray; with words in it the tray and "Item"), by no line of the page (the owner, 2026-12-25). Over its own ferret's chat the box stands on the very place of the chat's:
-   **Draft** in the row under it (a pencil on a phone) says that something unsent waits in the chat, and a press closes the item. **Talk** can be started there too: the call is the chat's, its keys are in the call
+   itself ("Answer this item", behind a small tray; with words in it the tray and "Item"), by no line of the page (the owner, 2026-12-25). **Over its own ferret's chat the chat and its item share ONE message box** (the owner, 2026-12-28; `chat/item-box.ts` of Conversation): the item ends above the box at the foot of the chat, and
+   a line over it says whom the words go to ("To: ‹the item›" or "To: the chat"). One press changes that and the item stays open; a pencil on it says that unsent words wait on the other side. Each side keeps
+   its own words, files and dictation, so nothing written for one goes to the other. Words for the item that are out of sight never go with a pressed answer: the press brings them back and says so, the next one
+   sends both. An item with buttons says "Or say what you want instead". A link opened cold, or a reload, stands over that ferret's chat; over the home page where the machine has no such ferret (its own items). From the Inbox
+   or over another ferret's chat the item keeps a box under itself. **Talk** can be started there too: the call is the chat's, its keys are in the call
    bar and never in this box, so nothing added to the answer is sent by the call. Not in Answer quickly and not on an item's page alone, where no chat lies under it. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry; opened from a ferret's chat, only THAT ferret's items, the owner, 2026-12-26: "scope it to the current ferret ONLY"), or, when there is none,
@@ -915,7 +918,8 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
     it was closed and tasks are orphaned again; it names the first 12 tasks oldest wait first, then "…and N more.", as
     plain lines in the context: Asks carries no `cards` rows.) It is information, so **Got it** dismisses the whole item, and it
     carries `cards` (below): each task gets its own **Open**, **Start a ferret** and **Close**, on one line (a phone's width
-    holds the three; a screen reader hears "Open task &B1", "Start a ferret on &B1", "Close task &B1").
+    holds the three; a screen reader hears "Open task &B1", "Start a ferret on &B1", "Close task &B1"). That was the app
+    before 5.0: no page of 5.0 draws these three buttons, and a Start button on the task's page is still to come.
     - **`cards`** is a structured field on an `info` item (1 to 12 rows, each `{ task: { id }, line }`, strict; refused
       on any other kind). The daemon sets it only for a machine that reports `agenda.cards.1`; an older app drops the
       unknown field and reads the same lines from the context instead, so nothing is lost. An app that draws `cards`
@@ -1142,6 +1146,16 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
   document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own
   tab that is called "Spec" keeps its words while the real one is named "Spec of F12".
+- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the newest
+  open item of that task's ferret that names it in a tab (`from-work: spec` or `design`), and is then no row of its own in any list or count. ONE such question: its
+  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
+  ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
+  first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.
+  - **Let go:** the item is closed, is deleted, or shows the thing no longer: the question stands in the list again in the same write.
+  - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
+    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone.
+  - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
+    `#`, which no caller can use), so an older program shows each question alone, as it always did.
 - **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4
   waits for your yes in ^A10" with the way to it, or, after "Not now", that it waits on the page of the task.
 - **The yes to a spec is given in its item.** The Board raises one item for one version of a spec (raise key `board.spec:F12:v4`; a design:

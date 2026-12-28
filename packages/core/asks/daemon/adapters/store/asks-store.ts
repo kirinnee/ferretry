@@ -10,10 +10,16 @@ import { type Plan, planAskRow } from '../../lib/store/queries.ts';
 import { type AsksStorePort, type RequestSeen, unwrap } from '../../lib/store/ports.ts';
 import { START_TRIES } from '../../lib/store/outbox-tries.ts';
 import type { AskDb } from '../../lib/store/rows.ts';
+import type { AskId } from '../../../contract/v2/index.ts';
+import { withActs } from '../../lib/hung/with-acts.ts';
 
 /** The thin end over the worker: every call is one message, deadline-bound, answering a typed failure. */
 export class AsksStore implements AsksStorePort {
-  constructor(readonly db: SnapshotWorkerDb) {}
+  constructor(
+    readonly db: SnapshotWorkerDb,
+    /** Told of each ask that a committed write moved beside the one it was about: an item whose act was answered, a question that came onto an item. */
+    private readonly moved: (ask: AskId) => void = () => {},
+  ) {}
 
   /** The store's write counter: the last `changes` version (every committed write counts). */
   async version(): Promise<number> {
@@ -142,8 +148,11 @@ export class AsksStore implements AsksStorePort {
     );
   }
 
-  /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. */
+  /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. What it changes among the acts on items goes with it. */
   async commit(mutation: Mutation): Promise<DbResult<MutationAnswer>> {
-    return await this.db.mutate(mutation);
+    const whole = await withActs(mutation, async plans => await this.together(plans));
+    const done = await this.db.mutate(whole.mutation);
+    if (done.ok && !done.value.replayed) for (const ask of whole.moved) this.moved(ask);
+    return done;
   }
 }

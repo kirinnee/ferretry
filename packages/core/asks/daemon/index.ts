@@ -93,7 +93,7 @@ export default implementDaemon(manifest, {
       maxAttempts: OUTBOX_TRIES,
     });
     opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
-    const store = new AsksStore(lazyDb(opening));
+    const store = new AsksStore(lazyDb(opening), ask => announceChanged({ ask }));
     // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
     const summary = new AgendaSummarySource({
       count: async () => await new AsksSummaryDb(store).count(now()),
@@ -249,6 +249,7 @@ export default implementDaemon(manifest, {
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
       run: async () => {
         await v2.wake();
+        await v2.sweepActs();
         await requests.expireDue();
       },
     });
@@ -353,6 +354,7 @@ export default implementDaemon(manifest, {
           row: ref => v2.row(ref),
           snooze: (ref, input, meta) => v2.snooze('asks', ref, input, meta),
           close: (ref, input, meta) => v2.close('asks', ref, input, meta),
+          showButton: (ref, meta) => v2.showButton('asks', ref, meta),
         }),
         ...questionRoutes({
           find: (query, raiser = 'asks') => v2.find(raiser, query),
@@ -376,7 +378,7 @@ export default implementDaemon(manifest, {
           get standingTopic() {
             return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
           },
-          raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
+          raiseAgenda: (agenda, meta, onItemOf) => topics.raiseAgenda(needer.id, agenda, meta, onItemOf),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),

@@ -29,6 +29,7 @@ import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
 import { type AskListDb, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
 import {
   cursorKey,
+  findsByKey,
   LIST_ROWS_PER_READ,
   MESSAGES_PER_READ,
   OPEN_TASK_LINKS_SQL,
@@ -57,6 +58,9 @@ export type FoundDb = AskListDb & {
   readonly why_head: string;
   readonly got_it_rounds: number | null;
   readonly said_at: string | null;
+  readonly open_acts: number;
+  /** It stands on an item: no row of its own. */
+  readonly on_item: number;
 };
 
 export interface FindReaderDeps {
@@ -286,7 +290,7 @@ export class FindReader {
       for (const raw of await store.rows<FoundDb>(planDelta(live.slice(from, from + READ_CHUNK), query, caller))) {
         const masked = maskRow(raw, scope);
         const row = toRow(masked, now);
-        const waitsOnOwner = query.in !== 'me' || row.waiting === 'owner';
+        const waitsOnOwner = (query.in !== 'me' || row.waiting === 'owner') && (raw.on_item === 0 || findsByKey(query));
         if (waitsOnOwner && (words === undefined || holdsWords(masked, words))) rows.push(row);
         else left.push(row.id);
       }

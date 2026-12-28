@@ -43,7 +43,7 @@ export const FOLLOW_POLL_MS = 10_000;
  * Ferrets' own answer for a ferret it does not have (`GET /v1/ferrets/:ferretId`). Any other 404 (a route this machine
  * does not serve yet, `unknown_route`) and any lost connection say nothing about the ferret.
  */
-const isNoSuchFerret = (error: unknown): boolean =>
+export const isNoSuchFerret = (error: unknown): boolean =>
   error instanceof DaemonCallError && error.status === 404 && error.code === 'not-found';
 
 export function followFerret(

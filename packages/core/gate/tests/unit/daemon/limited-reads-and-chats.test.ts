@@ -33,6 +33,8 @@ const ANSWER_DOORS = [
   // The Requests page: Later, and taking an ended login or a signed-out account off the page.
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
+  // The button of a yes that rests while its ferret reads what the person wrote.
+  'POST /v1/agendas/:id/show-button',
   'POST /v1/agenda/clear-agents',
   // A look at a notice that only tells, and one Got it for the older ones: both end or put away what waits for the owner.
   'POST /v1/agenda/notices',
@@ -51,6 +53,7 @@ const OWNERS_ALONE: readonly string[] = [
   'POST /v1/agenda/notices',
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
+  'POST /v1/agendas/:id/show-button',
 ];
 const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 

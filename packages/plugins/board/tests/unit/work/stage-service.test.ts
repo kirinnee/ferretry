@@ -1859,6 +1859,15 @@ describe('a triage that calls for a plan', () => {
     should(stored(world, F1).history.map(event => event.type)).eql(['created', 'triaged']);
   });
 
+  it('should leave the task in the focus of the ferret that triaged it: what it does next is read by it', async () => {
+    const world = workWorld([boardTask({ id: F1 })]);
+
+    await world.work.triage(F1, small, LEAD);
+
+    should(await world.ports.focus.focusOf('lead')).eql({ id: F1 });
+    should(stored(world, F1).assignee).be.null();
+  });
+
   it('should answer whoever says the spec stage by hand after it that it stands there already, and write nothing', async () => {
     const world = workWorld([boardTask({ id: F1 })]);
     await world.work.triage(F1, small, LEAD);

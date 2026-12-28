@@ -108,6 +108,8 @@ export interface ItemPartsProps {
   readonly daemon: string;
   /** The first tab, "Now": what the ferret says, the question last with its answers. Absent: the row holds the pages alone. */
   readonly children?: ReactNode;
+  /** Stands under what "Now" says. It makes no "Now" by itself, and may come and go: what is typed above it stays. */
+  readonly underNow?: ReactNode;
   /** The steps of a to-do: the tab "To do", right after the first. */
   readonly todo?: ReactNode;
   /** Whose item it is: where a task's document leads to its task. */
@@ -128,6 +130,14 @@ export interface ItemPartsProps {
   readonly task?: string | undefined;
   /** Said over a spec or a design that waits for the yes and is only read here: which item asks for it. */
   readonly renderAsked?: ((plan: PlanAsk, asks: string | undefined) => ReactNode) | undefined;
+  /** What the tab of a task's document is called where the item knows its name; absent, or without an answer: "Spec of F12". */
+  readonly workName?: ((tab: Extract<ItemTab, { kind: 'work' }>) => string | undefined) | undefined;
+  /** What stands under a spec or a design that is shown here: the button of the act on it (`item-acts.tsx`). */
+  readonly renderAct?:
+    | ((tab: { readonly work: string; readonly task: string }, seen: SpecSeen | null) => ReactNode)
+    | undefined;
+  /** How many lines of "To do" still wait: its tab says so. */
+  readonly todoLeft?: number | undefined;
   /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages where the item's answers may stand (`AgendaItemWorkSlotProps.onActions`). Absent: they stay in the item. */
@@ -255,11 +265,13 @@ function WorkTab({
   daemon,
   tab,
   renderAsked,
+  renderAct,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly tab: Extract<ItemTab, { kind: 'work' }>;
   readonly renderAsked: ItemPartsProps['renderAsked'];
+  readonly renderAct: ItemPartsProps['renderAct'];
 }) {
   const usable = useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT);
   const [seen, setSeen] = useState<SpecSeen | null>(null);
@@ -287,6 +299,7 @@ function WorkTab({
         slot={AGENDA_ITEM_WORK_SLOT}
         subject={read.id}
       />
+      {renderAct?.(tab, seen)}
     </Fragment>
   );
 }
@@ -395,6 +408,7 @@ export function ItemParts({
   read,
   daemon,
   children,
+  underNow,
   todo,
   ferret,
   overPlan,
@@ -406,6 +420,9 @@ export function ItemParts({
   topicComing = false,
   task,
   renderAsked,
+  renderAct,
+  workName,
+  todoLeft = 0,
   plan,
   onActions,
   illustrations = false,
@@ -457,10 +474,16 @@ export function ItemParts({
   const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
   const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
   const has = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
+  const now = (
+    <>
+      {children}
+      {underNow}
+    </>
+  );
   /** The parts the page hands in, which stay mounted and stand before the pages. */
   const parts = [
-    { id: NOW_TAB, title: 'Now', node: children },
-    { id: TODO_TAB, title: 'To do', node: todo },
+    { id: NOW_TAB, title: 'Now', node: has(children) ? now : null },
+    { id: TODO_TAB, title: todoLeft === 0 ? 'To do' : `To do ${String(todoLeft)}`, node: todo },
   ].filter(each => has(each.node));
   // What stood open first stays open: a document that is heard of a moment later takes nobody off the page they read.
   const [first, setFirst] = useState<{ readonly item: string; readonly id: string }>();
@@ -495,9 +518,10 @@ export function ItemParts({
   );
   // A ferret may call a tab of its own "Spec": then the real one says whose it is.
   const nameOf = (each: ItemTab): string =>
-    each.kind === 'work' && each.name !== undefined && taken.includes(each.name.toLowerCase())
+    (each.kind === 'work' ? workName?.(each) : undefined) ??
+    (each.kind === 'work' && each.name !== undefined && taken.includes(each.name.toLowerCase())
       ? `${each.name} of ${each.task}`
-      : titleOf(each, topicTabTitle);
+      : titleOf(each, topicTabTitle));
   const allTopicTabs = tabs.flatMap(each =>
     each.kind === 'topic' ? [{ id: each.id, title: titleOf(each, topicTabTitle) }] : [],
   );
@@ -660,7 +684,7 @@ export function ItemParts({
         ) : (
           <Fragment key={tab.id}>
             <OpenTask daemon={daemon} ferret={ferret} tab={taskTab(tab.work)} task={tab.task} />
-            <WorkTab daemon={daemon} read={read} renderAsked={renderAsked} tab={tab} />
+            <WorkTab daemon={daemon} read={read} renderAct={renderAct} renderAsked={renderAsked} tab={tab} />
           </Fragment>
         )}
         {planFirst ? <PlanFirst kind={plan.plan.kind} onOpen={() => pick(planTab.id)} /> : null}
