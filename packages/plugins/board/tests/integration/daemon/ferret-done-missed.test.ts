@@ -137,10 +137,23 @@ async function missedWorld(full?: 'on' | 'off') {
       expect((await task()).work.stage).toBe('work');
       await clock.advance(SECOND);
     },
-    /** The daemon starts again; `job` is the first of its jobs that runs. */
+    /**
+     * The daemon starts again; `job` is the first of its jobs that runs. The clock goes on meanwhile, about as fast as a real one: a read of the Board that ran
+     * out while the clock was moved rests half a second before it asks again, and on a clock that stands still that rest never ends.
+     */
     start: async (job = 'board-missed-done') => {
-      host = await host.restart();
-      await host.runJob(job);
+      let over = false;
+      const work = (async () => {
+        host = await host.restart();
+        await host.runJob(job);
+      })().finally(() => {
+        over = true;
+      });
+      while (!over) {
+        await Bun.sleep(20);
+        if (!over) await clock.advance(20);
+      }
+      await work;
     },
     /** The planner looks once: in a full project what nobody works on waits for a slot. */
     plan: async () => {

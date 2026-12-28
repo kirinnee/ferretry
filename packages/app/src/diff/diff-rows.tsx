@@ -98,6 +98,7 @@ const said = (path: string, line: DiffLine, side: DiffSide) => ({
   'data-diff-number': side === 'left' ? line.oldLine : line.newLine,
   'data-diff-path': path,
   'data-diff-side': side,
+  'data-diff-was': line.oldLine,
 });
 
 /** A line's words: its colour, its hidden letters, and what stands after it. `data-diff-text` holds the file's own text and nothing else. */

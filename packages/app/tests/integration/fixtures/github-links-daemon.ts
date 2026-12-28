@@ -197,7 +197,13 @@ const RUN = {
       end: at(9),
       queuedMs: 60_000,
       url: LINKS.job,
-      steps: [step(1, 'Install', 1, 3), step(2, 'Run the pump', 3, 9, 'failed')],
+      steps: [
+        step(1, 'Install', 1, 3),
+        step(2, 'Run the pump', 3, 9, 'failed'),
+        { number: 3, name: 'Water the far beds', status: 'skipped' },
+        step(4, 'Post Install', 9, 9),
+        step(5, 'Complete job', 9, 9),
+      ],
     },
   ],
 };
@@ -219,6 +225,13 @@ const LOG = {
         'bed 9: no water after 30 seconds',
         '##[error]The pump test ended with exit code 1.',
       ].join('\n'),
+    },
+    {
+      number: 4,
+      numbers: [4, 5],
+      name: 'Post Install + Complete job',
+      failed: false,
+      text: 'Putting the tools away\nCleaning up',
     },
   ],
   truncated: false,

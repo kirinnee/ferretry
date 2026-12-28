@@ -12,7 +12,7 @@ const scene = visualScene({ entry: 'fixtures/project-ci-scene.tsx', from: import
 describe('the CI tab', () => {
   for (const width of [390, 1280] as const)
     for (const mode of ['light', 'dark'] as const)
-      it(`${width} ${mode}: menus on one line, every row says "ago", a long title wraps, nothing sideways`, () =>
+      it.concurrent(`${width} ${mode}: menus on one line, every row says "ago", a long title wraps, nothing sideways`, () =>
         scene.open({ width, height: width === 390 ? 844 : 800, scheme: mode }, async (page, run) => {
           await run.goto(`/?theme=studio-${mode}`);
           await page.waitForSelector('[data-project-runs]', { timeout: 30_000 });
