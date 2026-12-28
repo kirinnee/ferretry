@@ -1476,6 +1476,28 @@ export function AskPage({
     );
   const needNode = needNodeOf('both');
   /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
+  /** A to-do and a long form are answered in their own parts: the need card stands with the top cards, the steps or sections under the last one. */
+  const itemAskOf = (part: 'need' | 'answers') =>
+    readyRound === undefined ? null : (
+      <ItemRoundAsk
+        part={part}
+        // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
+        need={itemAnswers && !yours ? (once.need ?? null) : null}
+        disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
+        sendDisabled={!sendable || !roundIsOpen(readyRound)}
+        onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
+        byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
+        onReply={tellFilled}
+        after={itemAnswers ? after : undefined}
+        answeredLead={answeredLead(readyRound, names)}
+        onRefresh={() => setRoundTurn(turn => turn + 1)}
+        onWorking={working}
+        wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
+        pressed={phase.kind === 'sending' ? pressed : null}
+        read={readyRound}
+        runtime={runtime}
+      />
+    );
   const answersNode = open && shown !== undefined && asksSomething && !gotItInCard ? needNodeOf('answers') : null;
 
   return (
@@ -1580,25 +1602,7 @@ export function AskPage({
                 </Button>
               </p>
             ) : null}
-            {readyRound === undefined ? null : (
-              <ItemRoundAsk
-                // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
-                need={itemAnswers && !yours ? (once.need ?? null) : null}
-                disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
-                sendDisabled={!sendable || !roundIsOpen(readyRound)}
-                onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
-                byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
-                onReply={tellFilled}
-                after={itemAnswers ? after : undefined}
-                answeredLead={answeredLead(readyRound, names)}
-                onRefresh={() => setRoundTurn(turn => turn + 1)}
-                onWorking={working}
-                wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
-                pressed={phase.kind === 'sending' ? pressed : null}
-                read={readyRound}
-                runtime={runtime}
-              />
-            )}
+            {itemAskOf('need')}
             {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
             {agenda && round.kind === 'failed' ? (
               <p className="fy-ask-page__error" data-round-failed="">
@@ -1673,7 +1677,12 @@ export function AskPage({
             {readyRound === undefined ? null : (
               <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
                 <AgendaRoundRest
-                  answers={answersNode}
+                  answers={
+                    <>
+                      {answersNode}
+                      {itemAskOf('answers')}
+                    </>
+                  }
                   daemon={daemon}
                   id={id}
                   names={names}

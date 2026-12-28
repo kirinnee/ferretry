@@ -123,7 +123,7 @@ describe('the cards of an agenda item', () => {
               if (kind === 'item-got-it')
                 expect(found.needCard, 'an item that asks nothing has no need card').toBe(false);
               else expect(found.needCard, 'an item that asks has its card').toBe(true);
-              if (kind === 'item-form' || kind === 'item-choice')
+              if (kind === 'item-form')
                 expect(found.top ?? 9999, 'the first answer is on the first screen').toBeLessThan(found.view);
             }
             if (kind === 'closed' || kind === 'closed-permission') {
