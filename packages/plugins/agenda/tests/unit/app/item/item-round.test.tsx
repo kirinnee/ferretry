@@ -202,8 +202,8 @@ describe('an item on the ask page', () => {
     // The title says it once: a need that only says the title is no ask, so there is no card for it.
     expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
-    // No card for it; the answers are there.
-    expect(order(root)).toEqual(['answers']);
+    // No card for the need; the answers stand right under the cards, before the links and the tabs.
+    expect(order(root)).toEqual(['What happens after your answer', 'answers', 'Links', 'Notes']);
   });
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {

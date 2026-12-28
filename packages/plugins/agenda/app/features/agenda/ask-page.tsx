@@ -1463,6 +1463,8 @@ export function AskPage({
       </AskNeed>
     );
   const needNode = needNodeOf('both');
+  /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
+  const answersNode = open && shown !== undefined && asksSomething && !gotItInCard ? needNodeOf('answers') : null;
 
   return (
     // Escape closes the page, unless a field in it has the focus.
@@ -1658,7 +1660,14 @@ export function AskPage({
             )}
             {readyRound === undefined ? null : (
               <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
-                <AgendaRoundRest daemon={daemon} id={id} names={names} round={readyRound} words={once} />
+                <AgendaRoundRest
+                  answers={answersNode}
+                  daemon={daemon}
+                  id={id}
+                  names={names}
+                  round={readyRound}
+                  words={once}
+                />
               </ItemRound>
             )}
             {readyRound !== undefined || once.background === undefined ? null : (
@@ -1683,7 +1692,7 @@ export function AskPage({
                 text={tab.body}
               />
             ))}
-            {open && shown !== undefined && asksSomething && !gotItInCard ? needNodeOf('answers') : null}
+            {readyRound === undefined ? answersNode : null}
             {given.map(tab => (
               <AskSection
                 docKey={`agenda:${id}:tab:${tab.name}`}
