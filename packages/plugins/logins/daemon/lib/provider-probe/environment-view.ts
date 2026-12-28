@@ -15,7 +15,8 @@ import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.
 import type { ProviderPreset } from '../presets/schema.ts';
 import { hiddenValue } from '@ferretry/std/credential-words';
 import type { LoginEnvironment, LoginEnvironmentVariable } from '../../../contract/index.ts';
-import { restingHalfSentence, restingHalves } from '../../../contract/resting-halves.ts';
+import { restingParts } from '../../../contract/half-setup.ts';
+import { presetHalfAddress } from '../presets/half-address.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { planProviderProbe } from './plan.ts';
 import { presetTestAct } from './presets.ts';
@@ -62,7 +63,7 @@ export function credentialEnvironmentView(
     ),
   ];
   const codexProvider = credentialCodexProvider(credential);
-  const resting = restingHalves(credential).map(half => restingHalfSentence(credential, half));
+  const resting = restingParts(credential, presetHalfAddress(preset));
   const reference =
     credential.cloudCredential === undefined ? undefined : parseCloudCredential(credential.cloudCredential);
   const variable = reference === undefined ? undefined : cloudCredentialVariable(reference);
@@ -89,7 +90,7 @@ export function credentialEnvironmentView(
             ...(codexProvider.baseUrl === undefined ? {} : { baseUrl: codexProvider.baseUrl }),
           },
         }),
-    ...(resting.length === 0 ? {} : { resting }),
+    ...(resting.length === 0 ? {} : { resting: resting.map(part => part.sentence), restingParts: resting }),
     quotaSource: preset?.quota.source ?? 'transcript-pricing',
     missingSecrets: held === undefined ? [] : named.filter(name => !held.has(name)),
     test: testAct(credential, preset),

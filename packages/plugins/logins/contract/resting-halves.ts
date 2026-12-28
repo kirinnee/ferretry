@@ -17,6 +17,7 @@
  * So a key of its own never rests: it is the person's choice, as for OpenCode. Pure.
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
+import { z } from 'zod';
 import { codexKeyVariables } from './codex-provider.ts';
 import { atMakerHost, hasMaker, holdsAddress, makerName } from './maker-hosts.ts';
 import { opencodeAddressChanged, type OpencodeLoginShape } from './opencode-provider.ts';
@@ -24,9 +25,10 @@ import { opencodeAddressChanged, type OpencodeLoginShape } from './opencode-prov
 /** The halves that carry an address of their own, by their key in a login file. OpenCode's carries none and has its own answer. */
 const HALVES = ['claude', 'codex', 'copilot'] as const;
 export type AddressedHalf = (typeof HALVES)[number];
+export const AddressedHalfSchema = z.enum(HALVES);
 
 /** What a person reads for the tool of each half. */
-const TOOL: Readonly<Record<AddressedHalf, string>> = {
+export const HALF_TOOL: Readonly<Record<AddressedHalf, string>> = {
   claude: 'Claude Code',
   codex: 'Codex',
   copilot: 'GitHub Copilot',
@@ -47,7 +49,7 @@ const DEFAULT_ADDRESS: Readonly<Record<AddressedHalf, string>> = {
 };
 
 /** The variable each tool reads its address from. Codex's provider, when it has one, wins over it. */
-const ADDRESS_VARIABLE: Readonly<Record<AddressedHalf, string>> = {
+export const ADDRESS_VARIABLE: Readonly<Record<AddressedHalf, string>> = {
   claude: 'ANTHROPIC_BASE_URL',
   codex: 'OPENAI_BASE_URL',
   copilot: 'COPILOT_PROVIDER_BASE_URL',
@@ -67,22 +69,59 @@ export const halfOfHarness = (harness: string): AddressedHalf | undefined =>
   HALVES.find(half => HARNESS_OF[half] === harness);
 
 /** The switches with which Claude Code goes to a cloud's own address instead of one a variable names. */
-const CLOUD_SWITCH = /^CLAUDE_CODE_USE_/u;
+const CLOUD_SWITCH = /^CLAUDE_CODE_USE_(?:BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD)$/u;
+/** A switch that is on, as Claude Code reads one: any other word is off. */
+const SWITCHED_ON = /^\s*(?:1|true|yes|on)\s*$/iu;
 
 /** Claude Code's key at Amazon Bedrock, the one that does not begin with its own word. */
 const BEDROCK_KEY = 'AWS_BEARER_TOKEN_BEDROCK';
 
-/** The secret NAMES a tool sends as its key. Codex has one key variable; Claude Code and Copilot read theirs under their own names. */
-const keysOf = (half: AddressedHalf, env: Env, preset: string | undefined, keyVariable?: string): readonly string[] => {
-  const named =
-    half === 'codex'
-      ? codexKeyVariables(env, keyVariable)
-      : Object.keys(env).filter(
-          name =>
-            (FAMILY[half].test(name) || (half === 'claude' && name === BEDROCK_KEY)) && !holdsAddress(name, preset),
-        );
-  return named.flatMap(name => [...secretReferencesIn(env[name] ?? '')]);
-};
+/** The variables a tool reads its key from. Codex has one; Claude Code and Copilot read theirs under their own names. */
+const keyVariablesOf = (
+  half: AddressedHalf,
+  env: Env,
+  preset: string | undefined,
+  keyVariable?: string,
+): readonly string[] =>
+  half === 'codex'
+    ? codexKeyVariables(env, keyVariable)
+    : Object.keys(env).filter(
+        name => (FAMILY[half].test(name) || (half === 'claude' && name === BEDROCK_KEY)) && !holdsAddress(name, preset),
+      );
+
+/** The secret NAMES a tool sends as its key. */
+const keysOf = (...given: Parameters<typeof keyVariablesOf>): readonly string[] =>
+  keyVariablesOf(...given).flatMap(name => [...secretReferencesIn(given[1][name] ?? '')]);
+
+/** Whether these variables send Claude Code to a cloud's own address. */
+const goesToCloud = (half: AddressedHalf, env: Env): boolean =>
+  half === 'claude' && Object.keys(env).some(name => CLOUD_SWITCH.test(name) && SWITCHED_ON.test(env[name] ?? ''));
+
+/** What a launch gives the tool of one written half: the shared variables and its own, the ones that hold its key, and its address. */
+export interface HalfGiven {
+  readonly env: Env;
+  readonly keyVariables: readonly string[];
+  /** The secret names it sends as its key. */
+  readonly keys: readonly string[];
+  /** The address written for it; `undefined` when none is. */
+  readonly address: string | undefined;
+  /** Whether it goes to a cloud's own address by a switch, with no address written. */
+  readonly cloud: boolean;
+}
+
+export function halfGiven(login: OpencodeLoginShape, half: AddressedHalf): HalfGiven {
+  const env = { ...login.env, ...login[half]?.env };
+  const provider = half === 'codex' ? login.codex?.codexProvider : undefined;
+  const keyVariables = keyVariablesOf(half, env, login.preset, provider?.keyVariable);
+  const address = provider?.baseUrl || (env[ADDRESS_VARIABLE[half]] ?? '');
+  return {
+    env,
+    keyVariables,
+    keys: [...new Set(keyVariables.flatMap(name => [...secretReferencesIn(env[name] ?? '')]))],
+    address: address.trim() === '' ? undefined : address,
+    cloud: goesToCloud(half, env),
+  };
+}
 
 /** One tool of a login: what it is given, whether its address was typed elsewhere, and the key it sends. */
 interface Unit {
@@ -136,10 +175,8 @@ export function restingHalves(login: OpencodeLoginShape): readonly AddressedHalf
   ]);
   return units.flatMap(({ half, env, keys, typed }) => {
     if (half === undefined || typed) return [];
-    const address =
-      (half === 'codex' ? login.codex?.codexProvider?.baseUrl : undefined) || (env[ADDRESS_VARIABLE[half]] ?? '');
-    const cloud = half === 'claude' && Object.keys(env).some(name => CLOUD_SWITCH.test(name) && env[name] !== '');
-    const third = address.trim() === '' && !cloud && elsewhere(DEFAULT_ADDRESS[half], env);
+    const { address, cloud } = halfGiven(login, half);
+    const third = address === undefined && !cloud && elsewhere(DEFAULT_ADDRESS[half], env);
     const others = third ? all.filter(unit => unit.half !== half).flatMap(unit => unit.keys) : [];
     return keys.some(name => went.has(name) || others.includes(name)) ? [half] : [];
   });
@@ -147,7 +184,7 @@ export function restingHalves(login: OpencodeLoginShape): readonly AddressedHalf
 
 /** The one sentence a start on such a half says, with the way out. */
 export const restingHalfSentence = (login: OpencodeLoginShape, half: AddressedHalf): string =>
-  `${TOOL[half]} uses ${makerName(login.preset)}'s own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own.`;
+  `${HALF_TOOL[half]} uses ${makerName(login.preset)}'s own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own.`;
 
 /** The login without the halves that rest, for what reads every half at once (the built-in agent). */
 export function withoutRestingHalves<Login extends OpencodeLoginShape>(login: Login): Login {

@@ -87,11 +87,15 @@ export async function saveUnderFreeName(
 ): Promise<string> {
   const seen = new Set(held);
   for (;;) {
-    const name = seen.has(base) ? freeVaultName(base, seen) : base;
+    const name = freeName(base, seen);
     if ((await saveSecret(client, name, value)) === 'saved') return name;
     seen.add(name);
   }
 }
+
+/** `base` when the Vault has none, else the first free `base_2`, `base_3`…. */
+export const freeName = (base: string, held: ReadonlySet<string>): string =>
+  held.has(base) ? freeVaultName(base, held) : base;
 
 /** The first name `NAME_2`, `NAME_3`… the Vault does not hold: a second endpoint's key must not share the first one's. */
 const freeVaultName = (base: string, held: ReadonlySet<string>): string => {
