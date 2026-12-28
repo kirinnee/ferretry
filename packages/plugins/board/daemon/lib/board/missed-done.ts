@@ -102,6 +102,8 @@ export const isMissed = (task: Task, asked: MissedQuestion): boolean => {
       break;
     }
     if (isOwn(event, asked.ferret) && isDoneNote(event)) return false;
+    // Also when it was given back to the same ferret: that is a new round, and the old done does not end it.
+    if (GIVES.has(event.type)) return false;
     // This very done was answered with a question: told again it would count as "done said again", and that goes through.
     if (asked.judged === undefined && isAskedLine(event)) return false;
     next = event.seq - 1;

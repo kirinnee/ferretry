@@ -87,7 +87,10 @@ describe('whether the Board missed a done', () => {
       const taken = story(CREATED, CLAIMED, ['10:05', by, { type: 'assigned', from: 'nova', to: null }]);
       expect(missed(taken, { owner: 'nova', assignee: null })).toBe(false);
       expect(missed(story(CREATED, CLAIMED, ['10:05', by, given]), { assignee: 'orla' })).toBe(false);
-      expect(missed(story(CREATED, CLAIMED, ['10:05', by, { ...given, to: 'nova', from: 'orla' }]))).toBe(true);
+      // Given back to it: a new round, which the old done does not end, whether the clock can be trusted or not.
+      const back = story(CREATED, CLAIMED, ['10:05', by, given], ['10:06', by, { ...given, to: 'nova', from: 'orla' }]);
+      expect(missed(back)).toBe(false);
+      expect(missed(back, {}, { clockHolds: false })).toBe(false);
     }
   });
 
