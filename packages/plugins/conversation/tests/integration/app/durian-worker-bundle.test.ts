@@ -9,13 +9,9 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { durianBuild } from '../../../app/vite-durian.ts';
 import { type BundleSize, measureBundle } from '../../perf/support/bundle-size.ts';
+import { diffPackageLeftOut } from '../../support/vite-scene.ts';
 
 const conversation = resolve(import.meta.dir, '../../..');
-/** The diff viewer's package (`durian-diff/*`) is not under test here: it is an external module of the page build. */
-const diffPackageLeftOut = {
-  name: 'diff-package-left-out',
-  resolveId: (source: string) => (source.startsWith('durian-diff/') ? { id: source, external: true } : null),
-};
 const entry = resolve(conversation, 'app/hypermedia/durian-worker.ts');
 
 let worker: BundleSize;
