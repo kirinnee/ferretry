@@ -394,15 +394,51 @@ describe('the plan in its item', () => {
     const NOTE = 'It waits.\n\n**Before you say yes:** It is hard to undo.';
     let tell: ((seen: boolean) => void) | undefined;
     const Real = globalThis.IntersectionObserver;
+    const RealSize = globalThis.ResizeObserver;
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const margins: (string | undefined)[] = [];
+    let live = 0;
+    let high = 49;
+    const sizes = new Set<() => void>();
     globalThis.IntersectionObserver = class {
-      constructor(hear: (seen: readonly { readonly isIntersecting: boolean }[]) => void) {
+      constructor(
+        hear: (seen: readonly { readonly isIntersecting: boolean }[]) => void,
+        given?: { readonly rootMargin?: string },
+      ) {
+        margins.push(given?.rootMargin);
         tell = seen => hear([{ isIntersecting: seen }]);
       }
-      observe(): void {}
-      disconnect(): void {}
+      observe(): void {
+        live += 1;
+      }
+      disconnect(): void {
+        live -= 1;
+      }
     } as unknown as typeof IntersectionObserver;
+    globalThis.ResizeObserver = class {
+      private readonly hear: () => void;
+      constructor(hear: () => void) {
+        this.hear = hear;
+      }
+      observe(element: Element): void {
+        if (element.classList.contains('fy-ask-head')) sizes.add(this.hear);
+      }
+      unobserve(): void {}
+      disconnect(): void {
+        sizes.delete(this.hear);
+      }
+    } as unknown as typeof ResizeObserver;
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => high });
     try {
       const { root } = await open(saying(NOTE));
+      // Behind the head nothing is in sight, and a title shown whole makes the head higher.
+      expect(margins.at(-1)).toBe('-49px 0px 0px 0px');
+      high = 93;
+      await interact(() => {
+        for (const hear of [...sizes]) hear();
+      });
+      expect(margins.at(-1)).toBe('-93px 0px 0px 0px');
+      expect(live).toBe(1);
       const line = () => root.querySelector<HTMLElement>('[data-ask-at-foot] [data-note-line]');
       expect(line()?.textContent).toBe('Before you say yes: read the note at the top');
       expect(line()?.dataset.noteLine).toBe('');
@@ -425,6 +461,7 @@ describe('the plan in its item', () => {
       await settle();
       expect(line()).toBeNull();
       await mounted?.unmount();
+      expect(live).toBe(0);
       // Nothing to look at first, or only words of the ferret that sound like it: no line and no room for one.
       for (const words of ['It waits.', '- a line\n- `**Before you say yes:** nothing.`']) {
         const other = await open(saying(words));
@@ -434,6 +471,8 @@ describe('the plan in its item', () => {
       }
     } finally {
       globalThis.IntersectionObserver = Real;
+      globalThis.ResizeObserver = RealSize;
+      if (height !== undefined) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
     }
   });
 

@@ -7,9 +7,6 @@ const NOTE = '**Before you say yes:**';
 export const holdsNote = (where: string | undefined): boolean =>
   where?.split('\n\n').some(paragraph => paragraph.startsWith(NOTE)) === true;
 
-/** The head of the item stays over the words that scroll under it: behind it nothing is in sight. */
-const UNDER_THE_HEAD = '-64px 0px 0px 0px';
-
 /** The card with the note in it. `onSight` says whether any of it is in sight; a browser that cannot tell says nothing, and the line stays. */
 export function NoteBeforeYes({
   card,
@@ -24,13 +21,24 @@ export function NoteBeforeYes({
     (node: HTMLDivElement | null) => {
       card.current = node;
       if (node === null || typeof IntersectionObserver === 'undefined') return;
-      const observer = new IntersectionObserver(seen => onSight(seen.at(-1)?.isIntersecting === true), {
-        root: node.closest('.fy-ask-sheet'),
-        rootMargin: UNDER_THE_HEAD,
-      });
-      observer.observe(node);
+      const sheet = node.closest('.fy-ask-sheet');
+      const head = sheet?.querySelector<HTMLElement>('.fy-ask-head') ?? null;
+      let sight: IntersectionObserver | undefined;
+      // The head of the item stays over the words that scroll under it: behind it, as high as it is now, nothing is in sight.
+      const look = (): void => {
+        sight?.disconnect();
+        sight = new IntersectionObserver(seen => onSight(seen.at(-1)?.isIntersecting === true), {
+          root: sheet,
+          rootMargin: `-${String(head?.offsetHeight ?? 0)}px 0px 0px 0px`,
+        });
+        sight.observe(node);
+      };
+      look();
+      const grows = head === null || typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(look);
+      if (head !== null) grows?.observe(head, { box: 'border-box' });
       return () => {
-        observer.disconnect();
+        grows?.disconnect();
+        sight?.disconnect();
         card.current = null;
         onSight(false);
       };
