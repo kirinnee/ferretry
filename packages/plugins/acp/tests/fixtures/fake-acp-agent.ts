@@ -222,6 +222,7 @@ function handle(message: {
       break;
     }
     case 'session/prompt':
+      log({ prompt: (params as { prompt?: unknown }).prompt });
       void runPrompt(id as string | number);
       break;
     case 'session/cancel':

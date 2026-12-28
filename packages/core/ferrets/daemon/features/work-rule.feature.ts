@@ -1,5 +1,7 @@
+import { resolve } from 'node:path';
 import { milliseconds } from '@ferretry/std';
-import { type FerretId, FerretWorkRules, type WorkRuleEvent } from '../../contract/index.ts';
+import { type FerretId, FerretWorkRules, type HandOver, type WorkRuleEvent } from '../../contract/index.ts';
+import { isNewCommit } from '../adapters/git/new-commit.ts';
 import { HOOK_ASK_LIMIT, HookSignalLimiter } from '../lib/hook-signal/limiter.ts';
 import { wordOfRules } from '../lib/hook-signal/work-rule.ts';
 import { hookAskRoutes } from '../lib/runtime/mounts/hook-ask.ts';
@@ -31,7 +33,19 @@ export default {
         admit: ferret => limiter.admit(ferret, f.kernel.clock.nowMs()),
         word,
       }),
-      port: { workRule: word },
+      port: {
+        workRule: word,
+        mayHandOver: async (ferret: FerretId, acts: readonly HandOver[]) => {
+          const folder = f.registry.get(ferret)?.folder;
+          for (const each of acts) {
+            if (each.act !== 'commit') return await word(ferret, 'hand-over');
+            if (each.unsure === true || folder === undefined) continue;
+            if (await isNewCommit(f.kernel.spawn, resolve(folder, each.folder ?? '.')))
+              return await word(ferret, 'hand-over');
+          }
+          return undefined;
+        },
+      },
     };
   },
 } satisfies FerretsFeature;

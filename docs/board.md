@@ -517,8 +517,15 @@ something new turns up; that there IS a triaged task before the work is not. Thr
 - **Whom it holds**: a ferret the owner started, where the board is on and its Work switch is on. A helper, a ferret of a loop and one of a schedule work on what they
   were given, and are never held. A person is never held: a terminal, an editor and git itself know nothing of it.
 - **How it is asked**: a hook of Ferrets, `ferret.work-rule` (`packages/core/ferrets/contract/hooks/ferret-work-rule.hook.ts`), that any harness can ask: Claude Code and
-  Codex through their own hooks (`POST /v1/ferrets/hook-ask`, one word in, one sentence out), a harness whose loop runs in the daemon through `FerretsApi.workRule`.
+  Codex through their own hooks (`POST /v1/ferrets/hook-ask`, one word in, one sentence out), every ACP harness through the runner (`FerretsApi.workRule` and `mayHandOver`).
   **No answer is no lock**: a daemon that is away, late (1.5 s) or cannot read the board lets the command through.
+- **An ACP harness** (Ferretry Free and Strict, Kiro, OpenCode, Copilot, Antigravity, dsh) has no hook to ask with, so the runner asks for it (`packages/plugins/acp/daemon/runner.ts`).
+  The reminder goes as a second block of the prompt, marked for the agent alone (`annotations.audience`); the chat, a held prompt and the run file keep the owner's
+  words only. The lock stands where the agent asks leave for a command, before anybody else answers, whether the launch allows by itself or not: the agent gets its own
+  "reject once" with our sentence in `_meta["ferretry.dev"].rule`. Free and Strict tell it to their model. Any other hears only a no, so one that ends its turn with
+  the rule still unmet gets the sentence once as a prompt that says it is Ferretry's. The command is read by `handsOver` (`packages/core/ferrets/contract/hands-over.ts`),
+  held to one table of commands with the shell of the two hooks. **The holes:** an agent that never asks leave (Copilot in its `skip` mode is
+  started with `--yolo`) has the reminder and no lock, and one of these harnesses that runs in a terminal, not over ACP, has the words alone.
 - **It is a guard rail, not a fence.** A script that commits, `sh -c`, an alias and git through another program go through. A message typed straight into the
   pane of a harness is not in the send ledger: the reminder then goes by the last message that is.
 

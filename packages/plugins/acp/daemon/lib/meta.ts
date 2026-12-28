@@ -50,6 +50,11 @@ export function metaOf(params: unknown, update: unknown): UpdateMeta {
   };
 }
 
+/** The `_meta` of a no that a rule of Ferretry gave, not a person: an agent that reads it tells its model this sentence (ours do). */
+export const ruleMeta = (sentence: string): { readonly _meta: Record<string, { readonly rule: string }> } => ({
+  _meta: { [META_NS]: { rule: sentence } },
+});
+
 /** The `_meta` a resume carries so an agent that numbers its events re-sends only what the runner has not recorded. */
 export const resumeMeta = (lastSeq: number): { readonly _meta: Record<string, { readonly lastSeq: number }> } => ({
   _meta: { [META_NS]: { lastSeq } },

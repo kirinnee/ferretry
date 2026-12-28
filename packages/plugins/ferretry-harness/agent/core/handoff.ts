@@ -92,6 +92,15 @@ export function openHandoff(prompt: string, folders: readonly string[]): ModelMe
   return document === undefined ? undefined : { role: 'user', content: document };
 }
 
+/** What the model is given of a prompt with a word for it alone: the opened prompt (or the prompt itself) and the word behind it. */
+export function withNote(prompt: string, opened: ModelMessage | undefined, note: string): ModelMessage | undefined {
+  if (note === '') return opened;
+  const content = opened?.content ?? prompt;
+  return typeof content === 'string'
+    ? { role: 'user', content: `${content}\n\n${note}` }
+    : ({ role: 'user', content: [...content, { type: 'text', text: note }] } as ModelMessage);
+}
+
 const NO_PICTURES = '[A picture was attached here. The provider refused the request with it, so it was taken out.]';
 
 /** The history with every picture replaced by a sentence, or `undefined` when it holds none. */

@@ -31,6 +31,7 @@ export * from './history.ts';
 export * from './job-keeping.ts';
 export * from './hooks.ts';
 export { taskAskCommand } from './task-hook.ts';
+export { type HandOver, handsOver } from './hands-over.ts';
 export * from './ids.ts';
 export * from './ended-why.ts';
 export * from './last-words.ts';

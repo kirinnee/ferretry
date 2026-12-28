@@ -4,13 +4,15 @@ import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferr
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { ApiRequest, CallStanding } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
-import { type TestHost, testHost } from '@ferretry/kernel/testing';
+import { type TestHost, testHost, type TestHostOptions } from '@ferretry/kernel/testing';
 import {
   FerretFiles,
+  FerretsPort,
   type FerretId,
   type FerretRecord,
   type FerretWorkRule,
   FerretWorkRules,
+  type HandOver,
 } from '../../../../contract/index.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
@@ -38,7 +40,7 @@ const record = (id: string): FerretRecord => ({
   stateAt: T0,
 });
 
-const start = async (rule: FerretWorkRule | undefined): Promise<TestHost> => {
+const start = async (rule: FerretWorkRule | undefined, spawn?: TestHostOptions['spawn']): Promise<TestHost> => {
   const taker = implementDaemon(
     definePlugin({
       id: 'board',
@@ -55,6 +57,7 @@ const start = async (rule: FerretWorkRule | undefined): Promise<TestHost> => {
   );
   const first = await testHost({
     everyDirectory: true,
+    ...(spawn === undefined ? {} : { spawn }),
     plugins: [ferrets, taker],
     gate: new StandInAdmission(standingFor),
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
@@ -106,5 +109,42 @@ describe('POST /v1/ferrets/hook-ask', () => {
     const over = await h.request('POST', ASK, { ...as('f1'), body: { event: 'hand-over' } });
     expect([over.status, over.json()]).toEqual([200, {}]);
     expect((await h.request('POST', ASK, { ...as('f2'), body: { event: 'prompt' } })).status).toBe(200);
+  });
+});
+
+describe('a harness whose tool requests reach the daemon asks the same rule by the port', () => {
+  const askedBy = async (git: (args: readonly string[]) => number | null) => {
+    const asked: string[] = [];
+    const h = await start(rule, async (_program, args) => {
+      asked.push(args.join(' '));
+      return { exitCode: git(args), signal: null, stdout: '', stderr: '' };
+    });
+    const port = h.provided(FerretsPort);
+    return {
+      asked,
+      may: async (ferret: string, acts: readonly HandOver[]) => await port.mayHandOver?.(ferretId(ferret), acts),
+    };
+  };
+  /** A repository where no merge, rebase, cherry-pick or revert waits. */
+  const quiet = (args: readonly string[]): number => (args.includes('--verify') ? 1 : 0);
+
+  test('a push and a pull request ask at once; a commit asks when it is new work, in the folder it goes to', async () => {
+    const { asked, may } = await askedBy(quiet);
+    expect(await may('f1', [{ act: 'push' }])).toBe('triage first');
+    expect(await may('f1', [{ act: 'pull-request' }])).toBe('triage first');
+    expect(asked).toEqual([]);
+    expect(await may('f1', [{ act: 'commit', folder: 'part' }])).toBe('triage first');
+    expect(asked[0]).toContain('-C /work/f1/part rev-parse');
+    expect(await may('f2', [{ act: 'commit' }])).toBeUndefined();
+  });
+
+  test('a commit that ends a merge goes, and so does one whose folder nobody can read; what stands behind it is still asked', async () => {
+    const { asked, may } = await askedBy(() => 0);
+    expect(await may('f1', [{ act: 'commit' }])).toBeUndefined();
+    expect(await may('f1', [{ act: 'commit' }, { act: 'push' }])).toBe('triage first');
+    const before = asked.length;
+    expect(await may('f1', [{ act: 'commit', unsure: true }])).toBeUndefined();
+    expect(await may('nobody', [{ act: 'commit' }])).toBeUndefined();
+    expect(asked).toHaveLength(before);
   });
 });
