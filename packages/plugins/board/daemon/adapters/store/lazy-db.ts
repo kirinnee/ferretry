@@ -47,8 +47,8 @@ const OPEN_CALL_MS = 2_000;
  * fast: that one does not fit. It must stay under the 20 s after which the app itself gives a machine up.
  */
 export const SILENT_WRITE_MS = 15_000;
-/** The rest between two tries of one write. */
-const WRITE_AGAIN_MS = 500;
+/** The rest between two tries of one call, and the longest rest here: the tests' clock lets a rest up to this long end by itself. */
+export const WRITE_AGAIN_MS = 500;
 /** What a write is refused with when it certainly was not made. Anything else, after a try without an answer, leaves it open. */
 const NOT_MADE: ReadonlySet<DbFailure['kind']> = new Set(['stale', 'conflict', 'caller-full', 'too-large', 'damaged']);
 
