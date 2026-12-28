@@ -23,9 +23,11 @@ export interface LazyBoardDb extends BoardDb {
 
 /** How long a damaged file is answered again without trying it again (a new worker each time). */
 const DAMAGED_AGAIN_MS = 5_000;
+/** How long any other failure is answered again once a call's tries are over: one that stays must not cost each call three workers. */
+const FAILED_AGAIN_MS = 1_000;
 /** The waits before an open that failed is tried again within one call: a busy computer needs a moment, not a refusal. */
 const OPEN_AGAIN_MS = [100, 400] as const;
-/** No new try after this long: the call answers, and the next one opens again. */
+/** No new try after this long: the call answers. */
 const OPEN_CALL_MS = 2_000;
 
 export function lazyBoardDb(ports: {
@@ -35,7 +37,7 @@ export function lazyBoardDb(ports: {
   readonly file?: { readonly url: URL; readonly def: StateFileDef };
 }): LazyBoardDb {
   let opening: Promise<WorkerDb> | undefined;
-  let damaged: { readonly at: number; readonly result: DbResult<never> } | undefined;
+  let refused: { readonly until: number; readonly result: DbResult<never> } | undefined;
   const opened = async (): Promise<WorkerDb> => {
     const began = ports.clock.nowMs();
     for (let tried = 0; ; tried += 1) {
@@ -55,21 +57,24 @@ export function lazyBoardDb(ports: {
     }
   };
   const open = async (): Promise<DbResult<WorkerDb>> => {
-    if (damaged !== undefined && ports.clock.nowMs() - damaged.at < DAMAGED_AGAIN_MS) return damaged.result;
+    if (refused !== undefined && ports.clock.nowMs() < refused.until) return refused.result;
     // Every call that comes while an open runs waits for that one.
     const mine = opening ?? opened();
     opening = mine;
     try {
       const value = await mine;
-      damaged = undefined;
+      refused = undefined;
       return { ok: true, value };
     } catch (error) {
       // Only the open that failed: another call may have begun the next one already.
       if (opening === mine) opening = undefined;
-      if (!(error instanceof StoreDamagedError))
-        return err({ kind: 'failed', message: error instanceof Error ? error.message : String(error) } as const);
-      const result = err({ kind: 'damaged', damage: error.damage } as const);
-      damaged = { at: ports.clock.nowMs(), result };
+      const damaged = error instanceof StoreDamagedError;
+      const result = err(
+        damaged
+          ? ({ kind: 'damaged', damage: error.damage } as const)
+          : ({ kind: 'failed', message: error instanceof Error ? error.message : String(error) } as const),
+      );
+      refused = { until: ports.clock.nowMs() + (damaged ? DAMAGED_AGAIN_MS : FAILED_AGAIN_MS), result };
       return result;
     }
   };

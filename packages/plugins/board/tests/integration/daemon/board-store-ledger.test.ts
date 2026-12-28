@@ -246,7 +246,8 @@ describe('the lazy database', () => {
   const clock = (nowMs: () => number): Pick<Clock, 'nowMs' | 'after' | 'sleep'> =>
     ({ nowMs, after: () => Promise.resolve(), sleep: () => Promise.resolve() }) as never;
 
-  test('an open that fails is tried again within the call, a typed failure at the end, and the next call opens anew', async () => {
+  test('an open that stays failed: three tries for the first call, its typed failure for every call of the next second, then anew', async () => {
+    let now = 1_000;
     let starts = 0;
     const workers = {
       start: () => {
@@ -254,7 +255,7 @@ describe('the lazy database', () => {
         throw new Error('no worker');
       },
     } as never as WorkersPort;
-    const lazy = lazyBoardDb({ workers, clock: clock(() => 1_000) });
+    const lazy = lazyBoardDb({ workers, clock: clock(() => now) });
     const answers = [
       await lazy.read('SELECT 1', []),
       await lazy.page('SELECT 1', []),
@@ -264,9 +265,16 @@ describe('the lazy database', () => {
       await lazy.changesSince(0, 1),
       await lazy.mutate({ request: { caller: 'c', requestId: 'r', digest: 'd', result: 'null' }, statements: [] }),
     ];
-    for (const answer of answers) expect(answer.ok).toBe(false);
-    // Three tries for each of the seven calls, and nothing is remembered between them.
-    expect(starts).toBe(21);
+    for (const _ of [8, 9, 10]) answers.push(await lazy.read('SELECT 1', []));
+    for (const answer of answers) expect(!answer.ok && answer.error).toEqual({ kind: 'failed', message: 'no worker' });
+    // Ten calls one after the other: three workers, not thirty.
+    expect(starts).toBe(3);
+    now += 999;
+    await lazy.read('SELECT 1', []);
+    expect(starts).toBe(3);
+    now += 1;
+    await lazy.read('SELECT 1', []);
+    expect(starts).toBe(6);
     await lazy.close();
   });
 
