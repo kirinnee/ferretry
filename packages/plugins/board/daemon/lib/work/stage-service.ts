@@ -20,8 +20,10 @@
  *   store transaction after every check has run, so a refusal (or a crash) leaves no child, and a retry of the same
  *   request is answered from the first write's stored answer.
  */
+import { topicReference } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import {
+  askedAtNote,
   type BoardDependency,
   type BoardProjectId,
   CardCreateRequestSchema,
@@ -38,6 +40,7 @@ import {
   type WorkStageRequest,
   type WorkTriageRequest,
   formatTaskRef,
+  putOnNote,
   isTerminalStage,
   kindOfUntil,
   MAX_TASK_NOTE_LENGTH,
@@ -52,7 +55,7 @@ import { queueMoved } from '../board/queue-view.ts';
 import { type FollowUps, heldThenFollowed } from '../board/section-followups.ts';
 import { type BoardServiceDependencies, DEPENDENCY_SECTION } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
-import { askedAtNote, askedLater, FIRST_MESSAGE, type HisMessage, isHeldReady } from '../board/held-ready.ts';
+import { askedLater, FIRST_MESSAGE, type HisMessage, isHeldReady } from '../board/held-ready.ts';
 import { MAX_ASK_LENGTH } from '../board/ferret-tasks.ts';
 import { isBornTitle } from '../board/task-title.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
@@ -88,7 +91,7 @@ import { lessThanTheWish, recordOf } from './triage-given.ts';
 import { withAnswer } from './answer-rules.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo } from './owner-go.ts';
-import { putOnNote, requireTopic, topicTaken } from './threads.ts';
+import { requireTopic, topicTaken } from './threads.ts';
 import { builtByMerge } from './github-moves.ts';
 import {
   type LoopDecisions,
@@ -435,7 +438,11 @@ export class WorkService {
             { now, actor },
           );
           if (topic !== undefined)
-            written = withEvent(written, { type: 'note', text: putOnNote(topic) }, { now, actor: { kind: 'daemon' } });
+            written = withEvent(
+              written,
+              { type: 'note', text: putOnNote(topicReference(topic.id)) },
+              { now, actor: { kind: 'daemon' } },
+            );
           if (request.lessRisk !== undefined && lessThanTheWish(held, record) !== undefined)
             written = withEvent(
               written,

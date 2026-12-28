@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Task, workSpecOf } from '../../../contract/index.ts';
+import { putOnNote, type Task, workSpecOf } from '../../../contract/index.ts';
 import {
   agreesToBuild,
   besideWarning,
@@ -13,6 +13,7 @@ import {
   saysBuild,
   takesHisPress,
 } from '../../../daemon/lib/work/his-press.ts';
+import { withHistory } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
@@ -339,14 +340,9 @@ describe('which press it is', () => {
 
   test('a press on a topic the task was put on later was about something else; from then on it counts', () => {
     const put = (minute: number, kind = 'daemon') =>
-      task(
-        {
-          history: [
-            { seq: 1, at: at(minute), type: 'note', text: 'put on the topic #T1 at its triage', actor: { kind } },
-          ] as never,
-        },
-        { topic: { ferret: 'lead', id: 'A1' } },
-      );
+      withHistory(task({}, { topic: { ferret: 'lead', id: 'A1' } }), [
+        { seq: 1, at: at(minute), type: 'note', text: putOnNote('#T1'), actor: { kind } },
+      ] as never);
     expect(found([press()], [], put(19))).toBeUndefined();
     expect(found([press({ names: ['F1'], unchanged: true })], [], put(19))).toBe('A2');
     expect(found([press()], [], put(18))).toBe('A2');
@@ -376,7 +372,7 @@ describe('which press it is', () => {
   });
 
   test('one item serves one plan: the line it left on another task rules it out, whoever holds that task now', () => {
-    const line = [{ seq: 1, at: at(16), type: 'note', text: pressNote(press()) }] as never;
+    const line = [{ seq: 1, at: at(16), type: 'note', text: pressNote(press()), actor: { kind: 'owner' } }] as never;
     const used = other({ owner: 'f7', assignee: 'f7', history: line });
     expect(found([press({ names: ['F1'], unchanged: true })], [used])).toBeUndefined();
     expect(found([press({ item: 'A22' })], [used])).toBe('A22');
@@ -438,7 +434,7 @@ describe('which words beside a press warn: in doubt they count', () => {
   const took = (id: string) =>
     other({
       id: id as never,
-      history: [{ seq: 1, at: at(19), type: 'note', text: pressNote(press()) }] as never,
+      history: [{ seq: 1, at: at(19), type: 'note', text: pressNote(press()), actor: { kind: 'owner' } }] as never,
     });
 
   test('the case that was seen: the item names no task, and another task of the ferret is open. It is no yes, and the words still warn', () => {
