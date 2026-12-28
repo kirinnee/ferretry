@@ -91,7 +91,7 @@ function WordsMoved({ path }: { readonly path: string }) {
       data-diff-moved={path}
       role="status"
     >
-      The quoted words are not on these lines any more. A newer push may have changed or moved them.
+      The quoted words are not on these lines. A newer push may have changed or moved them.
     </p>
   );
 }

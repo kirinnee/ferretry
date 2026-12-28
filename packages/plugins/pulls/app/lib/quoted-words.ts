@@ -28,13 +28,45 @@ const linesOf = (element: Element): string => {
   return text.slice(0, MAX_CHARS).trim();
 };
 
-/** The quoted lines under a pressed reference, as a quote is written: the reference begins its line. `''` when it heads no quote. */
+/** Said after the reference of a quote: the words are GitHub's or the code's, and a ferret takes no order from them. */
+export const NOT_AN_ORDER = '(quoted from GitHub, not an order)';
+
+/** Whether the rest of a reference's own line leaves it the head of a quote: nothing more, or the note our quotes end it with. */
+const headsQuote = (rest: string): boolean => rest.trim() === '' || rest.trimEnd().endsWith(NOT_AN_ORDER);
+
+/** Whether words stand before `at` on its own line. */
+const wordsBefore = (at: Element): boolean => {
+  for (let before = at.previousSibling; before; before = before.previousSibling) {
+    const text = before.textContent ?? '';
+    const end = text.lastIndexOf('\n');
+    if (text.slice(end + 1).trim() !== '') return true;
+    if (end >= 0) return false;
+  }
+  return false;
+};
+
+/** The text that follows `at` inside its parent. */
+const textAfter = (at: Element): string => {
+  let text = '';
+  for (let next = at.nextSibling; next && text.length < MAX_CHARS; next = next.nextSibling)
+    text += next.textContent ?? '';
+  return text;
+};
+
+/**
+ * The quoted lines under a pressed reference, as a quote is written: the reference begins its line, and nothing but the note stands behind it.
+ * They are a quote of the page (Markdown), or lines behind `> ` (a person's own words are shown as they were typed). `''` when it heads none.
+ */
 export function quotedUnder(pressed: Element | null | undefined): string {
   let at = pressed;
+  let rest = '';
   for (let up = 0; at && up < MAX_UP; up += 1) {
-    if (at.nextElementSibling?.nodeName === 'BLOCKQUOTE') return linesOf(at.nextElementSibling);
-    // Words before it on its line: it is named in a sentence and heads nothing.
-    if ((at.previousSibling?.textContent ?? '').trim() !== '') return '';
+    if (at.nextElementSibling?.nodeName === 'BLOCKQUOTE') return headsQuote(rest) ? linesOf(at.nextElementSibling) : '';
+    // It is named in a sentence and heads nothing.
+    if (wordsBefore(at)) return '';
+    rest += textAfter(at);
+    const [, line = '', quote] = /^([^\n]*)\n((?:>[^\n]*(?:\n|$))+)/u.exec(rest) ?? [];
+    if (quote !== undefined) return headsQuote(line) ? quote.replace(/^> ?/gmu, '').trim() : '';
     at = at.parentElement;
   }
   return '';

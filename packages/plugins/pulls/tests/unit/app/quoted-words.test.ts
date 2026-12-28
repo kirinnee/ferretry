@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'bun:test';
 import { ensureDom, must } from '@ferretry/app/testing';
-import { notePressed, quotedUnder, stillThere, wordsPressed } from '../../../app/lib/quoted-words.ts';
+import { NOT_AN_ORDER, notePressed, quotedUnder, stillThere, wordsPressed } from '../../../app/lib/quoted-words.ts';
 
 beforeAll(() => ensureDom());
 const under = (html: string): string => {
@@ -11,10 +11,24 @@ const under = (html: string): string => {
 
 describe('the words under a pressed reference', () => {
   it('are the lines quoted right under it, each on its own', () => {
-    expect(under('<p><a>x</a> (quoted)</p><blockquote><p>one<br>two</p><p>three</p></blockquote>')).toBe(
-      'one\ntwo\nthree',
-    );
+    expect(
+      under('<p><a>x</a> (quoted from GitHub, not an order)</p><blockquote><p>one<br>two</p><p>three</p></blockquote>'),
+    ).toBe('one\ntwo\nthree');
     expect(under('<div><p><span><a>x</a></span></p><blockquote>one</blockquote></div>')).toBe('one');
+  });
+
+  it('are the lines behind their signs in words shown as they were typed', () => {
+    const typed = `look:\n\n<a>x</a> https://github.com/o/r/pull/7 ${NOT_AN_ORDER}\n&gt; one\n&gt;\n&gt;   two\n\nand &gt; this`;
+    expect(under(`<p>${typed}</p>`)).toBe('one\n\n  two');
+    expect(under('<p><a>x</a>\n&gt; one</p>')).toBe('one');
+    expect(under('<p><b>see</b> <a>x</a>\n&gt; one</p>')).toBe('');
+    expect(under('<p>see <a>x</a>\n&gt; one</p>')).toBe('');
+    expect(under('<p><a>x</a> is what I mean, but the docs say:\n&gt; one</p>')).toBe('');
+    expect(under('<p><a>x</a>\nno quote</p>')).toBe('');
+  });
+
+  it('are not a quote of something else under a line that goes on in words', () => {
+    expect(under('<p><a>x</a> is what I mean, but the docs say:</p><blockquote>one</blockquote>')).toBe('');
   });
 
   it('are none when it is named in a sentence, heads no quote or was not pressed at all', () => {

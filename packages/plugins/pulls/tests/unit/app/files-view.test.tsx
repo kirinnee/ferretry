@@ -561,7 +561,7 @@ describe('a quote whose lines hold other words now', () => {
     await mounted.unmount();
     return { said, remarks };
   };
-  const SENTENCE = 'The quoted words are not on these lines any more. A newer push may have changed or moved them.';
+  const SENTENCE = 'The quoted words are not on these lines. A newer push may have changed or moved them.';
 
   it('says so once under them, and the remarks on lines stay', async () => {
     expect(await told({ side: 'right', from: 1, line: 3, words: 'return high tide;' })).toEqual({
