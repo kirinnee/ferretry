@@ -74,6 +74,10 @@ const world = (
     archived?: readonly string[];
     /** The archived ferrets cannot be read back (their folders are there, the read answers nothing). */
     archiveUnread?: true;
+    /** An archived record comes back without the instant its ferret ended at, so the gate refuses it. */
+    archiveUnfinished?: true;
+    /** Which of the ferrets in neither list are really gone (the source cannot tell, when absent). */
+    gone?: (ids: readonly string[]) => readonly string[] | undefined;
     /** How many rows one pass reads (all, when absent). */
     readsPerPass?: number;
     /** The clock of the passes (the day after, when absent). */
@@ -91,8 +95,11 @@ const world = (
       archived: () => parts.archived ?? [],
       candidate: async id => {
         read.push(id);
-        return parts.archiveUnread === true ? undefined : candidate(id, '2026-12-20T01:00:00.000Z');
+        if (parts.archiveUnread === true) return undefined;
+        const found = candidate(id, '2026-12-20T01:00:00.000Z');
+        return parts.archiveUnfinished === true ? { ...found, finishedAt: null } : found;
       },
+      ...(parts.gone === undefined ? {} : { gone: async (ids: readonly string[]) => parts.gone?.(ids) }),
     },
     folds: { foldFor: async (_id, aliasGroups) => foldFromSpend(await parts.spend(), aliasGroups) },
     store: opened.store,
@@ -192,6 +199,19 @@ describe('rows counted by the old rules', () => {
     expect(kept()).toEqual([true, true]);
     expect(unread.store.rows()).toHaveLength(2);
   });
+
+  for (const [why, parts] of [
+    ['whose record does not say when it ended', { archived: ['old-1', 'old-2'], archiveUnfinished: true }],
+    ['in neither list whose folder is not known to be gone', { gone: () => [] }],
+  ] as const)
+    it(`of a ferret ${why} are kept and say so, they do not wait for ever`, async () => {
+      const database = await seeded();
+      const w = world(database, { listed: [], ...parts, spend: () => RIGHT });
+      const before = w.store.rows();
+      await w.service.ingest();
+      expect(w.store.rows()).toEqual(before);
+      expect(w.service.read().rows.map(row => row.keepsOldPrice)).toEqual([true, true]);
+    });
 
   it('of an archived ferret are counted again through the archive read, and the ferret is not listed', async () => {
     const database = await seeded();
