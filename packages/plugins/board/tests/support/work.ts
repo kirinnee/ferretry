@@ -20,6 +20,7 @@ import {
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
+import { AnswerService } from '../../daemon/lib/work/answer-service.ts';
 import { type WorkPorts, WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
 import type { MemoryLoopDecisions } from './loop-decisions.ts';
@@ -256,12 +257,17 @@ export const workWorld = (
       arrived: (id, caller) => spec.arrived(id, caller),
     },
   );
+  /** What a ferret was told when its tiny task turned out not to be tiny. */
+  const notTiny: string[] = [];
+  const answers = new AnswerService(workPorts, board, work, async (_task, sentence) => void notTiny.push(sentence));
   return {
     store,
     ports,
     workPorts,
     board,
     work,
+    answers,
+    notTiny,
     prove,
     rounds,
     spec,

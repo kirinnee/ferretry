@@ -537,7 +537,13 @@ export class FerretTasks {
       parent === null
         ? undefined
         : (await this.ports.board.snapshotOf([parent.id])).cards.find(task => task.id === parent.id);
-    if (over === undefined || over.work.triage === undefined) return { notes: [] };
+    if (
+      over === undefined ||
+      over.work.triage === undefined ||
+      over.dropped !== null ||
+      isTerminalStage(over.work.stage)
+    )
+      return { notes: [] };
     if (!(await this.ports.switches.takesStarts(over.projectId))) return { notes: [] };
     const task = await this.ports.board.spawn(
       await this.ports.board.reserve('feature'),
@@ -581,7 +587,8 @@ export class FerretTasks {
   async newUnderRefusal(lead: string): Promise<string | undefined> {
     const anchor = await this.ports.focus.anchorOf(lead);
     const held = anchor === null ? undefined : await this.ports.board.heldInNew(anchor.id);
-    return held?.kind !== 'triage'
+    // Only the owner's untriaged ask holds a start: under a task of its own the helper starts, with no task (`openPart`).
+    return held?.kind !== 'triage' || held.his !== true
       ? undefined
       : `${held.sentence} Work that is not part of it goes under another task of yours: \`${this.ports.bin} new --task <other task>\`, or \`${this.ports.bin} task focus <other task>\` first and then \`${this.ports.bin} new\`.`;
   }

@@ -105,7 +105,11 @@ const needingTriage = (chain: readonly Task[]): Task | undefined => {
 
 /** The refusal: one sentence, with the command to run. */
 export const triageFirstSentence = (top: Pick<Task, 'id'>, loops = true): string =>
-  `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\`, then go on (a helper asks its lead to run it).`;
+  `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\`, then go on.`;
+
+/** What a helper reads instead: a triage is its lead's to write. */
+export const askLeadSentence = (top: Pick<Task, 'id'>): string =>
+  `${formatTaskRef(top)} is not triaged yet: ask your lead to triage it. Your own work goes on.`;
 
 /** Why a task is still in New, and what the reader does about it. */
 export interface NewHold {
@@ -113,6 +117,9 @@ export interface NewHold {
   readonly kind: 'triage' | 'waits' | 'spec';
   /** One sentence for the ferret, its lead or the owner: why, and the command to run when there is one. */
   readonly sentence: string;
+  /** The task that has to be triaged (`triage`), and whether it is the owner's own ask. */
+  readonly task?: TaskId;
+  readonly his?: boolean;
 }
 
 /**
@@ -123,7 +130,8 @@ export interface NewHold {
 export const heldInNew = (task: Task, chain: readonly Task[], loops = true): NewHold | undefined => {
   if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
   const asked = needingTriage(chain);
-  if (asked !== undefined) return { kind: 'triage', sentence: triageFirstSentence(asked, loops) };
+  if (asked !== undefined)
+    return { kind: 'triage', sentence: triageFirstSentence(asked, loops), task: asked.id, his: isHisAsk(asked) };
   if (isUntriaged(task))
     return task.assignee === null
       ? undefined
@@ -140,9 +148,25 @@ export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
   `${formatTaskRef(task)} stays in New: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
 
 /** Why a start or claim on an UNTRIAGED `task` is held (nobody triaged it, nor a task it is a part of), else `undefined`. */
-export const holdSentence = (task: Task, chain: readonly Task[], loops = true): string | undefined => {
+export const holdSentence = (task: Task, chain: readonly Task[], loops = true, helper = false): string | undefined => {
   const held = isUntriaged(task) ? heldInNew(task, chain, loops) : undefined;
-  return held?.kind === 'triage' ? held.sentence : undefined;
+  if (held?.kind !== 'triage') return undefined;
+  return helper && held.task !== undefined ? askLeadSentence({ id: held.task }) : held.sentence;
+};
+
+/** Before work with no record: a wish that was put off, or a task from before that stands further on. */
+const NOT_BEGUN: readonly string[] = ['discovery', 'spec', 'plans', 'parked', 'stalled'];
+
+/**
+ * The task as its triage takes it: one that never began and has no record goes back to New first, so the command every refusal names works from there
+ * too. One that is held for the owner stays where it is.
+ */
+export const readyForTriage = (task: Task): Task => {
+  const { stage, triage, ownerHold, spec } = task.work;
+  if (task.dropped !== null || triage !== undefined || ownerHold !== undefined || spec !== undefined) return task;
+  if (!NOT_BEGUN.includes(stage) || rank(standsAt(task)) >= rank('work')) return task;
+  const { resumeTo: _from, ...work } = task.work;
+  return { ...task, work: { ...work, stage: 'triage' } };
 };
 
 /** {@link heldInNew} for a task read from the store: its chain by parent. */
@@ -168,10 +192,16 @@ export const heldInNewIn = async (
  */
 export const triageFirstHold = (
   task: Task,
-  context: { readonly index: BoardIndex; readonly actor: TaskActor; readonly loops?: boolean },
+  context: {
+    readonly index: BoardIndex;
+    readonly actor: TaskActor;
+    readonly loops?: boolean;
+    /** The ferret that asks has a lead. */
+    readonly helper?: boolean;
+  },
 ): { readonly held: boolean; readonly part?: PartOf } => {
   const chain = chainOf(task, id => context.index.get({ id }));
-  const sentence = holdSentence(task, chain, context.loops);
+  const sentence = holdSentence(task, chain, context.loops, context.helper);
   if (sentence === undefined) {
     const part = partOf(chain);
     return { held: false, ...(part === undefined ? {} : { part }) };

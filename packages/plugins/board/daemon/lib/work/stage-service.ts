@@ -77,6 +77,7 @@ import {
   holdSentence,
   type PartOf,
   partOf,
+  readyForTriage,
   freeAbove,
   isTinyReady,
   tinyPromotion,
@@ -295,7 +296,7 @@ export class WorkService {
       const stood = await this.requireTask(id);
       await this.requireMayMove(caller, stood);
       const words = (await this.ports.laterWords?.(stood).catch(() => [])) ?? [];
-      const task = askedLater(stood, words, MAX_ASK_LENGTH);
+      const task = readyForTriage(askedLater(stood, words, MAX_ASK_LENGTH));
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
@@ -337,7 +338,8 @@ export class WorkService {
       this.host.write(
         id,
         async (current, reserved) => {
-          const held = askedLater(this.requireCard(current, id), words, MAX_ASK_LENGTH);
+          const read = this.requireCard(current, id);
+          const held = readyForTriage(askedLater(read, words, MAX_ASK_LENGTH));
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
           await this.requireMayMove(caller, held);
           const decided = await this.triagedOf(held, record, caller);
@@ -380,8 +382,22 @@ export class WorkService {
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
+          const back =
+            read.work.stage === held.work.stage
+              ? named
+              : withEvent(
+                  named,
+                  {
+                    type: 'staged',
+                    from: read.work.stage,
+                    to: 'triage',
+                    reason: 'it had no triage: it gets one now',
+                    lane,
+                  },
+                  { now, actor },
+                );
           const titled =
-            named === held ? held : withEvent(named, { type: 'field-edited', field: 'title' }, { now, actor });
+            named === held ? back : withEvent(back, { type: 'field-edited', field: 'title' }, { now, actor });
           // What they wrote for the question before is no word for this work (`onHisWord`).
           const newest = words.at(-1);
           const since =
@@ -469,11 +485,12 @@ export class WorkService {
    * A task nobody triaged is not a ferret's to begin: the triage says out loud how big it is. A part of a triaged task is let by, and so is a task that
    * was at work before a triage was asked of everything (parked or stalled since). Answers the triaged task it is a part of.
    */
-  private async requireTriaged(task: Task): Promise<PartOf | undefined> {
+  private async requireTriaged(task: Task, ferret: string): Promise<PartOf | undefined> {
     if (rank(standsAt(task)) >= rank('work')) return undefined;
     const asNew: Task = { ...task, work: { ...task.work, stage: 'triage' }, dropped: null };
     const chain = [asNew, ...(await this.chainOf(task)).slice(1)];
-    const held = holdSentence(asNew, chain, this.ports.loops?.asked() === true);
+    const helper = (await this.ports.helpers?.leadOf(ferret).catch(() => undefined)) !== undefined;
+    const held = holdSentence(asNew, chain, this.ports.loops?.asked() === true, helper);
     if (held !== undefined) throw new BoardError('invalid', held);
     return partOf(chain);
   }
@@ -823,8 +840,8 @@ export class WorkService {
         next: `The owner accepted the same work before, so ${formatTaskRef(moved)} is ${request.stage} on that yes.`,
       });
     const part =
-      ferret && request.stage === 'work' && standing.work.triage === undefined
-        ? await this.requireTriaged(standing)
+      caller.kind === 'ferret' && request.stage === 'work' && standing.work.triage === undefined
+        ? await this.requireTriaged(standing, caller.ferret)
         : undefined;
     if (ferret && request.stage === 'done' && changedUnasked(standing))
       throw new BoardError('blocked-by', changedUnaskedSentence(standing));

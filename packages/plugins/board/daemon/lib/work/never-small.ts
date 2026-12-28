@@ -240,6 +240,11 @@ const PAID =
 const KEPT =
   '\\b(?: [\\w-]+){0,3} (?:entries|rows|records|data|databases?|backups?|users|accounts?|projects|orders|notes|messages|photos|history|everything|files)\\b';
 /** Only from what is shown: "remove the notes column", "remove the history from the menu". */
+/** A key somebody gets in with, and none of a keyboard or a list. */
+const KEY = '\\b(?: [\\w-]+){0,3} keys?\\b(?! ?(?:prop|binding|press|name|word|cap|board|frame|down|up)s?\\b)';
+/** "The old key must be deleted": the same deed, said from the other side. */
+const MUST_GO =
+  '\\b(?:entries|rows|records|data|databases?|backups?|users|accounts?|projects|orders|notes|messages|photos|history|everything|files|keys?)(?: [\\w-]+){0,2} (?:must|should|shall|ha(?:s|ve) to|needs? to|will|can) (?:[\\w-]+ )?be (?:deleted|erased|wiped|purged|removed|thrown away|destroyed)\\b';
 const ONLY_SHOWN = `(?! ${PART}| from (?:the|this|my) (?:[\\w-]+ )?${PART})`;
 /** "When I delete notes, the list jumps" tells what happens; it asks for no deleting. */
 const TOLD = '(?<!\\b(?:when|if|after|before|while|once) (?:i|you|we|they) )';
@@ -289,6 +294,8 @@ const NEVER_TINY: readonly { readonly what: NeverTiny; readonly deeds: readonly 
     deeds: [
       new RegExp(`${TOLD}\\b(?:delet|eras|wip|purg|remov)(?:e|es|ed|ing)${KEPT}${ONLY_SHOWN}`, 'iu'),
       new RegExp(`${TOLD}\\bthrow(?:s|ing)? away${KEPT}${ONLY_SHOWN}`, 'iu'),
+      new RegExp(`${TOLD}\\b(?:delet|eras|wip|purg|revok)(?:e|es|ed|ing)${KEY}${ONLY_SHOWN}`, 'iu'),
+      new RegExp(MUST_GO, 'iu'),
     ],
   },
   {

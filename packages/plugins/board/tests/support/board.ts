@@ -217,6 +217,10 @@ export class MemoryBoardStore implements BoardStore {
       if (found !== undefined) seen.set(found.id, found);
     }
     for (const each of this.cards.values()) if (each.dependsOn.some(d => d.task.id === id)) seen.set(each.id, each);
+    for (const next of card.work.next ?? []) {
+      const found = this.cards.get(next as TaskId);
+      if (found !== undefined) seen.set(found.id, found);
+    }
     return [...seen.values()];
   }
 
