@@ -29,7 +29,7 @@ import {
 export const NOT_NEEDED = 'not-needed';
 /** The longest `about`, `where` or `need`: past it the words belong in a tab. Characters, not sentences ("5.0" and file names break a sentence count). */
 export const MAX_PART = 320;
-/** The longest `context`: up to five short sentences for somebody who knows nothing of it. */
+/** The longest `context`: two or three short sentences for somebody who knows nothing of it, with room for a file from before. */
 export const MAX_ITEM_CONTEXT = 600;
 export const MAX_ITEM_TABS = 8;
 export const MAX_ITEM_TAB_BODY = 20_000;
@@ -59,7 +59,7 @@ const prose = (max: number) => z.string().trim().min(1).max(max).refine(storable
 
 /** What to write into a part. An item that asks may not say `not-needed` for its context, so that word is not offered there. */
 const howMuch = (name: string): string =>
-  name === 'context' ? 'write 2 to 5 short sentences' : `write 1 to 3 sentences, or the word ${NOT_NEEDED}`;
+  name === 'context' ? 'write 2 to 3 short sentences' : `write 1 to 3 sentences, or the word ${NOT_NEEDED}`;
 
 /** `about`, `where`, `need`, `basis`, `context`: 1 to 320 characters (`context`: 600) or the word; each refusal names the field and the word to write. */
 const part = (name: 'about' | 'where' | 'need' | 'basis' | 'context', max = MAX_PART) =>
