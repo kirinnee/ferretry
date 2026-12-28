@@ -226,7 +226,11 @@ export const judge = (
       .split(/\s+/u)
       .filter(word => !word.startsWith('<') && !word.startsWith('[') && !word.startsWith('-'));
     const resolved = resolveVerb(table, words);
-    const group = resolved.kind === 'subverb' && resolved.parent.words.join(' ') === words.join(' ');
+    // A bare group (`fy task`) is a command a person can type: it lists its sub-verbs.
+    const group = table.entries.some(
+      entry =>
+        entry.words.length > words.length && words.length > 0 && words.every((word, at) => entry.words[at] === word),
+    );
     if (resolved.kind !== 'verb' && !group)
       found.push(
         `${row.kind} "${row.id}": the new command "${row.now}" is not a command of this program (a ferret told to type it would fail)`,

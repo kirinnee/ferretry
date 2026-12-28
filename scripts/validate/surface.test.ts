@@ -261,11 +261,18 @@ const typedFor = (row: Removed, words: readonly string[]): readonly string[] => 
   const placeholder = (token: string): boolean => token.includes('<') || token.includes('[');
   const flags: string[] = [];
   let positionals = 0;
+  let skip = false;
   tokens.forEach((token, index) => {
-    if (token.startsWith('-')) {
+    if (skip) {
+      skip = false;
+      return;
+    }
+    if (token.startsWith('--') || (token.startsWith('-') && token.length > 1)) {
       const value = tokens[index + 1];
-      flags.push(token, value === undefined || value.startsWith('-') || placeholder(value) ? 'x' : value);
-    } else if (placeholder(token) && !(tokens[index - 1] ?? '').startsWith('-')) positionals += 1;
+      const takes = value !== undefined && !(value.startsWith('--') || (value.startsWith('-') && value.length > 1));
+      flags.push(token, takes && !placeholder(value) ? value : 'x');
+      skip = takes;
+    } else if (placeholder(token)) positionals += 1;
   });
   const old = row.kind === 'verb' ? words : words.slice(0, -1);
   const gone = row.kind === 'verb' ? [] : [words.at(-1) ?? '', 'x'];
