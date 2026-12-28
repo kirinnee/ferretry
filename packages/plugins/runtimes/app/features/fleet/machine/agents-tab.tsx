@@ -58,6 +58,7 @@ import {
   KEEP_IN_SYNC_EXPLANATION,
   runningSessionsSentence,
 } from './agents-words.ts';
+import { FerretryAskSection } from './ferretry-ask-section.tsx';
 import { machineSettings } from './machine-settings.ts';
 
 /** Only who a ferret is, from Ferrets' own list: the rest of a row is not read here. */
@@ -188,7 +189,7 @@ function AgentPermissionsSection({
           </p>
         ) : (
           <p className="m-0 text-meta leading-base text-muted" data-agent-permissions-hint="">
-            Applies to new sessions.
+            Claude Code and Codex. Applies to new sessions.
           </p>
         )}
         {note === null ? null : (
@@ -750,6 +751,7 @@ export function AgentsTab({ client, machine, machineName, checking, onRetry, onR
         </p>
       </div>
       <AgentPermissionsSection client={client} machine={machine} machineName={machineName} />
+      <FerretryAskSection client={client} />
       <AgentControlSection
         client={client}
         machine={machine}

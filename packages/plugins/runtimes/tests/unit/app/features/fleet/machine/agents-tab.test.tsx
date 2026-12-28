@@ -194,13 +194,20 @@ const flip = async (container: ParentNode, row: string): Promise<void> =>
   click(container, `[data-setting-row="${row}"] [role="switch"]`);
 
 describe('the Agents tab', () => {
-  it('draws the five agent settings in v4’s order, in v4’s words', async () => {
+  it('draws the agent settings in v4’s order, in v4’s words', async () => {
     const view = await open();
 
     const order = [...view.container.querySelectorAll('[data-setup-section]')].map(el =>
       el.getAttribute('data-setup-section'),
     );
-    expect(order).toEqual(['agent-permissions', 'agent-control', 'auto-resume', 'agenda-mode', 'conversations']);
+    expect(order).toEqual([
+      'agent-permissions',
+      'ferretry-permissions',
+      'agent-control',
+      'auto-resume',
+      'agenda-mode',
+      'conversations',
+    ]);
     expect(
       [...section(view.container, 'agent-permissions').querySelectorAll('[role="radiogroup"] label')].map(
         el => el.textContent,
@@ -287,7 +294,10 @@ describe('the Agents tab', () => {
         }),
       },
     });
-    const radios = view.container.querySelectorAll<HTMLInputElement>('[role="radiogroup"] input');
+    const radios = section(view.container, 'agent-permissions').querySelectorAll<HTMLInputElement>(
+      '[role="radiogroup"] input',
+    );
+    expect(radios.length).toBeGreaterThan(0);
     expect([...radios].some(radio => radio.checked)).toBe(false);
     expect([...radios].every(radio => radio.disabled)).toBe(true);
   });
@@ -1063,4 +1073,78 @@ describe('Agents › unsaved switches are never lost silently', () => {
       expect(left).toEqual(['left']);
     });
   }
+});
+
+describe('how the questions of Ferretry Free and Ferretry Strict are met', () => {
+  const YAML = 'harness-ferretry.yaml';
+  const chosen = (container: ParentNode): (string | undefined)[] =>
+    ['Free', 'Strict'].map(
+      name =>
+        must(container.querySelector(`[data-setting-row="Ferretry ${name}"]`), name).querySelector<HTMLInputElement>(
+          'input:checked',
+        )?.value,
+    );
+  const pick = async (container: ParentNode, name: string, way: string): Promise<void> =>
+    await click(container, `[data-setting-row="Ferretry ${name}"] input[value="${way}"]`);
+  const note = (container: ParentNode): string =>
+    must(container.querySelector('[data-ferretry-ask-note]'), 'note').textContent ?? '';
+
+  it('starts with Never ask for Free and Auto for Strict, and says when a choice counts', async () => {
+    const view = await open();
+    expect(chosen(view.container)).toEqual(['allow-once', 'auto']);
+    expect(
+      [...section(view.container, 'ferretry-permissions').querySelectorAll('[role="radiogroup"] label')].map(
+        el => el.textContent,
+      ),
+    ).toEqual(['Ask every time', 'Auto', 'Never ask', 'Ask every time', 'Auto', 'Never ask']);
+    expect(note(view.container)).toBe('Applies at the next question.');
+  });
+
+  it('writes the word for the one that was picked and leaves the other as it was', async () => {
+    const calls: Call[] = [];
+    const view = await open({ calls, routes: { [FILE]: harnessFiles({ [YAML]: '# mine\npermissions: ask\n' }) } });
+    expect(chosen(view.container)).toEqual(['ask', 'ask']);
+    await pick(view.container, 'Strict', 'auto');
+    expect(fileWrites(calls)).toEqual([
+      { path: YAML, text: '# mine\npermissions:\n  free: ask\n  strict: auto\n', etag: `e-${YAML}` },
+    ]);
+    expect(chosen(view.container)).toEqual(['ask', 'auto']);
+  });
+
+  it('says that a change waits, and that a file has a problem', async () => {
+    const held = await open({ routes: { [WRITE]: { path: YAML, etag: 'e', outcome: 'pending' } } });
+    await pick(held.container, 'Strict', 'allow-once');
+    expect(note(held.container)).toContain('Not in effect yet');
+    const calls: Call[] = [];
+    const broken = await open({ calls, routes: { [FILE]: harnessFiles({ [YAML]: 'permissions: yolo\n' }) } });
+    expect(note(broken.container)).toBe('harness-ferretry.yaml has a problem; fix it in the Files panel first.');
+    expect(broken.container.querySelector('[data-setting-row="Ferretry Free"]')).toBeNull();
+    expect(fileWrites(calls)).toEqual([]);
+  });
+
+  it('says why a save failed and keeps what was chosen', async () => {
+    const view = await open({
+      routes: {
+        [WRITE]: () => {
+          throw new Error('That file moved since.');
+        },
+      },
+    });
+    await pick(view.container, 'Free', 'auto');
+    expect(note(view.container)).toBe('That file moved since.');
+    expect(chosen(view.container)).toEqual(['allow-once', 'auto']);
+  });
+
+  it('is not there where the Ferretry agents are switched off', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => {
+          if (call.query?.path !== YAML) return harnessFiles({})(call);
+          throw Object.assign(new Error('no such file'), { status: 400, code: 'bad_request' });
+        },
+      },
+    });
+    expect(view.container.querySelector('[data-setup-section="ferretry-permissions"]')).toBeNull();
+    expect(view.container.querySelector('[data-setup-section="agent-permissions"]')).not.toBeNull();
+  });
 });
