@@ -65,8 +65,9 @@ describe('links', () => {
     should(await rule('echo x > keys/config')).equal('runs-later');
     should(await rule('rm keys/config')).equal('delete-outside');
     should(await rule('cd keys && rm config')).equal('delete-outside');
-    // The link itself is only a name in the folder.
+    // The link itself is only a name in the folder, but with a slash behind it that folder is meant.
     should(await rule('rm keys')).equal('goes');
+    should(await rule('find keys/ -delete')).equal('delete-outside');
     should(await rule('ln -s src keys')).equal('runs-later');
     should(await rule('ln -s src new-name')).equal('goes');
   });
@@ -88,6 +89,39 @@ describe('links', () => {
     should(await rule('echo x > */../a')).equal('unread');
     should(await rule('echo x > link/*')).equal('write-outside');
     should(await rule('cat circle')).equal('goes');
+  });
+
+  it('looks at what a command moves where it stands, and at what it brings by what was there', async () => {
+    should(await rule('mv link b && echo x > b/a.txt')).equal('steps');
+    should(await rule('mv link b && find b/ -delete')).equal('steps');
+    should(await rule('mv src b && echo x > b/a.ts')).equal('goes');
+    should(await rule('mv link/x b && echo x > b/a.ts')).equal('write-outside');
+    should(await rule('cp -a circle/x b && cat b/a.ts')).equal('steps');
+    should(await rule('git pull && cat src/a.ts && rm -rf dist && bun test')).equal('goes');
+    should(await rule('git pull && cat src/new.ts')).equal('steps');
+    should(await rule('git clone ../remote.git k && cd k && cat README.md')).equal('steps');
+    mkdirSync(join(work, 'k'));
+    writeFileSync(join(work, 'k', 'README.md'), 'x');
+    should(await rule('cd k && cat README.md')).equal('goes');
+    should(await rule('git clone ../remote.git m && cd m && git push -f')).equal('publish');
+    should(await rule('git pull && cat notes.txt')).equal('keys');
+  });
+
+  it('keeps the ferret’s folder what it was at the start, whatever stands by its name later', async () => {
+    const first = join(home, 'first');
+    mkdirSync(first);
+    const look = lookIn(first);
+    const says = async (command: string): Promise<AutoMeta['auto']> =>
+      await look({ name: 'bash', kind: 'execute', input: { command } });
+    should(await says(`mv ${first} ${join(home, 'scratch', 'x')}`)).eql({ asks: 'delete-many' });
+    should(await says(`ln -s ../other ${first}`)).eql({ goes: true, folders: [] });
+    // A person let it go, or a script did it.
+    rmSync(first, { recursive: true });
+    should(await says(`ln -s ${home} ${first}`)).eql({ asks: 'delete-many' });
+    symlinkSync(join(home, 'other'), first);
+    should(await says(`echo x > ${home}/other/a.txt`)).eql({ asks: 'write-outside' });
+    should(await says('echo x > a.txt')).eql({ asks: 'write-outside' });
+    should(await says('rm -rf src')).eql({ asks: 'delete-outside' });
   });
 
   it('knows its folder by both names', async () => {
@@ -129,6 +163,19 @@ describe('the folder for things thrown away', () => {
     // Another ferret, or this one after a restart, did not make it.
     should(await bash(`echo a > ${scratch}/kept.log`)).equal('goes');
     should(await session()(`rm ${scratch}/kept.log`)).equal('delete-outside');
+  });
+
+  it('does not take for its own what it only moved, and forgets the name it moved away', async () => {
+    others('left.log');
+    const bash = session();
+    should(await bash(`mv ${scratch}/left.log ${scratch}/moved.log`)).equal('goes');
+    should(await bash(`rm ${scratch}/moved.log`)).equal('delete-outside');
+    should(await bash(`echo a > ${scratch}/one.log`)).equal('goes');
+    should(await bash(`mv ${scratch}/one.log ${scratch}/two.log && rm ${scratch}/two.log`)).equal('goes');
+    should(await bash(`echo a > ${scratch}/three.log && mv ${scratch}/three.log ${scratch}/four.log`)).equal('goes');
+    should(await bash(`rm ${scratch}/four.log`)).equal('goes');
+    others('one.log');
+    should(await bash(`rm ${scratch}/one.log`)).equal('delete-outside');
   });
 
   it('lets go what is not there, and a pattern only when all it stands for is its own', async () => {

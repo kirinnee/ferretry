@@ -66,10 +66,52 @@ export const git: Check = run => {
   const rest: Run = { ...run, args: run.args.slice(at + 1) };
   if (verb !== undefined) {
     gitVerb(verb, rest);
+    if (BRINGS.test(verb) && !onlyHelp(rest)) brings(verb, rest);
     if (!gitLooks(verb, rest)) judge.changesHere();
   }
   judge.cwd = back;
 };
+
+/** What may put files into the work tree that nobody has seen. */
+const BRINGS =
+  /^(?:pull|checkout|switch|merge|rebase|reset|restore|stash|cherry-pick|revert|am|apply|clone|worktree|submodule|read-tree|checkout-index|bisect)$/u;
+const CLONE = ['-b', '--branch', '--depth', '-o', '--origin', '--reference', '-j', '-c'];
+
+function brings(verb: string, run: Run): void {
+  const { judge } = run;
+  const words = operands(run.args, [
+    '-b',
+    '-B',
+    '-c',
+    '-C',
+    '-m',
+    '--orphan',
+    '--create',
+    '--reason',
+    ...(verb === 'clone' ? CLONE : []),
+  ]);
+  const [first, second] = words;
+  // A new branch from where it stands changes no file, and nor does a stash that is only made.
+  if (/^(?:checkout|switch)$/u.test(verb) && first === undefined) return;
+  // These touch git's own list alone without a word more.
+  if (verb === 'reset' && !long(run, '--hard', '--merge', '--keep')) return;
+  if (verb === 'read-tree' && !short(run, 'u')) return;
+  if (verb === 'restore' && long(run, '--staged') && !long(run, '--worktree')) return;
+  if (verb === 'stash' && !/^(?:pop|apply|branch)$/u.test(first?.text ?? '')) return;
+  if (verb === 'worktree') {
+    if (first?.text === 'add' && second !== undefined) judge.brings(second);
+    return;
+  }
+  if (verb === 'clone' && first !== undefined) {
+    const name = first.text
+      .replace(/(?:\/|\.git)+$/u, '')
+      .split(/[/:]/u)
+      .at(-1) as string;
+    judge.brings(second ?? { ...first, text: name });
+    return;
+  }
+  judge.bringsHere();
+}
 
 function gitVerb(verb: string, run: Run): void {
   const { judge } = run;
@@ -248,7 +290,12 @@ export const gh: Check = run => {
     return;
   }
   if (GH_GOES.test(`${area} ${verb}`)) {
-    if (area === 'pr' && verb === 'checkout') run.judge.changesBranch(undefined);
+    if (area === 'pr' && verb === 'checkout') {
+      run.judge.changesBranch(undefined);
+      run.judge.bringsHere();
+    }
+    if (area === 'repo' && verb === 'clone')
+      brings('clone', { ...run, args: operands(run.args, ['-R', '--repo']).slice(2) });
     return;
   }
   run.judge.stop(/^(?:release|workflow)$/u.test(area) || verb === 'merge' ? 'publish' : 'sends');

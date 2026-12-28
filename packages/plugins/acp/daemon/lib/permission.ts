@@ -433,6 +433,16 @@ export function answerTo(held: HeldRequest, choice: Choice): JsonValue {
   return held.denyOnly && typeof said === 'string' ? { ...answer, ...refusedMeta(said) } : answer;
 }
 
+/** The agent's one-time no. `undefined` when it offered none. */
+export const rejectOnce = (params: PermissionParams): string | undefined =>
+  params.options.find(option => option.kind === 'reject_once')?.optionId;
+
+/** The no that nobody was asked for, with the sentence the ferret reads. */
+export const refusal = (optionId: string, why: string): JsonValue => ({
+  outcome: { outcome: 'selected', optionId },
+  ...refusedMeta(why),
+});
+
 /** The agent's one-time allow, for a launch that took `allow-once`: never an `always`. `undefined` when it offered none. */
 export const allowOnce = (params: PermissionParams): string | undefined =>
   params.options.find(option => option.kind === 'allow_once')?.optionId;

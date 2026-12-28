@@ -88,6 +88,10 @@ describe('what Auto answers to one question', () => {
     should(autoAnswer('f1', asked({ auto: { asks: 'system' } }), ports())).eql({ asks: AUTO_RULES.system });
   });
 
+  it('sends back what nobody has to decide', () => {
+    should(autoAnswer('f1', asked({ auto: { asks: 'steps' } }), ports())).eql({ refuses: AUTO_RULES.steps });
+  });
+
   it('asks when the agent said nothing, or something else', () => {
     should(autoAnswer('f1', { toolCallId: 't' }, ports())).eql({ asks: AUTO_NOT_LOOKED });
     should(autoAnswer('f1', { _meta: { 'ferretry.dev': { auto: { goes: 'yes' } } } }, ports())).eql({

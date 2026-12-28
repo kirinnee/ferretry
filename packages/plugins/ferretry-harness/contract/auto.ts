@@ -25,12 +25,16 @@ export const AUTO_RULES = {
   loaded: 'It runs a program it has only just loaded.',
   unknown: 'Auto does not know this tool.',
   unread: 'Auto cannot read this command to its end.',
+  steps: 'Run this as two commands: the first makes the link or brings the files, the second uses them.',
 } as const satisfies Readonly<Record<string, string>>;
 
 /** Said when the agent sent no word of its look: it was started before Auto was there. */
 export const AUTO_NOT_LOOKED = 'This ferret started before Auto was there: after a restart it goes on by itself.';
 
 export type AutoRule = keyof typeof AUTO_RULES;
+
+/** What nobody has to decide: the ferret is told so at once and goes on by itself. */
+export const AUTO_SENDS_BACK: AutoRule = 'steps';
 
 const RuleSchema = z.enum(Object.keys(AUTO_RULES) as [AutoRule, ...AutoRule[]]);
 
