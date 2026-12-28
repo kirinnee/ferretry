@@ -834,7 +834,7 @@ describe('the branch a push means', () => {
 
 describe('the ferret’s own folder for things thrown away', () => {
   const mine = '/home/u/.ferretry/agent-homes/ferretry-strict/f1/tmp';
-  const at: Place = { ...place, mine };
+  const at: Place = { ...place, mine, told: '/tmp/fy-1' };
   const rows: readonly (readonly [string, AutoRule | 'goes'])[] = [
     [`echo x > ${mine}/a.txt`, 'goes'],
     ['echo x > "$TMPDIR/a.txt" && rm "$TMPDIR/a.txt"', 'goes'],
@@ -845,7 +845,13 @@ describe('the ferret’s own folder for things thrown away', () => {
     // The one beside it is another ferret's, and the rest of its home is not for throwing away.
     ['echo x > /home/u/.ferretry/agent-homes/ferretry-strict/f2/tmp/a', 'system'],
     [`echo x > ${mine}/../AGENTS.md`, 'system'],
-    [`rm -rf ${mine}/..`, 'delete-outside'],
+    [`rm -rf ${mine}/..`, 'delete-many'],
+    [`rm -rf ${mine}`, 'delete-many'],
+    ['rm -rf "$TMPDIR"', 'delete-many'],
+    [`mv ${mine} /tmp/x`, 'delete-many'],
+    [`ln -s /home/u ${mine}`, 'delete-many'],
+    ['ln -sfn /home/u /tmp/fy-1', 'delete-many'],
+    ['ln -s /home/u/x "$TMPDIR/x"', 'goes'],
     [`echo x > ${mine}-2/a`, 'system'],
   ];
   for (const [command, rule] of rows)

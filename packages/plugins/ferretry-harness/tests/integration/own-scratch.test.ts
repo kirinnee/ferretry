@@ -52,7 +52,34 @@ describe('the name its commands are told', () => {
     writeFileSync(join(first.told, 'a'), 'x');
     expect(readdirSync(first.folder)).toEqual(['a']);
     expect(lstatSync(first.folder).mode & 0o777).toBe(0o700);
-    expect(await ownScratch(home, links)).toEqual(first);
+    const { now, ...said } = first;
+    const { now: again, ...next } = await ownScratch(home, links);
+    expect(next).toEqual(said);
+    expect(await now()).toEqual(await again());
+  });
+
+  test('is right again before the next command when the ferret tidied away the link, the folder, or put something else there', async () => {
+    const { home, links } = long();
+    const { folder, told, now } = await ownScratch(home, links);
+    // The link went: it is a link again, never a real folder by the short name.
+    rmSync(told);
+    expect(await now()).toEqual({ mine: folder, told });
+    expect(readlinkSync(told)).toBe(folder);
+    // The folder went by its long name, so the link leads to nothing.
+    rmSync(folder, { recursive: true });
+    expect(await now()).toEqual({ mine: folder, told });
+    expect(lstatSync(folder).mode & 0o777).toBe(0o700);
+    // Somebody else has a real folder by the short name.
+    rmSync(told);
+    mkdirSync(told);
+    expect(await now()).toEqual({ mine: folder, told: folder });
+    // A link stands where the folder was: nothing is its own, wherever it leads.
+    rmSync(folder, { recursive: true });
+    symlinkSync(links, folder);
+    expect(await now()).toEqual({ told: folder });
+    rmSync(folder);
+    symlinkSync(join(links, 'nothing'), folder);
+    expect(await now()).toEqual({ told: folder });
   });
 
   test('is the folder’s own when that is short, or when something else stands at the link', async () => {

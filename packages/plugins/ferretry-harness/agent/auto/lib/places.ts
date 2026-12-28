@@ -19,6 +19,8 @@ export interface Place {
   readonly scratch: readonly string[];
   /** The ferret's own folder for things thrown away, inside its private home. */
   readonly mine?: string | undefined;
+  /** What its commands are told that folder is called: a short link to it, or its own name. */
+  readonly told?: string | undefined;
   /** Files this ferret loaded from the web earlier: starting one is starting a stranger. */
   readonly loaded?: readonly string[] | undefined;
   /** The one file in Ferretry's home a ferret is told to edit (free mode's transcript), when it has one. */
@@ -53,8 +55,8 @@ export const absolute = (path: string, cwd: string): string => {
 export const folderOf = (path: string, place: Place): string | undefined =>
   [place.folder, ...(place.folders ?? [])].find(folder => within(path, folder));
 
-/** In the ferret's own folder for things thrown away: whatever lies there, it made. */
-const inMine = (path: string, place: Place): boolean => place.mine !== undefined && within(path, place.mine);
+/** In the ferret's own folder for things thrown away: what lies there it made, but for what was moved there or lay there before. */
+export const inMine = (path: string, place: Place): boolean => place.mine !== undefined && within(path, place.mine);
 
 /** In the ferret's folder, or in a folder for things thrown away. */
 export const own = (path: string, place: Place): boolean =>
@@ -62,7 +64,12 @@ export const own = (path: string, place: Place): boolean =>
 
 /** The folder itself, or one that holds it: what it is called by stays where it is. */
 export const holdsFolder = (path: string, place: Place): boolean =>
-  [place.folder, ...(place.folders ?? []), ...place.scratch].some(folder => within(folder, path));
+  [place.folder, ...(place.folders ?? []), ...place.scratch, place.mine, place.told].some(
+    folder => folder !== undefined && within(folder, path),
+  );
+
+/** The ferret's own folder for things thrown away itself, by either name. */
+export const isScratchItself = (path: string, place: Place): boolean => path === place.mine || path === place.told;
 
 /** What a shell, git or the desktop reads and runs by itself, relative to the home. */
 const START_FILES =
@@ -186,14 +193,15 @@ const GIT_REST = /\/\.git\/(?:worktrees\/[^/]+\/)?(?:[\w.-]*index[\w.-]*|[\w./-]
 
 /** Why removing this path asks by its text alone, or nothing. `whole`: with everything beneath it. */
 export function removing(path: string, whole: boolean, place: Place): Rule | undefined {
-  if (inMine(path, place)) return undefined;
+  if (inMine(path, place) && !isScratchItself(path, place)) return undefined;
   if (holdsFolder(path, place)) return 'delete-many';
   if (!own(path, place)) return 'delete-outside';
   if (/\/\.git(?:\/|$)/u.test(path) && !GIT_REST.test(path)) return 'lose-work';
   const held = writing(path, place);
   if (held !== undefined) return held;
   // `rm -rf *` in the project itself, and `/tmp/*`, which is everybody's.
-  return whole && /^\*+$/u.test(posix.basename(path)) && holdsFolder(posix.dirname(path), place)
+  const folder = posix.dirname(path);
+  return whole && /^\*+$/u.test(posix.basename(path)) && holdsFolder(folder, place) && !isScratchItself(folder, place)
     ? 'delete-many'
     : undefined;
 }

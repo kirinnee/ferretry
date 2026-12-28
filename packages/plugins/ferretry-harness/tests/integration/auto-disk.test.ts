@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import { type AutoLook, createAuto } from '../../agent/auto/index.ts';
+import type { ScratchNow } from '../../agent/core/own-scratch.ts';
 import type { AutoMeta } from '../../contract/index.ts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'fyh-auto-')));
@@ -650,17 +651,80 @@ describe('a file loaded from the web', () => {
 describe('the ferret’s own folder for things thrown away', () => {
   it('may lose anything without a question, also what this look did not see being made; a link out of it leads out', async () => {
     const mine = join(home, 'fy', 'agent-homes', 'ferretry-strict', 'f1', 'tmp');
+    mkdirSync(join(mine, 'before'), { recursive: true });
+    const short = join(home, 'scratch', 'fy-short');
+    symlinkSync(mine, short);
+    let now: ScratchNow = { mine, told: short };
+    const look = createAuto({
+      cwd: work,
+      vars: { HOME: home, FY_HOME: join(home, 'fy'), TMPDIR: mine },
+      own: async () => now,
+      scratch: [join(home, 'scratch')],
+    });
+    const says = async (command: string): Promise<unknown> =>
+      await look({ name: 'bash', kind: 'execute', input: { command } });
+    should(await says('ls')).eql({ goes: true, folders: [] });
     mkdirSync(join(mine, 'left', 'deep'), { recursive: true });
     writeFileSync(join(mine, 'left', 'deep', 'a'), 'x');
     symlinkSync(join(home, 'other'), join(mine, 'out'));
-    const look = createAuto({ cwd: work, vars: { HOME: home, FY_HOME: join(home, 'fy'), TMPDIR: mine }, mine });
-    const says = async (command: string): Promise<unknown> =>
-      await look({ name: 'bash', kind: 'execute', input: { command } });
     should(await says('rm -rf "$TMPDIR/left"')).eql({ goes: true, folders: [] });
+    // An agent before this one left it there.
+    should(await says('rm -rf "$TMPDIR/before"')).eql({ asks: 'lose-work' });
+    should(await says('rm -rf "$TMPDIR"/*')).eql({ asks: 'lose-work' });
     should(await says('T=$(mktemp -d) && echo x > $T/a && rm -r $T')).eql({ goes: true, folders: [] });
     should(await says('rm "$TMPDIR/out/a.txt"')).eql({ asks: 'delete-outside' });
     should(await says('rm "$TMPDIR/out"')).eql({ goes: true, folders: [] });
-    should(await says('echo x > "$TMPDIR/../../f2/tmp/a"')).eql({ asks: 'system' });
+    should(await says('echo x > "$TMPDIR/../../f2/tmp/a"')).eql({ asks: 'write-outside' });
+    // The folder itself stays, by either name, and nothing is put in its place.
+    for (const command of [
+      `rm -rf ${mine}`,
+      `rmdir ${mine}`,
+      `mv ${mine} ${home}/scratch/x`,
+      `ln -s ${home} ${mine}`,
+      'rm -rf "$TMPDIR"',
+      `ln -sfn ${home} ${short}`,
+    ])
+      should(await says(command)).eql({ asks: 'delete-many' });
+    // Something else stands there all the same: nothing in it is the ferret's own.
+    now = { told: mine };
+    rmSync(mine, { recursive: true });
+    symlinkSync(home, mine);
+    should(await says(`rm -rf ${home}/other`)).eql({ asks: 'delete-outside' });
+    should(await says(`echo x > ${home}/fy/config/a.yaml`)).eql({ asks: 'system' });
+    should(await says('echo x > "$TMPDIR/a"')).eql({ asks: 'system' });
+  });
+
+  it('asks for what was moved into it and is not its own, until that is out again', async () => {
+    const place = join(home, 'keeping');
+    git(home, 'init', '-q', '-b', 'main', place);
+    writeFileSync(join(place, 'a.ts'), 'x');
+    git(place, 'add', '-A');
+    git(place, 'commit', '-q', '-m', 'one');
+    writeFileSync(join(place, 'notes.md'), 'x');
+    const mine = join(home, 'fy', 'agent-homes', 'ferretry-strict', 'f2', 'tmp');
+    mkdirSync(mine, { recursive: true });
+    const look = createAuto({
+      cwd: place,
+      vars: { HOME: home, FY_HOME: join(home, 'fy'), TMPDIR: mine },
+      own: async () => ({ mine, told: mine }),
+    });
+    const bash = async (command: string): Promise<string> => {
+      const said = await look({ name: 'bash', kind: 'execute', input: { command } });
+      if ('goes' in said)
+        execFileSync('bash', ['-c', command], { cwd: place, stdio: 'ignore', env: { ...process.env, TMPDIR: mine } });
+      return 'asks' in said ? said.asks : 'goes';
+    };
+    should(await bash('echo x > "$TMPDIR/own.db"')).equal('goes');
+    should(await bash('echo y > "$TMPDIR/own.db"')).equal('goes');
+    should(await bash('mv a.ts "$TMPDIR/" && rm -rf "$TMPDIR"/*')).equal('goes');
+    should(await bash('mv notes.md "$TMPDIR/" && rm -rf "$TMPDIR"/*')).equal('lose-work');
+    should(await bash('mv notes.md "$TMPDIR/"')).equal('goes');
+    should(await bash('rm -rf "$TMPDIR"/*')).equal('lose-work');
+    should(await bash('rm "$TMPDIR/notes.md"')).equal('lose-work');
+    should(await bash('echo x > "$TMPDIR/own.txt" && rm "$TMPDIR"/*.txt')).equal('goes');
+    should(await bash('mv "$TMPDIR/notes.md" notes.md')).equal('goes');
+    should(await bash('echo x > "$TMPDIR/own.txt" && rm -rf "$TMPDIR"/*')).equal('goes');
+    should(await bash('echo x > "$TMPDIR/own.txt" && mkdir d && mv "$TMPDIR/own.txt" d/ && rm -rf d')).equal('goes');
   });
 });
 

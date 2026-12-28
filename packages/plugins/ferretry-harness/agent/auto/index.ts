@@ -2,9 +2,11 @@
  * AUTO'S LOOK AT ONE CALL: the rules read its text (`lib/`), the disk says where its paths lead and what git knows (`adapters/`), and the rules are
  * asked again of the real paths. The answer goes beside the agent's question; the daemon decides by the setting of now.
  */
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename } from 'node:path';
 import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/index.ts';
+import type { ScratchNow } from '../core/own-scratch.ts';
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
 import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
 import { isGoneWith, isThere, landsAt, Made, newPiece } from './adapters/made.ts';
@@ -18,6 +20,7 @@ import {
   folderOf,
   holdsFolder,
   holdsKey,
+  inMine,
   isBuilt,
   isPrecious,
   type Place,
@@ -37,8 +40,8 @@ export interface AutoOptions {
   readonly vars: Readonly<Record<string, string>>;
   /** The transcript a ferret in free mode is told to edit. */
   readonly transcript?: string;
-  /** The ferret's own folder for things thrown away. */
-  readonly mine?: string;
+  /** The ferret's own folder for things thrown away as it is now, and the name its next command is told. */
+  readonly own?: () => Promise<ScratchNow>;
   /** How many loaded files it keeps in mind, when not the usual number. */
   readonly remembers?: number;
   /** The folders for things thrown away, when they are not the usual ones. */
@@ -63,9 +66,11 @@ export function createAuto(options: AutoOptions): AutoLook {
     folder: options.cwd,
     home: options.vars.HOME ?? homedir(),
     stateHome: options.vars.FY_HOME,
-    scratch: options.scratch ?? [...(options.vars.TMPDIR === undefined ? [] : [options.vars.TMPDIR]), ...SCRATCH],
+    scratch: options.scratch ?? [
+      ...(options.vars.TMPDIR === undefined || options.own !== undefined ? [] : [options.vars.TMPDIR]),
+      ...SCRATCH,
+    ],
     transcript: options.transcript,
-    mine: options.mine,
   };
   const real = async (path: string): Promise<string> => (await really(path)) ?? path;
   /**
@@ -73,6 +78,13 @@ export function createAuto(options: AutoOptions): AutoLook {
    * leads to the ferret's own.
    */
   const start = (async (): Promise<Place> => {
+    // What an agent before this one left there is not known: who put it there, and whether it is all there is of it.
+    const mine = (await options.own?.())?.mine;
+    const before = mine === undefined ? [] : await readdir(mine).catch(() => []);
+    made.add(
+      [],
+      before.map(name => `${mine}/${name}`),
+    );
     const folder = await real(said.folder);
     const home = await real(said.home);
     return {
@@ -84,7 +96,6 @@ export function createAuto(options: AutoOptions): AutoLook {
         each => !`${folder}/`.startsWith(`${each}/`) && !`${home}/`.startsWith(`${each}/`),
       ),
       transcript: said.transcript === undefined ? undefined : await real(said.transcript),
-      mine: said.mine === undefined ? undefined : await real(said.mine),
     };
   })();
   const placeNow = async (more: readonly string[]): Promise<Place> => ({
@@ -92,6 +103,7 @@ export function createAuto(options: AutoOptions): AutoLook {
     // Both spellings: a command may use the name it was given or the real one.
     folders: [said.folder, ...more],
     loaded: [...loaded],
+    ...(await options.own?.()),
   });
 
   /**
@@ -115,6 +127,7 @@ export function createAuto(options: AutoOptions): AutoLook {
     strays: ReadonlySet<string>,
   ): Promise<boolean> => {
     if (touches(at, strays)) return false;
+    if (inMine(at, place)) return !made.strayed(at);
     if (made.covers(at, false, makes)) return true;
     const root = folderOf(at, place);
     return root !== undefined && !(await loses(at, 'all', root, new Set()));
@@ -147,7 +160,8 @@ export function createAuto(options: AutoOptions): AutoLook {
       if (whole === undefined) continue;
       const takes = act.startsWith('remove') || act === 'move';
       const known = await names(whole);
-      if (known === undefined && takes && !made.covers(whole) && !isBuilt(whole, place.folder)) {
+      const isOurs = made.covers(whole) || (inMine(whole, place) && !made.strayed(whole));
+      if (known === undefined && takes && !isOurs && !isBuilt(whole, place.folder)) {
         // What git holds everything in, at any depth; git itself says nothing of it.
         const last = basename(whole);
         if (/^[.*?[{!@+\\]/u.test(last) && isPiece(last, '.git')) return stops('lose-work');
@@ -165,8 +179,8 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (leads === undefined && (act === 'read' || known === undefined)) continue;
         if (leads === undefined) return stops('unread');
         if (act === 'over') {
-          if (isPrecious(leads) && !made.covers(leads, true) && !isBuilt(leads, place.folder))
-            return stops('lose-work');
+          const isLeft = made.covers(leads, true) || (inMine(leads, place) && !made.strayed(leads));
+          if (isPrecious(leads) && !isLeft && !isBuilt(leads, place.folder)) return stops('lose-work');
           continue;
         }
         const rule = ruleAt(act, leads, place);
@@ -208,6 +222,7 @@ export function createAuto(options: AutoOptions): AutoLook {
       }
       if (act === 'over') {
         const at = (await really(path)) ?? path;
+        if (inMine(at, place) && !made.strayed(at) && !touches(at, strays)) continue;
         if (!made.covers(at) && !isBuilt(at, place.folder) && (await isThere(at))) return stops('lose-work');
         continue;
       }
@@ -226,7 +241,8 @@ export function createAuto(options: AutoOptions): AutoLook {
       if (act === 'link' && at !== undefined && holdsFolder(at, place) && !(await isThere(at)))
         return stops('delete-many');
       const shared = at === undefined ? undefined : sharedFolder(at, place);
-      const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
+      const isMine = at !== undefined && inMine(at, place);
+      const root = at === undefined ? undefined : isMine ? place.mine : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
       places.set(path, at);
       if (act === 'move') continue;
@@ -234,11 +250,14 @@ export function createAuto(options: AutoOptions): AutoLook {
         const moved = from === undefined ? undefined : await reallyNamed(from);
         if (moved === undefined || (await isOwn(moved, place, makes, strays))) {
           // A pattern that finds something writes into what stands there: nothing is made.
-          const first = isPattern(at) && (await names(at))?.length !== 0 ? undefined : await newPiece(at, root);
+          const isNew = !isMine && (!isPattern(at) || (await names(at))?.length === 0);
+          const first = isNew ? await newPiece(at, root) : undefined;
           if (first !== undefined) makes.add(first);
         } else for (const lands of await landsAt(moved, at, makes, strays)) strays.add(lands);
       } else if (touches(at, strays)) return stops(shared === undefined ? 'lose-work' : 'delete-outside');
-      else if (shared !== undefined) takes.add(at);
+      else if (isMine) {
+        if (made.strayed(at)) return stops('lose-work');
+      } else if (shared !== undefined) takes.add(at);
       else if (![...makes].some(each => within(front(at), each)))
         if (await loses(at, 'all', root, inside)) return stops('lose-work');
     }

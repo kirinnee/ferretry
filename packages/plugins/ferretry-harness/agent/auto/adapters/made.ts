@@ -83,6 +83,8 @@ export class Made {
   readonly #paths = new Set<string>();
   /** Whether each was seen to lie there: a command that was let go may not have run yet, or may have failed. */
   readonly #strays = new Map<string, boolean>();
+  /** More came than it can keep in mind. */
+  #isFull = false;
 
   add(paths: Iterable<string>, strays: Iterable<string> = []): void {
     for (const path of paths) if (this.#paths.size < MAX_MADE) this.#paths.add(path);
@@ -90,7 +92,10 @@ export class Made {
       // What cannot be kept in mind makes the folder it lies in no longer the ferret's own.
       if (this.#strays.has(stray)) continue;
       if (this.#strays.size < MAX_MADE) this.#strays.set(stray, false);
-      else for (const path of this.#paths) if (within(stray, path)) this.#paths.delete(path);
+      else {
+        this.#isFull = true;
+        for (const path of this.#paths) if (within(stray, path)) this.#paths.delete(path);
+      }
     }
   }
 
@@ -104,6 +109,11 @@ export class Made {
     for (const [stray, wasThere] of this.#strays)
       if (await isThere(stray)) this.#strays.set(stray, true);
       else if (wasThere) this.#strays.delete(stray);
+  }
+
+  /** Whether something that is not the ferret's own may lie there. */
+  strayed(path: string): boolean {
+    return this.#isFull || touches(path, this.#strays.keys());
   }
 
   /**

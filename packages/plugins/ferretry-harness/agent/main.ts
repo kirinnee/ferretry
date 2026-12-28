@@ -127,6 +127,7 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
   const maskVars: Record<string, string> = { ...env.vars };
   const provider = createProvider(plan, provided, renewHook(plan, session.renewKey, [provided, maskVars]));
   const scratch = await ownScratch(home);
+  // Both modes read this record at every command, so what the last look said is what the command is told.
   const shellEnv = { ...shellEnvOf(env.vars, plan), TMPDIR: scratch.told };
   // Names whose VALUES are masked wherever they would reach the chat, though only the key is kept out of the shell.
   const secretEnvNames = [plan.keyVar, ...CREDENTIAL_VARIABLES];
@@ -193,9 +194,12 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
         createAuto({
           cwd,
           vars: shellEnv,
-          mine: scratch.folder,
+          own: scratch.now,
           ...(mode === 'free' ? { transcript: join(home, 'sessions', id, 'transcript.json') } : {}),
         }),
+      beforeTool: async () => {
+        shellEnv.TMPDIR = (await scratch.now()).told;
+      },
       limits: {
         maxSteps: config.maxSteps,
         ...(config.maxCostUsd === undefined ? {} : { maxCostUsd: config.maxCostUsd }),

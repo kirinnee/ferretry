@@ -264,7 +264,8 @@ export function bashTool(ctx: StrictToolContext, fence: Fence, spill: Spill, mas
         const cwd = params.workdir
           ? (await fence.resolveWrite(params.workdir)).real
           : (await fence.resolveWrite(fence.cwd)).real;
-        await mkdir(tmp, { recursive: true });
+        // A folder that cannot be made is no reason to run nothing.
+        await mkdir(ctx.shellEnv?.TMPDIR ?? tmp, { recursive: true }).catch(() => undefined);
         return run(
           {
             shell,

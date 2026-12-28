@@ -93,6 +93,8 @@ export interface AgentDeps {
   }) => Promise<ToolSession>;
   /** Auto's look at the calls of one session, for its folder. */
   readonly autoFor?: (session: { readonly id: string; readonly cwd: string }) => AutoLook;
+  /** Done right before each tool runs (`TurnDeps.beforeTool`). */
+  readonly beforeTool?: () => Promise<void>;
   readonly limits: TurnLimits;
   readonly now: () => Date;
   readonly newId: () => string;
@@ -333,6 +335,7 @@ export class AcpAgent implements RpcHandlers {
           tools,
           limits: this.deps.limits,
           ...(live.auto === undefined ? {} : { auto: live.auto }),
+          ...(this.deps.beforeTool === undefined ? {} : { beforeTool: this.deps.beforeTool }),
           ...(this.deps.flushMs === undefined ? {} : { flushMs: this.deps.flushMs }),
           now: () => this.deps.now().getTime(),
           ask: (toolCall, signal) =>

@@ -16,6 +16,7 @@ import {
   holdsFolder,
   holdsKey,
   isPrecious,
+  isScratchItself,
   KEYED,
   LOADED,
   namesKey,
@@ -434,6 +435,8 @@ export class Judge {
     if (at === undefined) return;
     const rule = writing(at, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
+    // Nothing else may stand by that name: what it leads to would be the ferret's to empty.
+    if (isScratchItself(at, this.place)) this.stop('delete-many');
     this.looksAt(name, true);
     this.relies.push({ path: this.opened(name), act: 'link' });
     this.unseen.link(at);
@@ -624,7 +627,7 @@ export class Judge {
     if (part.name === '!') return [known('%%')];
     if (part.name === 'PWD') return this.scope.cwd === undefined ? [UNSURE] : [known(this.scope.cwd)];
     if (part.name === 'TMPDIR' && !this.scope.vars.has('TMPDIR'))
-      return [known(this.place.mine ?? this.place.scratch[0] ?? '/tmp')];
+      return [known(this.place.told ?? this.place.scratch[0] ?? '/tmp')];
     const held = this.scope.vars.get(part.name);
     if (held === undefined) return [UNSURE];
     // `${name%.ts}` keeps the folder a path lies in, `${name%/*}` is that folder; anything else the braces do is not followed.
@@ -642,7 +645,7 @@ export class Judge {
     if (args.some(arg => arg.text.startsWith('--tmpdir='))) return [UNSURE];
     return [
       args.find(arg => arg.text.includes('/')) ??
-        known(`${this.place.mine ?? this.place.scratch[0] ?? '/tmp'}/made-by-mktemp`),
+        known(`${this.place.told ?? this.place.scratch[0] ?? '/tmp'}/made-by-mktemp`),
     ];
   }
 

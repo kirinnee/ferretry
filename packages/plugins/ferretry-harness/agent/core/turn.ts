@@ -57,6 +57,8 @@ export interface TurnDeps {
   readonly ask: (toolCall: Record<string, unknown>, signal: AbortSignal) => Promise<RpcAnswer | 'cancelled'>;
   /** Auto's look at a call, sent beside its question: the runner decides by the setting of now. */
   readonly auto?: AutoLook;
+  /** Done right before a tool runs, after its question was answered. */
+  readonly beforeTool?: () => Promise<void>;
   /** How long a run of text waits for more before it is sent (ms). */
   readonly flushMs?: number;
   /** The clock, epoch ms (the elapsed time a mode's status line shows). */
@@ -446,6 +448,7 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
     if (answer === 'cancelled' || signal.aborted) return finish(false, TOOL_CANCELLED);
     if (answer.error !== undefined || !allowed(answer.result)) return finish(false, rejected(answer.result, auto));
   }
+  await deps.beforeTool?.();
   // From here on the tool may have an effect: this line is on disk before it runs.
   log.emit({ kind: 'tool-start', id: call.id }, true);
   let outcome: ToolOutcome;

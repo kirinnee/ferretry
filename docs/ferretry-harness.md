@@ -124,7 +124,8 @@ An agent that was started before Auto was there sends no finding: under `auto` i
 Each agent has `<agent home>/tmp` (`0700`). Its commands get it as `TMPDIR`, by a short link in `/tmp` (`fy-…`), because a program that
 opens a socket there may use only some hundred letters. What lies in it is the ferret's own, so Auto lets it go without a question, and
 Strict's file tools may write there. The daemon looks once an hour: the folder is emptied seven days after the ferret ended, and at the next
-look when the ferret was deleted; never while it runs or waits. The link stays until the computer tidies `/tmp`.
+look when the ferret was deleted; never while it runs or waits. Before each command the agent looks at both: what was tidied away is made again, and what stands there
+instead is not the ferret's own. The link stays until the computer tidies `/tmp`.
 
 ## What a question shows
 
