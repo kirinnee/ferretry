@@ -44,6 +44,8 @@ export const TOPIC = { ferret: 'lead', id: 'A7' } as const;
 export const workWorld = (
   tasks: readonly Task[] = [],
   options: {
+    /** The open topics of the ferret that calls (`--topic`); absent: none can be named. */
+    readonly threads?: WorkPorts['threads'];
     /** The untriaged tasks of ferrets are parts of a triaged one (`asParts`), so they may begin. */
     readonly parts?: true;
     readonly helpers?: HelperDirectory;
@@ -129,6 +131,7 @@ export const workWorld = (
     warn: (message: string) => void warned.push(message),
     ...(options.designGo === undefined ? {} : { designGo: options.designGo }),
     ...(options.beside === undefined ? {} : { beside: options.beside }),
+    ...(options.threads === undefined ? {} : { threads: options.threads }),
     ...(options.loops === undefined
       ? {}
       : {

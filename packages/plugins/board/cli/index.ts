@@ -234,6 +234,7 @@ export default implementCli(manifest, {
             loopSaid: text(invocation, 'loopSaid'),
             title: text(invocation, 'title'),
             lessRisk: text(invocation, 'lessRisk'),
+            topic: text(invocation, 'topic'),
           });
         }),
         'task loop': verb(async invocation => {

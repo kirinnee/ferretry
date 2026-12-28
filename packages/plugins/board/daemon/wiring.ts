@@ -397,6 +397,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     loops,
     unseen,
   );
+  const threads = new AsksThreads(asks);
   const service = new BoardService({
     store,
     projects: projectBoards,
@@ -429,7 +430,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...(needs.workOn === undefined ? {} : { workOn: needs.workOn }),
     // What the owner said to a ferret, read through Conversation (strict for a ferret's private choice, F-0001).
     ownerWords: new ConversationOwnerWords(needs.conversation),
-    threads: new AsksThreads(asks),
+    threads,
     moving: needs.moving,
     moved: move => builtFirst.moved(move, needs.moved),
     archived,
@@ -452,6 +453,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     course,
     rounds,
     loops,
+    threads,
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     note: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     warn: (message: string) => diagnostics.warn(message),
