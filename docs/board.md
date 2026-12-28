@@ -2314,8 +2314,8 @@ in the agenda's schema, so an item that names none simply belongs to no task.
 
 ## Start a ferret on a task
 
-The owner can start work on a task that has nobody working on it, from the Warden's notice or from the task
-(`POST /v1/board/tasks/:taskId/start`; [agenda.md](agenda.md#the-machine-agenda) draws the buttons).
+The owner can start work on a task that has nobody working on it (`POST /v1/board/tasks/:taskId/start`). No page of 5.0 has a
+button for it yet.
 
 - **It starts a NEW ferret on the task**, never the old assignee: that one may be gone, may have been started for
   another repository, or may carry a focus the task has left. The client sends only the task id; the daemon decides
@@ -2345,6 +2345,10 @@ The owner can start work on a task that has nobody working on it, from the Warde
   and the notice swaps its button for **Open its chat**; its line reads "&B1 … — a ferret has picked it up."
   That answer is remembered per key like any other, so a lost reply followed by the holder finishing still gets
   the same answer on retry, and no new ferret.
+- **A task nobody has begun is held by nobody.** While no ferret is assigned to it and it stands at Triage, or at its spec with
+  no word of a plan, the start always starts one: a ferret that has it in focus only looked at it last (every write puts a
+  task into the writer's focus, a triage and a note too). The focus itself stays. The new ferret's brief says who triaged
+  the task, and its lead, when it is alive, is told once who has it now.
 - **One action key per click.** The PWA sends a key with each Start click as `x-fy-request-id`, and sends the SAME
   key on a retry of a click that got no answer. The daemon remembers the result per task and key (a bounded
   in-memory map, separate from liveness) and returns it: a retry after a lost response gets the first start's answer
