@@ -219,7 +219,10 @@ describe('the plan in its item', () => {
       const { root, yes } = await open(options);
       expect(root.querySelector('[data-board-view]')).toBeNull();
       expect(root.textContent).toContain('Paint the shed green.');
+      // One yes to both pages: it waits for the second.
+      expect(yes()?.disabled).toBe(true);
       await click(root, '[data-item-tab="plan-2"]');
+      await settle();
       expect(root.textContent).toContain('Then the fence.');
       expect(yes()?.disabled).toBe(false);
       await mounted?.unmount();
@@ -255,7 +258,7 @@ describe('the plan in its item', () => {
   });
 
   it('looks at the item’s own copy too: one the page would show less of stands as plain code, and that is what the yes is for', async () => {
-    const good = await open({ panel: false });
+    const good = await open({ panel: false, tabs: COPY.slice(0, 1) });
     expect(good.root.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
     expect(good.yes()?.disabled).toBe(false);
     await mounted?.unmount();
@@ -269,19 +272,25 @@ describe('the plan in its item', () => {
     expect(short.yes()?.disabled).toBe(false);
   });
 
-  it('says how many pages of a long copy were read, and leads to the next; it holds no yes', async () => {
+  it('says how many pages of a long copy were read, and leads to the next; the yes waits for all of them', async () => {
     const { root, yes, goOn } = await open({ panel: false, other: true });
     const line = () => root.querySelector('[data-plan-pages]')?.textContent;
-    expect(line()).toBe('You have read 1 of 2 pages of this plan.Read page 2');
-    expect(yes()?.disabled).toBe(false);
+    expect(line()).toBe('You have read 1 of 2 pages of this plan. Read them all, then you can approve it.Read page 2');
+    expect(yes()?.disabled).toBe(true);
     await click(root, '[data-plan-next-page]');
     await settle();
     expect(root.textContent).toContain('Then the fence.');
     expect(line()).toBe('You have read 2 of 2 pages of this plan.');
+    expect(yes()?.disabled).toBe(false);
+    // What was read stays read.
+    await click(root, '[data-item-tab="plan"]');
+    await settle();
+    expect(yes()?.disabled).toBe(false);
     expect(root.querySelector('[data-plan-next-page]')).toBeNull();
     // The next plan has pages of the same names, and none of them was read.
     await goOn('A11');
     expect(line()).toStartWith('You have read 1 of 2 pages of this plan.');
+    expect(yes()?.disabled).toBe(true);
     await mounted?.unmount();
     const short = await open({ panel: false, tabs: COPY.slice(0, 1) });
     expect(short.root.querySelector('[data-plan-pages]')).toBeNull();

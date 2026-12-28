@@ -20,7 +20,7 @@ import {
   groupTabs,
   pageToOpen,
 } from '@ferretry/core-asks/contract/v2';
-import { Fragment, type ReactNode, useId, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../../contract/slots.ts';
 import type { PlanOnPage } from '../../../hooks/use-plan-ask.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
@@ -301,12 +301,17 @@ export function ItemParts({
   /** The group whose small list of pages is open, and the page last read in each group. */
   const [listed, setListed] = useState<string | undefined>();
   const [lastRead, setLastRead] = useState<Record<string, string>>({});
-  /** The pages of a plan's own copy that stood here whole, by item and tab: the next item's plan has pages of the same names. */
+  /** The pages of a plan's own copy that stood here whole, by item, tab and words: the next item's plan has pages of the same names. */
   const [readPages, setReadPages] = useState<ReadonlySet<string>>(new Set());
-  const pageKey = (id: string): string => `${read.id}:${id}`;
+  const pageKey = (page: ItemTab): string => `${read.id}:${page.id}:${page.kind === 'own' ? page.body : ''}`;
   const written = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   // The Board's view shows the whole document in one tab, so only the first page of the item's own copy keeps its place in the row.
   const copies = plan === undefined ? [] : written.filter(isPlanCopy);
+  const unread = copies.filter(each => !readPages.has(pageKey(each)));
+  // One yes to the whole text: it waits until EVERY page of the copy stood here.
+  const allRead = copies.length > 0 && unread.length === 0;
+  const onCopy = plan?.onCopy;
+  useEffect(() => onCopy?.(allRead), [onCopy, allRead]);
   const byPanel = plan?.shown.by === 'panel' ? (copies[0] ?? DOCUMENT[plan.plan.kind]) : undefined;
   const own = byPanel === undefined ? written : [byPanel, ...written.filter(each => !copies.includes(each))];
   const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
@@ -365,7 +370,7 @@ export function ItemParts({
     } else setListed(undefined);
   };
   // The yes is held for a text on another tab than the one that is open.
-  const planTab = byPanel ?? copies[0];
+  const planTab = byPanel ?? unread[0] ?? copies[0];
   const planFirst =
     plan !== undefined &&
     !plan.canApprove &&
@@ -421,12 +426,14 @@ export function ItemParts({
             // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
             <>
               <ShownWhole
-                key={pageKey(tab.id)}
-                onShown={whole => {
-                  plan.onCopy(whole);
-                  if (whole)
-                    setReadPages(held => (held.has(pageKey(tab.id)) ? held : new Set([...held, pageKey(tab.id)])));
-                }}
+                key={`${read.id}:${tab.id}`}
+                onShown={whole =>
+                  setReadPages(held => {
+                    const key = pageKey(tab);
+                    if (held.has(key) === whole) return held;
+                    return new Set(whole ? [...held, key] : [...held].filter(each => each !== key));
+                  })
+                }
                 written={tab.body}
               >
                 <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
@@ -434,7 +441,8 @@ export function ItemParts({
               <PlanPages
                 onOpen={pick}
                 pages={copies.map(each => each.id)}
-                read={new Set(copies.map(each => each.id).filter(id => readPages.has(pageKey(id))))}
+                unread={unread.map(each => each.id)}
+                waits={read.state === 'open' && plan.newer === undefined}
               />
             </>
           ) : tab.kind === 'own' ? (
