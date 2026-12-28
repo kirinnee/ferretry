@@ -1,7 +1,7 @@
 /** SEARCH IN A JOB'S LOG, the pure half: which lines hold the words, bounded, so a word on every line of a long log costs little. */
 import type { CiLogStep } from '../../../contract/job-log.ts';
 
-export interface LogMatch {
+interface LogMatch {
   /** The step's place in the list that was searched. */
   readonly step: number;
   /** The line's place in the step, from 0. */
@@ -14,7 +14,7 @@ export interface LogMatches {
 }
 
 /** The most lines one search finds. */
-export const MAX_MATCHES = 2_000;
+const MAX_MATCHES = 2_000;
 export const NO_MATCHES: LogMatches = { found: [], more: false };
 
 /** Every line that holds `words` (small and big letters alike), step by step in the order given. */
