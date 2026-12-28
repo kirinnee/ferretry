@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import {
   approveSpec,
@@ -6,6 +6,7 @@ import {
   clientBoardPort,
   REQUEST_ID_HEADER,
   specApprovalRefusal,
+  UNANSWERED_MS,
 } from '../../../app/lib/board-client.ts';
 import { DESKTOP_PAGE, NO_BOARD_FILTERS, PHONE_PAGE, toServerQuery } from '../../../app/lib/board-model.ts';
 import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
@@ -536,11 +537,46 @@ describe('a task’s design', () => {
     // No answer at all leaves it as open as a failure of the machine does; other words are another request.
     expect(await say('water it', 0)).toBe(first);
     expect(await say('water it twice', 503)).not.toBe(first);
+    expect(await say('water it', 503)).toBe(first);
     expect(await say('water it')).toBe(first);
     // Done: the same words once more are meant once more. Refused: nothing was made, so the next is a new request too.
     const second = await say('water it', 409);
     expect(second).not.toBe(first);
     expect(await say('water it', 503)).not.toBe(second);
+  });
+
+  it('takes the same words for a new request once the task moved on, or after two minutes', async () => {
+    const ACT = 'POST /v1/board/tasks/:taskId';
+    let lost = true;
+    const client = clientOf({
+      [ACT]: () => {
+        if (lost) throw refusal(503, 'no');
+        return { odd: 1 };
+      },
+    });
+    const rename = async (title: string, gone: boolean, task = 'F1'): Promise<string | undefined> => {
+      lost = gone;
+      await clientBoardPort(client).act(laptop, task as never, { action: 'edit', title } as never);
+      return client.calls.at(-1)?.init.headers?.[REQUEST_ID_HEADER];
+    };
+    // Renamed to B, and the answer was lost; back to A; to B once more is a third change, not the first one again.
+    const first = await rename('B', true);
+    expect(first).toBeTruthy();
+    await rename('A', false, 'F2');
+    expect(await rename('B', true)).toBe(first);
+    await rename('A', false);
+    const third = await rename('B', true);
+    expect(third).not.toBe(first);
+    const now = Date.now();
+    const clock = spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(now + UNANSWERED_MS - 1_000);
+      expect(await rename('B', true)).toBe(third);
+      clock.mockReturnValue(now + UNANSWERED_MS + 1_000);
+      expect(await rename('B', true)).not.toBe(third);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('posts the yes with the version that was read, and gives a refusal back as a value', async () => {

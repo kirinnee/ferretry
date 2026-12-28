@@ -279,12 +279,20 @@ const writeError = (status: number, message: string, code: unknown): BoardWriteE
 
 /**
  * The ids of the writes nobody answered yet, by WHAT was written: pressed again with the same words it is the same request, so the machine makes it
- * once, also when the first one was saved and only its answer was lost. Other words are another request.
+ * once, also when the first one was saved and only its answer was lost. Other words are another request, and so are the same words LATER: once another
+ * write on that task was answered the task may have moved on (renamed to B, back to A, and to B again is a third change), and at the latest after
+ * {@link UNANSWERED_MS}. The old id would then be told "saved" from the machine's log, and nothing would change.
  */
-const unanswered = new WeakMap<object, Map<string, string>>();
-const idsOf = (client: object): Map<string, string> => {
-  const held = unanswered.get(client) ?? new Map<string, string>();
+const unanswered = new WeakMap<
+  object,
+  Map<string, { readonly id: string; readonly task: string; readonly at: number }>
+>();
+/** Longer than any wait of one press, and as short as a person needs to press again. */
+export const UNANSWERED_MS = 120_000;
+const idsOf = (client: object) => {
+  const held = unanswered.get(client) ?? new Map<string, { id: string; task: string; at: number }>();
   unanswered.set(client, held);
+  for (const [what, { at }] of held) if (Math.abs(Date.now() - at) >= UNANSWERED_MS) held.delete(what);
   return held;
 };
 /** The machine said what became of it: done, or refused (then nothing changed). A failure of its own, or none at all, leaves that open. */
@@ -302,17 +310,22 @@ const write = async <Answer, Error>(
   const ids = idsOf(client);
   const what = JSON.stringify([route, init?.params, init?.body]);
   const own = init?.headers?.[REQUEST_ID_HEADER];
-  const id = own ?? ids.get(what) ?? crypto.randomUUID();
-  if (own === undefined) ids.set(what, id);
+  const task = init?.params?.taskId ?? '';
+  const before = ids.get(what);
+  const id = own ?? before?.id ?? crypto.randomUUID();
+  if (own === undefined && before === undefined) ids.set(what, { id, task, at: Date.now() });
+  const settled = (): void => {
+    for (const [each, held] of ids) if (each === what || (task !== '' && held.task === task)) ids.delete(each);
+  };
   let answer: unknown;
   try {
     answer = await client.call(route, { ...init, headers: { [REQUEST_ID_HEADER]: id } });
   } catch (reason) {
     const refusal = refusalOf(reason);
-    if (answered(refusal.status)) ids.delete(what);
+    if (answered(refusal.status)) settled();
     return boardErr(failed(refusal.status, refusal.message, refusal.code));
   }
-  ids.delete(what);
+  settled();
   const parsed = parse(answer);
   return parsed === undefined ? boardErr(failed(0, unreadable, undefined)) : boardOk(parsed);
 };
