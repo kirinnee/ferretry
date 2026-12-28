@@ -14,11 +14,17 @@ import { type KeyValueStore, readRecord, removeRecord, writeRecord } from '../st
 
 export type PanelId = 'side' | 'ferret-side' | 'drawer' | 'settings-nav';
 
+/**
+ * The ferret page's column has no ceiling of its own: a pull request or a terminal wants all the room there is, and the chat's floor
+ * (`FERRET_CHAT_MIN`) is what bounds it. This is only the most a stored number may say (storage is a cache any page can write).
+ */
+const FERRET_SIDE_MOST = 7680;
+
 /** The allowed range of each panel, in screen pixels (the plan's: side column 280–640, drawer 220–400, settings nav 180–320). */
 export const PANEL_RANGES: Readonly<Record<PanelId, { readonly min: number; readonly max: number }>> = {
   side: { min: 280, max: 640 },
   /** The ferret page's own side column (tabs: Console, Terminals, Browser…): wider than the list column, a terminal needs columns. */
-  'ferret-side': { min: 300, max: 720 },
+  'ferret-side': { min: 300, max: FERRET_SIDE_MOST },
   drawer: { min: 220, max: 400 },
   'settings-nav': { min: 180, max: 320 },
 };
