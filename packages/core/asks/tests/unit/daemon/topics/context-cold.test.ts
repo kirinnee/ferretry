@@ -48,13 +48,42 @@ const GOOD: readonly (readonly [string, string])[] = [
     'a number with its meaning',
     'The garden app keeps a list of the plants you water (ticket 4821 holds the old list). Last week it forgot two of them after an update. That is why the plant list needs a decision before the next update.',
   ],
+  // Texts a stranger CAN read, that an earlier rule sent back for nothing:
+  [
+    'a list of points',
+    '- The old gate fell in the storm\n- The new one is bare wood\n- The painter comes on Monday and needs a colour',
+  ],
+  [
+    'big numbers',
+    'The shop sold 1200000 small stickers last year and 3400000 this year. The printer wants to know if the next order should be bigger. It comes up now because the paper price rises on Monday.',
+  ],
+  [
+    'so that you know',
+    'So that you know what it costs: green is 400 more than grey. The painter comes on Monday and needs the colour tonight. The gate stands bare until then.',
+  ],
+  [
+    'capitals before a colon and known short forms',
+    'WHAT: the school garden needs a new fence. WHEN: the work starts on Monday. NASA and ESA both sent seeds for the beds, so the fence must be ready before they come.',
+  ],
+  [
+    'this plus a noun',
+    'This garden belongs to the school and the children water it. A storm broke the fence last week. The fence needs a colour before the painter comes on Monday.',
+  ],
+  [
+    'as agreed WITH somebody says who',
+    'The school pond gets a net, as agreed with the head of the school last week. The net keeps the leaves out and the frogs in. It needs a colour before the painter comes on Monday.',
+  ],
+  [
+    'numbers that are explained',
+    'The gate has two open jobs: the frame (task F1234) and the door (task F1235). Both wait for a colour. The painter comes on Monday and needs it before then.',
+  ],
 ];
 
 describe('a context that somebody with no clue can read', () => {
   test('five poor ones are sent back with a sentence, five good ones go', () => {
     const sentBack = BAD.filter(([, text]) => contextTooPoor(item(text)) !== undefined).length;
     const let_ = GOOD.filter(([, text]) => contextTooPoor(item(text)) === undefined).length;
-    expect({ sentBack, let_ }).toEqual({ sentBack: 5, let_: 5 });
+    expect({ sentBack, let_ }).toEqual({ sentBack: 5, let_: GOOD.length });
     for (const [name, text] of BAD) {
       const sentence = contextTooPoor(item(text));
       expect(sentence, name).toStartWith('context is too thin for somebody who knows nothing of it:');

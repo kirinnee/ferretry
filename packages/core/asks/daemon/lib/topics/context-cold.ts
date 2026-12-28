@@ -10,10 +10,13 @@ type Reading = Pick<ItemDocument, 'type' | 'title' | 'about' | 'need' | 'context
 
 /** Words after which a reader who was not there understands nothing: they point at a place only the writer has seen. */
 const POINTS_AWAY =
-  /\b(as (we )?(discussed|said|agreed|before|usual|mentioned)|see (above|below|the (chat|thread|earlier))|like last time|the usual|you know|as you (know|saw|remember)|earlier today|in the other (chat|session))\b/iu;
+  /\b(as (we )?(discussed|said|agreed(?! with\b)|before|usual|mentioned)|see (above|below|the (chat|thread|earlier))|like last time|the usual|as you (know|saw|remember)|earlier today|in the other (chat|session))\b/iu;
 
-/** A name only the project knows: an item or task number, a pull request number, a commit. */
+/** A name only the project knows: an item or task number, a pull request number, a commit (a commit has a letter a-f AND a digit: a big number is a number). */
 const BARE_REFERENCE = /(?:\b[ABCFIT][1-9]\d{1,5}\b|#\d{2,}|\bPR ?\d{2,}\b|\b[0-9a-f]{7,40}\b)/gu;
+/** A found word of 7 to 40 hex signs is a commit only with a letter a-f AND a digit: a big number or a plain word is not. */
+const isCommit = (word: string): boolean => /[a-f]/u.test(word) && /\d/u.test(word);
+const isShaLike = (word: string): boolean => /^[0-9a-f]{7,40}$/u.test(word);
 
 /** Short forms that anybody knows; every other ALL-CAPS word of three or more letters is one only the project knows. */
 const KNOWN_SHORT = new Set([
@@ -42,6 +45,15 @@ const KNOWN_SHORT = new Set([
   'PNG',
   'JPG',
   'GIT',
+  'NASA',
+  'ESA',
+  'USA',
+  'FAQ',
+  'SMS',
+  'GPS',
+  'LED',
+  'PIN',
+  'VAT',
   'NOT',
   'AND',
   'THE',
@@ -52,8 +64,12 @@ const KNOWN_SHORT = new Set([
 const NEVER_HELD =
   /\b(password|passkey|secret|token|api key|sign[- ]?in|log[- ]?in|2fa|one[- ]time code|verification code)\b/iu;
 
-const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
-const sentences = (text: string): string[] => text.split(/(?<=[.!?])\s+/u).filter(part => part.trim().length > 0);
+// A letter of Chinese, Japanese or Korean is a word of its own: those scripts do not put spaces between words.
+const words = (text: string): string[] =>
+  text.toLowerCase().match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}']+/gu) ?? [];
+// A sentence ends at . ! ? (also the full stops of Chinese and Japanese) and at a new line, so a list of points is a list of sentences.
+const sentences = (text: string): string[] =>
+  text.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/u).filter(part => part.trim().length > 0);
 
 const STOP = new Set([
   'the',
@@ -111,6 +127,23 @@ export function neverHeld(item: Pick<Reading, 'urgency' | 'title' | 'need' | 'ab
   return (item.urgency ?? 0) >= 2 || NEVER_HELD.test(`${item.title} ${item.about} ${item.need}`);
 }
 
+/**
+ * How many things stand only by a number or a short code. A number with a plain word right before it ("the frame (task F1234)") is explained: it counts only
+ * when no plain word stands before it other than task, item, PR (and the small words of a sentence).
+ */
+function bareReferences(context: string): number {
+  let bare = 0;
+  for (const found of context.matchAll(BARE_REFERENCE)) {
+    const word = found[0];
+    if (isShaLike(word) && !isCommit(word)) continue;
+    const before = context.slice(0, found.index).replace(/\s*\(?\s*(?:task|item|ticket|ask|pr|pull request)\s*$/iu, '');
+    const last = before.match(/([\p{L}]+)\s*\(?\s*$/u)?.[1]?.toLowerCase();
+    const explained = last !== undefined && !STOP.has(last) && !/[.!?]\s*$/u.test(before);
+    if (!explained) bare += 1;
+  }
+  return bare;
+}
+
 export function contextTooPoor(item: Reading): string | undefined {
   const context = item.context;
   if (item.type === 'got-it' || item.options?.some(option => option.label === COMMIT_LABEL)) return undefined;
@@ -126,18 +159,20 @@ export function contextTooPoor(item: Reading): string | undefined {
     );
   if (POINTS_AWAY.test(context))
     return say('it points at something the reader never saw ("as discussed", "see above"); write that thing out');
-  const references = context.match(BARE_REFERENCE)?.length ?? 0;
+  // A number inside brackets after words that say what it is ("the frame (task F1234)") is explained.
+  const references = bareReferences(context);
   if (references >= 2 || (references === 1 && count < 25))
     return say('it names things only by number or short code; say what each one is in words');
-  const shorts = new Set((context.match(/\b[A-Z]{3,}\b/gu) ?? []).filter(word => !KNOWN_SHORT.has(word)));
-  if (shorts.size >= 2)
+  const shorts = new Set((context.match(/\b[A-Z]{3,}\b(?!:)/gu) ?? []).filter(word => !KNOWN_SHORT.has(word)));
+  // NASA, ESA and the like are said in passing: only from three different ones on does a text read as shorthand.
+  if (shorts.size >= 3)
     return say(
       `short forms nobody told them (${[...shorts].slice(0, 3).join(', ')}); say what they stand for or leave them out`,
     );
   const asked = content(`${item.title} ${item.about} ${item.need}`);
   if (shareOf(content(context), asked) >= 0.75)
     return say('it says again what the question says; write what it is about before the question, and why now');
-  if (/^(it|this|that|they|these|those|he|she)\b/iu.test(context.trim()))
+  if (/^(it|this|that|they|these|those|he|she)\s+(is|was|has|are|were|have|had|will|did|does)\b/iu.test(context.trim()))
     return say('it begins with "it" or "this" and nothing has been named yet; start with what the thing is');
   return undefined;
 }
