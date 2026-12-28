@@ -639,6 +639,30 @@ describe('what the person sees', () => {
     expect(same.last()?.why).not.toContain('another version');
   });
 
+  test('a tag of the same name made after the yes, also in the last moment before the send: nothing starts', async () => {
+    const TAG = '/repos/acme/app/commits/tags/next';
+    const argv = ['workflow', 'run', 'release.yml', '--ref', 'next'];
+    /** The tag stands from this look at GitHub on, counted after the yes. */
+    for (const from of [1, 3]) {
+      const w = world();
+      await w.gh(argv);
+      await w.answer(w.last()?.id as string, ALLOW);
+      let looks = 0;
+      Object.defineProperty(w.github, TAG, {
+        configurable: true,
+        get: () => {
+          looks += 1;
+          return looks >= from ? { sha: MAIN } : undefined;
+        },
+      });
+      expect(await w.gh(argv), `from look ${from}`).toEqual({
+        refused: expect.stringContaining('is a branch and a tag here'),
+      });
+      expect(looks, `from look ${from}`).toBeGreaterThanOrEqual(from);
+      expect(w.sent).toEqual([]);
+    }
+  });
+
   test('a workflow that starts says first what it may do', async () => {
     const w = world();
     await w.gh(['workflow', 'run', 'release.yml']);
