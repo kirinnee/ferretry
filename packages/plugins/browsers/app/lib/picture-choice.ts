@@ -23,5 +23,5 @@ export const PICTURE_CHOICE_WORDS: Readonly<Record<PictureChoice, { readonly lab
       line: 'The crisp picture whenever the page stands still; up to 15 pictures a second while it moves.',
     },
     smooth: { label: 'Smooth', line: 'Up to 30 pictures a second at home, 15 on the way.' },
-    save: { label: 'Save data', line: 'About 3 pictures a second, saves work and data.' },
+    save: { label: 'Save data', line: 'Up to 5 pictures a second while it moves, and the crisp one when it stops.' },
   };

@@ -48,12 +48,12 @@ describe('the frame acknowledgement pace', () => {
     expect(r.acked).toHaveLength(1);
     r.advance(200);
     // a pace of 200 ms, less the 20 ms Chrome took: due 180 ms after the first
-    expect(r.acked.map(each => each.at)).toEqual([1_000, 1_200]);
-    // the same again: the measure is kept, so frames now arrive one pace apart
+    expect(r.acked.map(each => each.at)).toEqual([1_000, 1_180]);
+    // the next one arrives 60 ms after that acknowledgement: the measure is now (20 + 60) / 2 = 40, so the gap is 160
     r.advance(20);
     r.pacer.arrived(3);
     r.advance(200);
-    expect(r.acked.map(each => each.at)).toEqual([1_000, 1_200, 1_420]);
+    expect(r.acked.map(each => each.at)).toEqual([1_000, 1_180, 1_340]);
   });
 
   it('smooths what Chrome took over rounds, so one slow frame does not set the next ten', () => {
@@ -61,8 +61,7 @@ describe('the frame acknowledgement pace', () => {
     r.pacer.arrived(1);
     r.advance(100);
     r.pacer.arrived(2);
-    r.advance(200);
-    // latency measured 100 ms: the next gap is 100
+    // latency measured 100 ms: the gap is 100, which has passed, so it goes at once
     expect(r.acked.map(each => each.at)).toEqual([1_000, 1_100]);
     r.advance(20);
     r.pacer.arrived(3);
@@ -130,8 +129,8 @@ describe('the frame acknowledgement pace', () => {
   });
 
   it('goes to a quicker pace at once: the first new picture does not wait out the old wait', () => {
-    // Arrange: a pace of 5 a second, a frame waiting, 100 ms since the last acknowledgement
-    const r = rig(200);
+    // Arrange: a pace of 2 a second, a frame waiting, 100 ms since the last acknowledgement
+    const r = rig(500);
     r.pacer.arrived(1);
     r.advance(100);
     r.pacer.arrived(2);
