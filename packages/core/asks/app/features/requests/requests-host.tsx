@@ -50,6 +50,7 @@ import {
   type RequestKind,
   isRequestOnScreen,
   publishRequestCards,
+  useAnswersSince,
   useLockedDaemons,
   useRequestKinds,
   useRequestsOnScreen,
@@ -279,6 +280,15 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     },
     [daemon, reselect, relist],
   );
+
+  // The computer came back after a gap (the phone slept, the line was down), or the tab is shown again: an announcement missed
+  // meanwhile never comes, so every kind is read once more (the lists of Needs you do the same: `use-request-cards.ts`). The first
+  // value is the opening, whose reads are already out.
+  const since = useAnswersSince();
+  const openedSince = useRef(since);
+  useEffect(() => {
+    if (since !== openedSince.current) relist();
+  }, [since, relist]);
 
   // What this tab put off before (a reload, a page change): read once, before the first read of any kind.
   useEffect(() => {

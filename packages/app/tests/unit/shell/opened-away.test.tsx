@@ -82,7 +82,30 @@ describe('what the device remembers it may do on a machine that comes back', () 
   for (const [what, answer] of [
     ['cannot be read', json({ capabilities: 'all' })],
     ['is a refusal', json({ error: 'no' }, 403)],
-  ] as const)
+  ] as const) {
+    test(`goes with an answer that ${what}, also when the machine was not asked the time before`, async () => {
+      const lists: PromiseWithResolvers<ReturnType<typeof json>>[] = [];
+      const { transport, runtime, grants } = remembered(request => {
+        if (request.path === '/v1/grants') return answer;
+        if (request.path !== '/v1/plugins') return json({});
+        const list = Promise.withResolvers<ReturnType<typeof json>>();
+        lists.push(list);
+        return list.promise;
+      });
+      runtime.connection('ws');
+      await turns();
+      transport.reconnect();
+      lists[0]?.reject(new Error('The operation was aborted.'));
+      await turns();
+      expect(transport.paths()).not.toContain('GET /v1/grants');
+      expect(grants()?.get('fleet')?.use).toBe(true);
+      lists[1]?.resolve(json(inventoryOf(CORE)));
+      await turns();
+      expect(transport.paths()).toContain('GET /v1/grants');
+      expect(grants()).toBeUndefined();
+      runtime.daemons.remove('ws');
+    });
+
     test(`goes with an answer that ${what}, also while the list is being asked again`, async () => {
       const asked = Promise.withResolvers<ReturnType<typeof json>>();
       let lists = 0;
@@ -105,6 +128,7 @@ describe('what the device remembers it may do on a machine that comes back', () 
       expect(grants()).toBeUndefined();
       runtime.daemons.remove('ws');
     });
+  }
 
   test('is fewer at once when the machine says so', async () => {
     const { runtime, grants } = remembered(request =>

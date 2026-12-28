@@ -6,8 +6,10 @@
  * and a press sends the etag of the read that drew the button (a rewrite since is refused and read again, never answered blind). A choice shows
  * its options with the writer's recommendation marked and its reason. A form is answered with the CLI's `--values` (no field is drawn here yet).
  * An OLD ask read as this topic's own agenda is answered where it always was: it gets a link to it, never buttons that would answer 404.
- * An agenda about tasks also offers the slot `agenda.decision-action` (Board's spec gate: the version and an Approve in place): a panel there
+ * An agenda about tasks also offers the slot `agenda.decision-action` (Board's spec gate: the version of the plan and the way to it): a panel there
  * may claim some of the agenda's own options as its own, and the row then draws the rest. With no panel installed the row is the agenda's alone.
+ * THE YES TO A PLAN OR A DESIGN IS NEVER OFFERED HERE, whatever a panel says or does not say: none of its text stands on the row. The row says where
+ * it is read, and Approve stands there.
  * What a panel's press came to (a refusal) is kept by THIS TAB, keyed to the agenda and the task: a live refresh can close the agenda (and
  * drop its row, the panel with it) while the press is in flight, and the sentence must still be read. It shows under its row, or, when the row is
  * gone, under the list.
@@ -24,6 +26,7 @@ import { askAge } from '../../lib/ask-time.ts';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
+import { PLAN_YES, planAskOf } from '../../lib/plan-ask.ts';
 import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, readOpenAgenda } from '../../lib/topic-read.ts';
@@ -137,15 +140,15 @@ function Decision({
   // A held configuration change is opened, never answered here: who raised it is read from the ask itself, and nothing is offered until that is known.
   const [held, setHeld] = useState<boolean | 'unread' | undefined>(undefined);
   const [heldTurn, setHeldTurn] = useState(0);
-  /** Who raised the ask, read with it: the Board's plan question needs the owner's words under Change, which a row never takes. */
-  const [raiser, setRaiser] = useState<string | undefined>(undefined);
+  /** Who raised the ask and as what, read with it: what the row may offer of the Board's question about a plan rests on it. */
+  const [by, setBy] = useState<{ readonly raiser?: string | undefined; readonly raiseKey?: string | undefined }>({});
   // biome-ignore lint/correctness/useExhaustiveDependencies: `heldTurn` is the owner's Try again
   useEffect(() => {
     let live = true;
     readAsk(runtime.client, summary.id).then(
       found => {
         if (!live) return;
-        setRaiser(found.raiser);
+        setBy({ raiser: found.raiser, raiseKey: found.raiseKey });
         setHeld(isHeldChange({ raiser: found.raiser, raiseKey: found.raiseKey }));
       },
       // Not known is never "ordinary": no answer is offered until the read works.
@@ -173,14 +176,20 @@ function Decision({
   // Got it or Later that could close one without a look.
   const page = read === null ? undefined : itemPageOf(read);
   const onItsPage = page?.type === 'todo' || page?.type === 'form' || page?.type === 'long-form';
-  const offered =
+  const answerable =
     held !== false || read === null || openIt !== undefined || read.action.type !== summary.action || onItsPage
       ? []
-      : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
+      : answerChoices(read.action);
+  const plan = planAskOf(by);
+  const offered = answerable.filter(
+    choice => !claimed.includes(choice.key) && (plan === undefined || choice.key !== PLAN_YES),
+  );
+  /** The way to the text, where no panel shows one: its item, with Approve under it. */
+  const toRead = plan !== undefined && answerable.some(each => each.key === PLAN_YES) && !claimed.includes(PLAN_YES);
   /** A risky yes needs a word typed first: it is given on the item's page, never here. */
   const guarded = offered.find(choice => choice.key === read?.request?.match?.yes);
   /** Change on the Board's plan question needs the owner's words: a row never sends it, it opens the item (where the box is). */
-  const wordy = offered.find(choice => asksForWords({ raiser }, choice.key));
+  const wordy = offered.find(choice => asksForWords({ raiser: by.raiser }, choice.key));
   const pickable = offered.filter(choice => choice !== guarded && choice !== wordy);
   /** Later is a small clock beside the age, never a big button among the answers: the row holds ANSWERS only. */
   const later = pickable.find(choice => choice.reply.type === 'later');
@@ -313,6 +322,11 @@ function Decision({
           slot={AGENDA_DECISION_ACTION_SLOT}
           subject={summary.id}
         />
+      ) : null}
+      {toRead ? (
+        <RouteLink className="kt-btn" data-read-plan="" onNavigate={itemTo.go} to={itemTo.to}>
+          {plan?.kind === 'design' ? 'Read the design' : 'Read the plan'}
+        </RouteLink>
       ) : null}
       <Outcomes outcomes={outcomes} />
       {held === 'unread' && openIt === undefined ? (
@@ -485,7 +499,7 @@ export function TopicDecisions({
       <ol className="fy-topic__list" data-decisions="">
         {waiting.map(summary => {
           const itemTo = {
-            to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
+            to: hrefOf(summary.id),
             go: (to: string) => router?.navigate(to),
           };
           return (

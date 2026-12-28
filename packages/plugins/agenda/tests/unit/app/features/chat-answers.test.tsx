@@ -334,8 +334,9 @@ describe('no answers in the chat', () => {
     ['a merge', question(1, { type: 'yesno', raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1' })],
     ['a GitHub command', question(1, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'gh-ask:1' })],
     ['"Keep going on its own"', question(1, { raisedBy: 'daemon', raiser: 'board', raiseKey: 'board.autonomy:F1' })],
-    // The right alone decides here: everything else about these two is a ferret's own plain question.
+    // The right alone decides here: everything else about these three is a ferret's own plain question.
     ['the right to merge, by Asks’ own list', question(1, { raiser: 'git-accounts', raiseKey: 'merge-press:1' })],
+    ['the right of a GitHub command, by Asks’ own list', question(1, { raiser: 'git-accounts', raiseKey: 'gh-ask:1' })],
     ['the right to go on alone, by Asks’ own list', question(1, { raiser: 'board', raiseKey: 'board.autonomy:F1' })],
     ['any other question of a part of the program', question(1, { raisedBy: 'daemon', raiser: 'warden' })],
     ['a Request', question(1, { request: 'own' })],

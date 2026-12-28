@@ -31,9 +31,15 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
+import { useRequestComing, useRequestHeld, useRequestOnScreenTitle, viewerClock } from '@ferretry/app';
+import { useNow } from '@ferretry/app/ui';
 import { flushSync } from 'react-dom';
-import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
+import {
+  AGENDA_CONVERSATION_SLOT,
+  AGENDA_ITEM_WORK_SLOT,
+  type AgendaConversationSlotProps,
+  type AskRow,
+} from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
@@ -63,7 +69,7 @@ import {
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
-import { answerTone } from '@ferretry/core-asks/contract/v2';
+import { answerEnd, answerTone } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -80,13 +86,14 @@ import {
   sectionQuote,
 } from '../../lib/ask-view.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
-import { allowsSomething, answeredInParts, plainAnswers } from '../../lib/plain-answers.ts';
+import { allowsSomething, answeredInParts, ownTabsDraw, plainAnswers } from '../../lib/plain-answers.ts';
 import { beginsWithName } from '../../lib/title-names-ferret.ts';
 import {
   Button,
   composeQuotedDraft,
   composerQuoteTarget,
   daemonFerretScope,
+  AddressesStay,
   PageStripPlace,
   PanelSlot,
   LinkPlaceProvider,
@@ -117,6 +124,8 @@ import {
   roundWords,
   useAgendaRound,
 } from './agenda-round.tsx';
+import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
+import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
@@ -127,6 +136,7 @@ import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
+import { PlanNewer, PlanUnseen } from './plan-newer.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -158,6 +168,8 @@ export interface AskPageProps {
    * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
    */
   readonly ofRequest?: { readonly leave: () => void; readonly label: string } | undefined;
+  /** Goes to another item in place of this one: the one for the newer version of a plan that was rewritten. */
+  readonly onItem?: ((row: AskRow) => void) | undefined;
   /** An old link, or the search, named a TOPIC: it is no item, so the page goes to where topics are read. Without it the topic's words stand here. */
   readonly onTopic?: ((topic: { readonly id: string; readonly from?: string | undefined }) => void) | undefined;
 }
@@ -247,6 +259,7 @@ export function AskPage({
   onSkip,
   closeLabel: listLabel = 'Back to the agenda',
   ofRequest,
+  onItem,
   onTopic,
   deck,
 }: AskPageProps) {
@@ -306,6 +319,7 @@ export function AskPage({
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
+  const now = useNow();
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
@@ -532,6 +546,16 @@ export function AskPage({
     // A card another plugin draws answers by its own route and waits for it; from then on it goes the way of every answer.
     (onAnswering?.() ?? onBack)();
   }, [shown, deck, onBack, onAnswering, composer, drawsComposer, usable, giving, here]);
+  /** The item is the yes to a plan: its text stands in the first tab, and Approve is that yes. */
+  const planPage = round.kind === 'ready' ? itemPageOf(round.round) : undefined;
+  const planOn = usePlanAsk(
+    runtime,
+    id,
+    // An item with no page of its own has no tabs: it says the plan in its own words, as it always did.
+    planPage === undefined ? undefined : shown,
+    planPage?.tabs.some(isPlanCopy) === true,
+    useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT),
+  );
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),
@@ -820,7 +844,13 @@ export function AskPage({
     shown?.recommendation,
     answers.map(answer => answer.label),
   );
-  const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
+  const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
+  /** A yes that lasts from the press says its end as of now, not as of the question, before what it opens. */
+  const detailOf = ({ label, description }: { readonly label: string; readonly description?: string | undefined }) => {
+    const end = answerEnd(right, label, now);
+    return end === undefined ? description : [`Until ${viewerClock(end)}.`, description].filter(Boolean).join(' ');
+  };
+  const details = new Map((shown?.options ?? []).map(option => [option.label, detailOf(option)]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
   /** Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. */
   const wordsAnswer = open && readyRound !== undefined && takesWords(subject.raisedBy, readyRound);
@@ -841,6 +871,8 @@ export function AskPage({
   const notWanted =
     shown !== undefined &&
     !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
+  /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the plan") shows a code block as code. */
+  const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
@@ -858,7 +890,9 @@ export function AskPage({
               if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
             } else if (reply.type !== 'later') void choose(readyRound, reply);
             else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
-          })
+          }).map(choice =>
+            planOn?.canApprove === false && choice.key === PLAN_YES ? { ...choice, held: true } : choice,
+          )
       : inWords !== undefined && !ownBox
         ? []
         : answers.map(answer => ({
@@ -866,7 +900,7 @@ export function AskPage({
             label: answer.label,
             detail: details.get(answer.label),
             recommended: answer.label === recommended.label,
-            tone: answerTone({ raiser: subject.raiser, raiseKey: shown?.raiseKey }, answer.label),
+            tone: answerTone(right, answer.label),
             onPress: () => press(answer),
           }));
   const need = shown === undefined ? undefined : needOf(shown);
@@ -1542,215 +1576,228 @@ export function AskPage({
           ) : null}
         </div>
         <AskReferences ferret={subject.from} runtime={runtime}>
-          <div className="fy-ask-parts" inert={still}>
-            {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
-            {subject.type === 'topic' || subject.type === 'agenda' ? (
-              <WhatChanged
-                door={{ wanted: changesOpen, onKnown: setHasChanges, onClose: closeChanges }}
-                id={subject.id}
-                key={`${subject.type}:${subject.id}`}
-                kind={subject.type}
-                runtime={runtime}
-                version={shown === undefined ? '' : String(shown.version)}
-              />
-            ) : null}
-            {deck === undefined ? <PressedBefore /> : null}
-            {open ? null : (
-              <UnsentWords
-                daemon={daemon}
-                hidden={
-                  owned ||
-                  subject.type === 'input' ||
-                  phase.kind === 'sending' ||
-                  phase.kind === 'sent' ||
-                  // An agenda is shown only once its round is read as closed too (a closed ask over a still-open round is a moment, not an end).
-                  (agenda && (readyRound === undefined || readyRound.state === 'open'))
-                }
-                id={id}
-                owner={runtime.store}
-                round={readyRound}
-                closedHere={sawItOpen.current}
-                typing={typedWords || text.trim() !== ''}
-              />
-            )}
-            {yours ? (
-              <YourAnswer
-                ask={yoursPlain ? shown : undefined}
-                closeReason={shown?.closeReason}
-                facts={program ? once.about : undefined}
-                lead={readyRound === undefined ? answeredByLead(shown, names) : answeredLead(readyRound, names)}
-                question={once.need ?? (asks ? title : undefined)}
-                round={yoursRound ? readyRound : undefined}
-              />
-            ) : null}
-            {read.kind === 'ready' && read.lost === true ? (
-              <div className="fy-ask-page__error" data-ask-lost="" role="alert">
-                Couldn’t read this ask again, so this may be out of date.{' '}
-                <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
-                  Try again
-                </Button>
-              </div>
-            ) : null}
-            {read.kind === 'failed' ? (
-              <div className="fy-ask-page__error" role="alert">
-                Couldn’t read the whole ask: showing its summary.{' '}
-                <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
-                  Try again
-                </Button>
-              </div>
-            ) : null}
-            {agenda && round.kind === 'ready' && round.lost === true ? (
-              <p className="fy-ask-page__error" data-round-lost="" role="alert">
-                Couldn’t read this agenda again, so this may be out of date.{' '}
-                <Button onClick={readAgain} size="sm" type="button" variant="quiet">
-                  Try again
-                </Button>
-              </p>
-            ) : null}
-            {itemAskOf('need')}
-            {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
-            {agenda && round.kind === 'failed' ? (
-              <p className="fy-ask-page__error" data-round-failed="">
-                Couldn’t read this agenda’s round.{' '}
-                {round.retry === undefined ? null : (
+          {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
+          <AddressesStay when={shown !== undefined && !ferretsOwn}>
+            <div className="fy-ask-parts" inert={still}>
+              {planOn?.newer === undefined ? null : (
+                <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
+              )}
+              {open && planOn?.unseen === true && planOn.newer === undefined ? <PlanUnseen plan={planOn.plan} /> : null}
+              {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
+              {subject.type === 'topic' || subject.type === 'agenda' ? (
+                <WhatChanged
+                  door={{ wanted: changesOpen, onKnown: setHasChanges, onClose: closeChanges }}
+                  id={subject.id}
+                  key={`${subject.type}:${subject.id}`}
+                  kind={subject.type}
+                  runtime={runtime}
+                  version={shown === undefined ? '' : String(shown.version)}
+                />
+              ) : null}
+              {deck === undefined ? <PressedBefore /> : null}
+              {open ? null : (
+                <UnsentWords
+                  daemon={daemon}
+                  hidden={
+                    owned ||
+                    subject.type === 'input' ||
+                    phase.kind === 'sending' ||
+                    phase.kind === 'sent' ||
+                    // An agenda is shown only once its round is read as closed too (a closed ask over a still-open round is a moment, not an end).
+                    (agenda && (readyRound === undefined || readyRound.state === 'open'))
+                  }
+                  id={id}
+                  owner={runtime.store}
+                  round={readyRound}
+                  closedHere={sawItOpen.current}
+                  typing={typedWords || text.trim() !== ''}
+                />
+              )}
+              {yours ? (
+                <YourAnswer
+                  ask={yoursPlain ? shown : undefined}
+                  closeReason={shown?.closeReason}
+                  facts={program ? once.about : undefined}
+                  lead={readyRound === undefined ? answeredByLead(shown, names) : answeredLead(readyRound, names)}
+                  question={once.need ?? (asks ? title : undefined)}
+                  round={yoursRound ? readyRound : undefined}
+                />
+              ) : null}
+              {read.kind === 'ready' && read.lost === true ? (
+                <div className="fy-ask-page__error" data-ask-lost="" role="alert">
+                  Couldn’t read this ask again, so this may be out of date.{' '}
+                  <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
+                    Try again
+                  </Button>
+                </div>
+              ) : null}
+              {read.kind === 'failed' ? (
+                <div className="fy-ask-page__error" role="alert">
+                  Couldn’t read the whole ask: showing its summary.{' '}
+                  <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
+                    Try again
+                  </Button>
+                </div>
+              ) : null}
+              {agenda && round.kind === 'ready' && round.lost === true ? (
+                <p className="fy-ask-page__error" data-round-lost="" role="alert">
+                  Couldn’t read this agenda again, so this may be out of date.{' '}
                   <Button onClick={readAgain} size="sm" type="button" variant="quiet">
                     Try again
                   </Button>
-                )}
-              </p>
-            ) : null}
-            {!open || shown === undefined || !asksSomething ? (
-              <>
-                {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
-                {card}
-                {once.need === undefined || open || itemAnswers || yours ? null : (
-                  <AskSection
-                    docKey={`agenda:${id}:need`}
-                    label="What I needed from you"
-                    ownName
-                    part="needed"
-                    text={once.need}
+                </p>
+              ) : null}
+              {itemAskOf('need')}
+              {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
+              {agenda && round.kind === 'failed' ? (
+                <p className="fy-ask-page__error" data-round-failed="">
+                  Couldn’t read this agenda’s round.{' '}
+                  {round.retry === undefined ? null : (
+                    <Button onClick={readAgain} size="sm" type="button" variant="quiet">
+                      Try again
+                    </Button>
+                  )}
+                </p>
+              ) : null}
+              {!open || shown === undefined || !asksSomething ? (
+                <>
+                  {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
+                  {card}
+                  {once.need === undefined || open || itemAnswers || yours ? null : (
+                    <AskSection
+                      docKey={`agenda:${id}:need`}
+                      label="What I needed from you"
+                      ownName
+                      part="needed"
+                      text={once.need}
+                    />
+                  )}
+                  <div className="fy-ask-page__after">{note}</div>
+                </>
+              ) : (
+                <>
+                  {basisFirst && once.basis !== undefined ? (
+                    <AskSection
+                      allows={allows}
+                      docKey={`agenda:${id}:basis`}
+                      label="Based on"
+                      part="basis"
+                      text={once.basis}
+                    />
+                  ) : null}
+                  {needNodeOf('card')}
+                </>
+              )}
+              {(once.about === undefined || factsInside || (yours && program)) &&
+              (once.basis === undefined || basisFirst) ? null : (
+                <div data-ask-why="">
+                  {once.about === undefined || factsInside || (yours && program) ? null : (
+                    <AskSection
+                      allows={allows}
+                      brief={once.needStands && !allows}
+                      idea={once.idea === true}
+                      docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
+                      label="What this is about"
+                      part="about"
+                      program={notWanted}
+                      // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
+                      // an option, an answer or the record of what was approved is drawn exactly as written).
+                      postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
+                      text={once.about}
+                    />
+                  )}
+                  {once.basis === undefined || basisFirst ? null : (
+                    <AskSection
+                      allows={allows}
+                      docKey={`agenda:${id}:basis`}
+                      label="Based on"
+                      part="basis"
+                      text={once.basis}
+                    />
+                  )}
+                </div>
+              )}
+              {readyRound === undefined ? null : (
+                <ItemRound
+                  illustrations={ferretsOwn}
+                  onRefresh={() => setRoundTurn(turn => turn + 1)}
+                  plan={planOn}
+                  read={readyRound}
+                  runtime={runtime}
+                >
+                  <AgendaRoundRest
+                    answers={
+                      <>
+                        {answersNode}
+                        {itemAskOf('answers')}
+                      </>
+                    }
+                    daemon={daemon}
+                    id={id}
+                    names={names}
+                    round={readyRound}
+                    words={once}
                   />
-                )}
-                <div className="fy-ask-page__after">{note}</div>
-              </>
-            ) : (
-              <>
-                {basisFirst && once.basis !== undefined ? (
-                  <AskSection
-                    allows={allows}
-                    docKey={`agenda:${id}:basis`}
-                    label="Based on"
-                    part="basis"
-                    text={once.basis}
-                  />
-                ) : null}
-                {needNodeOf('card')}
-              </>
-            )}
-            {(once.about === undefined || factsInside || (yours && program)) &&
-            (once.basis === undefined || basisFirst) ? null : (
-              <div data-ask-why="">
-                {once.about === undefined || factsInside || (yours && program) ? null : (
-                  <AskSection
-                    allows={allows}
-                    brief={once.needStands && !allows}
-                    idea={once.idea === true}
-                    docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
-                    label="What this is about"
-                    part="about"
-                    program={notWanted}
-                    // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
-                    // an option, an answer or the record of what was approved is drawn exactly as written).
-                    postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
-                    text={once.about}
-                  />
-                )}
-                {once.basis === undefined || basisFirst ? null : (
-                  <AskSection
-                    allows={allows}
-                    docKey={`agenda:${id}:basis`}
-                    label="Based on"
-                    part="basis"
-                    text={once.basis}
-                  />
-                )}
-              </div>
-            )}
-            {readyRound === undefined ? null : (
-              <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
-                <AgendaRoundRest
-                  answers={
-                    <>
-                      {answersNode}
-                      {itemAskOf('answers')}
-                    </>
-                  }
-                  daemon={daemon}
-                  id={id}
-                  names={names}
-                  round={readyRound}
-                  words={once}
+                </ItemRound>
+              )}
+              {readyRound !== undefined || once.background === undefined ? null : (
+                <AskSection
+                  allows={allows}
+                  docKey={`agenda:${id}:context`}
+                  label="Background"
+                  part="background"
+                  text={once.background}
                 />
-              </ItemRound>
-            )}
-            {readyRound !== undefined || once.background === undefined ? null : (
-              <AskSection
-                allows={allows}
-                docKey={`agenda:${id}:context`}
-                label="Background"
-                part="background"
-                text={once.background}
-              />
-            )}
-            {(readyRound === undefined
-              ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))
-              : where
-            ).map(tab => (
-              <AskSection
-                allows={allows}
-                docKey={`agenda:${id}:tab:${tab.name}`}
-                key={tab.name}
-                label="Where we are"
-                part="where"
-                text={tab.body}
-              />
-            ))}
-            {readyRound === undefined ? answersNode : null}
-            {given.map(tab => (
-              <AskSection
-                docKey={`agenda:${id}:tab:${tab.name}`}
-                key={tab.name}
-                label="Links"
-                part="links"
-                text={tab.body}
-              />
-            ))}
-            {tabs.state === 'reading' ? (
-              <p className="fy-ask-page__line" role="status">
-                Reading the ferret’s notes…
-              </p>
-            ) : null}
-            {tabs.state === 'failed' ? (
-              <div className="fy-ask-page__error" data-ask-tabs-failed="" role="alert">
-                Couldn’t read the ferret’s notes on this. They may say where things stand.{' '}
-                <Button onClick={tabs.again} size="sm" type="button" variant="quiet">
-                  Try again
-                </Button>
-              </div>
-            ) : null}
-            {more.map(tab => (
-              <AskSection
-                docKey={`agenda:${id}:tab:${tab.name}`}
-                key={tab.name}
-                label={tab.name}
-                part="tab"
-                program={program}
-                shut
-                text={tab.body}
-              />
-            ))}
-          </div>
+              )}
+              {(readyRound === undefined
+                ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))
+                : where
+              ).map(tab => (
+                <AskSection
+                  allows={allows}
+                  docKey={`agenda:${id}:tab:${tab.name}`}
+                  key={tab.name}
+                  label="Where we are"
+                  part="where"
+                  text={tab.body}
+                />
+              ))}
+              {readyRound === undefined ? answersNode : null}
+              {given.map(tab => (
+                <AskSection
+                  docKey={`agenda:${id}:tab:${tab.name}`}
+                  key={tab.name}
+                  label="Links"
+                  part="links"
+                  text={tab.body}
+                />
+              ))}
+              {tabs.state === 'reading' ? (
+                <p className="fy-ask-page__line" role="status">
+                  Reading the ferret’s notes…
+                </p>
+              ) : null}
+              {tabs.state === 'failed' ? (
+                <div className="fy-ask-page__error" data-ask-tabs-failed="" role="alert">
+                  Couldn’t read the ferret’s notes on this. They may say where things stand.{' '}
+                  <Button onClick={tabs.again} size="sm" type="button" variant="quiet">
+                    Try again
+                  </Button>
+                </div>
+              ) : null}
+              {more.map(tab => (
+                <AskSection
+                  docKey={`agenda:${id}:tab:${tab.name}`}
+                  key={tab.name}
+                  label={tab.name}
+                  part="tab"
+                  program={program}
+                  shut
+                  text={tab.body}
+                />
+              ))}
+            </div>
+          </AddressesStay>
         </AskReferences>
       </article>
       {deck === undefined ? null : <DeckReporter deck={deck} id={id} later={deckLater} version={seenVersion} />}
@@ -1769,7 +1816,12 @@ export function AskPage({
           ) : null}
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
-      ) : null}
+      ) : (
+        // No message box here: what the page says at its foot stands at the foot of the item.
+        <div className="fy-ask-foot">
+          <PageStripPlace />
+        </div>
+      )}
     </section>
   );
 }

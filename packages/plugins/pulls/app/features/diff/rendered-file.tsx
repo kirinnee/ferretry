@@ -1,7 +1,7 @@
-import { ProseView } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { useRef } from 'react';
 import type { PullContentAnswer, PullFile } from '../../../contract/index.ts';
+import { PullFileText } from './pull-file-text.tsx';
 import { RenderedDiff } from './rendered-diff.tsx';
 import { type ContentOf, type ContentState, usePullContent } from './use-pull-content.ts';
 import { useElementWidth } from './use-width.ts';
@@ -50,7 +50,7 @@ export function RenderedFile({ file, contentOf }: { readonly file: PullFile; rea
   );
 }
 
-/** A Markdown file at the PR's head that the PR does not change: drawn whole, with the same Durian view. */
+/** A Markdown file at the PR's head that the PR does not change: drawn whole, like its comments. */
 export function CommittedMarkdown({ path, contentOf }: { readonly path: string; readonly contentOf: ContentOf }) {
   const state = usePullContent(contentOf, 'head', path);
   const text = textOf(state);
@@ -64,7 +64,7 @@ export function CommittedMarkdown({ path, contentOf }: { readonly path: string; 
         </p>
       ) : (
         <div className="min-w-0 overflow-x-auto px-3 py-2">
-          <ProseView className="min-w-0 break-words" text={text} />
+          <PullFileText text={text} />
         </div>
       )}
     </div>
