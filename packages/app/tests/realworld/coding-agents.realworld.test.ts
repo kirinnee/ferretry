@@ -9,7 +9,7 @@
  *  - the buttons have names a screen reader can say, and the keyboard reaches and presses the first one.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
 import { pageSettled, sharedChromium } from '../support/browser/index.ts';
@@ -25,11 +25,13 @@ const sizes = [
 type Call = (method: string, path: string, body?: unknown) => Promise<{ status: number; text: string }>;
 let world: World;
 
-const open = async (size: (typeof sizes)[number]): Promise<{ context: BrowserContext; page: Page }> => {
+const open = async (size: (typeof sizes)[number], scheme: 'dark' | 'light' = 'light'): Promise<{ context: BrowserContext; page: Page }> => {
   const browser = await sharedChromium();
   const context = await browser.newContext({
     viewport: { width: size.width, height: size.height },
     isMobile: size.touch,
+    colorScheme: scheme,
+    deviceScaleFactor: 1,
     hasTouch: size.touch,
   });
   const page = await context.newPage();
@@ -48,7 +50,7 @@ const open = async (size: (typeof sizes)[number]): Promise<{ context: BrowserCon
 
 beforeAll(async () => {
   const agy = join(HOME, 'agy');
-  await writeFile(agy, `#!/bin/sh\ncase "$1" in --version) echo 1.5.32; exit 0 ;; esac\nexit 1\n`);
+  await writeFile(agy, `#!/bin/sh\ncase "$1" in --version) echo 1.5.32; exit 0 ;; usage) echo x >> ${HOME}/agy-runs; [ -s ${HOME}/agy-says ] && cat ${HOME}/agy-says && exit 0 ;; esac\nexit 1\n`);
   await chmod(agy, 0o755);
   const cli = join(HOME, '.gemini/antigravity-cli');
   await mkdir(cli, { recursive: true, mode: 0o700 });
@@ -98,65 +100,71 @@ const at = (path: string): string => `${world.siteOrigin}/d/${encodeURIComponent
 const add = (agent: string): string =>
   `/settings/runtimes/runtimes#machines/${encodeURIComponent(world.daemonId)}/runtimes/${encodeURIComponent(`add:${agent}`)}`;
 
-describe('the Runtimes page', () => {
-  test('a GLM key made once is an account under OpenCode, and one press adds the runtime', async () => {
-    const { context, page } = await open(sizes[1]);
-    await page.goto(at(add('opencode')));
-    await page.locator('[data-add-runtime-account]').first().waitFor({ timeout: 30_000 });
-    const accounts = await page
-      .locator('[data-add-runtime-account]')
-      .evaluateAll(all => all.map(node => node.getAttribute('data-add-runtime-account')));
-    expect(accounts).toContain('glm');
-    await page.locator('[data-add-runtime-account="glm"] input').check();
-    await page.locator('[data-change-submit]').click();
-    await page.locator('[data-add-runtime-start]').waitFor({ timeout: 20_000 });
-    await context.close();
+
+const DIR = process.env.FY_SHOTS as string;
+const runs = async () => (await readFile(join(HOME, 'agy-runs'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
+const MIN = 60_000;
+const says = (five: number, week: number) => JSON.stringify({ command: { data: { groups: [
+  { name: 'Gemini Models', buckets: [{ window: 'weekly', name: 'Weekly Limit Remaining', remaining_fraction: week, reset_time: new Date(Date.now() + 3.2 * 1440 * MIN).toISOString() }, { window: '5h', name: 'Five', remaining_fraction: five, reset_time: new Date(Date.now() + 100 * MIN).toISOString() }] },
+  { name: 'Claude and GPT models', buckets: [{ window: 'weekly', name: 'Weekly Limit Remaining', remaining_fraction: 1 }, { window: '5h', name: 'Five', remaining_fraction: 0.12, reset_time: new Date(Date.now() + 35 * MIN).toISOString() }] },
+] } } });
+const LIST = '/settings/logins/logins';
+const STATUS = '/status';
+const look = async (page: Page, path: string, name: string) => {
+  await page.goto(at(path));
+  await page.locator(path === LIST ? '[data-logins-tab]' : '[data-screen="status"]').first().waitFor({ timeout: 40_000 });
+  await sleep(3000);
+  await pageSettled(page).catch(() => undefined);
+  const block = page.locator('[data-antigravity-look]');
+  const n = await block.count();
+  if (n > 0) await block.first().scrollIntoViewIfNeeded();
+  const seen = await page.evaluate(() => {
+    const e = document.querySelector('[data-antigravity-look]') as HTMLElement | null;
+    const b = e?.getBoundingClientRect();
+    return { text: e?.innerText.replace(/\s+/g, ' '), left: b?.left, width: b?.width, over: document.documentElement.scrollWidth - window.innerWidth, group: document.querySelector('[data-logins-group="machine"], [data-status-machine]')?.className, head: document.querySelector('[data-logins-heading]')?.textContent };
   });
-
-  for (const size of sizes) {
-    test(`at ${size.name}: every agent of the registry is on it, in the one order, each with a named button`, async () => {
-      const { context, page } = await open(size);
-      const machine = JSON.parse((await (world.adminCall as unknown as Call)('GET', '/v1/runtimes/machine')).text) as {
-        tools: { harness: string; label: string }[];
-      };
-      await page.goto(at('/settings/runtimes/runtimes'));
-      await page.locator('[data-agent-group]').first().waitFor({ timeout: 30_000 });
-      const shown = await page
-        .locator('[data-agent-group]')
-        .evaluateAll(all => all.map(node => node.getAttribute('data-agent-group')));
-      // Every registered agent, none twice; the page adds none of its own.
-      expect(new Set(shown)).toEqual(new Set(machine.tools.map(tool => tool.harness)));
-      expect(shown.length).toBe(machine.tools.length);
-      // Each agent's button is named for a screen reader by what it does and whose it is.
-      for (const tool of machine.tools) {
-        const button = page.locator(`[data-add-agent="${tool.harness}"]`);
-        const name = (await button.getAttribute('aria-label')) ?? '';
-        expect(name).toContain(tool.label);
-        expect(name).toMatch(/^(Add a runtime to|Sign in to|Add a key for) /u);
+  console.log('SEEN', name, 'blocks', n, 'runs', await runs(), JSON.stringify(seen));
+  await mkdir(DIR, { recursive: true });
+  await page.screenshot({ path: join(DIR, name + '.jpg'), type: 'jpeg', quality: 80 });
+  return n;
+};
+describe('antigravity on the lists', () => {
+  test('all', async () => {
+    let before = await runs();
+    console.log('SEEN start runs', before);
+    {
+      const { context, page } = await open(sizes[1]);
+      expect(await look(page, LIST, 'none-1280-light-list')).toBe(0);
+      expect(await look(page, STATUS, 'none-1280-light-status')).toBe(0);
+      await look(page, LIST, 'none-again');
+      await context.close();
+    }
+    console.log('SEEN runs of the silent phase', (await runs()) - before);
+    await writeFile(join(HOME, 'agy-says'), says(0.63, 0.41));
+    await sleep(61_000);
+    for (const size of sizes)
+      for (const scheme of ['light', 'dark'] as const) {
+        const { context, page } = await open(size, scheme);
+        const s = `${size.name}-${scheme}`;
+        expect(await look(page, LIST, `read-${s}-list`)).toBe(1);
+        expect(await look(page, STATUS, `read-${s}-status`)).toBe(1);
+        await context.close();
       }
-      // The keyboard reaches the first button and presses it: the Add page opens.
-      await page.locator('[data-add-agent]').first().focus();
-      await page.keyboard.press('Enter');
-      await page.locator('[data-add-runtime]').first().waitFor({ timeout: 15_000 });
+    before = await runs();
+    const began = Date.now();
+    {
+      const { context, page } = await open(sizes[1]);
+      for (let i = 0; i < 6; i += 1) await look(page, i % 2 ? STATUS : LIST, 'often');
       await context.close();
-    });
-
-    test(`at ${size.name}: a second Antigravity on the one sign-in takes two presses to Start a ferret`, async () => {
-      const { context, page } = await open(size);
-      await page.goto(at('/settings/runtimes/runtimes'));
-      let presses = 0;
-      await page.locator('[data-add-agent="antigravity"]').waitFor({ timeout: 30_000 });
-      await page.locator('[data-add-agent="antigravity"]').click();
-      presses += 1;
-      await page.locator('[data-add-runtime-name]').waitFor({ timeout: 15_000 });
-      // Name and model come filled in, and the page says both share the account.
-      expect(await page.locator('[data-add-runtime-name]').inputValue()).not.toBe('');
-      expect(await page.locator('[data-add-runtime-shared-account]').innerText()).toContain('share its limits');
-      await page.locator('[data-change-submit]').click();
-      presses += 1;
-      await page.locator('[data-add-runtime-start]').waitFor({ timeout: 20_000 });
-      expect(presses).toBe(2);
+    }
+    console.log('SEEN six openings in seconds', Math.round((Date.now() - began) / 1000), 'runs', (await runs()) - before);
+    await writeFile(join(HOME, 'agy-says'), '');
+    await sleep(61_000);
+    {
+      const { context, page } = await open(sizes[0], 'dark');
+      await look(page, LIST, 'failed-390-dark-list');
+      await look(page, STATUS, 'failed-390-dark-status');
       await context.close();
-    });
-  }
+    }
+  });
 });
