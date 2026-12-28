@@ -24,7 +24,7 @@ import {
   workWire,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
-import { requireTaskRef } from './board-request.ts';
+import { requireAgendaFlag, requireTaskRef } from './board-request.ts';
 import { openWorkText } from './spec-commands.ts';
 import { refuse } from './errors.ts';
 import { patchProblems, readPatchText } from './patch-document.ts';
@@ -103,6 +103,8 @@ export interface TriageFlags {
   readonly title?: string | undefined;
   /** Why it risks less than the triage of the wish it came out of said. */
   readonly lessRisk?: string | undefined;
+  /** The topic the task is put on: `T12`. */
+  readonly topic?: string | undefined;
 }
 
 export interface StageFlags {
@@ -157,6 +159,7 @@ const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
       ...perf,
     },
     ...(flags.lessRisk === undefined ? {} : { lessRisk: flags.lessRisk }),
+    ...(flags.topic === undefined ? {} : { topic: requireAgendaFlag('--topic', flags.topic) }),
     ...(flags.loop === undefined
       ? {}
       : {
