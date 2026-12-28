@@ -215,6 +215,7 @@ export interface NewFerretPageProps {
  * traffic it causes.
  */
 export function NewFerretPage({
+  ((globalThis as { __r?: Record<string, number> }).__r ??= {}).page = (((globalThis as { __r?: Record<string, number> }).__r ??= {}).page ?? 0) + 1;
   daemon,
   client,
   onNavigate,

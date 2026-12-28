@@ -43,6 +43,7 @@ export interface FirstMessageBoxProps {
 }
 
 export function FirstMessageBox(props: FirstMessageBoxProps): ReactNode {
+  ((globalThis as { __r?: Record<string, number> }).__r ??= {}).firstbox = (((globalThis as { __r?: Record<string, number> }).__r ??= {}).firstbox ?? 0) + 1;
   const { daemon, fallback, onDrawn, ...rest } = props;
   const offered = useSlotHasUsablePanels(daemon, MESSAGE_BOX_SLOT);
   const placed = useSlotPanels(MESSAGE_BOX_SLOT, daemon);

@@ -65,6 +65,7 @@ class Boundary extends Component<
 }
 
 export function MessageBoxPanel(props: PanelProps): ReactNode {
+  ((globalThis as { __r?: Record<string, number> }).__r ??= {}).panel = (((globalThis as { __r?: Record<string, number> }).__r ??= {}).panel ?? 0) + 1;
   if (!isMessageBoxSlotProps(props)) return null;
   return (
     <Boundary onFailed={props.onPanelFailed}>
