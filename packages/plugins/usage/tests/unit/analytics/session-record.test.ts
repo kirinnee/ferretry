@@ -126,7 +126,7 @@ describe('deriveAnalyticsSessionRecord', () => {
       firstOutputAt: null,
       turns: -1,
       contextEndPercent: 101,
-      usage: { ...finished.usage!, outputTokens: null },
+      usage: { ...finished.usage!, outputTokens: null, pricingModel: null },
     };
 
     // Act

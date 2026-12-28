@@ -427,8 +427,8 @@ describe('readAnalyticsWindow', () => {
     expect(queries).toContain('{day="2026-10-14"}');
     expect(read.rows.map(row => row.id).sort()).toEqual(['a', 'b']);
     expect(read.partial).toEqual([
-      { day: '2026-10-15', sessions: 140, unpriced: 3 },
-      { day: '2026-10-16', sessions: 0, unpriced: 0 },
+      { day: '2026-10-15', sessions: 140, unpriced: 3, oldCounts: { waiting: 0, kept: 0 } },
+      { day: '2026-10-16', sessions: 0, unpriced: 0, oldCounts: { waiting: 0, kept: 0 } },
     ]);
   });
 
@@ -516,6 +516,8 @@ describe('readMachineWindow', () => {
       THERE,
     );
     expect(read.rows.map(entry => [entry.id, entry.machine])).toEqual([['a', 'studio-box']]);
-    expect(read.partial).toEqual([{ day: '2026-10-16', daemonId: 'daemon-b', sessions: 9, unpriced: 0 }]);
+    expect(read.partial).toEqual([
+      { day: '2026-10-16', daemonId: 'daemon-b', sessions: 9, unpriced: 0, oldCounts: { waiting: 0, kept: 0 } },
+    ]);
   });
 });
