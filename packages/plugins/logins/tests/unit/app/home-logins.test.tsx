@@ -245,6 +245,28 @@ describe('The Status card (home.left)', () => {
     return { view, text: () => view.container.textContent ?? '' };
   };
 
+  it('says the credits where the sizes are known, the same number Status draws, and "N of M logins" where some are not counted', async () => {
+    // ada Ultra 40 used (6 of 10 credits left), bea Max 20 used (4 of 5): 10 of 15 = 67 %. cal has no plan word: apart, in no total.
+    // dee is signed out: in no total either, but one of the maker's logins: "2 of 4 logins", whatever the reason someone is missing.
+    const plan = (id: string, planType: string | undefined, usedPercent: number) => {
+      const base = login({
+        id,
+        email: undefined,
+        label: id,
+        store: 'ferretry',
+        usage: { fiveHour: {}, weekly: { usedPercent, resetsAt: iso(NOW + 2 * 86_400_000) } },
+      });
+      return { ...base, status: { ...base.status, planType } };
+    };
+    const { view, text } = await left(
+      loginList(plan('ada', 'ultra', 40), plan('bea', 'max', 20), plan('cal', undefined, 10), out('dee')),
+    );
+    await settle();
+    expect(text()).toContain('67%');
+    expect(text()).toContain('2 of 4 logins');
+    await view.unmount();
+  });
+
   it('says it is reading before the first answer', async () => {
     const client = scripted({ 'GET /v1/logins': () => new Promise(() => undefined) }) as never;
     const view = await mount(

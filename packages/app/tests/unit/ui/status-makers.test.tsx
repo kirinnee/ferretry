@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   type StatusBurnView,
-  spentWords,
+  type StatusCreditsView,
   type StatusKindView,
   StatusMakers,
   StatusMakersGlance,
@@ -142,68 +142,158 @@ describe('the small card on Home', () => {
   });
 });
 
+describe('the Status card of Home, in credits', () => {
+  const credits = (over: Partial<StatusCreditsView> = {}): StatusCreditsView => ({
+    line: '10 of 15 credits left',
+    percent: 67,
+    becomes: 'Mon 10:00 AM: 67% becomes 93%',
+    back: [],
+    unit: '1 credit = a week of Pro',
+    counted: 3,
+    ...over,
+  });
+  const glance = (over: Partial<StatusCreditsView> = {}, of = 3) =>
+    renderToStaticMarkup(
+      <StatusMakersGlance credits={new Map([['claude', credits(over)]])} kinds={[kind({ percent: 70, of })]} />,
+    );
+  it('says the credits number and the refresh by credits, never the equal count (70%), so Home and Status say one number', () => {
+    const markup = glance();
+    expect(markup).toContain('67%');
+    expect(markup).not.toContain('70%');
+    expect(markup).toContain('Mon 10:00 AM: 67% becomes 93%');
+  });
+  it('says "N of M logins" whenever fewer logins are counted than the maker has, whatever the reason, and nothing when all are', () => {
+    expect(glance({ counted: 1 })).toContain('1 of 3 logins');
+    expect(glance({ counted: 3 })).not.toContain('of 3 logins');
+  });
+  it('keeps the equal count where no size is known at all', () => {
+    const { percent: _percent, becomes: _becomes, line: _line, ...bare } = credits();
+    const markup = renderToStaticMarkup(
+      <StatusMakersGlance credits={new Map([['claude', { ...bare, counted: 0 }]])} kinds={[kind({ percent: 70 })]} />,
+    );
+    expect(markup).toContain('70%');
+  });
+});
+
 describe('the spending bars of a maker', () => {
-  const hours = Array.from({ length: 24 }, (_, index) => (index === 20 ? 6 : 0));
-  const days = Array.from({ length: 14 }, (_, index) => (index === 13 ? 40 : index === 12 ? 20 : 0));
+  const quarters = Array.from({ length: 96 }, (_, index) => (index === 95 ? 0.5 : 0));
+  const hours = Array.from({ length: 24 }, (_, index) => (index === 20 ? 0.6 : 0));
+  const days = Array.from({ length: 14 }, (_, index) => (index === 13 ? 4 : index === 12 ? 2 : 0));
   const burn = (over: Partial<StatusBurnView> = {}): StatusBurnView => ({
+    quarters,
     hours,
     days,
-    unit: 'one Ultra week',
-    unknown: [],
+    unit: '1 credit = a week of Pro',
+    words: credits => `${String(credits)} credits, 6 %`,
+    sized: true,
+    quarterLabels: Array.from({ length: 96 }, (_, index) => `Quarter ${String(index)}`),
     hourLabels: Array.from({ length: 24 }, (_, index) => `Hour ${String(index)}`),
     dayLabels: Array.from({ length: 14 }, (_, index) => `Day ${String(index)}`),
+    quarterFrom: 0,
     hourFrom: 0,
     dayFrom: 0,
     ...over,
   });
-  const drawBurn = (view: StatusBurnView | undefined, id = 'claude') =>
+  const drawBurn = (view: StatusBurnView | undefined, id = 'claude', credits?: StatusCreditsView) =>
     renderToStaticMarkup(
       <StatusMakers
         burn={view === undefined ? undefined : new Map([[id, view]])}
+        credits={credits === undefined ? undefined : new Map([[id, credits]])}
         kinds={[kind()]}
         rows={[row('ada')]}
       />,
     );
-  it('draws 24 hour bars and 14 day bars, each row with its total said in words', () => {
-    const markup = drawBurn(burn({ line: 'At this speed the week needs 0.6 Ultras; you have 3.' }));
+  it('draws the 24 hour bars first with the step switch (15 min, Hour, Day), the total of the row said in words', () => {
+    const markup = drawBurn(burn({ line: 'At this speed a week needs 6 credits; you have 30.' }));
     expect(markup).toContain('data-status-spend');
-    expect((markup.match(/class="fy-status__bar"/gu) ?? []).length).toBe(38);
-    expect(markup).toContain('Last 24 hours: 6% of one Ultra week');
-    expect(markup).toContain('Last 14 days: 60% of one Ultra week');
-    expect(markup).toContain('At this speed the week needs 0.6 Ultras; you have 3.');
+    expect(markup).toContain('data-status-steps');
+    for (const word of ['15 min', 'Hour', 'Day']) expect(markup).toContain(word);
+    expect((markup.match(/class="fy-status__bar"/gu) ?? []).length).toBe(24);
+    expect(markup).toContain('Last 24 hours: 0.6 credits, 6 %');
+    expect(markup).toContain('At this speed a week needs 6 credits; you have 30.');
     expect(markup).not.toContain('data-unread');
-    expect(markup).not.toContain('Double quota');
   });
   it('a maker with no spending view draws no bars', () => {
     expect(drawBurn(undefined)).not.toContain('data-status-spend');
     expect(drawBurn(burn(), 'codex')).not.toContain('data-status-spend');
   });
-  it('says "Nothing" for an empty row, never a bar that looks full, and names the logins of unknown plan', () => {
-    const markup = drawBurn(burn({ hours: new Array(24).fill(0), unknown: ['one', 'two'] }));
+  it('says "Nothing" for an empty row, and never a bar that looks full', () => {
+    const markup = drawBurn(burn({ hours: new Array(24).fill(0) }));
     expect(markup).toContain('Last 24 hours: nothing used');
-    expect(markup).toContain('Plan not known for one, two: not counted.');
     expect(markup).toContain('height:0%');
   });
+  it('draws the logins of unknown size by themselves in percent of one week, under the credits, so what they used is never missing', () => {
+    const apart = {
+      quarters: new Array(96).fill(0),
+      hours: Array.from({ length: 24 }, (_, index) => (index === 23 ? 40 : 0)),
+      days: new Array(14).fill(0),
+      words: (percent: number) => `${String(percent)} % of one week`,
+    };
+    const markup = drawBurn(burn({ apart }));
+    expect(markup).toContain('Last 24 hours: 0.6 credits, 6 %');
+    expect(markup).toContain('Last 24 hours, logins apart');
+    expect(markup).toContain('40 % of one week');
+    expect(markup.indexOf('Last 24 hours: ')).toBeLessThan(markup.indexOf('logins apart'));
+  });
+  it('only logins of unknown size: no credits row, only the one in percent of one week, and "Nothing" only where nothing was used', () => {
+    const apart = (hour: number) => ({
+      quarters: new Array(96).fill(0),
+      hours: Array.from({ length: 24 }, (_, index) => (index === 23 ? hour : 0)),
+      days: new Array(14).fill(0),
+      words: (percent: number) => `${String(percent)} % of one week`,
+    });
+    const used = drawBurn(burn({ sized: false, apart: apart(40) }));
+    expect(used).not.toContain('Last 24 hours: 0.6 credits');
+    expect(used).toContain('Last 24 hours, logins apart');
+    expect(used).toContain('40 % of one week');
+    expect(used).not.toContain('<b>Nothing</b>');
+    expect(drawBurn(burn({ sized: false, apart: apart(0) }))).toContain('<b>Nothing</b>');
+  });
   it('bars before the first reading are drawn as not read, never as nothing used, and the total counts only what was read', () => {
-    const markup = drawBurn(burn({ dayFrom: 12, hourFrom: 20 }));
-    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(20 + 12);
-    // Day bar 12 (20) and 13 (40) are read; the 12 before are not.
-    expect(markup).toContain('Last 14 days: 60% of one Ultra week');
-    // The hour bar of 6 is bar 20, the first one read.
-    expect(markup).toContain('Last 24 hours: 6% of one Ultra week');
+    const markup = drawBurn(burn({ hourFrom: 20 }));
+    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(20);
+    expect(markup).toContain('Last 24 hours: 0.6 credits, 6 %');
   });
   it('nothing read at all: every bar is drawn as not read and the row says nothing used', () => {
-    const markup = drawBurn(burn({ dayFrom: 14, hourFrom: 24 }));
-    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(38);
+    const markup = drawBurn(burn({ hourFrom: 24 }));
+    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(24);
     expect(markup).toContain('Last 24 hours: nothing used');
   });
-  it('spentWords: a decimal below 10, whole above, and "<0.1%" for something that moved', () => {
-    expect([spentWords(0.04), spentWords(3.26), spentWords(9.99), spentWords(10.4), spentWords(106)]).toEqual([
-      '<0.1%',
-      '3.3%',
-      '10%',
-      '10%',
-      '106%',
-    ]);
+  it('says the credits of a maker: left of the total with its percent, when it comes back, what a credit is, who is counted apart', () => {
+    const markup = drawBurn(undefined, 'claude', {
+      line: '62.5 of 80 credits left',
+      percent: 78,
+      becomes: 'Tue 9:00 AM: 78% becomes 87%',
+      back: ['Tue 9:00 AM +7 (9 %)', 'Wed 2:00 PM +10 (13 %)', 'Thu 3:00 PM +5 (6 %)'],
+      unit: '1 credit = a week of Pro',
+      notKnown: 'Size not known for cal: counted apart',
+      counted: 1,
+    });
+    expect(markup).toContain('62.5 of 80 credits left');
+    // ONE percent: the credits are the big number and its bar; the count of logins (35%) gives way, and so does its "how".
+    expect(markup).toContain('78%');
+    expect(markup).not.toContain('35%');
+    expect(markup).toContain('left this week, 1 of 2 logins');
+    expect(markup).toContain('Tue 9:00 AM: 78% becomes 87%');
+    // The next two refreshes, then "and more".
+    expect(markup).toContain('Comes back: Tue 9:00 AM +7 (9 %) · Wed 2:00 PM +10 (13 %) · and more');
+    expect(markup).not.toContain('Thu 3:00 PM +5');
+    expect(markup).toContain('1 credit = a week of Pro');
+    // The logins apart stand in ONE line.
+    expect(markup.match(/Size not known/gu)).toHaveLength(1);
+  });
+  it('a maker whose logins all have no known size says no total line, only what a credit is and who is apart', () => {
+    const markup = drawBurn(undefined, 'claude', {
+      back: [],
+      unit: '1 credit = a week of Plus',
+      notKnown: 'Size not known for ada: counted apart',
+      counted: 0,
+    });
+    // Where no size is known at all, the count of logins stays the big number, as before.
+    expect(markup).toContain('35%');
+    expect(markup).not.toContain('credits left');
+    expect(markup).not.toContain('Comes back');
+    expect(markup).toContain('1 credit = a week of Plus');
+    expect(markup).toContain('Size not known for ada: counted apart');
   });
 });
