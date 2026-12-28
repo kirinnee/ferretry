@@ -275,6 +275,10 @@ describe('the lazy database', () => {
     now += 1;
     await lazy.read('SELECT 1', []);
     expect(starts).toBe(6);
+    // The computer's clock is set back an hour: the failure is not kept for that hour.
+    now -= 3_600_000;
+    await lazy.read('SELECT 1', []);
+    expect(starts).toBe(9);
     await lazy.close();
   });
 

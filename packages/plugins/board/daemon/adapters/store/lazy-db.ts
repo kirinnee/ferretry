@@ -37,7 +37,7 @@ export function lazyBoardDb(ports: {
   readonly file?: { readonly url: URL; readonly def: StateFileDef };
 }): LazyBoardDb {
   let opening: Promise<WorkerDb> | undefined;
-  let refused: { readonly until: number; readonly result: DbResult<never> } | undefined;
+  let refused: { readonly at: number; readonly forMs: number; readonly result: DbResult<never> } | undefined;
   const opened = async (): Promise<WorkerDb> => {
     const began = ports.clock.nowMs();
     for (let tried = 0; ; tried += 1) {
@@ -57,7 +57,11 @@ export function lazyBoardDb(ports: {
     }
   };
   const open = async (): Promise<DbResult<WorkerDb>> => {
-    if (refused !== undefined && ports.clock.nowMs() < refused.until) return refused.result;
+    if (refused !== undefined) {
+      const age = ports.clock.nowMs() - refused.at;
+      // Under zero: the computer's clock was set back, and the failure is over rather than kept for as long as that step.
+      if (age >= 0 && age < refused.forMs) return refused.result;
+    }
     // Every call that comes while an open runs waits for that one.
     const mine = opening ?? opened();
     opening = mine;
@@ -74,7 +78,7 @@ export function lazyBoardDb(ports: {
           ? ({ kind: 'damaged', damage: error.damage } as const)
           : ({ kind: 'failed', message: error instanceof Error ? error.message : String(error) } as const),
       );
-      refused = { until: ports.clock.nowMs() + (damaged ? DAMAGED_AGAIN_MS : FAILED_AGAIN_MS), result };
+      refused = { at: ports.clock.nowMs(), forMs: damaged ? DAMAGED_AGAIN_MS : FAILED_AGAIN_MS, result };
       return result;
     }
   };
