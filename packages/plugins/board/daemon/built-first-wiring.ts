@@ -54,7 +54,7 @@ export interface BuiltFirstNeeds {
   readonly heldBy: (
     ferret: string,
   ) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee' | 'createdAt' | 'work'>[]>;
-  readonly boardOn: (ferret: string) => Promise<boolean>;
+  readonly boardOn: (ferret: string, taskMadeAt?: string) => Promise<boolean>;
   readonly conversation: () => Pick<ConversationApi, 'sends' | 'ownerWords'> | undefined;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   readonly standing: (task: Task) => Promise<ReviewStanding>;

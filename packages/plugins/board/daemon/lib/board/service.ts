@@ -155,7 +155,7 @@ export interface BoardServiceDependencies {
   /** Whether work is on for a ferret (its own switch; a helper follows its lead). Off: its own new task is refused. Absent, work is on. */
   readonly workOn?: (ferret: string) => Promise<boolean>;
   /**
-   * The board is opt-in (`opt-in.ts`): whether a ferret may make a task where its board is off. Absent, every
+   * Whether a ferret may make a task where its board is off (`opt-in.ts`). Absent, every
    * board reads as on, as it did before the switch.
    */
   readonly optIn?: BoardOptIn;
