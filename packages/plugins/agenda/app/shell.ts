@@ -81,6 +81,7 @@ export {
   topicAddress,
   TopicMark,
   useCloseOverlay,
+  usePageCovered,
   useOverlayOwnChat,
   useOwnOverlayHead,
   useOptionalRouter,
