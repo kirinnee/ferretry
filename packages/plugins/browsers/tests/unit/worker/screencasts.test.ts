@@ -24,9 +24,9 @@ function rig(options: { refuseStart?: boolean } = {}) {
   const capture = {
     write: async (_: Page, work: () => Promise<void>) => await work(),
     prepareFrames: async () => await new Promise<void>(resolve => (tab.instant ? resolve() : scans.push(resolve))),
-    frame: async () => {
+    frame: async (_page: Page, data: string) => {
       if (!tab.shown) throw new Error('withheld');
-      return 'pixels';
+      return data;
     },
     paintsOwnPixels: () => false,
     framesEnded: (page: Page) => void ended.push(page),
@@ -80,7 +80,23 @@ function rig(options: { refuseStart?: boolean } = {}) {
     for (const listener of listeners) (listener as (event: unknown) => void)({ data: 'pixels', metadata: {} });
     for (let n = 0; n < 20; n += 1) await Promise.resolve();
   };
+  /** Chrome hands the cast one picture: its data, the id to acknowledge, and the stamp it put on it. */
+  const picture = async (data: string, sessionId: number, timestamp?: number) => {
+    for (const listener of listeners)
+      (listener as (event: unknown) => void)({
+        data,
+        sessionId,
+        metadata: timestamp === undefined ? {} : { timestamp },
+      });
+    for (let n = 0; n < 20; n += 1) await Promise.resolve();
+  };
+  const pictures = () =>
+    events
+      .filter(event => event.type === 'screencast-frame')
+      .map(event => (event as unknown as { dataBase64: string }).dataBase64);
   return {
+    picture,
+    pictures,
     casts,
     page,
     tab,
@@ -99,6 +115,53 @@ function rig(options: { refuseStart?: boolean } = {}) {
 }
 
 const VIEWPORT = { width: 390, height: 700 };
+
+describe('Screencasts — a picture that Chrome hands over late', () => {
+  it('ends on the newer picture when an older one overtakes inside Chrome, and acknowledges both', async () => {
+    // Arrange: the small red picture (stamp 2) is ready before the big scroll one (stamp 1) that was taken first
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    r.sent.length = 0;
+    // Act
+    await r.picture('red', 1, 2);
+    await r.picture('scroll', 2, 1);
+    // Assert
+    expect(r.pictures()).toEqual(['red']);
+    expect(r.sent.filter(method => method === 'Page.screencastFrameAck')).toHaveLength(2);
+  });
+
+  it('takes a picture with no stamp, or with the same stamp, as today', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('one', 1, 5);
+    await r.picture('two', 2, 5);
+    await r.picture('three', 3);
+    expect(r.pictures()).toEqual(['one', 'two', 'three']);
+  });
+
+  it('starts a new line when the stamp steps far back (the clock was set back), so the picture never freezes', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('before', 1, 1_000_000);
+    // ten minutes back
+    await r.picture('after', 2, 1_000_000 - 600);
+    await r.picture('later', 3, 1_000_000 - 599);
+    expect(r.pictures()).toEqual(['before', 'after', 'later']);
+  });
+
+  it('keeps no stamp from one cast to the next: a restarted cast takes its first picture whatever it says', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('first', 1, 100);
+    await r.casts.start(r.page, VIEWPORT);
+    await r.picture('again', 2, 99);
+    expect(r.pictures()).toEqual(['first', 'again']);
+  });
+});
 
 describe('Screencasts', () => {
   it('registers nothing for a tab that closed while its cast was prepared', async () => {
