@@ -48,15 +48,34 @@ export const usePageReads = (
     },
     [last, shaOf],
   );
+  // "New" is a page the version before did not have. That version is asked for only when a page nobody read could be one.
+  const { version } = design;
+  const asks = version > 1 && last.size > 0 && pages.some(page => !last.has(page.id));
+  const [earlier, setEarlier] = useState<{ readonly of: string; readonly pages: ReadonlySet<string> } | null>(null);
+  const of = `${task}:${String(version)}`;
+  useEffect(() => {
+    if (!asks) return;
+    let live = true;
+    store.designOf(machine, task, version - 1).then(
+      view => {
+        if (live && view !== null) setEarlier({ of, pages: new Set(view.pages.map(page => page.id)) });
+      },
+      // Not known, so it is not said; the count of the pages still names each one that was not read.
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, machine, task, version, asks, of]);
   const markOf = useCallback(
     (page: string): 'new' | 'changed' | undefined => {
       const sha = shaOf.get(page);
-      // Nothing was ever read: every page is new, so saying it of each says nothing.
+      // Nothing was ever read: there is nothing it could have changed since.
       if (sha === undefined || last.size === 0 || (done.has(sha) && page !== open)) return undefined;
-      if (!last.has(page)) return 'new';
+      if (!last.has(page)) return earlier?.of === of && !earlier.pages.has(page) ? 'new' : undefined;
       return changed(page) === undefined ? undefined : 'changed';
     },
-    [last, shaOf, done, open, changed],
+    [last, shaOf, done, open, changed, earlier, of],
   );
   const before = open === undefined ? undefined : changed(open);
   const wanted = before?.sha;
