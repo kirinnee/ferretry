@@ -18,7 +18,10 @@ function world(rows: Row[], children: number[] = []) {
       const current = live.get(pid);
       return ferret === 'own' && current?.scope === path(owned) ? { ...current } : undefined;
     },
-    tree: async (root: number) => ({ kind: 'read', rows: root === 10 ? children.map(pid => live.get(pid)) : [] }),
+    tree: async (root: number) => ({
+      kind: 'read',
+      rows: root === 10 ? children.flatMap(pid => live.get(pid) ?? []) : [],
+    }),
     protectedPids: async () => protectedPids,
     // The number branch reproduces the old host's unsafe inference from a live pane PID.
     scopeMembers: async (scope: string | number) => {
@@ -274,7 +277,7 @@ test('A STOP MUST STOP: a program that moved to another group of its ferret whil
 });
 
 test('A STOP MUST STOP: a program in a group nobody can place is not signalled, and never said to be gone', async () => {
-  for (const place of ['tmux-spawn-1.scope', '']) {
+  for (const place of ['build-of-somebody.scope', '']) {
     const w = world([row(10, 1), row(11)], [11]);
     const named = await nameDoomed(w.host, [10], owned, 'own');
     w.live.set(11, { ...row(11, 1), scope: place === '' ? '' : path(place) });
@@ -442,4 +445,31 @@ test('A STOP MUST STOP: without a procfs, a pane whose start cannot be read stop
     startOf: async () => await Promise.reject(new Error('ps did not start')),
   };
   await expect(nameDoomed(host as never, [10], undefined, 'own')).rejects.toThrow('ps did not start');
+});
+
+/** Limits off. The named program 11 ends, and before the second look its number goes to a stranger in the very same group, with a child. */
+test('A STOP MUST STOP: a number given to a stranger before the second look claims neither the stranger nor its child', async () => {
+  const group = 'tmux-spawn-a.scope';
+  const w = world([inGroup(10, 1, group), inGroup(11, 10, group)], [11]);
+  const named = await nameDoomed(w.host, [10], undefined, 'own');
+  w.live.delete(10);
+  w.live.set(11, { ...inGroup(11, 1, group), start: 999 });
+  w.live.set(12, inGroup(12, 11, group));
+  w.host.tree = async root =>
+    ({ kind: 'read', rows: root === 11 ? [w.live.get(12)] : [] }) as unknown as Awaited<ReturnType<typeof w.host.tree>>;
+  // The look is asked with what was named, as the stop asks it while the numbers are still believed.
+  expect(await nameDoomed(w.host, named, undefined, 'own')).toEqual([]);
+});
+
+test('A STOP MUST STOP: what a program that nobody can place starts is not ours by that program’s own group', async () => {
+  const w = world([row(10, 1), inGroup(11, 10, 'build.scope')], [11]);
+  const named = await nameDoomed(w.host, [10], owned, 'own');
+  w.live.set(12, inGroup(12, 11, 'build.scope'));
+  w.host.tree = async root =>
+    ({ kind: 'read', rows: root === 11 ? [w.live.get(12)] : [] }) as unknown as Awaited<ReturnType<typeof w.host.tree>>;
+  const again = await nameDoomed(w.host, named, owned, 'own');
+  expect(again.filter(process => process.pid > 10).map(process => [process.pid, process.unproven])).toEqual([
+    [11, true],
+    [12, true],
+  ]);
 });

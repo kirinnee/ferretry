@@ -23,6 +23,8 @@ export interface DoomedProcess {
   readonly owner?: string;
   /** It stands below the pane, in a group that says nothing of whose it is: it gets no signal, and the stop says so while it runs. */
   readonly unproven?: true;
+  /** The group the pane's own program stood in when it was first named: every later claim is measured by it, never by a new one. */
+  readonly paneGroup?: string;
 }
 
 export interface ProcessSnapshot extends DoomedProcess {
@@ -102,23 +104,28 @@ async function claim(
 ): Promise<DoomedProcess | undefined> {
   const now = await host.processOf?.(row.pid);
   if (now?.start !== row.start) return undefined;
+  const ours = { ...row, paneGroup };
   if (ferret !== undefined) {
     const owned = await host.ownedProcess?.(row.pid, ferret);
-    if (owned?.start === row.start) return { ...row, scope: owned.scope, ferret };
+    if (owned?.start === row.start) return { ...ours, scope: owned.scope, ferret };
   }
   const unit = unitOf(now.scope);
   if (isTheirs(unit, ferret)) return undefined;
-  if (now.scope === paneGroup || TMUX_GROUP.test(unit)) return { ...row, scope: now.scope };
-  return { ...row, scope: now.scope, unproven: true };
+  if (now.scope === paneGroup || TMUX_GROUP.test(unit)) return { ...ours, scope: now.scope };
+  return { ...ours, scope: now.scope, unproven: true };
 }
 
 /**
  * Names what a stop has to end: each root, what stands below it, and the members of the recorded launch scope. Only a verified launch
  * record authorises a scope sweep; a live root PID never selects the scope to sweep. Pruned subtrees win over both sources.
+ *
+ * A root is a pane's own process by its number, or a process this stop has ALREADY named: that one counts only while its number still
+ * has the start it was named with, and what stands below it is measured by the pane's first group. A number alone would let a second
+ * look claim a stranger who was given it meanwhile.
  */
 export async function nameDoomed(
   host: PaneProcessHost,
-  roots: readonly number[],
+  roots: readonly (number | DoomedProcess)[],
   scope?: string,
   ferret?: string,
 ): Promise<readonly DoomedProcess[]> {
@@ -127,18 +134,20 @@ export async function nameDoomed(
   const pruned = new Set(protectedPids);
   const named = new Map<number, DoomedProcess>();
   const groups = new Map<number, string | undefined>();
-  for (const root of roots) {
+  for (const asked of roots) {
+    const known = typeof asked === 'number' ? undefined : asked;
+    const root = typeof asked === 'number' ? asked : asked.pid;
     if (!Number.isSafeInteger(root) || root <= 1 || protectedPids.has(root)) continue;
     // Gone, or not read? A root that could not be read throws: a stop that cannot name its programs must not go on as if none ran.
     const start = await rootStart(host, root);
-    if (start === undefined) continue;
-    const before = await host.processOf?.(root);
+    if (start === undefined || (known !== undefined && known.start !== start)) continue;
+    const before = known === undefined ? await host.processOf?.(root) : undefined;
     const tree = await host.tree(root);
     const after = await rootStart(host, root);
     // The number was given to another process while the tree was read: the rows may be that one's.
     if (after !== undefined && after !== start) continue;
     named.set(root, { pid: root, start, root });
-    groups.set(root, (await host.processOf?.(root))?.scope ?? before?.scope);
+    groups.set(root, known === undefined ? ((await host.processOf?.(root))?.scope ?? before?.scope) : known.paneGroup);
     if (tree.kind !== 'read') {
       // A root that ended meanwhile has no tree. One that still runs has, and what it started would not be named.
       if (after === start)
@@ -313,6 +322,32 @@ async function untilGone(
   return left;
 }
 
+/** A stop that could not end everything, with what is left: the next stop of the same session begins with it. */
+export class StillRunningError extends Error {
+  constructor(
+    session: string,
+    readonly left: readonly DoomedProcess[],
+  ) {
+    const numbers = (rows: readonly DoomedProcess[]): string => rows.map(process => process.pid).join(', ');
+    const unproven = left.filter(process => process.unproven === true);
+    super(
+      `could not end every process of ${session} (pid ${numbers(left)} still runs), so it was not stopped; it may still be running${
+        unproven.length === 0 ? '' : ` (could not prove whose pid ${numbers(unproven)} is, so it got no signal)`
+      }`,
+    );
+  }
+}
+
+/** The same process twice is one: by number and start. The first of the two stays. */
+export function withoutTwins(rows: readonly DoomedProcess[]): readonly DoomedProcess[] {
+  const kept = new Map<string, DoomedProcess>();
+  for (const row of rows) {
+    const key = `${String(row.pid)}:${String(row.start)}`;
+    if (!kept.has(key)) kept.set(key, row);
+  }
+  return [...kept.values()];
+}
+
 /** How often what is left is looked over for programs that started after the naming: an agent that never stops starting some is said. */
 const LOOKS = 5;
 
@@ -329,12 +364,12 @@ export async function endDoomed(
   session: string,
   sleep: (ms: number) => Promise<void>,
   times: TreeEndTimes = DEFAULT_TREE_END_TIMES,
-  nameAgain: (roots: readonly number[]) => Promise<readonly DoomedProcess[]> = async () => [],
+  nameAgain: (roots: readonly DoomedProcess[]) => Promise<readonly DoomedProcess[]> = async () => [],
 ): Promise<void> {
   const key = (process: DoomedProcess): string => `${String(process.pid)}:${String(process.start)}`;
   const seen = new Set(doomed.map(key));
   const later = async (left: readonly DoomedProcess[]): Promise<readonly DoomedProcess[]> => {
-    const found = (await nameAgain(left.map(process => process.pid))).filter(process => !seen.has(key(process)));
+    const found = (await nameAgain(left)).filter(process => !seen.has(key(process)));
     for (const process of found) seen.add(key(process));
     return found;
   };
@@ -351,10 +386,5 @@ export async function endDoomed(
     left = [...left, ...found];
   }
   if (left.length === 0) return;
-  const unproven = left.filter(process => process.unproven === true).map(process => process.pid);
-  throw new Error(
-    `could not end every process of ${session} (pid ${left.map(process => process.pid).join(', ')} still runs), so it was not stopped; it may still be running${
-      unproven.length === 0 ? '' : ` (could not prove whose pid ${unproven.join(', ')} is, so it got no signal)`
-    }`,
-  );
+  throw new StillRunningError(session, left);
 }

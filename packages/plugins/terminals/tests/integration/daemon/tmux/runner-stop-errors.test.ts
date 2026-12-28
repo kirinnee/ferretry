@@ -153,3 +153,44 @@ describe('TmuxRunner.stop when the panes cannot be listed', () => {
     }
   });
 });
+
+/** The first stop closed the window, so the second finds no pane: what the first could not end must not be forgotten with it. */
+describe('TmuxRunner.stop pressed again after one that could not end everything', () => {
+  test('says the same again while the program runs, and is done once it ended', async () => {
+    const live = new Map([[4242, 7]]);
+    const signals: string[] = [];
+    const deaf: PaneProcessHost = {
+      startOf: async pid => live.get(pid),
+      tree: async () => ({ kind: 'read', rows: [] }),
+      signal: (pid, signal) => void signals.push(`${signal}:${String(pid)}`),
+      protectedPids: async () => [],
+    };
+    let closed = false;
+    const subject = new TmuxRunner({
+      tmux: {
+        execute: async args => {
+          if (closed) return { code: 1, stdout: '', stderr: "can't find session: fy-x" };
+          if (args[0] === 'display-message') return { code: 0, stdout: `%5|4242|0|fy-${LIVE_OWNER}|1\n`, stderr: '' };
+          if (args[0] === 'kill-session') closed = true;
+          return { code: 0, stdout: args[0] === 'list-panes' ? '4242\n' : '', stderr: '' };
+        },
+      },
+      spawn: undefined as never,
+      socketPath: '/fixture/tmux.sock',
+      politeGraceMs: 0,
+      treeEnd: { stepMs: 2, pollMs: 1 },
+      instantOf: () => '2026-11-08T10:00:00.000Z' as never,
+      now: () => '2026-11-08T10:00:00.000Z' as never,
+      processes: deaf,
+    });
+    for (const how of ['now', 'now', 'polite'] as const)
+      await expect(subject.stop(PANE, how, LIVE_OWNER)).rejects.toThrow('pid 4242 still runs');
+    expect(signals.filter(signal => signal.startsWith('SIGKILL'))).toHaveLength(3);
+    // Another ferret's stop is not held up by it, and the number given to somebody else is an end.
+    await subject.stop(PANE, 'now', STALE_OWNER);
+    live.set(4242, 8);
+    signals.length = 0;
+    await subject.stop(PANE, 'now', LIVE_OWNER);
+    expect(signals).toEqual([]);
+  });
+});
