@@ -99,6 +99,7 @@ import { WorkService } from './lib/work/stage-service.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
+import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { unseenRead } from './lib/work/unseen.ts';
@@ -168,6 +169,8 @@ export interface BoardWorld {
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
+  /** What a Discovery can put out: a task's design, its versions and its yes. */
+  readonly designs: ReturnType<typeof designWiring>['service'];
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   /** What the end of a watch window (E14) and of a round run does to a task. */
@@ -424,6 +427,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     note: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     warn: (message: string) => diagnostics.warn(message),
     beside: async (task: Task, since?: string) => await builtFirst.beside(task, since),
+    designGo: async (task: Task, to: Task['work']['stage'], said: boolean) =>
+      await designs.service.requireGo(task, to, said),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
@@ -450,7 +455,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
     noRounds: async task => (await unreviewed.rounds(task)).kind === 'none',
-    effects: { hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret) },
+    effects: {
+      hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret),
+      designUnsettled: async task => await designs.service.specAsks(task),
+    },
     tell: leadLines.tell,
     lines: leadLines.lines,
   });
@@ -468,6 +476,18 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       arrived: async (id, caller) => await specs.service.arrived(id, caller),
     },
   );
+  const designs = designWiring({
+    designs: designStoreOf(kernel, serial),
+    ports: workPorts,
+    host: service,
+    spec: specs.service,
+    work,
+    ...{ asks, note },
+    tell: leadLines.tell,
+    lines: leadLines.lines,
+    warn: diagnostics.warn,
+    mint: () => kernel.ids.mint('design'),
+  });
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
   const tellOutcome = async (
     ferret: string,
@@ -722,7 +742,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
     // A spec's yes or a topic's word (E3'), or work no review can run for: its own entries, answered by its own service.
-    for (const part of [specs, unreviewed, builtFirst]) {
+    for (const part of [specs, designs, unreviewed, builtFirst]) {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
@@ -810,6 +830,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     work,
     spec: specs.service,
+    designs: designs.service,
     leadLines,
     outcomes,
     find,
