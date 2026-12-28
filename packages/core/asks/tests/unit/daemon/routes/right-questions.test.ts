@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   ANSWER_IN_APP,
+  GH_FINAL_QUESTION_KEY,
+  GH_QUESTION_KEY,
   isRightQuestion,
   MERGE_QUESTION_KEY,
   OWNER_ANSWERS,
@@ -342,6 +344,14 @@ describe('a question for a right keeps its words', () => {
 
   const QUESTIONS = [
     ['a merge or a push', mergeQuestion, plain, 'git-accounts', 'Yes'],
+    ['a GitHub command', () => mergeQuestion('git-accounts', GH_QUESTION_KEY), plain, 'git-accounts', 'Yes'],
+    [
+      'one nobody can take back',
+      () => mergeQuestion('git-accounts', GH_FINAL_QUESTION_KEY),
+      plain,
+      'git-accounts',
+      'Yes',
+    ],
     ['keep going on its own', topicQuestion, agenda, 'board', 'own'],
     ['the yes to a design', designQuestion, agenda, 'board', 'approve'],
   ] as const;

@@ -139,6 +139,7 @@ export function AskSection({
       aria-label={name}
       className="fy-ask-part"
       data-ask-part={part}
+      data-program={program ? '' : undefined}
       {...(segment === undefined ? {} : { 'data-seg': segment.id })}
     >
       {inside ? (
