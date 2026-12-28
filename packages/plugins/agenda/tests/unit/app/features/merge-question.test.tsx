@@ -204,8 +204,12 @@ describe('mergeWordsBeside', () => {
   it('knows who asks from the title Git accounts writes, and leaves every other title alone', () => {
     expect(mergeWordsBeside('A ferret wants to merge octo/demo#7', WHY)).toEqual({
       line: 'A ferret wants to merge this. Only this one merge goes through.',
-      details: WHY,
+      details: WHY.split('\n').slice(1).join('\n'),
     });
+    // Words without the list are not cut: nothing would hold what was left out.
+    expect(
+      mergeWordsBeside('A ferret wants to merge octo/demo#7', 'Only this one merge goes through.'),
+    ).toBeUndefined();
     expect(mergeWordsBeside('A merge by pushing to main', WHY)).toBeUndefined();
     expect(mergeWordsBeside('Zoe wants to merge octo/demo#7', undefined)).toBeUndefined();
     expect(mergeWordsBeside(undefined, WHY)).toBeUndefined();

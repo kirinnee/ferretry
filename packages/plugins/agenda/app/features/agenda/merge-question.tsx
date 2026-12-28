@@ -22,15 +22,16 @@ const PULL_LINE = /^- Pull request: ([^\s/]+\/[^\s#]+)#([1-9][0-9]{0,8})$/mu;
 /** The title Git accounts writes (`askOf`): who asks stands before these words. */
 const WHO_ASKS = /^(\S.{0,79}?) wants to merge /u;
 
-/** What the page says beside a card that shows the pull request: one line, and the rest of Git accounts' own words, whole, under Details. */
+/** What the page says beside a card that shows the pull request: one line, and under Details Git accounts' own list, whole (its first line says no more than the list). */
 export function mergeWordsBeside(
   title: string | undefined,
   why: string | undefined,
 ): { readonly line: string; readonly details: string } | undefined {
   const who = WHO_ASKS.exec(title ?? '')?.[1];
-  return who === undefined || why === undefined
+  const list = why?.indexOf('\n- ') ?? -1;
+  return who === undefined || why === undefined || list < 0
     ? undefined
-    : { line: `${who} wants to merge this. Only this one merge goes through.`, details: why };
+    : { line: `${who} wants to merge this. Only this one merge goes through.`, details: why.slice(list + 1) };
 }
 
 export interface MergeQuestion {
