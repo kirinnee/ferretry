@@ -5,6 +5,7 @@ import {
   PanePlacementGuard,
   type PaneStart,
   SECOND_LOOK_MS,
+  outsideSentence,
   StrayPanes,
   runningStrays,
   strayPaneFinding,
@@ -176,6 +177,9 @@ describe('a pane tmux moved out of its scope', () => {
     should(w.ran).have.length(2);
     should(w.ran[0]).containDeep(['StartTransientUnit', 'PIDs', 'au', '1', '5000', 'Slice', 's', SLICE]);
     should(w.ran[0]).not.containEql('5001');
+    // Five properties: without the last one the manager refuses every child (measured 2026-12-28).
+    should(w.ran[0]?.[10]).equal('5');
+    should(w.ran[0]?.slice(-4)).deepEqual(['Delegate', 'b', 'true', '0']);
     should(w.ran[1]).deepEqual(
       attachToScopeCommand({ scope: agentScopeName('abc', 'fresh1'), pids: [5001, 5002], busAddress: BUS }),
     );
@@ -362,6 +366,66 @@ describe('the stray panes', () => {
   });
 });
 
+describe('programs that stayed outside although their pane went back', () => {
+  const starts = new Map([
+    [5001, '901'],
+    [5002, '902'],
+    [7001, '700'],
+  ]);
+  const startOf = async (pid: number) => starts.get(pid);
+
+  it('are named by number and start in the answer of the look', async () => {
+    // Arrange
+    const w = world({ refuseAttach: 'Access denied', atSecondLook: () => w.cgroupOf.set(PANE, TMUX) });
+    w.cgroupOf.set(5001, TMUX);
+    w.procs.set(5001, { ppid: PANE, start: '901' });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should((outcome as { left?: { programs: unknown } }).left?.programs).deepEqual([{ pid: 5001, start: '901' }]);
+  });
+
+  it('are counted while they run, also after a restart of the ferret, and never when the number is another program', async () => {
+    // Arrange
+    const strays = new StrayPanes();
+    strays.noteOutside('abc', [{ pid: 5001, start: '901' }]);
+    strays.noteOutside('abc', [
+      { pid: 5002, start: '902' },
+      { pid: 7001, start: 'an older one' },
+    ]);
+    strays.clear('abc');
+
+    // Act and Assert
+    should(await strays.outside(startOf)).deepEqual([{ ferret: 'abc', programs: 2 }]);
+    starts.delete(5001);
+    should(await strays.outside(startOf)).deepEqual([{ ferret: 'abc', programs: 1 }]);
+    starts.delete(5002);
+    should(await strays.outside(startOf)).deepEqual([]);
+  });
+
+  it('are said to a ferret only of the ferrets it may read', async () => {
+    // Arrange
+    const strays = new StrayPanes();
+    strays.noteOutside('mine', [{ pid: 7001, start: '700' }]);
+    strays.noteOutside('other', [{ pid: 7001, start: '700' }]);
+
+    // Act and Assert
+    should(await strays.outside(startOf, ferret => ferret === 'mine')).deepEqual([{ ferret: 'mine', programs: 1 }]);
+    should(await strays.outside(startOf)).have.length(2);
+  });
+
+  it('are said in plain words', () => {
+    should(outsideSentence('maleigha', 1)).equal(
+      '1 program of maleigha runs outside its memory limit. Restart that ferret; if it runs on by itself, it stays named here.',
+    );
+    should(outsideSentence('maleigha', 2)).equal(
+      '2 programs of maleigha run outside their memory limit. Restart that ferret; those that run on by themselves stay named here.',
+    );
+  });
+});
+
 describe('a slow launch wrapper is not a stray', () => {
   it('waits while the pane still runs systemd-run, then finds it in its own scope: no move, no word', async () => {
     // Arrange: the pane stands in tmux's scope for three looks, still the wrapper; then the wrapper's own call lands
@@ -531,7 +595,7 @@ describe('a pane that is ours is always said moved', () => {
     // Assert
     should(outcome.kind).equal('moved');
     should(outcome).have.property('scope', agentScopeName('abc', 'fresh1'));
-    should((outcome as { left?: string }).left).containEql('Access denied');
+    should((outcome as { left?: { line: string } }).left?.line).containEql('Access denied');
     should(w.ran).have.length(3);
   });
 
@@ -544,7 +608,7 @@ describe('a pane that is ours is always said moved', () => {
 
     // Assert
     should(outcome.kind).equal('moved');
-    should((outcome as { left?: string }).left).containEql('still outside');
+    should((outcome as { left?: { line: string } }).left?.line).containEql('still outside');
   });
 
   it('when one child ended and the manager refused the whole call: the other is attached child by child, nothing is left', async () => {
@@ -751,7 +815,7 @@ describe('children that do not follow', () => {
     const outcome = await w.guard.check(w.start);
 
     // Assert: both are said in one line, and the 50 ms waits are one series (about 200), not one per child (about 400)
-    should((outcome as { left?: string }).left).containEql('2 process(es)');
+    should((outcome as { left?: { line: string } }).left?.line).containEql('2 process(es)');
     should(w.waited.filter(ms => ms === 50).length).be.below(260);
   });
 });
@@ -770,7 +834,7 @@ describe('twelve children that the manager refuses', () => {
 
     // Assert: the answer comes at once, with the scope, and no 50 ms wait was spent on a refused child
     should(outcome.kind).equal('moved');
-    should((outcome as { left?: string }).left).containEql('12 process(es)');
+    should((outcome as { left?: { line: string } }).left?.line).containEql('12 process(es)');
     should(w.waited.filter(ms => ms === 50).length).equal(0);
   });
 });

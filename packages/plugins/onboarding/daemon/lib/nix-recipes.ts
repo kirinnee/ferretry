@@ -20,7 +20,6 @@ export const NIX_PACKAGES: Readonly<Partial<Record<ToolId, readonly string[]>>> 
   git: ['gitMinimal'],
   x11: ['xvfb', 'x11vnc'],
   fonts: ['liberation_ttf'],
-  gh: ['gh'],
   jq: ['jq'],
 };
 
@@ -92,7 +91,6 @@ const profileOf = (dataHome: string): string => `${dataHome}/nix/${pinFolder()}/
 const ANSWERS: Readonly<Record<string, string>> = {
   tmux: '"$P/bin/tmux" -V',
   git: '"$P/bin/git" --version',
-  gh: '"$P/bin/gh" --version',
   jq: '"$P/bin/jq" --version',
   x11: '[ -x "$P/bin/Xvfb" ] && [ -x "$P/bin/x11vnc" ]',
   fonts: '[ -d "$P/share/fonts" ]',

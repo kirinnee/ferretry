@@ -178,7 +178,7 @@ describe('the board page', () => {
   it('on a big screen: title, view tabs, counts and Filters on one line, and no sentence under the tabs', async () => {
     const root = await draw({ closedHidden: 2 });
     const head = must(root.querySelector('.fy-board__head'), 'the toolbar line');
-    expect(head.querySelectorAll('[data-view-tab]')).toHaveLength(2);
+    expect(head.querySelectorAll('[data-view-tab]')).toHaveLength(3);
     expect(head.querySelector('[data-board-more-views]')).not.toBeNull();
     expect(head.querySelector('[data-count="active"]')).not.toBeNull();
     expect(head.querySelector('[data-count="stale"]')).toBeNull();
@@ -191,9 +191,9 @@ describe('the board page', () => {
     expect(root.querySelector('.fy-board-filters__row')).not.toBeNull();
   });
 
-  it('on a phone: the same two-part switch in the phone bar, and no head', async () => {
+  it('on a phone: the same three-part switch in the phone bar, and no head', async () => {
     const root = await draw({ phone: true, remembered: 'kanban' });
-    expect(root.querySelectorAll('.fy-board__phone-bar [data-view-tab]')).toHaveLength(2);
+    expect(root.querySelectorAll('.fy-board__phone-bar [data-view-tab]')).toHaveLength(3);
     expect(root.querySelector('.fy-board__head')).toBeNull();
     const choice = must(root.querySelector('.fy-board__views'), 'the view switch');
     expect(choice.getAttribute('aria-label') ?? '').toContain('Board view');

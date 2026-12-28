@@ -65,6 +65,7 @@ import {
   footNote,
   installRows,
   installLine,
+  nixStepNeeded,
   planOf,
   stillInstalling,
   tmuxOf,
@@ -230,7 +231,8 @@ function Pages({
       go({ at: 'have' });
       return;
     }
-    if (plan.asks) {
+    // Where Nix has to be installed the press is its own page (never in silence), with a field only where sudo asks.
+    if (plan.asks || nixStepNeeded(plan, tools.view)) {
       go({ at: 'ask' });
       return;
     }
@@ -378,7 +380,10 @@ function Ask({
       ? 'nothing'
       : mine.state === 'finished' && mine.refused !== undefined
         ? 'no'
-        : mine.tools.some(tool => tool.state === 'installing' || tool.state === 'here') || mine.state === 'finished'
+        : mine.tools.some(tool => tool.state === 'installing' || tool.state === 'here') ||
+            mine.state === 'finished' ||
+            mine.nix?.state === 'installing' ||
+            mine.nix?.state === 'ready'
           ? 'yes'
           : 'nothing';
   useEffect(() => {

@@ -25,7 +25,7 @@ const STAGES: Readonly<
   done: { stage: 'done' },
 };
 
-/** A stored task: `F1` by ferret `lead`, in New (stage triage), unless told otherwise (`laneId` names the lane it should read as). */
+/** A stored task: `F1` by ferret `lead`, in Triage (stage triage), unless told otherwise (`laneId` names the lane it should read as). */
 export const task = (given: Omit<Partial<Task>, 'laneId'> & { readonly laneId?: string } = {}): Task => {
   const { laneId: named, ...overrides } = given;
   const id = overrides.id ?? 'F1';

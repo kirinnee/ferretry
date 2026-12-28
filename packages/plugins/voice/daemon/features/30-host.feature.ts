@@ -18,7 +18,7 @@ export default {
     // The speech engine's native budget: four threads at most. Replies use their own measured CPU budget.
     const native: NativeParts = {
       target: nativeTargetFor(kernel.hostFacts.platform, process.arch),
-      threads: () => nativeThreads(kernel.hostFacts.cpus),
+      threads: () => nativeThreads(kernel.hostFacts.cpus, process.arch),
       platform: `${kernel.hostFacts.platform}-${process.arch}`,
     };
     const hostLog = kernel.log.child('host');

@@ -17,7 +17,8 @@ export interface FoldStorage {
 
 const NONE: AllFolds = Object.freeze({});
 
-const browserStorage = (): FoldStorage | undefined => {
+/** This browser's storage; undefined where there is none or it is denied. */
+export const browserStorage = (): FoldStorage | undefined => {
   try {
     const candidate = (globalThis as { localStorage?: FoldStorage }).localStorage;
     return candidate && typeof candidate.getItem === 'function' && typeof candidate.setItem === 'function'
