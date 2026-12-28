@@ -100,6 +100,8 @@ describe('the top of a task', () => {
     const origin = { kind: 'discovery', of: 'F7', change: 'the water starts at six' };
     const { root } = await open(boardTask('F1', { askedBy: 'person', work: { kind: 'make', stage: 'work', origin } }));
     expect(root.querySelector('.kt-seg-card__label')?.textContent).toBe('From your ask');
+    expect(root.querySelector('[data-kind="ask-origin"]')?.textContent).not.toContain('from ');
+    expect(root.querySelector('.kt-seg-card [data-found-by]')).toBeNull();
     const found = must(root.querySelector<HTMLElement>('[data-found-by="F7"]'), 'what the Discovery found');
     await interact(() => found.click());
     expect(tabsOf(root).open).toBe('from-discovery');

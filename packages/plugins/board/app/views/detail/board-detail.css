@@ -557,3 +557,7 @@ fieldset.fy-board-detail__chiprow {
   display: grid;
   gap: 1rem;
 }
+/* Under the card of the ask: the way to what the Discovery it came from found. */
+.fy-board-detail__found {
+  margin: var(--gap-xs) 0 0;
+}

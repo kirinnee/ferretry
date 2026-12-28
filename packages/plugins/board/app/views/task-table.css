@@ -85,18 +85,16 @@
   cursor: pointer;
   text-decoration: underline;
 }
-/* Narrow (a phone): the name on one or two lines, its type and status under it, and the choices in one line. */
+/* Narrow (a phone): the name on one or two lines, its type and status under it, and the two filters under the switch, each wide enough for its words. */
 @container task-table (max-width: 639px) {
   .fy-table__choices {
-    flex-wrap: nowrap;
+    display: grid;
     gap: var(--gap-xs);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .fy-table__choices > fieldset {
-    flex: none;
-  }
-  .fy-table__choices > :not(fieldset) {
-    min-width: 0;
-    flex: 1 1 0;
+    grid-column: 1 / -1;
+    justify-self: start;
   }
   .fy-table__head {
     display: none;

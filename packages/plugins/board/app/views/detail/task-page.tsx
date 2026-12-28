@@ -403,6 +403,7 @@ export function TaskPage({
             label={mine ? 'From your ask' : 'Ask'}
             note={
               <AskOrigin
+                mine={mine}
                 names={names}
                 now={now}
                 onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
@@ -413,20 +414,21 @@ export function TaskPage({
             segment="wanted"
           >
             <AskSection names={names} renderProse={draw} task={task} />
-            {foundBy === undefined ? null : (
-              <p className="fy-board-detail__found">
-                <button
-                  className="fy-board-detail__link"
-                  data-found-by={foundBy}
-                  onClick={() => pick('from-discovery')}
-                  type="button"
-                >
-                  What the Discovery found
-                </button>{' '}
-                <span className="fy-board-detail__quiet">{formatTaskRef({ id: foundBy })}</span>
-              </p>
-            )}
           </SegmentCard>
+          {/* Outside the card, whose words are cut after a few lines: the way on is always whole. */}
+          {foundBy === undefined ? null : (
+            <p className="fy-board-detail__found">
+              <button
+                className="fy-board-detail__link"
+                data-found-by={foundBy}
+                onClick={() => pick('from-discovery')}
+                type="button"
+              >
+                What the Discovery found
+              </button>{' '}
+              <span className="fy-board-detail__quiet">{formatTaskRef({ id: foundBy })}</span>
+            </p>
+          )}
         </div>
         {written(task.premise) ? (
           <div data-section="premise">
