@@ -17,12 +17,21 @@ const PATH = /(?:^|[\s"'`(=:<[])(?:~|\.{1,2})?\/[^\s]/u;
 const VARIABLE = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\b|\b[A-Z][A-Z0-9_]*=|\$\{?[A-Za-z_]/u;
 const SECRET = /\bsecrets?\b/iu;
 
+/** What may stand behind the folder's name when it is that folder: a path beneath it, or the end of the word. `/work/gardener` is not `/work/garden`. */
+const FOLDER_ENDS = /^(?:\/|[\s"'`,;:)\]]|\.(?:\s|$)|$)/u;
+const BENEATH = /^\/[^\s"'`]*/u;
+
 /** The sentence without what it says about the ferret's OWN folder, which its record names anyway: that folder and one path beneath it. */
 const withoutOwnFolder = (words: string, folder: string | undefined): string => {
   if (folder === undefined || folder === '' || folder === '/') return words;
   return words
     .split(folder)
-    .map((part, at) => (at === 0 ? part : part.replace(/^\/[^\s"'`]*/u, '')))
+    .map((part, at) => {
+      if (at === 0) return part;
+      const beneath = BENEATH.exec(part)?.[0] ?? '';
+      const own = FOLDER_ENDS.test(part) && !beneath.split('/').includes('..');
+      return own ? part.slice(beneath.length) : `${folder}${part}`;
+    })
     .join('');
 };
 

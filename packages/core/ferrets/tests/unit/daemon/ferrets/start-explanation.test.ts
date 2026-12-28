@@ -23,6 +23,7 @@ describe('the sentence a failed start leaves on its record', () => {
     ['a file beside it', "the file '../keys/team' could not be read"],
     ['a file in brackets', 'the sign-in could not be read (/srv/keys/team)'],
     ['a folder that only begins like its own', 'the file /work/my gardener/key could not be read'],
+    ['a way out of its own folder', `${FOLDER}/../keys/team could not be read`],
     ['a file of its own and one of another', `${FOLDER}/a.json points at /srv/keys/team`],
     ['a name of a secret', 'unknown secrets: TOKEN'],
     ['a limited secret', 'this program may not use the secret it names'],
