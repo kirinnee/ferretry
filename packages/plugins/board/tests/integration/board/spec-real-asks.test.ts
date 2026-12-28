@@ -1551,7 +1551,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
       made.id,
       {
         etag: answered?.etag,
-        item: { ...rest, topic: made.topic, type: 'got-it', where: 'Finished. It is built.' },
+        item: { ...rest, topic: made.topic, type: 'got-it', now: 'Finished. It is built.' },
       } as never,
       metaOf('w1'),
     );
