@@ -9,7 +9,7 @@
 import type { NixLook, ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
 import type { TunnelProgramView } from '@ferretry/plugin-connections/contract';
 import { type HostProbe, readHostTools } from './host-tools.ts';
-import type { NixInstaller } from './nix-pin.ts';
+import { type NixInstaller, pinFolder } from './nix-pin.ts';
 import {
   fromOf,
   isPlainPath,
@@ -212,6 +212,11 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
               : {}),
           prelude: [...(rootText?.prelude ?? [])],
           end: [...(rootText?.end ?? [])],
+          // The folders as they really are here: Nix is the whole computer's /nix; Ferretry's own programs live under its own home.
+          folder: {
+            nix: '/nix',
+            ...(seen.home === undefined || oddHome ? {} : { programs: `${seen.home}/nix/${pinFolder()}/profile` }),
+          },
         };
   // Nix was THERE before: Chrome is then only OFFERED (never by itself). Where no system manager has Chrome, Chromium from Nix is offered.
   const nixWay = nix?.way === 'nix';

@@ -13,6 +13,19 @@
   max-width: none;
   width: 100%;
 }
+.fy-ex-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fy-ex-fact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.fy-ex-fact > dt {
+  min-width: 72px;
+}
 .fy-ex-picks {
   display: grid;
   gap: 10px;

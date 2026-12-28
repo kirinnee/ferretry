@@ -15,12 +15,13 @@ export function useToolsApi(client: PluginClient) {
   const api = useMemo(() => endpointsClient(OnboardingEndpoints, client), [client]);
   const read = useCallback(async () => await api.tools({ quiet: true }), [api]);
   const install = useCallback(
-    async (ids: readonly ToolId[], password?: string, way?: ToolWay) =>
+    async (ids: readonly ToolId[], password?: string, way?: ToolWay, step?: 'nix') =>
       await api.toolsInstall({
         body: {
           tools: [...ids],
           ...(password === undefined ? {} : { password }),
           ...(way === undefined ? {} : { way }),
+          ...(step === undefined ? {} : { step }),
         },
       }),
     [api],

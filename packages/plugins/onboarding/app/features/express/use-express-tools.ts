@@ -22,7 +22,7 @@ export interface ExpressTools {
   readonly read: () => Promise<ToolsView>;
   readonly take: (view: ToolsView) => void;
   /** The one press: refused (the passkey was not given, or no right) is words, never a throw. */
-  readonly press: (ids: readonly ToolId[], password?: string, way?: ToolWay) => Promise<Pressed>;
+  readonly press: (ids: readonly ToolId[], password?: string, way?: ToolWay, step?: 'nix') => Promise<Pressed>;
   /** The first read has come back (with a view, or without: the machine did not answer). */
   readonly settled: boolean;
   /** A press is on its way to the machine. */
@@ -65,10 +65,10 @@ export function useExpressTools(client: PluginClient): ExpressTools {
     return () => clearInterval(timer);
   }, [running, refresh]);
   const press = useCallback(
-    async (ids: readonly ToolId[], password?: string, way?: ToolWay): Promise<Pressed> => {
+    async (ids: readonly ToolId[], password?: string, way?: ToolWay, step?: 'nix'): Promise<Pressed> => {
       setPressing(true);
       try {
-        const job = await install(ids, password, way);
+        const job = await install(ids, password, way, step);
         if (live.current) setView(old => (old === undefined ? old : { ...old, job }));
         return { ok: true, job };
       } catch (cause) {
