@@ -20,6 +20,7 @@ const gitSaying =
     if (args.includes('--is-inside-work-tree')) return said('true\n');
     if (args.includes('--show-prefix')) return said('\n');
     if (args.includes('status')) return said(uncommitted.map(path => ` M ${path}\0`).join(''));
+    if (args.includes('--diff-filter=D')) return said('');
     if (args.includes('-g') && committed)
       return said(`${'c'.repeat(40)}\0HEAD@{4102444800}\0commit: the change\0${'4102444800'}\n`);
     if (args.includes('-g')) return said(`${'a'.repeat(40)}\0HEAD@{1000}\0commit: long ago\0${'1000'}\n`);

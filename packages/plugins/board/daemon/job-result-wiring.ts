@@ -55,6 +55,7 @@ export interface ResultNeeds {
   readonly tinyDone?: {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
     readonly finish: (id: TaskId) => Promise<void>;
+    readonly outgrown: (id: TaskId, atDone: boolean) => Promise<boolean>;
     /** The tasks a watch runs on; `undefined`: nobody can say. */
     readonly watched: () => Promise<readonly string[]>;
   };
@@ -65,19 +66,20 @@ export interface ResultNeeds {
   readonly warn: (message: string) => void;
 }
 
-export function resultWiring(needs: ResultNeeds) {
-  const holderOf = (task: Task): string => task.assignee ?? task.owner;
-  const own = async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
+/** The newest items a ferret raised itself, open or not. */
+export const ownItems =
+  (find: Pick<AsksApiV2, 'find' | 'readAgenda'>) =>
+  async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
     const pages = await Promise.all(
       ([`ferret:${ferret}`, `task:${task}`] as const).map(
-        async scope => await needs.find.find({ in: scope, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS }),
+        async scope => await find.find({ in: scope, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS }),
       ),
     );
     const rows = new Map(pages.flatMap(page => page.rows).map(row => [row.id, row]));
     const items: OwnItem[] = [];
     for (const row of rows.values()) {
       if (row.raiser !== ferret) continue;
-      const read = await needs.find.readAgenda?.(row.id);
+      const read = await find.readAgenda?.(row.id);
       if (read === undefined) continue;
       const { title, premise, whereWeAre, context } = read.agenda;
       items.push({
@@ -97,6 +99,10 @@ export function resultWiring(needs: ResultNeeds) {
     }
     return items;
   };
+
+export function resultWiring(needs: ResultNeeds) {
+  const holderOf = (task: Task): string => task.assignee ?? task.owner;
+  const own = ownItems(needs.find);
 
   const known = async (ferret: string) => {
     const id = FerretIdSchema.safeParse(ferret);
@@ -216,6 +222,7 @@ export function resultWiring(needs: ResultNeeds) {
       ? undefined
       : new TinyDoneService({
           ...{ now: needs.now, own, change, warn: needs.warn, finish: tinyDone.finish, watched: tinyDone.watched },
+          outgrown: tinyDone.outgrown,
           get: async id => await needs.store.get(id, { tail: HISTORY }),
           atWork: async () => await needs.store.workAt(['work']),
           heldBy,

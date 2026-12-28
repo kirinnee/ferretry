@@ -76,8 +76,8 @@ const folderWith = async (options: { readonly git?: boolean; readonly first?: bo
       await commit(BEFORE, 'before the task');
     }
   }
-  const read = async (linked: readonly string[] = []) =>
-    await new GitChangeRead(spawn as never).read(folder, T, linked, root);
+  const read = async (linked: readonly string[] = [], counted = false) =>
+    await new GitChangeRead(spawn as never).read(folder, T, linked, root, counted);
   return { folder, git, write, commit, read };
 };
 
@@ -99,6 +99,70 @@ describe('the real change of a folder since a task began', () => {
       uncommitted: [],
       others: [],
     });
+  });
+
+  test('counts the lines of what is not committed only when asked: changed, staged, new, and never an older edit', async () => {
+    const world = await folderWith();
+    await world.write('src/old.ts', 'x\n'.repeat(50), BEFORE);
+    await world.write('src/badge.ts', 'one\nTWO\nthree\n');
+    await world.write('src/new name.ts', 'a\nb\n');
+    await world.write('src/staged.ts', 'a\nb\nc\n');
+    await world.git(AFTER, 'add', 'src/staged.ts');
+    await world.write('src/empty.ts', '');
+    expect(await world.read()).not.toHaveProperty('loose');
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect([...(change.loose ?? [])].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: 'src/badge.ts', lines: 2 },
+      { path: 'src/empty.ts', lines: 0 },
+      { path: 'src/new name.ts', lines: 2 },
+      { path: 'src/staged.ts', lines: 3 },
+    ]);
+  });
+
+  test('counts a file that was deleted since and is not committed, and never one that was gone before', async () => {
+    const world = await folderWith();
+    await world.write('kept/a.ts', 'a\nb\n', BEFORE);
+    await world.write('old/b.ts', 'a\n', BEFORE);
+    await world.write('old/c.ts', 'a\n', BEFORE);
+    await world.write('all/d.ts', 'a\nb\nc\n', BEFORE);
+    await world.commit(BEFORE, 'more files');
+    await rm(join(world.folder, 'kept/a.ts'));
+    await utimes(join(world.folder, 'kept'), new Date(AFTER), new Date(AFTER));
+    await rm(join(world.folder, 'old/b.ts'));
+    await utimes(join(world.folder, 'old'), new Date(BEFORE), new Date(BEFORE));
+    await rm(join(world.folder, 'all'), { recursive: true });
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect([...(change.loose ?? [])].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: 'all/d.ts', lines: 3 },
+      { path: 'kept/a.ts', lines: 2 },
+    ]);
+    expect([...(change.gone ?? [])].sort()).toEqual(['all/d.ts', 'kept/a.ts']);
+  });
+
+  test('names a file its commits deleted, and none that was renamed or put back', async () => {
+    const world = await folderWith();
+    for (const name of ['gone', 'moved', 'back']) await world.write(`src/${name}.ts`, `${name}\n`.repeat(9), BEFORE);
+    await world.commit(BEFORE, 'more files');
+    await rm(join(world.folder, 'src/gone.ts'));
+    await rm(join(world.folder, 'src/back.ts'));
+    await rename(join(world.folder, 'src/moved.ts'), join(world.folder, 'src/new-place.ts'));
+    await world.commit(AFTER, 'away with them');
+    await world.write('src/back.ts', 'back\n');
+    await world.commit(AFTER, 'and back');
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect(change.gone).toEqual(['src/gone.ts']);
+  });
+
+  test('counts new files in a repository with no commit yet, and names every one of very many', async () => {
+    const world = await folderWith({ first: false });
+    for (let at = 0; at < 22; at += 1) await world.write(`src/f${String(at).padStart(2, '0')}.ts`, 'a\n');
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect(change.loose).toHaveLength(22);
+    expect(change.loose?.reduce((sum, file) => sum + file.lines, 0)).toBe(20);
   });
 
   test('does not count what a pull brought in between, and still counts the work on both sides of it', async () => {

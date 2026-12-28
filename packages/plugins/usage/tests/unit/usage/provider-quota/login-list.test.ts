@@ -49,6 +49,8 @@ describe('providerQuotaLogins', () => {
       presetSecretName: 'zai_key',
       codexBaseUrl: 'https://codex.example/v1',
       builtIn: true,
+      makerHosts: [],
+      addresses: ['api.example', 'codex.example'],
       unverified: false,
       agent: 'zai-1',
     });
@@ -73,6 +75,24 @@ describe('providerQuotaLogins', () => {
     expect(login?.variables).toEqual({});
   });
 
+  test('an address that is hidden, or made of several secrets, is said to be there but not readable', () => {
+    const [login] = providerQuotaLogins(
+      list({
+        id: 'e5',
+        store: 'environment',
+        environment: {
+          quotaSource: 'none',
+          variables: [
+            { kind: 'hidden', name: 'ANTHROPIC_BASE_URL' },
+            { kind: 'secret', name: 'OPENAI_BASE_URL', secrets: ['a', 'b'] },
+          ],
+        },
+      }),
+      presets(),
+    );
+    expect(login?.addresses).toEqual([null, null]);
+  });
+
   test('a login with no known preset has no key variable, secret name or Codex URL, and is not built in', () => {
     const [login] = providerQuotaLogins(
       list({
@@ -87,6 +107,8 @@ describe('providerQuotaLogins', () => {
       source: 'none',
       variables: {},
       builtIn: false,
+      makerHosts: [],
+      addresses: [],
       unverified: false,
       agent: 'e2',
     });
