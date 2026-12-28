@@ -8,6 +8,7 @@ import { systemClock } from '@ferretry/kernel/host';
 import { StoreDamagedError } from '@ferretry/kernel/worker-db';
 import type { Clock, WorkersPort } from '@ferretry/kernel/contract';
 import type { DbFailure } from '@ferretry/kernel/worker-db';
+import { BoardDbFile } from '../../../contract/board-db.ts';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { clipBytes } from '../../../daemon/adapters/store/card-rows.ts';
 import { type BoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
@@ -279,6 +280,33 @@ describe('the lazy database', () => {
     now -= 3_600_000;
     await lazy.read('SELECT 1', []);
     expect(starts).toBe(9);
+    await lazy.close();
+  });
+
+  test('an open that failed says why in the log: once for all who asked, again after a minute, and at once when the cause is another', async () => {
+    let now = 1_000;
+    let cause = 'no worker';
+    const said: string[][] = [];
+    const workers = {
+      start: () => {
+        throw new Error(cause);
+      },
+      warn: (...line: string[]) => void said.push(line),
+    } as never as WorkersPort;
+    const lazy = lazyBoardDb({ workers, clock: clock(() => now) });
+    const ask = async () => await Promise.all([1, 2, 3].map(async () => await lazy.read('SELECT 1', [])));
+    const line = (words: string): string[] => [BoardDbFile.name, `the file could not be opened: ${words}`];
+    await ask();
+    now += 59_999;
+    await ask();
+    expect(said).toEqual([line('no worker')]);
+    now += 1;
+    await ask();
+    expect(said).toEqual([line('no worker'), line('no worker')]);
+    now += 1_000;
+    cause = 'the disk is full';
+    await ask();
+    expect(said.slice(2)).toEqual([line('the disk is full')]);
     await lazy.close();
   });
 
