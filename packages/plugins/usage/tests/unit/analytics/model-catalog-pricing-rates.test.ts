@@ -8,6 +8,7 @@ import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import type { AnalyticsPricingRate } from '../../../contract/index.ts';
 import {
   effectiveAnalyticsPricing,
+  modelCatalogNoPriceReasons,
   modelCatalogPricingRates,
 } from '../../../daemon/lib/analytics/model-catalog-rates.ts';
 
@@ -177,5 +178,47 @@ describe('a catalog price with a long-context tier', () => {
         },
       },
     });
+  });
+});
+
+describe('modelCatalogNoPriceReasons', () => {
+  const price = {
+    provider: 'openai',
+    input: 2,
+    output: 8,
+    cacheRead: 0.2,
+    source: SOURCE,
+    verified: '2026-11-02',
+  } as const;
+
+  it('should keep the maker reason for a model nothing prices, by identity', () => {
+    const reasons = modelCatalogNoPriceReasons([
+      {
+        id: 'ollama',
+        opencode: {
+          models: [],
+          unpriced: [{ id: 'gpt-oss:20b', why: 'Runs on your own computer: there is no per-token price.' }],
+        },
+      },
+    ]);
+    expect([...reasons]).toEqual([['gpt-oss:20b', 'Runs on your own computer: there is no per-token price.']]);
+  });
+
+  it('should drop a reason for a model another catalog or half DOES price, and keep the first reason of a model said twice', () => {
+    const reasons = modelCatalogNoPriceReasons([
+      {
+        id: 'a',
+        codex: { models: [{ id: 'priced-x', price }], unpriced: [{ id: 'both-x', why: 'First reason.' }] },
+        opencode: {
+          models: [],
+          unpriced: [
+            { id: 'priced-x', why: 'Not here.' },
+            { id: 'both-x', why: 'Second reason.' },
+          ],
+        },
+      },
+      { id: 'b', copilot: { models: [], unpriced: [{ id: 'both-x', why: 'Third reason.' }] } },
+    ]);
+    expect([...reasons]).toEqual([['both-x', 'First reason.']]);
   });
 });

@@ -208,6 +208,7 @@ export function analyticsPricingCatalogFingerprint(catalog: readonly AnalyticsPr
         rate.source.kind,
         rate.source.kind === 'manual' ? null : rate.source.sourceUrl,
         rate.source.kind === 'model_catalog' ? rate.source.catalog : null,
+        rate.source.kind === 'model_catalog' && rate.source.conflict === true ? 'conflict' : null,
         rate.verifiedAt,
         rate.validFrom,
         rate.validThrough,
