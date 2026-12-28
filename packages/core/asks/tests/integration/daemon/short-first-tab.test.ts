@@ -1,5 +1,5 @@
 /**
- * THE FIRST TAB OF AN ITEM IS SHORT, over the real store and its real routes. A ferret's own item over 90 words is sent back; an item from
+ * THE FIRST TAB OF AN ITEM, "Now", IS SHORT, over the real store and its real routes. A ferret's own item over 90 words is sent back; an item from
  * before the rule keeps every word and is answered as ever; and what the routes answer is what the contract says, which the page's own rows
  * (`plugins/agenda/tests/unit/app/features/short-first-tab.test.tsx`) are drawn from. Made-up words only.
  */
@@ -20,18 +20,18 @@ const CONTEXT =
   'Your garden page shows a map of the beds. On phones it takes six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left.';
 const ABOUT = 'You wanted the garden page to open fast on every phone.';
 const NEED = 'Shall the map go away?';
-const BASIS = 'The page was opened ten times on an old phone.';
 const AFTER = 'The page opens in two seconds the same evening.';
 const counted = (...parts: readonly string[]): number => parts.join(' ').split(' ').length;
-/** An item whose four parts have exactly `words` words together: the words of `where` fill it up. */
-const itemOf = (words: number, over: Record<string, unknown> = {}) => {
-  const own = { context: CONTEXT, about: ABOUT, need: NEED, ...over };
-  const left = words - counted(own.context, own.about, own.need);
+/** An item whose "Now" has exactly `words` words: what it is, how it stands (these words fill it up), what is needed. */
+const itemOf = (words: number, context = CONTEXT) => {
+  const left = words - counted(context, NEED);
   const where = Array.from({ length: left }, (_, at) => (at % 2 === 0 ? 'bed' : String(at))).join(' ');
   return {
-    ...{ title: 'The map of the garden', type: 'choice', tabs: 'not-needed', basis: BASIS, after: AFTER },
+    ...{ title: 'The map of the garden', type: 'choice', tabs: 'not-needed', after: AFTER },
     ...{ options: [{ label: 'Take it away' }, { label: 'Keep it' }], recommended: 'Take it away' },
-    ...{ why: 'Nobody opens it on a phone.', ...own, where },
+    why: 'Nobody opens it on a phone.',
+    overview: [{ label: 'You wanted', text: ABOUT }],
+    now: [context, where, NEED].join('\n\n'),
   };
 };
 
@@ -75,17 +75,14 @@ const world = async () => {
   };
 };
 
-test('91 words of a ferret are sent back, new and anew, with the words of each part, and nothing is stored; 90 go', async () => {
+test('91 words of a ferret are sent back, new and anew, with their number, and nothing is stored; 90 go', async () => {
   const w = await world();
   const long = itemOf(91);
-  const parts = (['context', 'about', 'where', 'need'] as const)
-    .map(name => `${name} ${String(counted(long[name]))}`)
-    .join(', ');
   // The same item sent again is sent back again: this is a limit, no hint that is given once.
   for (const _again of [1, 2]) {
     const answer = await w.ask('POST', '/v1/agendas', ferret, { item: long });
     expect(answer.status).toBe(400);
-    expect(answer.body).toContain(`the first tab has 91 words (${parts}) and holds about 80`);
+    expect(answer.body).toContain('now has 91 words and holds about 80');
   }
   expect(await w.stored()).toBe(0);
 
@@ -94,7 +91,7 @@ test('91 words of a ferret are sent back, new and anew, with the words of each p
   const { id } = bodyOf(made) as { id: string };
   const stored = await w.read(id);
   const anew = await w.ask('PUT', `/v1/agendas/${id}`, ferret, { etag: stored.etag, item: long });
-  expect([anew.status, anew.body.includes('the first tab has 91 words')]).toEqual([400, true]);
+  expect([anew.status, anew.body.includes('now has 91 words')]).toEqual([400, true]);
   expect(await w.read(id)).toEqual(stored);
 
   // What stands in a tab is not counted, and the owner is held to nothing.
@@ -111,17 +108,17 @@ test('91 words of a ferret are sent back, new and anew, with the words of each p
 test('an item from before the rule keeps every word: read, refused when written anew, and answered as ever', async () => {
   const w = await world();
   const context = `${CONTEXT} ${'The beds by the wall get no water after noon. '.repeat(7).trim()}`;
-  const old = itemOf(150, { context });
+  const old = itemOf(150, context);
   const id = await w.before(old);
   for (const who of [human, ferret]) {
     const words = JSON.stringify(await w.read(id, who));
-    for (const name of ['context', 'about', 'where', 'need', 'basis', 'after'] as const)
-      expect({ name, whole: words.includes(old[name]) }).toEqual({ name, whole: true });
+    for (const part of [ABOUT, ...old.now.split('\n\n'), AFTER])
+      expect({ part, whole: words.includes(part) }).toEqual({ part, whole: true });
   }
   const read = await w.read(id);
   // Written anew by its ferret it has to be short, and until then the old words stand.
   const anew = await w.ask('PUT', `/v1/agendas/${id}`, ferret, { etag: read.etag, item: { ...old, why: 'Shorter.' } });
-  expect([anew.status, anew.body.includes('the first tab has 150 words')]).toEqual([400, true]);
+  expect([anew.status, anew.body.includes('now has 150 words')]).toEqual([400, true]);
   expect(await w.read(id)).toEqual(read);
   const { options } = (read.agenda as { rounds: { action: { options: { id: string }[] } }[] }).rounds[0]?.action ?? {
     options: [],
@@ -135,11 +132,13 @@ test('an item from before the rule keeps every word: read, refused when written 
 test('what the routes answer, of an item and of a Request, is what the contract says', async () => {
   const w = await world();
   const stored = AgendaBodySchema.extend({ rounds: AgendaRoundSchema.array() });
-  const made = await w.ask('POST', '/v1/agendas', ferret, { item: itemOf(80) });
+  const item = itemOf(80);
+  const made = await w.ask('POST', '/v1/agendas', ferret, { item });
   const plain = await w.read((bodyOf(made) as { id: string }).id);
   expect(stored.parse(plain.agenda)).toEqual(plain.agenda as never);
   expect(ItemPageSchema.parse(plain.page)).toEqual(plain.page as never);
-  expect(plain.page).toMatchObject({ need: NEED, basis: BASIS, around: CONTEXT });
+  expect(plain.page).toMatchObject({ overview: item.overview });
+  expect(plain.agenda).toMatchObject({ whereWeAre: item.now });
 
   const premise = 'The ferret wants to open the garden shed for one hour.';
   const raised = await w.raiseRequest.raise(
