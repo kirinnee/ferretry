@@ -377,7 +377,9 @@ export function useSharedComposerItems({
     const mineNow = attachments.entries.map(entry => {
       // The name the shared draft holds for this file is its name (the shelf of this device may still say an older number); a name this
       // device settled stands until the draft shows it.
-      const named = settledNames.current.get(entry.localId) ?? items.find(item => item.id === entry.view?.id)?.name;
+      const named =
+        settledNames.current.get(entry.localId) ??
+        items.filter(isAttachment).find(item => item.id === entry.view?.id)?.name;
       return named === undefined || named === entry.file.name
         ? entry
         : { ...entry, file: new File([entry.file], named, { type: entry.file.type }) };
