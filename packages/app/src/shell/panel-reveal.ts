@@ -158,7 +158,7 @@ export const showPullHere = (at: { readonly daemon: string; readonly target: str
   offered({ daemon: at.daemon, panel: panelKey(PROJECT_PANEL), page: at.target, action: 'show-pull' });
 
 /** A task's page of its own. */
-export const taskPageAddress = (daemon: string, task: string): string =>
+const taskPageAddress = (daemon: string, task: string): string =>
   `${daemonHomeHref(daemon)}/task/${encodeURIComponent(task)}`;
 
 /** Where a task is, for a wide page that is not a chat (the Board): the chat of its ferret with the task open beside it. */
