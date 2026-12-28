@@ -1182,13 +1182,11 @@ export function AskPage({
    * the first tab, whole, and not under "More". The same rule (`saysHeavy`) that keeps such a question out of the chat decides; every other item keeps
    * what happens after under "More".
    */
-  const yesSaid = ((): string | undefined => {
-    if (!lookedUp || !open || heldChange || !saysHeavy([after, ...choices.map(choice => choice.detail)]))
-      return undefined;
-    if (after !== undefined) return `On a yes: ${after.replace(/^Then: /u, '')}`;
-    const named = choices.find(choice => saysHeavy([choice.detail]));
-    return named?.detail === undefined ? undefined : `${named.label}: ${named.detail}`;
-  })();
+  // Only what happens after decides: the small print of an answer already stands on its button, and a heavy word there (a price, "everybody") is no reason for a second line.
+  const yesSaid =
+    lookedUp && open && !heldChange && after !== undefined && saysHeavy([after])
+      ? `On a yes: ${after.replace(/^Then: /u, '')}`
+      : undefined;
   const basisInMore = lookedUp && !basisFirst && once.basis !== undefined;
   const moreTab =
     basisInMore || (lookedUp && after !== undefined) ? (
