@@ -1,8 +1,8 @@
-import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { itemFile } from '../../packages/core/asks/contract/testing/item-file.ts';
 import * as ops from '../../packages/core/kernel/worker-db/ops.ts';
 import { type Computed, type Kernel, type Row, columnFileFindings, judge, load, memory } from './store-schemas.ts';
 import {
