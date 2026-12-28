@@ -86,15 +86,67 @@ export function costGapSentence(reason: string, about: CostGapAbout = {}): strin
  * unknown reason is shown as itself. Never empty.
  */
 export function costFloorSentence(reason: string, about: CostGapAbout = {}): string {
+  if (reason.startsWith(MODEL_WITHOUT_PRICE))
+    return `No list price for ${named(reason.slice(MODEL_WITHOUT_PRICE.length))}, so its part is left out: at least this much`;
   const model = named(about.model);
   switch (reason) {
     case 'long_prompt':
       return `A request may have gone over the long-prompt size of ${model}, where the whole request costs more: at least this much`;
     case 'price_changed':
       return `The price of ${model} changed while this ran, and the lower price is counted: at least this much`;
+    case COUNTED_AT_LEAST:
+      return 'Part of it could not be counted exactly: at least this much';
     default:
       return `${reason.replaceAll('_', ' ')}: at least this much`;
   }
+}
+
+/** The reason a floor carries when the WHOLE count is one (`AnalyticsRawSession.atLeast`), beside the price's own reasons. */
+const COUNTED_AT_LEAST = 'counted_at_least';
+/** The reason when a model of the session has no price: it carries the model, so the ordinary count per reason keeps two apart. */
+const MODEL_WITHOUT_PRICE = 'model_without_price|';
+
+/**
+ * Why a row's cost is "at least", whichever of its two marks says so: the price's own (`costFloor`) or the count's (`atLeast`);
+ * `undefined` when it is exact. The ONE place that reads both, so every screen says one thing for both.
+ */
+export const costFloorReason = (row: {
+  readonly costFloor?: string | undefined;
+  readonly atLeast?: boolean | undefined;
+  readonly unpricedModel?: string | undefined;
+}): string | undefined => {
+  if (row.costFloor !== undefined) return row.costFloor;
+  if (row.atLeast !== true) return undefined;
+  return row.unpricedModel === undefined ? COUNTED_AT_LEAST : `${MODEL_WITHOUT_PRICE}${row.unpricedModel}`;
+};
+
+/** The sessions of an answer counted by the older rules: those still to be counted again, and those that cannot be. */
+export interface OldCounts {
+  readonly waiting: number;
+  readonly kept: number;
+}
+
+/** Reads both from an answer's `scope` (a daemon that does not say has none). */
+export const oldCountsOf = (scope: {
+  readonly countedOldWay?: number | undefined;
+  readonly oldWayKept?: number | undefined;
+}): OldCounts => {
+  const kept = scope.oldWayKept ?? 0;
+  return { waiting: Math.max(0, (scope.countedOldWay ?? 0) - kept), kept };
+};
+
+/**
+ * The ONE line beside a total that holds sessions counted by the older rules: how many wait and that the numbers move until then;
+ * once none waits, how many keep the older count for good. `null` when there is neither, so the line goes away by itself.
+ */
+export function notCountedAgainLine({ waiting, kept }: OldCounts): string | null {
+  if (waiting > 0)
+    return `${String(waiting)} ${waiting === 1 ? 'session is' : 'sessions are'} not counted again yet, so these numbers will still change.`;
+  if (kept > 0)
+    return kept === 1
+      ? '1 session keeps an older count: its conversation cannot be read any more, or its model has no price now.'
+      : `${String(kept)} sessions keep an older count: their conversations cannot be read any more, or their models have no price now.`;
+  return null;
 }
 
 /**

@@ -1,4 +1,10 @@
-import type { AnalyticsAggregateResult, AnalyticsRawSession, AnalyticsResponse } from '../../contract/index.ts';
+import {
+  type AnalyticsAggregateResult,
+  type AnalyticsRawSession,
+  type AnalyticsResponse,
+  notCountedAgainLine,
+  oldCountsOf,
+} from '../../contract/index.ts';
 import {
   ANALYTICS_INCOMPLETE_RANKING,
   analyticsRankingIncomplete,
@@ -168,6 +174,8 @@ export function renderAnalytics(answer: AnalyticsResponse): string {
   ];
   if (analyticsRankingIncomplete(response)) lines.push(ANALYTICS_INCOMPLETE_RANKING);
   if (response.index.refreshing) lines.push('Token backfill is running in the daemon.');
+  const recount = notCountedAgainLine(oldCountsOf(response.scope));
+  if (recount !== null) lines.push(recount);
   lines.push(COVERAGE_LEGEND, EQUIVALENT_API_COST_CAVEAT);
   return lines.join('\n');
 }
