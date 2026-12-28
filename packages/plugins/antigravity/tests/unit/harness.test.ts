@@ -1,5 +1,6 @@
 import { AntigravitySignInFlow } from '../../daemon/lib/sign-in.ts';
 import { antigravitySignInRoutes } from '../../daemon/lib/sign-in-routes.ts';
+import { antigravityUsageRoutes } from '../../daemon/lib/usage-routes.ts';
 import { describe, expect, test } from 'bun:test';
 import { dirname } from 'node:path';
 import { definePort, type KernelPorts, type SpawnOptions } from '@ferretry/kernel/contract';
@@ -118,6 +119,8 @@ async function fixture(
     signInVersion?: boolean;
     /** The applied Live replies plugin switch (`streaming` in the kernel inventory). Default: on. */
     liveReplies?: boolean;
+    /** What `<agy> usage --json` prints, or nothing: with none the program answers with a failure. */
+    usageText?: string;
   } = {},
 ) {
   const acp = fakeAcp(options.acp);
@@ -165,6 +168,16 @@ async function fixture(
           stderr: '',
         };
       if (program === LOCAL_AGY) return { exitCode: 0, signal: null, stdout: 'agy 1.5.7\n', stderr: '' };
+      // agy's own `usage` command (the kernel's run): it answers at once, with the text the case names, or fails.
+      if (args[0] === 'usage') {
+        starts.push({ program, options: spawnOptions });
+        return {
+          exitCode: options.usageText === undefined ? 1 : 0,
+          signal: null,
+          stdout: options.usageText ?? '',
+          stderr: '',
+        };
+      }
       // The real spawn port throws when the program does not exist (a configured path that is gone); so does this stand-in.
       throw new Error(`spawn ${program} ENOENT`);
     },
@@ -241,8 +254,8 @@ async function launched(f: Awaited<ReturnType<typeof fixture>>, how: 'start' | '
 }
 
 /** The sign-in routes over a flow that can run nothing: these tests are about the harness, not the sign-in. */
-const inertSignInRoutes = () =>
-  antigravitySignInRoutes(
+const inertSignInRoutes = () => ({
+  ...antigravitySignInRoutes(
     new AntigravitySignInFlow({
       program: async () => undefined,
       spawn: async () => {
@@ -251,7 +264,40 @@ const inertSignInRoutes = () =>
       nowMs: () => 0,
       after: () => () => undefined,
     }),
-  );
+  ),
+  ...antigravityUsageRoutes({ read: () => Promise.reject(new Error('no usage here')) }),
+});
+
+describe('whether this machine is signed in to Antigravity', () => {
+  const USAGE = JSON.stringify({
+    command: {
+      data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.4 }] }] },
+    },
+  });
+  test('says yes only when agy’s own usage command answers with a limit', async () => {
+    const f = await fixture({ usageText: USAGE });
+    try {
+      expect(await f.harness.runtime?.signedIn?.()).toBe('yes');
+      expect(f.starts.find(start => start.options?.env !== undefined)?.options).toMatchObject({ sealed: true });
+    } finally {
+      await f.host.stop();
+    }
+  });
+  test('cannot say, never "no" and never "yes", when the command fails or answers with nothing readable', async () => {
+    const failing = await fixture();
+    try {
+      expect(await failing.harness.runtime?.signedIn?.()).toBe('unknown');
+    } finally {
+      await failing.host.stop();
+    }
+    const odd = await fixture({ usageText: '{"command":{"data":{"groups":[]}}}' });
+    try {
+      expect(await odd.harness.runtime?.signedIn?.()).toBe('unknown');
+    } finally {
+      await odd.host.stop();
+    }
+  });
+});
 
 describe('Antigravity on one machine sign-in', () => {
   test('it declares a machine sign-in, accepts no login kind, and discovers the binary by its version', async () => {

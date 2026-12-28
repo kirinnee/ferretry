@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { AntigravitySignInPanel, type AntigravitySignInApi } from '../../app/features/sign-in-panel.tsx';
 import { SIGNED_IN_WORDS, wordsOf } from '../../app/features/sign-in-words.ts';
-import type { AntigravitySignIn } from '../../contract/index.ts';
+import type { AntigravitySignIn, AntigravityUsage } from '../../contract/index.ts';
+import { refillWords } from '../../app/features/usage-lines.tsx';
 
 ensureDom();
 let view: Mounted | undefined;
@@ -39,6 +40,7 @@ function fakeApi(first: AntigravitySignIn) {
       state = { state: 'idle' };
       return state;
     },
+    usage: async () => ({ state: 'unavailable' as const, reason: 'Antigravity did not answer.' }),
   };
   return { api, calls, codes, set: (next: AntigravitySignIn) => (state = next) };
 }
@@ -139,5 +141,95 @@ describe('the Antigravity sign-in panel', () => {
     ).toContain('did not take that code');
     for (const state of [{ state: 'idle' }, { state: 'starting', expiresAt: EXPIRES }, { state: 'signed-in' }] as const)
       expect(wordsOf(state).length).toBeGreaterThan(10);
+  });
+});
+
+describe('what is left, under the sign-in', () => {
+  const NOW = Date.parse('2027-01-01T00:00:00Z');
+  const usageOf = (usage: AntigravityUsage) => {
+    const f = fakeApi({ state: 'idle' });
+    f.api.usage = async () => usage;
+    return f;
+  };
+  const READ: AntigravityUsage = {
+    state: 'read',
+    groups: [
+      {
+        name: 'Gemini Models',
+        windows: [
+          {
+            window: 'weekly',
+            name: 'Weekly Limit Remaining',
+            left: 0.42,
+            resetAt: NOW + 3 * 86_400_000 + 4 * 3_600_000,
+          },
+          { window: '5h', name: 'Five Hour Limit Remaining', left: 0.42, resetAt: NOW + 100 * 60_000 },
+        ],
+      },
+      {
+        name: 'Claude and GPT models',
+        windows: [
+          { window: 'weekly', name: 'Weekly Limit Remaining', left: 1 },
+          { window: 'monthly', name: 'Monthly Limit Remaining', left: 0.07 },
+        ],
+      },
+    ],
+  };
+
+  it('shows both groups, each on its own line with its windows, the 5 h first, in the words of Claude’s rows', async () => {
+    const f = usageOf(READ);
+    view = await mount(<AntigravitySignInPanel api={f.api} clock={() => NOW} />);
+    await settle();
+    const groups = [...(view.container.querySelectorAll('[data-antigravity-group]') ?? [])];
+    expect(groups.map(group => group.getAttribute('data-antigravity-group'))).toEqual([
+      'Gemini Models',
+      'Claude and GPT models',
+    ]);
+    expect(groups[0]?.textContent).toContain('5 h');
+    expect(groups[0]?.textContent).toContain('42% left');
+    expect(groups[0]?.textContent).toContain('refills in 1 h 40 min');
+    expect(groups[0]?.textContent).toContain('refills in 3 d 4 h');
+    expect((groups[0]?.textContent ?? '').indexOf('5 h')).toBeLessThan((groups[0]?.textContent ?? '').indexOf('Week'));
+    // Nothing was used in the second group: no refill words. A window the build does not know keeps agy's own name.
+    expect(groups[1]?.textContent).not.toContain('refills');
+    expect(groups[1]?.textContent).toContain('Monthly Limit Remaining');
+    expect(groups[1]?.textContent).toContain('7% left');
+  });
+
+  it('draws nothing for a number nobody read while no sign-in is done, and says so after one finished', async () => {
+    const quiet = usageOf({ state: 'unavailable', reason: 'Antigravity did not answer.' });
+    view = await mount(<AntigravitySignInPanel api={quiet.api} />);
+    await settle();
+    expect(view.container.querySelector('[data-antigravity-left]')).toBeNull();
+    expect(view.container.querySelector('[data-antigravity-left-unread]')).toBeNull();
+    await view.unmount();
+    const done = usageOf({ state: 'unavailable', reason: 'Antigravity did not answer.' });
+    done.set({ state: 'signed-in' });
+    view = await mount(<AntigravitySignInPanel api={done.api} />);
+    await settle();
+    expect(view.container.querySelector('[data-antigravity-left-unread]')?.textContent).toContain('not known yet');
+  });
+
+  it('a read that fails draws nothing and breaks nothing', async () => {
+    const f = fakeApi({ state: 'idle' });
+    f.api.usage = async () => {
+      throw new Error('no answer');
+    };
+    view = await mount(<AntigravitySignInPanel api={f.api} />);
+    await settle();
+    expect(view.container.querySelector('[data-antigravity-left]')).toBeNull();
+    expect(text()).toContain('No terminal needed');
+  });
+});
+
+describe('the refill words', () => {
+  const NOW = 0;
+  it('say minutes, hours and days the way the other rows do, and nothing when nothing refills', () => {
+    expect(refillWords(undefined, NOW)).toBeUndefined();
+    expect(refillWords(10_000, NOW)).toBe('refills now');
+    expect(refillWords(40 * 60_000, NOW)).toBe('refills in 40 min');
+    expect(refillWords(120 * 60_000, NOW)).toBe('refills in 2 h');
+    expect(refillWords(5 * 86_400_000, NOW)).toBe('refills in 5 d');
+    expect(refillWords(-1, NOW)).toBe('refills now');
   });
 });

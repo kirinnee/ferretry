@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { AntigravitySignInSchema } from '../contract/index.ts';
+import { AntigravitySignInSchema, AntigravityUsageSchema } from '../contract/index.ts';
 import { AntigravitySignInPanel, type AntigravitySignInApi } from './features/sign-in-panel.tsx';
 
 export default implementApp(manifest, {
@@ -13,6 +13,7 @@ export default implementApp(manifest, {
       submit: async code =>
         AntigravitySignInSchema.parse(await client.call('POST /v1/antigravity/sign-in/code', { body: { code } })),
       cancel: async () => AntigravitySignInSchema.parse(await client.call('DELETE /v1/antigravity/sign-in')),
+      usage: async () => AntigravityUsageSchema.parse(await client.call('GET /v1/antigravity/usage', { quiet: true })),
     };
     // Onboarding's Sign in page mounts this for Antigravity, in place of telling a person to find a terminal.
     return {

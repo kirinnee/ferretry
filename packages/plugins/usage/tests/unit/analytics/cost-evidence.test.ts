@@ -1,7 +1,12 @@
 import { describe, it } from 'bun:test';
 import type { AnalyticsRawSession } from '../../../contract/index.ts';
 import should from 'should';
-import { costGapOf, currentRateCost, withCostEvidence } from '../../../daemon/lib/analytics/cost-evidence.ts';
+import {
+  costGapOf,
+  costGapWithReason,
+  currentRateCost,
+  withCostEvidence,
+} from '../../../daemon/lib/analytics/cost-evidence.ts';
 import type { AnalyticsPricingRate } from '../../../daemon/lib/analytics/pricing.ts';
 import type { AnalyticsStoredSession } from '../../../daemon/lib/analytics/store.ts';
 
@@ -158,6 +163,32 @@ describe('withCostEvidence', () => {
     should(row.costGap).equal('unknown_pricing_model');
     should(row.equivalentApiCostUsdMicros).be.null();
     should(row.equivalentApiCostCurrentUsdMicros).equal(24_000_000);
+  });
+
+  it('should say the maker reason when its catalog gave one for a model it does not price', () => {
+    const unknownModel = stored({
+      raw: raw({ equivalentApiCostUsdMicros: null, pricingModel: 'GPT-OSS:20b' }),
+      pricing: { kind: 'unpriced', identity: null, reason: 'unknown_pricing_model' },
+    });
+    const reasons = new Map([['gpt-oss:20b', 'Runs on your own computer: there is no per-token price.']]);
+    should(withCostEvidence(unknownModel, [rate({})], '2026-11-01T00:00:00.000Z', reasons).costGap).equal(
+      'no_list_price|GPT-OSS:20b|Runs on your own computer: there is no per-token price.',
+    );
+  });
+
+  it('should leave every other gap, and a model with no stated reason, as it was', () => {
+    const none = new Map([['other', 'A reason.']]);
+    should(costGapWithReason('unknown_pricing_model', raw({ pricingModel: 'mystery' }), none)).equal(
+      'unknown_pricing_model',
+    );
+    should(costGapWithReason('unknown_pricing_model', raw({ pricingModel: 'mystery' }), undefined)).equal(
+      'unknown_pricing_model',
+    );
+    should(costGapWithReason('unknown_pricing_model', raw({ pricingModel: null }), none)).equal(
+      'unknown_pricing_model',
+    );
+    should(costGapWithReason('transcript_damaged', raw({ pricingModel: 'other' }), none)).equal('transcript_damaged');
+    should(costGapWithReason(null, raw({ pricingModel: 'other' }), none)).be.null();
   });
 
   it('should carry no gap for a priced session', () => {

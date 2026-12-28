@@ -56,7 +56,7 @@ describe('usage#0 Context panel (ferret.side)', () => {
     const { view } = await open(() => contextAnalysis());
     try {
       const turns = view.container.querySelector('[data-context-turns]') as HTMLElement;
-      expect(text(turns)).toContain('unpriced');
+      expect(text(turns)).toContain('no list price');
       expect(text(turns)).toContain('Read handlers.ts ~3.9k');
       expect(text(view.container.querySelector('[data-context-tools]') as HTMLElement)).toContain('~214k');
       expect(text(view.container.querySelector('[data-context-sources]') as HTMLElement)).toContain('~3.86M');
@@ -585,7 +585,7 @@ describe('usage#0 Context panel · repeats, large results and sub-ferrets', () =
         'Nothing was read more than once among the reads tracked',
       );
       const helpers = text(view.container.querySelector('[data-context-subferrets]') as HTMLElement);
-      for (const part of ['tobi', '~9.1k', '~3.4k', '$1.16', 'unpriced', 'none yet', 'not stated'])
+      for (const part of ['tobi', '~9.1k', '~3.4k', '$1.16', 'no list price', 'none yet', 'not stated'])
         expect(helpers).toContain(part);
     } finally {
       view.unmount();

@@ -59,6 +59,7 @@ describe('credentialUsageRows', () => {
 
     // Assert
     should(row).deepEqual({
+      billing: 'plan',
       agent: 'work',
       ok: true,
       authOk: true,
@@ -93,6 +94,7 @@ describe('credentialUsageRows', () => {
 
     // Assert
     should(row).deepEqual({
+      billing: 'plan',
       agent: 'work',
       ok: true,
       authOk: false,
@@ -108,7 +110,7 @@ describe('credentialUsageRows', () => {
     const [row] = credentialUsageRows([login({ status: status('checking') })]);
 
     // Assert
-    should(row).deepEqual({ agent: 'work', ok: false });
+    should(row).deepEqual({ agent: 'work', ok: false, billing: 'plan' });
     should(quotaFromUsage(row as NonNullable<typeof row>)).deepEqual({});
   });
 });
@@ -194,7 +196,13 @@ describe('credentialUsageRows — environment logins (docs/provider-quotas.md)',
     const rows = credentialUsageRows([ds, quiet]);
 
     // Assert
-    should(rows[0]).containDeep({ agent: 'ds', atLimit: true, balance: { amount: 0, currency: 'USD' }, spendUsd: 2 });
+    should(rows[0]).containDeep({
+      agent: 'ds',
+      billing: 'key',
+      atLimit: true,
+      balance: { amount: 0, currency: 'USD' },
+      spendUsd: 2,
+    });
     should(rows[1]).containDeep({ agent: 'quiet', atLimit: false });
     should(rows[1]).not.have.property('balance');
   });

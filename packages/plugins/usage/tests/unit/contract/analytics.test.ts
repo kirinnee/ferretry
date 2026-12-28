@@ -159,6 +159,7 @@ const analyticsCases: SchemaCase[] = [
   { name: 'aggregate result', schema: analytics.AnalyticsAggregateResultSchema, value: aggregateResult },
   { name: 'raw session', schema: analytics.AnalyticsRawSessionSchema, value: rawSession },
   { name: 'metric', schema: analytics.AnalyticsMetricSchema, value: 'cost_usd' },
+  { name: 'cost floor', schema: analytics.AnalyticsCostFloorSchema, value: 'price_changed' },
   { name: 'relative range', schema: analytics.AnalyticsRangeSchema, value: { kind: 'relative', seconds: 604_800 } },
   { name: 'index status', schema: analytics.AnalyticsIndexStatusSchema, value: indexStatus },
   {
