@@ -83,7 +83,8 @@ const never = (): (() => void) => () => undefined;
 export function useOwnPage(href: string | undefined): OwnPage | undefined {
   const daemon = useViewPlace()?.daemon;
   const place = useContext(Place);
-  const provided = useAppHook(daemon, OWN_PAGES_HOOK, OWN_PAGES_FROM);
+  // Nobody is asked for a link that stands in no project.
+  const provided = useAppHook(place === null ? undefined : daemon, OWN_PAGES_HOOK, OWN_PAGES_FROM);
   const pages = isOwnPages(provided) ? provided : undefined;
   const claimed = pages !== undefined && place !== null && href !== undefined && pages.claims(href);
   const watch = useCallback(

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { ScreenHrefProvider } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import {
   interact,
@@ -130,12 +131,16 @@ afterEach(async () => {
   mounted = undefined;
   forgetOpenThings('box');
 });
+const href = (daemon: string, plugin: string, _screen: string, params: Readonly<Record<string, string>> = {}) =>
+  `/d/${daemon}/${plugin}/${Object.values(params).join('/')}`;
 const scene = (store: WorkspaceInstances | undefined, intent?: PanelIntent) => {
   const panel = <Panel subject="f1" {...(intent === undefined ? {} : { intent })} />;
   return (
     <WithViewPlace place={place}>
       <RouterProvider>
-        {store === undefined ? panel : <WorkspaceInstancesProvider store={store}>{panel}</WorkspaceInstancesProvider>}
+        <ScreenHrefProvider href={href}>
+          {store === undefined ? panel : <WorkspaceInstancesProvider store={store}>{panel}</WorkspaceInstancesProvider>}
+        </ScreenHrefProvider>
       </RouterProvider>
     </WithViewPlace>
   );
@@ -160,7 +165,7 @@ describe('the project panel’s tabs', () => {
     const store = new WorkspaceInstances();
     store.select(PANEL);
     mounted = await mount(scene(store));
-    await see('[data-pull-row="7"] a, [data-overview-pull="7"], [data-project-side="list"] a[href*="/octo~demo/7"]');
+    await see('[data-project-side="list"] a[href*="/octo~demo/7"]');
     await click('[data-project-side="list"] a[href*="/octo~demo/7"]');
     await see('[data-pull-header]');
     expect(tabs(store)).toEqual([[`${PANEL}:${thingId(ROSES)}`, '#7']]);

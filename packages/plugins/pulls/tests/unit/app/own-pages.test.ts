@@ -8,6 +8,8 @@ const PROJECT = '11111111-1111-4111-8111-111111111111';
 const FERRET: LinkPlace = { ferret: 'f1' };
 const row = (owner: string, name: string, over: Record<string, unknown> = {}) => ({
   repo: { provider: 'github', owner, name },
+  ci: 'not-read',
+  word: 'Not read yet',
   ...over,
 });
 const answerOf = (...repos: unknown[]) => ({
