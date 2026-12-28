@@ -7,10 +7,9 @@
  * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
-import { runStyleBuild } from '../../../plugins/conversation/app/vite-durian.ts';
 import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
@@ -22,8 +21,15 @@ const scene = visualScene({
 const HOME = 'https://github.com/octo-fake/garden';
 /** Durian's own stylesheet, which Vite makes and a scene lacks: laid under the page's, as in the app, so tables and code look as they do there. */
 const durianStyles = async (page: Page) => {
-  const owner = new URL('../../../plugins/conversation/package.json', import.meta.url).pathname;
-  const css = runStyleBuild(dirname(createRequire(owner).resolve('durian-hypermedia/package.json')));
+  const owner = resolve(import.meta.dir, '../../../plugins/conversation');
+  const root = dirname(Bun.resolveSync('durian-hypermedia/package.json', owner));
+  // The package's own script, in a child that is handed nothing but the path, as the app's build runs it.
+  const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
+  const css = execFileSync(process.execPath, ['--eval', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '' },
+    maxBuffer: 16 * 1024 * 1024,
+  });
   await page.evaluate(text => {
     const sheet = document.createElement('style');
     sheet.textContent = text;
