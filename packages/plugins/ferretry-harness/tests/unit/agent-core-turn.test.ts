@@ -106,6 +106,27 @@ describe('prompt → tool → answer', () => {
     }
   });
 
+  it('asks before a tool that says of itself it asks, whatever its kind', async () => {
+    const tools = fakeTools(
+      [{ ...spec('notes__add', 'other'), asks: true }, spec('notes__list', 'other')],
+      async () => ({
+        ok: true,
+        text: 'done',
+      }),
+    );
+    const w = open(
+      world({
+        model: fakeModel([callTool('notes__list', {}), callTool('notes__add', { text: 'milk' }), say('ok')]),
+        tools,
+        permission: () => 'reject_once',
+      }),
+    );
+    await prompt(w, await start(w), 'note it');
+    const asked = w.pipe.frames.filter(frame => frame.method === 'session/request_permission');
+    should(asked.map(frame => frame.params.toolCall)).match([{ kind: 'other', rawInput: { text: 'milk' } }]);
+    should(tools.calls).eql(['notes__list']);
+  });
+
   it('says beside its question what Auto found, asks for a call Auto would ask for, and reads the reason after a no', async () => {
     const looked: unknown[] = [];
     const tools = fakeTools([spec('bash', 'execute'), spec('read', 'read')], async () => ({ ok: true, text: 'done' }));

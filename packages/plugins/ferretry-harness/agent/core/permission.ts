@@ -1,14 +1,14 @@
 /**
  * Which tool kinds ask the person first, and how an ask is spelled for the runner (`session/request_permission`). The runner
- * answers by its own launch mode (`allow-once` picks the one-time allow; `ask` shows the person), so the agent asks for every
- * kind that can change something and leaves reading and searching alone.
+ * answers by the setting of now (`allow-once` picks the one-time allow; `ask` shows the person), so the agent asks for every
+ * kind that can change something, and for a tool that says of itself it asks, and leaves reading and searching alone.
  */
-import type { ToolKind } from '../../contract/index.ts';
+import type { ToolKind, ToolSpec } from '../../contract/index.ts';
 
 const ASKS: ReadonlySet<ToolKind> = new Set<ToolKind>(['edit', 'delete', 'move', 'execute', 'fetch']);
 
-export function needsAsk(kind: ToolKind): boolean {
-  return ASKS.has(kind);
+export function needsAsk(tool: Pick<ToolSpec, 'kind' | 'asks'>): boolean {
+  return tool.asks === true || ASKS.has(tool.kind);
 }
 
 const ALLOW_ONCE = 'allow_once';

@@ -427,7 +427,7 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
     .auto?.({ name: call.name, kind: toolKind, input: call.input })
     .catch((): AutoMeta['auto'] => ({ asks: 'unread' }));
   if (signal.aborted) return finish(false, TOOL_CANCELLED);
-  if (needsAsk(toolKind) || (auto !== undefined && 'asks' in auto)) {
+  if (needsAsk(spec) || (auto !== undefined && 'asks' in auto)) {
     const answer = await deps.ask(
       {
         toolCallId: call.id,
