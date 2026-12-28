@@ -32,7 +32,7 @@ import type {
   HeldPart,
 } from '../../lib/work/design-ports.ts';
 import type { BoardDb } from './lazy-db.ts';
-import { refusalOf } from './sqlite-task-store.ts';
+import { refusalOf, writeRefusalOf } from './sqlite-task-store.ts';
 
 /** More versions of one design than anybody reads: the look at a task stays small. */
 const VERSIONS_READ = 500;
@@ -142,7 +142,7 @@ export class SqliteDesignStore implements DesignStore {
     request: DesignRequest,
   ): Promise<number> {
     const shas = [...new Set([...made.body.content.pages, ...made.body.content.pictures].map(part => part.sha))];
-    const wrote = this.unwrap(
+    const wrote = this.saved(
       await this.ports.db.mutate({
         request: {
           caller: request.caller,
@@ -175,7 +175,7 @@ export class SqliteDesignStore implements DesignStore {
       statements: changes.map(change => changeStatement(task, change, at)),
     });
     if (!wrote.ok && wrote.error.kind === 'stale') return false;
-    this.unwrap(wrote);
+    this.saved(wrote);
     return true;
   }
 
@@ -189,7 +189,7 @@ export class SqliteDesignStore implements DesignStore {
   }
 
   async noteRead(task: TaskId, read: DesignRead): Promise<void> {
-    this.unwrap(
+    this.saved(
       await this.ports.db.mutate({
         request: this.own(`read:${task}`),
         statements: [
@@ -235,7 +235,7 @@ export class SqliteDesignStore implements DesignStore {
     at: string,
     request?: DesignRequest,
   ): Promise<void> {
-    this.unwrap(
+    this.saved(
       await this.ports.db.mutate({
         request:
           request === undefined
@@ -279,7 +279,7 @@ export class SqliteDesignStore implements DesignStore {
       // A file that is damaged is written again: the bytes sent now were just checked.
       const there = read.ok && read.value instanceof Uint8Array && shaOf(read.value) === part.sha;
       if (!there) await this.ports.state.write(DesignPartsState, bytes, part.sha);
-      this.unwrap(
+      this.saved(
         await this.ports.db.mutate({
           request: this.own(`part:${task}`),
           statements: [
@@ -336,7 +336,7 @@ export class SqliteDesignStore implements DesignStore {
   /** Takes away parts no version names, and their files when no other task has them. Only in the turn of the parts. */
   private async forget(loose: readonly LoosePart[]): Promise<void> {
     for (const { task, sha, at } of loose) {
-      const wrote = this.unwrap(
+      const wrote = this.saved(
         await this.ports.db.mutate({
           request: this.own(`clear:${task}`),
           statements: [
@@ -369,6 +369,12 @@ export class SqliteDesignStore implements DesignStore {
   /** A write nobody asks for twice: it is guarded by the state it changes, so it needs no name of its own. */
   private own(what: string): { caller: string; requestId: string; digest: string; result: string } {
     return { caller: SELF_CALLER, requestId: `${what}:${this.ports.mint()}`, digest: requestDigest(what), result: '' };
+  }
+
+  /** A write's answer: one that never came leaves open whether it was made. */
+  private saved<V>(result: DbResult<V>): V {
+    if (!result.ok && result.error.kind === 'timeout') throw writeRefusalOf(result.error);
+    return this.unwrap(result);
   }
 
   private unwrap<V>(result: DbResult<V>): V {
