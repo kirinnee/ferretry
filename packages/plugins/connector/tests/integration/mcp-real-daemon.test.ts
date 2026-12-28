@@ -184,9 +184,10 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(out).toEqual({ text: 'session e2e-lead has no transcript this daemon can prove is its own', isError: true });
   });
 
-  // An item is listed by its short `title` (owner, 2026-12-23); its ask (the `need` of its file) stands beside it.
+  // An item is listed by its short `title` (owner, 2026-12-23); what it is about stands beside it, and its ask (the `need`) in the whole item.
   const REGION_ASK = 'Which region should the relay use?';
   const REGION_TITLE = 'Region choice';
+  const REGION_ABOUT = 'The relay needs a home.';
   const NOTES_TITLE = 'Release notes';
 
   const raise = async (name: string, item: Readonly<Record<string, unknown>>) => {
@@ -204,7 +205,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       type: 'choice',
       newTopic: REGION_TITLE,
       title: REGION_TITLE,
-      about: 'The relay needs a home.',
+      about: REGION_ABOUT,
       context:
         'The relay lets a phone reach this computer. It is new, and it ships on Friday, so its region comes first.',
       where: `The token ${SESSION_TOKEN} was printed by mistake.`,
@@ -233,7 +234,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(note.code, note.err).toBe(0);
 
     const list = await call('list_attention');
-    expect(list.text).toContain(REGION_ASK);
+    expect(list.text).toContain(`${REGION_TITLE} — ${REGION_ABOUT}`);
     const idOf = (title: string) =>
       new RegExp(`\\^(A\\d+) — from E2e-lead — ${title.replaceAll('?', '\\?')}`, 'u').exec(list.text)?.[1] ?? '';
     const region = idOf(REGION_TITLE);
