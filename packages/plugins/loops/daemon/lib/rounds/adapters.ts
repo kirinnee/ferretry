@@ -140,6 +140,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
         lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
         lastBy: moved?.actor,
         title: view.title,
+        purpose: [view.premise, view.summary].find(words => words.trim() !== ''),
         owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
       };
     },

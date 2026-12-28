@@ -3,34 +3,68 @@
  * live state, and these words are what an app without the card (or with Loops blocked) shows. They say what is asked, and no command and no
  * id: the task is named by its title, and the card itself shows what to type where its buttons cannot be used.
  */
+import { WATCH_ITEM_HEAD } from '../../../contract/ask-keys.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { tripTitle } from '../rounds/breaker.ts';
 
 export interface WatchItemFacts {
-  readonly lead: string;
   /** The task's own title, when the Board gave it. */
   readonly taskTitle?: string | undefined;
+  /** What the task's ferret wrote it is for. */
+  readonly purpose?: string | undefined;
 }
+
+/** Every sign that is read as a double quotation mark. */
+const QUOTES = /[“”„‟«»"″‴‶‷＂〝〞〟❝❞ˮ˝ʺ״🙶🙷🙸]/gu;
+/** Every sign that is read as a single one. Some of them count as LETTERS ("ʼ"), so all are made one sign before {@link SINGLES} looks for letters. */
+const ANY_SINGLE = /['‘‚‛′‵´＇ʹʻʼʽʾʿˈˊˋ՚׳Ꞌꞌ]/gu;
+/**
+ * A single one stays only between two letters ("can’t"): two of them look like a double one, and Markdown may take away what stands between them when it draws
+ * ("’_’_"). So no two can ever meet.
+ */
+const SINGLES = /(?<!\p{L})’|’(?!\p{L})/gu;
+/**
+ * A ferret's words as one line of plain words, so that nothing in them can leave the quotation they stand in, start a heading or hide a link. They are
+ * drawn as Markdown, where "&#8221;" is a quotation mark too: so an "&" is written out as a word, before any other sign goes.
+ */
+const plainWords = (text: string): string =>
+  text
+    .replace(/&/gu, ' and ')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
+    // The signs nobody sees go as well: some of them count as letters ("\u3164"), and two marks around one look like a pair.
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}`*<>[\]|\\]/gu, '')
+    .replace(QUOTES, '')
+    .replace(ANY_SINGLE, '’')
+    .replace(SINGLES, '')
+    .replace(/^[\s#>+-]+/u, '')
+    .replace(/ {2,}/gu, ' ')
+    .trim();
 
 /** "Approve a watch: <task title>", the title cut at a word; the plain sentence when there is none. */
 export const watchItemTitle = (taskTitle: string | undefined): string => {
-  const head = 'Approve a watch: ';
-  return taskTitle === undefined || taskTitle.trim() === ''
+  const title = plainWords(taskTitle ?? '');
+  return title === ''
     ? 'A watch waits for your approval'
-    : `${head}${clipAtWord(taskTitle, NOTICE_TITLE_LENGTH - head.length)}`;
+    : `${WATCH_ITEM_HEAD}${clipAtWord(title, NOTICE_TITLE_LENGTH - WATCH_ITEM_HEAD.length)}`;
 };
 
 /** The first line: what is asked. */
 export const watchItemWhy = (): string =>
   'A ferret asks to run a check on this machine. Nothing runs until you approve it.';
 
-/** The details: which task, as whom it runs, and the buttons. */
-export const watchItemContext = (facts: WatchItemFacts): string =>
-  [
-    `${facts.taskTitle === undefined ? '' : `It is for “${facts.taskTitle}”. `}It runs as \`${facts.lead}\`.`,
-    'Read the command on the item before you approve it, and use its buttons.',
-  ].join('\n');
+/** The most of a ferret's own words that stand on the item. */
+const PURPOSE_LENGTH = 240;
+/** The first two sentences. */
+const opening = (text: string): string => /^[\s\S]*?[.!?](?=\s|$)(?:\s[\s\S]*?[.!?](?=\s|$))?/u.exec(text)?.[0] ?? text;
+
+/** The context, read before anything is asked: which task, and what for in its ferret's own words, marked as such. */
+export const watchItemContext = ({ taskTitle, purpose }: WatchItemFacts): string => {
+  const title = plainWords(taskTitle ?? '');
+  const words = clipAtWord(opening(plainWords(purpose ?? '')), PURPOSE_LENGTH);
+  const task = title === '' ? 'It is for a task without a title.' : `It is for the task “${title}”.`;
+  return `${task} ${words === '' ? 'Its ferret did not write what for.' : `What for, in the ferret’s words: “${words}”`}`;
+};
 
 export interface HeldItemFacts {
   readonly round: number;
@@ -62,8 +96,8 @@ export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | '
   how === 'approved'
     ? `${task}: your watch is approved by the owner and runs now.`
     : how === 'withdrawn'
-      ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
-      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: only the owner gives it, by typing the approve command himself.`;
+      ? `${task}: your watch is stopped (the owner does not need it, or it ended); nothing runs.`
+      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new yes: a new item asks the owner.`;
 
 /** Why a watch's item closes when the watch changed and a new item asks about the new one: the sentence the item carries. */
 export const watchChangedWords = (): string =>
