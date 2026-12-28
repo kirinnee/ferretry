@@ -113,7 +113,6 @@ describe('readTools', () => {
       'recommended',
       'recommended',
       'extra',
-      'extra',
     ]);
     expect(view.tools.every(entry => entry.state === 'missing')).toBe(true);
   });
