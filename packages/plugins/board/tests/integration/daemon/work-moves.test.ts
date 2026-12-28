@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
 import { requiredSections, triageDepth, type TriageRecord } from '../../../contract/index.ts';
-import { as, boot, makeTask } from './harness.ts';
+import { as, boot, makeTask, triagedBefore } from './harness.ts';
 
 const CLEAR = {
   kind: 'make',
@@ -163,7 +163,7 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
   });
 
   test('reparenting the scoping find-out does not let a vague task clear its discovery or reach spec (probe b)', async () => {
-    const { host } = await boot();
+    const { host, store } = await boot();
     const made = await makeTask(host);
     const vague = {
       ...CLEAR,
@@ -174,11 +174,8 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
       assumptions: [{ text: 'the goal is not stated', blocking: true }],
       discovery: ['scoping'],
     };
-    const triaged = await host.request('POST', `/v1/board/tasks/${made.id}/triage`, {
-      body: { triage: vague },
-      ...owner,
-    });
-    const child = triaged.json<Answer>().made[0]?.id ?? '';
+    const child = (await makeTask(host, { title: 'Scope it', parent: { id: made.id } })).id;
+    await triagedBefore(store, made.id, vague as TriageRecord, { stage: 'triage', scoping: child });
     const stage = (body: unknown) =>
       host.request('POST', `/v1/board/tasks/${made.id}/stage`, { body: body as never, ...owner });
 
@@ -326,8 +323,7 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     };
     const post = (path: string, body: unknown) =>
       host.request('POST', `/v1/board/tasks/${made.id}/${path}`, { body: body as never, ...owner });
-    await post('triage', { triage: partly });
-    expect((await post('stage', { stage: 'discovery' })).status).toBe(200);
+    await triagedBefore(store, made.id, partly as TriageRecord);
     const fan = (children: string[]) => ({
       stage: 'discovery',
       discovery: { outcome: { outcome: 'fanned-out', children } },
@@ -399,8 +395,7 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     };
     const post = (id: string, path: string, body: unknown) =>
       host.request('POST', `/v1/board/tasks/${id}/${path}`, { body: body as never, ...owner });
-    await post(made.id, 'triage', { triage: partly });
-    await post(made.id, 'stage', { stage: 'discovery' });
+    await triagedBefore(store, made.id, partly as TriageRecord);
     await post(kid.id, 'triage', { triage: { ...CLEAR, kind: 'make' } });
     await post(made.id, 'stage', {
       stage: 'discovery',
@@ -510,8 +505,7 @@ describe('board daemon half: archived boards and waits that are already there (W
     };
     const post = (path: string, body: unknown) =>
       host.request('POST', `/v1/board/tasks/${made.id}/${path}`, { body: body as never, ...owner });
-    await post('triage', { triage: partly });
-    await post('stage', { stage: 'discovery' });
+    await triagedBefore(store, made.id, partly as TriageRecord);
     const depended = await host.request('POST', `/v1/board/tasks/${made.id}`, {
       body: { action: 'depend', task: { id: kid.id }, until: 'spec-after', override: { reason: 'go ahead' } } as never,
       ...owner,

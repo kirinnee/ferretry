@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { type PrLink, PrLinkSchema, type Task } from '../../../contract/index.ts';
+import { type PrLink, PrLinkSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import {
   isQuick,
@@ -11,6 +11,9 @@ import {
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { triage } from './fixtures.ts';
+
+/** What the untriaged tasks here are a part of: a triaged task at work. */
+const PART = { of: 'F9' as TaskId, reads: false };
 
 /** The task nobody triaged: born at triage with a holder and no record. */
 const untriaged = (over: Partial<Task> = {}): Task => boardTask({ id: 'F1', assignee: 'helper', ...over });
@@ -37,12 +40,12 @@ const none = async () => [];
 
 describe('a task nobody triaged takes the quick path', () => {
   it('should write the smallest true triage and move to work with no spec when a ferret starts on it', () => {
-    const started = quickStart(untriaged(), NOW);
+    const started = quickStart(untriaged(), NOW, [], PART);
 
     expect(started?.from).toBe('triage');
     expect(started?.to).toBe('work');
     expect(started?.lane).toBe('doing');
-    expect(started?.reason).toBe('started without triage');
+    expect(started?.reason).toBe('part of &F9, triaged there');
     expect(started?.work.spec).toBeUndefined();
     expect(started?.work.triage).toMatchObject({ size: 'tiny', quick: true, discovery: null });
   });
@@ -50,13 +53,13 @@ describe('a task nobody triaged takes the quick path', () => {
   it('should leave a task someone triaged alone, and still need its spec to reach work', () => {
     const triaged = untriaged({ work: { kind: 'make', stage: 'triage', triage: triage() } });
 
-    expect(quickStart(triaged, NOW)).toBeNull();
+    expect(quickStart(triaged, NOW, [], PART)).toBeNull();
     const refused = stagedWork(triaged, { stage: 'work' }, NOW);
     expect(refused.ok).toBe(false);
   });
 
   it('should let no one but the Board write the quick mark: a person’s triage never carries it', () => {
-    const quick = quickStart(untriaged(), NOW);
+    const quick = quickStart(untriaged(), NOW, [], PART);
     const task = { ...untriaged(), work: quick?.work as Task['work'] };
 
     expect(isQuick(task)).toBe(true);
@@ -64,7 +67,10 @@ describe('a task nobody triaged takes the quick path', () => {
   });
 
   it('should move a quick task to built on a merged green PR, with no spec to ask for it', async () => {
-    const task = withPr({ ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] }, merged());
+    const task = withPr(
+      { ...untriaged(), work: quickStart(untriaged(), NOW, [], PART)?.work as Task['work'] },
+      merged(),
+    );
 
     const outcome = await githubMoved(task, { task: null, nudges: [] }, context, none);
 
@@ -82,7 +88,7 @@ describe('a task nobody triaged takes the quick path', () => {
   });
 
   it('should finish a built quick task on its helper’s done, and a worked one through built', () => {
-    const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+    const working = { ...untriaged(), work: quickStart(untriaged(), NOW, [], PART)?.work as Task['work'] };
     const built = withPr(working, merged());
 
     const fromWork = quickFinish(working, NOW, true);
@@ -98,7 +104,7 @@ describe('a task nobody triaged takes the quick path', () => {
   });
 
   it('should hold a quick task back while one of its PRs is open, and never finish a triaged one', () => {
-    const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+    const working = { ...untriaged(), work: quickStart(untriaged(), NOW, [], PART)?.work as Task['work'] };
 
     expect(
       quickFinish(withPr(working, merged({ state: 'open', mergedAt: null, mergeSha: null })), NOW, true),
@@ -112,7 +118,7 @@ const closed = (): PrLink => merged({ state: 'closed', mergedAt: null, mergeSha:
 
 /** A quick task at work whose PR is open and whose helper has signalled done: the done is on the task, not lost. */
 const signalledWhileOpen = (): Task => {
-  const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+  const working = { ...untriaged(), work: quickStart(untriaged(), NOW, [], PART)?.work as Task['work'] };
   const task = withPr(working, open());
   const recorded = quickRecordDone(task, NOW, true);
   return { ...task, work: recorded as Task['work'] };
@@ -120,7 +126,7 @@ const signalledWhileOpen = (): Task => {
 
 describe('a done that arrives while a PR is still open is not lost', () => {
   it('should record the done as a typed field, once, and only on a quick task with an open PR', () => {
-    const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+    const working = { ...untriaged(), work: quickStart(untriaged(), NOW, [], PART)?.work as Task['work'] };
     const task = withPr(working, open());
 
     const recorded = quickRecordDone(task, NOW, true);
@@ -193,7 +199,7 @@ describe('a done that arrives while a PR is still open is not lost', () => {
   });
 
   it('should still go to Built, not Done, when it merges green with no done recorded; a later done finishes it', async () => {
-    const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+    const working = { ...untriaged(), work: quickStart(untriaged(), NOW, [], PART)?.work as Task['work'] };
     const task = withPr(working, merged());
 
     const outcome = await githubMoved(task, { task: null, nudges: [] }, context, none);
@@ -222,7 +228,7 @@ const unpolled = (): PrLink =>
   merged({ state: 'unknown', checks: 'none', mergedAt: null, mergeSha: null, polledAt: null });
 
 describe('a PR just linked, which GitHub has not answered for yet, holds the done like an open one', () => {
-  const working = () => ({ ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] });
+  const working = () => ({ ...untriaged(), work: quickStart(untriaged(), NOW, [], PART)?.work as Task['work'] });
 
   it('should record the done and hold the task at work while the watch is on', () => {
     const task = withPr(working(), unpolled());

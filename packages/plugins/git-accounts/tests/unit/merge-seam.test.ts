@@ -5,6 +5,7 @@ import type { GithubRequest } from '../../daemon/lib/github-http.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
 import { checkGhArgs } from '../../daemon/lib/gh-guard.ts';
 import { GITHUB_API_RULES, type GitApiCall, START_RULES } from '../../contract/index.ts';
+import { breathe } from '../support/breathe.ts';
 
 const TOKEN = 'gho_FAKE_TOKEN_0123456789abcdefABCDEF';
 const SHA = 'c'.repeat(40);
@@ -23,7 +24,7 @@ function adapter() {
       return new Response(JSON.stringify({ merged: true, sha: SHA }), { status: 200 });
     },
   };
-  return { http: new FetchGithubHttp(network), sent };
+  return { http: new FetchGithubHttp(network, breathe), sent };
 }
 
 const put = (url: string): GithubRequest => ({ method: 'PUT', url, bearer: TOKEN, json: { merge_method: 'squash' } });

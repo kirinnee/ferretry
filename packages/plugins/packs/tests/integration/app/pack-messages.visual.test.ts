@@ -18,7 +18,7 @@ const PAINT = '&style=paint&palette=watercolour&mode=light';
 describe('Who wrote to whom on the Pack page', () => {
   for (const cell of cells(MATRIX)) {
     const phone = cell.width < 600;
-    it(`starts closed, then draws ${phone ? 'a list' : 'the diagram'} that fits (${cell.width}, ${cell.scheme})`, () =>
+    it.concurrent(`starts closed, then draws ${phone ? 'a list' : 'the diagram'} that fits (${cell.width}, ${cell.scheme})`, () =>
       scene.open(cell, async (page, run) => {
         await run.goto(`/?theme=studio-${cell.scheme}`);
         await page.waitForSelector('[data-pack-messages]');
@@ -80,7 +80,7 @@ describe('Who wrote to whom on the Pack page', () => {
       }));
   }
 
-  it('keeps the choice, filters to two ferrets, says what it is when empty, caps a long run and reads in the paint look', async () => {
+  it.concurrent('keeps the choice, filters to two ferrets, says what it is when empty, caps a long run and reads in the paint look', async () => {
     await scene.open({ width: 1280, scheme: 'light' }, async (page, run) => {
       await run.goto('/?theme=studio-light&open=1');
       await page.waitForSelector('[data-pack-messages-board]');

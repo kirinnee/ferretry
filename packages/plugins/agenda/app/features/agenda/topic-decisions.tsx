@@ -325,7 +325,7 @@ function Decision({
       ) : null}
       {toRead ? (
         <RouteLink className="kt-btn" data-read-plan="" onNavigate={itemTo.go} to={itemTo.to}>
-          {plan?.kind === 'design' ? 'Read the design' : 'Read the plan'}
+          {plan?.kind === 'design' ? 'Read the design' : 'Read the spec'}
         </RouteLink>
       ) : null}
       <Outcomes outcomes={outcomes} />

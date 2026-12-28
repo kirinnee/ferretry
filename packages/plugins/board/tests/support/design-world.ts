@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { crc32, deflateSync } from 'node:zlib';
 import type { DesignComment, DesignContent, DesignRead, DesignView, Task, TaskId } from '../../contract/index.ts';
 import type { BoardCaller } from '../../daemon/lib/board/index.ts';
 import type {
@@ -19,8 +20,22 @@ import { DesignService } from '../../daemon/lib/work/design-service.ts';
 import { workWorld } from './work.ts';
 
 export const shaOf = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-/** The smallest file that is a picture: what the daemon looks at are its first bytes. */
-export const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const pngPart = (name: string, data: Uint8Array): Buffer => {
+  const body = Buffer.concat([Buffer.from(name), data]);
+  const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+  length.writeUInt32BE(data.length);
+  sum.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, sum]);
+};
+/** A real picture, whole: one grey dot. */
+export const PNG = new Uint8Array(
+  Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngPart('IHDR', new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])),
+    pngPart('IDAT', deflateSync(new Uint8Array([0, 128]))),
+    pngPart('IEND', new Uint8Array()),
+  ]),
+);
 
 /** The designs in memory, with the same guards as the database: a version changes only from the state it is in. */
 class MemoryDesigns implements DesignStore {
@@ -151,10 +166,7 @@ class MemoryDesigns implements DesignStore {
 }
 
 /** The design service over the board's in-memory world, wired to the stage moves and the spec as the daemon wires it. */
-export const designWorld = (
-  tasks: readonly Task[],
-  options: Parameters<typeof workWorld>[1] & { readonly picturesShown?: true } = {},
-) => {
+export const designWorld = (tasks: readonly Task[], options: Parameters<typeof workWorld>[1] = {}) => {
   const designs = new MemoryDesigns();
   const world = workWorld(tasks, {
     ...options,
@@ -236,7 +248,6 @@ export const designWorld = (
     holds: async task => await world.work.discoveryHolds(task),
     told: tell,
     warn: message => void warned.push(message),
-    ...(options.picturesShown === undefined ? {} : { picturesShown: options.picturesShown }),
     mint: () => {
       minted += 1;
       return `mint-${String(minted)}`;

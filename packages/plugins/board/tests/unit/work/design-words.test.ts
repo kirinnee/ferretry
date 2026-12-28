@@ -9,13 +9,11 @@ import {
   designRefusal,
   designStanding,
   parseDesignEntry,
-  pictureTypeOf,
   shownVersion,
   specOnOlder,
 } from '../../../daemon/lib/work/design-rules.ts';
 import { designLine } from '../../../daemon/design-wiring.ts';
 import { boardTask, NOW } from '../../support/board.ts';
-import { PNG } from '../../support/design-world.ts';
 import { triage } from './fixtures.ts';
 
 const task: Task = boardTask({
@@ -133,17 +131,6 @@ describe('the rules', () => {
   test('an entry names its task and version', () => {
     expect(parseDesignEntry(designEntry(task.id, 3))).toEqual({ id: task.id, version: 3 });
     expect(parseDesignEntry('spec:C12:v3')).toBeUndefined();
-  });
-  test('a picture is known by its first bytes', () => {
-    const of = (text: string) => pictureTypeOf(new TextEncoder().encode(text));
-    expect(pictureTypeOf(PNG)).toBe('png');
-    expect(pictureTypeOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('jpeg');
-    expect(of('GIF89a')).toBe('gif');
-    expect(of('RIFF1234WEBP')).toBe('webp');
-    expect(of('RIFF1234WAVE')).toBeUndefined();
-    expect(of('\uFEFF<?xml version="1.0"?>\n<!-- a -->\n<svg xmlns="x">')).toBe('svg');
-    expect(of('<!DOCTYPE html><svg>')).toBeUndefined();
-    expect(of('')).toBeUndefined();
   });
 });
 

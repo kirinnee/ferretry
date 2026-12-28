@@ -272,6 +272,11 @@ function ReadyTopic({
             />
           </div>
         </TitleLine>
+        {topic.goal === undefined ? null : (
+          <p className="fy-topic__goal" data-topic-goal="">
+            <span className="fy-topic__goalWord">Goal:</span> {topic.goal}
+          </p>
+        )}
         <div className="fy-topic__meta">
           {topic.state === 'archived' ? <span data-topic-archived="">archived</span> : null}
           {updated === '' ? null : <span>{updated}</span>}

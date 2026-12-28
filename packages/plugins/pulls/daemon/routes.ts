@@ -28,7 +28,7 @@ export interface PullsServices {
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */
   readonly projects: Pick<ProjectsApi, 'find'>;
-  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'mergePull' | 'enqueuePull'>;
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'picture' | 'mergePull' | 'enqueuePull'>;
   /** P4: finished jobs' logs, kept in memory, and what masks one on its way out. */
   readonly logs: JobLogCache;
   readonly redaction: CiRouteDeps['redaction'];

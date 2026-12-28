@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type FetchPort } from '@ferretry/kernel/contract';
 import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
+import { breathe } from '../support/breathe.ts';
 
 const TOKEN = 'ghu_FAKE_TOKEN_FOR_THE_TEST_0123456789';
 const LOGS = 'https://api.github.com/repos/octo/hello/actions/jobs/42/logs';
@@ -27,7 +28,7 @@ function world(answers: Record<string, () => Response>) {
       return answer();
     },
   };
-  return { seen, http: new FetchGithubHttp(network) };
+  return { seen, http: new FetchGithubHttp(network, breathe) };
 }
 const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
 /** What `api.github.com` itself answered, as the reader reported it (cleared by `world`). */

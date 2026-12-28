@@ -1,7 +1,6 @@
 import { AddressesShown, CodeCopy, ProseView } from '@ferretry/app';
-import { Button, ExternalLink, TextLink } from '@ferretry/app/ui';
+import { Button, ExternalLink, TextLink, VisibleRuns, writtenOut } from '@ferretry/app/ui';
 import { type ReactNode, useMemo, useState } from 'react';
-import { VisibleRuns, writtenOut } from '../diff/visible-text.tsx';
 import { type Block, type Inline, parseVisible, visibleText } from './prose-model.ts';
 
 /**

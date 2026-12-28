@@ -20,12 +20,26 @@ import {
   groupTabs,
   pageToOpen,
 } from '@ferretry/core-asks/contract/v2';
-import { Fragment, type ReactNode, useId, useState } from 'react';
-import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../../contract/slots.ts';
+import { Fragment, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
+import {
+  AGENDA_ITEM_WORK_SLOT,
+  type AgendaItemWorkSlotProps,
+  type SpecSeen,
+  TASK_DOCUMENTS,
+  type TaskDocumentNamed,
+} from '../../../../contract/slots.ts';
 import type { PlanOnPage } from '../../../hooks/use-plan-ask.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
-import { isPlanCopy } from '../../../lib/plan-ask.ts';
-import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
+import { isPlanCopy, type PlanAsk } from '../../../lib/plan-ask.ts';
+import {
+  currentRound,
+  documentTabs,
+  type ItemTab,
+  itemPageOf,
+  partShown,
+  type Tick,
+  type WorkShown,
+} from '../../../lib/item-page.ts';
 import {
   GroupArrow,
   PageGroupList,
@@ -98,13 +112,19 @@ export interface ItemPartsProps {
   readonly topicTabTitle?: ((topicTab: string) => string | undefined) | undefined;
   /** Every page of the topic the item is on, by id: the ones the item names no tab for stand after its own tabs, by themselves. */
   readonly topicPages?: readonly string[] | undefined;
-  /** The item is the yes to a plan: its first tab is that plan, drawn by the Board where it can show the very version asked about. */
+  /** The one task the item is about (`taskOfItem`): every document it has stands as a tab, by itself. */
+  readonly task?: string | undefined;
+  /** Said over a spec or a design that waits for the yes and is only read here: which item asks for it. */
+  readonly renderAsked?: ((plan: PlanAsk, asks: string | undefined) => ReactNode) | undefined;
+  /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
+  /** Given the place at the foot of the design's pages where the item's answers may stand (`AgendaItemWorkSlotProps.onActions`). Absent: they stay in the item. */
+  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
   /**
    * The item's own tabs may DRAW a diagram, a chart or an inline picture. Only an item a ferret raised for itself says so: in an item of the
-   * program ("Approve the plan") the tab's words are what the person says yes to, so a code block stands there as the code it is.
+   * program ("Approve the spec") the tab's words are what the person says yes to, so a code block stands there as the code it is.
    */
   readonly illustrations?: boolean | undefined;
 }
@@ -112,8 +132,17 @@ export interface ItemPartsProps {
 /** A topic's page the item itself does not name: a colon cannot be in a tab id, so it never takes one of the item's. */
 const fromTopic = (page: string): ItemTab => ({ kind: 'topic', id: `topic:${page}`, topicTab: page });
 
+const WORK_NAMES: Readonly<Record<WorkShown, string>> = {
+  'from-discovery': 'From discovery',
+  discovery: 'Discovery',
+  design: 'Design',
+  spec: 'Spec',
+  plans: 'Plans',
+  result: 'Result',
+  cards: 'Cards',
+};
 const workTitle = (tab: Extract<ItemTab, { kind: 'work' }>): string =>
-  `${tab.work === 'spec' ? 'Spec' : 'Cards'} of ${tab.task}`;
+  tab.name ?? `${WORK_NAMES[tab.work]} of ${tab.task}`;
 
 const titleOf = (tab: ItemTab, topicTabTitle: ItemPartsProps['topicTabTitle']): string =>
   tab.kind === 'own'
@@ -126,19 +155,24 @@ const titleOf = (tab: ItemTab, topicTabTitle: ItemPartsProps['topicTabTitle']): 
 
 /** The tab of a document whose item holds no copy of it. */
 const DOCUMENT = {
-  spec: { kind: 'own', id: 'plan', title: 'Plan', body: '' },
+  spec: { kind: 'own', id: 'plan', title: 'Spec', body: '' },
   design: { kind: 'own', id: 'design', title: 'Design', body: '' },
 } satisfies Record<PlanOnPage['plan']['kind'], ItemTab>;
+
+/** The order the documents of a task stand in. */
+const ORDER: readonly string[] = TASK_DOCUMENTS;
 
 /** The document the yes is for, drawn by the Board. It draws no button and no word about the yes: the item's own buttons are the approval. */
 function PlanTab({
   read,
   daemon,
   plan,
+  onActions,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly plan: PlanOnPage;
+  readonly onActions: ItemPartsProps['onActions'];
 }) {
   return (
     <PanelSlot
@@ -152,6 +186,7 @@ function PlanTab({
           stamp: read.etag,
           approve: 'host',
           onSpec: plan.onSeen,
+          ...(onActions === undefined ? {} : { onActions }),
         } satisfies AgendaItemWorkSlotProps
       }
       slot={AGENDA_ITEM_WORK_SLOT}
@@ -160,29 +195,76 @@ function PlanTab({
   );
 }
 
+/** Asks the Board, drawing nothing, which documents the task has; told again whenever that moves. */
+function DocumentsOf({
+  read,
+  daemon,
+  task,
+  onDocuments,
+}: {
+  readonly read: AgendaRound;
+  readonly daemon: string;
+  readonly task: string;
+  readonly onDocuments: (task: string, documents: readonly TaskDocumentNamed[] | null) => void;
+}) {
+  const tell = useCallback(
+    (documents: readonly TaskDocumentNamed[] | null) => onDocuments(task, documents),
+    [task, onDocuments],
+  );
+  return (
+    <div data-item-documents={task} hidden key={task}>
+      <PanelSlot
+        daemon={daemon}
+        props={
+          {
+            item: read.id,
+            task,
+            kind: 'documents',
+            stamp: read.etag,
+            onDocuments: tell,
+          } satisfies AgendaItemWorkSlotProps
+        }
+        slot={AGENDA_ITEM_WORK_SLOT}
+        subject={read.id}
+      />
+    </div>
+  );
+}
+
 function WorkTab({
   read,
   daemon,
   tab,
+  renderAsked,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly tab: Extract<ItemTab, { kind: 'work' }>;
+  readonly renderAsked: ItemPartsProps['renderAsked'];
 }) {
   const usable = useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT);
+  const [seen, setSeen] = useState<SpecSeen | null>(null);
+  const { work } = tab;
   if (!usable)
-    return (
-      <WorkProse
-        docKey={`agenda:${read.id}:work:${tab.id}`}
-        text={`See the ${tab.work === 'spec' ? 'spec' : 'cards'} of &${tab.task}`}
-      />
-    );
+    return <WorkProse docKey={`agenda:${read.id}:work:${tab.id}`} text={`See the ${tab.work} of &${tab.task}`} />;
   // The slot keeps a panel by its place, not by its props: a key of item, tab, task and kind makes the next tab a new panel.
   return (
     <Fragment key={`${read.id}:${tab.id}:${tab.task}:${tab.work}`}>
+      {(work === 'spec' || work === 'design') && seen?.canApprove === true
+        ? renderAsked?.({ kind: work, task: tab.task, version: seen.version }, seen.asks)
+        : null}
       <PanelSlot
         daemon={daemon}
-        props={{ item: read.id, task: tab.task, kind: tab.work, stamp: read.etag } satisfies AgendaItemWorkSlotProps}
+        props={
+          {
+            item: read.id,
+            task: tab.task,
+            kind: work,
+            stamp: read.etag,
+            // Read here, never approved: the yes has one place, the item that asks for it.
+            ...(work === 'spec' || work === 'design' ? { approve: 'host', onSpec: setSeen } : {}),
+          } satisfies AgendaItemWorkSlotProps
+        }
         slot={AGENDA_ITEM_WORK_SLOT}
         subject={read.id}
       />
@@ -292,7 +374,10 @@ export function ItemParts({
   topicTabTitle,
   topicPages = [],
   topicComing = false,
+  task,
+  renderAsked,
   plan,
+  onActions,
   illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
@@ -304,16 +389,58 @@ export function ItemParts({
   /** The pages of a plan's own copy that stood here whole, by item and tab: the next item's plan has pages of the same names. */
   const [readPages, setReadPages] = useState<ReadonlySet<string>>(new Set());
   const pageKey = (id: string): string => `${read.id}:${id}`;
+  const boardHere = useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT);
+  const [had, setHad] = useState<{ readonly task: string; readonly documents: readonly TaskDocumentNamed[] }>();
+  const onDocuments = useCallback(
+    (of: string, documents: readonly TaskDocumentNamed[] | null) => setHad({ task: of, documents: documents ?? [] }),
+    [],
+  );
+  const documents = boardHere && task !== undefined && had?.task === task ? had.documents : [];
   const written = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   // The Board's view shows the whole document in one tab, so only the first page of the item's own copy keeps its place in the row.
   const copies = plan === undefined ? [] : written.filter(isPlanCopy);
-  const byPanel = plan?.shown.by === 'panel' ? (copies[0] ?? DOCUMENT[plan.plan.kind]) : undefined;
-  const own = byPanel === undefined ? written : [byPanel, ...written.filter(each => !copies.includes(each))];
+  const byPanel =
+    plan?.shown.by === 'panel'
+      ? { ...DOCUMENT[plan.plan.kind], ...(copies[0] === undefined ? {} : { id: copies[0].id }) }
+      : undefined;
+  const asked = byPanel === undefined ? copies : [byPanel];
+  // The item's list of a design's pages is for the plain version: where the design itself stands, its own list says the same.
+  const pageList = (each: ItemTab): boolean =>
+    byPanel !== undefined && plan?.plan.kind === 'design' && each.kind === 'own' && each.id === 'pages';
+  const others = written.filter(each => !copies.includes(each) && !pageList(each));
+  const ofTask = task === undefined ? [] : documentTabs(task, documents, others);
+  // The document the yes is for stands among the others of its task, in the order they were written; a ferret's own tabs stand before them, for they are
+  // about the question.
+  const before = (kind: string): boolean => ORDER.indexOf(kind) < ORDER.indexOf(plan?.plan.kind ?? '');
+  const own =
+    plan === undefined
+      ? [...others, ...ofTask]
+      : [
+          ...ofTask.filter(each => before(each.work)),
+          ...asked,
+          ...ofTask.filter(each => each.work !== plan.plan.kind && !before(each.work)),
+          ...others,
+        ];
   const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
   const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
-  const tab = tabs.find(each => each.id === shown) ?? tabs[0];
+  // What stood open first stays open: a document that is heard of a moment later takes nobody off the page they read.
+  const [first, setFirst] = useState<{ readonly item: string; readonly id: string }>();
+  const opening = asked[0] ?? tabs.find(each => first?.item === read.id && each.id === first.id) ?? tabs[0];
+  const tab = tabs.find(each => each.id === shown) ?? opening;
+  const openingId = opening?.id;
+  useEffect(() => {
+    if (openingId !== undefined) setFirst(held => (held?.item === read.id ? held : { item: read.id, id: openingId }));
+  }, [read.id, openingId]);
   const selected = tab === undefined ? '' : tab.id;
   // A topic page titled "Plan / Costs" lies under "Plan", as on the topic's own page: one tab for the group, its pages in a small list.
+  const taken = tabs.flatMap(each =>
+    each.kind === 'own' && each !== byPanel ? [each.title.trim().toLowerCase()] : [],
+  );
+  // A ferret may call a tab of its own "Spec": then the real one says whose it is.
+  const nameOf = (each: ItemTab): string =>
+    each.kind === 'work' && each.name !== undefined && taken.includes(each.name.toLowerCase())
+      ? `${each.name} of ${each.task}`
+      : titleOf(each, topicTabTitle);
   const allTopicTabs = tabs.flatMap(each =>
     each.kind === 'topic' ? [{ id: each.id, title: titleOf(each, topicTabTitle) }] : [],
   );
@@ -322,7 +449,7 @@ export function ItemParts({
     return tabs.flatMap(each => {
       const plain = {
         key: each.id,
-        title: titleOf(each, topicTabTitle),
+        title: nameOf(each),
         members: [each.id],
         ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
       };
@@ -375,10 +502,22 @@ export function ItemParts({
     tab !== undefined &&
     tab !== byPanel &&
     !copies.includes(tab);
-  if (tabs.length === 0 && !topicComing) return <>{children}</>;
+  const asksBoard =
+    boardHere && task !== undefined ? (
+      <DocumentsOf daemon={daemon} onDocuments={onDocuments} read={read} task={task} />
+    ) : null;
+  // One shape, with tabs or without: a tab that comes later moves nothing that stands above it.
+  if (tabs.length === 0 && !topicComing)
+    return (
+      <>
+        {children}
+        {asksBoard}
+      </>
+    );
   return (
     <>
       {children}
+      {asksBoard}
       <div className="fy-item" data-item-looked-up="">
         {topicComing && tabs.length === 0 ? (
           <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
@@ -407,16 +546,14 @@ export function ItemParts({
           />
         )}
         {/* One tab alone has no strip to be named by. */}
-        {tab !== undefined && tabs.length === 1 ? (
-          <h2 className="fy-ask-part__label">{titleOf(tab, topicTabTitle)}</h2>
-        ) : null}
+        {tab !== undefined && tabs.length === 1 ? <h2 className="fy-ask-part__label">{nameOf(tab)}</h2> : null}
         <div
           className="fy-item__panel"
           id={pagePanelId(base)}
           {...(tabs.length < 2 ? {} : { 'aria-labelledby': pageTabId(base, selected), role: 'tabpanel' })}
         >
           {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
-            <PlanTab daemon={daemon} plan={plan} read={read} />
+            <PlanTab daemon={daemon} onActions={onActions} plan={plan} read={read} />
           ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
             // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
             <>
@@ -451,9 +588,9 @@ export function ItemParts({
             // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
             <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>
           ) : (
-            <WorkTab daemon={daemon} read={read} tab={tab} />
+            <WorkTab daemon={daemon} key={tab.id} read={read} renderAsked={renderAsked} tab={tab} />
           )}
-          {planFirst ? <PlanFirst onOpen={() => pick(planTab.id)} /> : null}
+          {planFirst ? <PlanFirst kind={plan.plan.kind} onOpen={() => pick(planTab.id)} /> : null}
         </div>
       </div>
     </>

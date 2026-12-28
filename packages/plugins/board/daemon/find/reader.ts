@@ -31,6 +31,7 @@ import {
   type BoardStore,
   type LanePageCursor,
   inScope,
+  isHeldReady,
   passesFilters,
   taskCategory,
   taskVisibility,
@@ -63,6 +64,7 @@ const boardQueryOf = (query: FindQuery, visibility: 'public' | 'all') =>
 
 /** Whether a task is in the scope a delta (or a children/ferrets page) is about: project, parent, ferrets and visibility. */
 const inFindScope = (query: FindQuery, task: Task, defaultVisibility: 'public' | 'all'): boolean => {
+  if (isHeldReady(task)) return false;
   if (query.project !== undefined && task.projectId !== query.project) return false;
   if (query.parent !== undefined && task.parent?.id !== query.parent) return false;
   if (query.ferrets !== undefined && !query.ferrets.some(ferret => task.owner === ferret || task.assignee === ferret))

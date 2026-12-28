@@ -8,7 +8,7 @@ import {
   parsePatch,
   splitRows,
   takeLines,
-} from '../../contract/diff-hunks.ts';
+} from '../../../src/diff/diff-hunks.ts';
 
 const PATCH = [
   '@@ -1,4 +1,5 @@ function greet()',

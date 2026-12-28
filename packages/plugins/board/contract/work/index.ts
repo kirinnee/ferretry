@@ -12,6 +12,8 @@ export * from './inquiry.ts';
 export * from './kinds.ts';
 export * from './open-work.ts';
 export * from './phases.ts';
+export * from './page-parts.ts';
+export * from './picture-file.ts';
 export * from './plan-letters.ts';
 export * from './repos.ts';
 export * from './round-spec.ts';

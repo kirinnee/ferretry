@@ -139,7 +139,7 @@ export class ResultService {
   }
 
   private async serves(task: Task): Promise<boolean> {
-    return isHisJob(task) && (isTiny(task) || (await this.ports.withoutLoop(task)));
+    return isHisJob(task) && (isTiny(task) || task.work.answer !== undefined || (await this.ports.withoutLoop(task)));
   }
 
   /** Whether he has the result now; `false`: git had no time to say whether it is committed, so the clock asks again. */
@@ -155,7 +155,8 @@ export class ResultService {
       if (notCommitted === true) await this.sayNotCommitted(told, ferret, entry);
       return true;
     }
-    const words = closingWords(task, finish, await this.ports.lastWords(ferret));
+    const answer = task.work.kind === 'find-out' ? task.work.answer : undefined;
+    const words = answer?.text ?? closingWords(task, finish, await this.ports.lastWords(ferret));
     const by = await this.ports.nameOf(ferret);
     const reviewed = await this.ports.reviewed(task);
     const askedLoopNone = reviewed ? undefined : await this.ports.askedLoopNone?.(task);
@@ -163,6 +164,7 @@ export class ResultService {
       entry,
       {
         ...{ task, by, words, reviewed },
+        ...(answer === undefined ? {} : { answer: { next: task.work.next ?? [] } }),
         ...(this.ports.loopsOff?.() === true ? { loopsOff: true as const } : {}),
         ...(askedLoopNone === undefined ? {} : { askedLoopNone }),
         ...(notCommitted === true ? { notCommitted } : {}),

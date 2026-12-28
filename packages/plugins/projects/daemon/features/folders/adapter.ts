@@ -3,13 +3,18 @@ import { type Instant, SIGN_IN_FILES } from '@ferretry/std';
 import { holdsSignIn } from './fence.ts';
 import type { FolderBrowser, FolderOpen, FolderVerdict, HeldFolder, LeafMade, RawFolderEntry } from './port.ts';
 
-type Kernel = Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>;
+/** What reading folders needs of the kernel: the daemon's ports, or the reading half a hosted process is given. */
+export interface ReadingKernel {
+  readonly roots: KernelPorts['roots'];
+  readonly paths: Pick<KernelPorts['paths'], 'home'>;
+  readonly spawn: Pick<KernelPorts['spawn'], 'run' | 'runBytes'>;
+}
 
 /**
  * The most names read from one folder for the spelling-fold look at a sign-in file (the known markers are asked for by NAME
  * first, which needs no listing). No folder, however wide, is read without a bound, and none is refused for its width.
  */
-const SIGN_IN_READ_LIMIT = 5000;
+export const SIGN_IN_READ_LIMIT = 5000;
 
 const EPOCH = '1970-01-01T00:00:00.000Z' as Instant;
 const instantOf = (text: string | undefined): Instant => {
@@ -39,7 +44,7 @@ const instantOf = (text: string | undefined): Instant => {
  * the write parent and the destination. Nothing is said about a path until its real path has been judged inside the
  * home: what is not yet verified answers one `folder_refused`.
  */
-export function kernelBrowser(kernel: Kernel): FolderBrowser {
+export function kernelBrowser(kernel: ReadingKernel): FolderBrowser {
   const handle = (folder: string): RootHandle => kernel.roots.root('imports', { subfolder: folder });
 
   /**

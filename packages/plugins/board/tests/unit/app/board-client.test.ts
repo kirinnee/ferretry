@@ -471,6 +471,51 @@ describe('a task’s design', () => {
     ]);
   });
 
+  it('reads the comments, and none where the daemon keeps none', async () => {
+    const LIST = 'GET /v1/board/tasks/:taskId/design/comments';
+    const ONE = {
+      number: 1,
+      page: 'rain',
+      sha: SHA,
+      version: 3,
+      says: [{ by: 'owner', words: 'Twice.', at: VIEW.at, sent: false }],
+      state: 'draft',
+    };
+    const listed = await clientBoardPort(clientOf({ [LIST]: { comments: [ONE] } })).designComments(
+      laptop,
+      'F1' as never,
+    );
+    expect(listed).toEqual([ONE] as never);
+    expect(await clientBoardPort(clientOf({})).designComments(laptop, 'F1' as never)).toBeNull();
+  });
+
+  const COMMENTS = 'POST /v1/board/tasks/:taskId/design/comments';
+  const SAW = { words: 'earlier', at: '2026-08-01T09:00:00.000Z' };
+  it.each([
+    [{ kind: 'say', comment: { page: 'rain', sha: SHA, words: 'x' } }, '', { page: 'rain', sha: SHA, words: 'x' }],
+    [{ kind: 'write', number: 4, words: 'x', unsent: null }, '/:number/write', { words: 'x', unsent: null }],
+    [{ kind: 'write', number: 4, words: 'x', unsent: SAW }, '/:number/write', { words: 'x', unsent: SAW }],
+    [{ kind: 'drop', number: 4, unsent: SAW }, '/:number/drop', { unsent: SAW }],
+    [{ kind: 'settle', number: 4 }, '/:number/settle', {}],
+    [{ kind: 'send' }, '/send', {}],
+  ])('sends %j to its own route', async (act, end, body) => {
+    const answer = end === '/send' ? { sent: 2, next: 'It waits.' } : { comment: null };
+    const client = clientOf({ [`${COMMENTS}${end}`]: answer });
+    const done = await clientBoardPort(client).commentDesign(laptop, 'F1' as never, act as never);
+    expect(done).toEqual({ ok: true, value: { kind: end === '/send' ? 'sent' : 'comment', ...answer } } as never);
+    expect(client.calls[0]?.init.body).toEqual(body as never);
+    expect(client.calls[0]?.init.params).toEqual({
+      taskId: 'F1',
+      ...((end as string).includes(':number') ? { number: '4' } : {}),
+    });
+    const odd = await clientBoardPort(clientOf({ [`${COMMENTS}${end}`]: { odd: 1 } })).commentDesign(
+      laptop,
+      'F1' as never,
+      act as never,
+    );
+    expect(odd.ok).toBe(false);
+  });
+
   it('posts the yes with the version that was read, and gives a refusal back as a value', async () => {
     const YES = 'POST /v1/board/tasks/:taskId/design/approve';
     const client = clientOf({ [YES]: { design: { ...VIEW, state: 'approved', canApprove: false } } });

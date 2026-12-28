@@ -31,6 +31,7 @@ export * from './transcript-events.ts';
 export * from './turn-check.ts';
 export * from './versions.ts';
 export * from './visibility.ts';
+export { askedAt, askedAtNote, HeldReady, type HisMessage, isHeldReady } from './held-ready.ts';
 export * from './find-views.ts';
 export * from './project-needs.ts';
 export * from './owner-asks.ts';

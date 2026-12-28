@@ -145,7 +145,7 @@ const phoneTab = async (tab: Page): Promise<string | null> =>
 
 describe('a page the agent opens, at a desk', () => {
   for (const mode of modesAt(DESK)) {
-    it(`${mode}: the Browser tab is on show, and another ferret's page leaves it where it was`, async () => {
+    it.concurrent(`${mode}: the Browser tab is on show, and another ferret's page leaves it where it was`, async () => {
       const { tab, problems, close } = await open(DESK, mode);
       try {
         const before = await shown(tab);
@@ -164,7 +164,7 @@ describe('a page the agent opens, at a desk', () => {
 
 describe('a page the agent opens, on a phone', () => {
   for (const mode of modesAt(PHONE)) {
-    it(`${mode}: the Browser chip comes on screen, but not over an open sign-in card`, async () => {
+    it.concurrent(`${mode}: the Browser chip comes on screen, but not over an open sign-in card`, async () => {
       const held = await open(PHONE, mode);
       try {
         expect(await phoneTab(held.tab)).toBe('chat');

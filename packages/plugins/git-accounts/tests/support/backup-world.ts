@@ -4,7 +4,7 @@
 import type { Log, StatePort } from '@ferretry/kernel/contract';
 import type { ProjectId, ProjectInfo, ProjectsApi } from '@ferretry/plugin-projects/contract';
 import { err, ok } from '@ferretry/std';
-import { type GitAccount, type GitApiAnswer, type GitApiCall } from '../../contract/index.ts';
+import type { GitAccount, GitApiAnswer, GitApiCall } from '../../contract/index.ts';
 import { BackupService } from '../../daemon/features/backup/service.ts';
 import { FakeBackupGithub } from './fake-backup-github.ts';
 
