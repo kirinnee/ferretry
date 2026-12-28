@@ -561,7 +561,6 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(answer.status, `${method} ${path}: ${answer.text.slice(0, 400)}`).toBeLessThan(300);
     return JSON.parse(answer.text);
   };
-  await call('POST', `/v1/board/tasks/${task}/stage`, { stage: 'spec' });
   await as('PUT', `/v1/board/tasks/${task}/spec`, { markdown: SPEC });
   const asks = await itemAddress('Approve the spec: Water the garden');
   const read = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
