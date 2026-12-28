@@ -478,6 +478,7 @@ export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.t
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
 export {
   type HeadingRequest,
+  findHeading,
   headingWords,
   scrollToUpperThird,
   useHeadingLanding,

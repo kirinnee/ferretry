@@ -3,6 +3,7 @@
  * one of them names (`[Rain](rain.md#how-we-know)`). No read, no DOM.
  */
 import { headingWords } from '@ferretry/app';
+import { diffSections } from './spec-sections.ts';
 
 /** What this file needs of a page (`WorkDocumentPage` is one). */
 export interface DocPage {
@@ -52,6 +53,39 @@ export const pageOfLink = (href: string, pages: readonly DocPage[]): PageTarget 
     // Written with a stray percent sign: the heading is read as it stands.
     return { page, heading: fragment.trim() };
   }
+};
+
+// ─── what changed since a page was read ───────────────────────────────────────────────────────────────────────────────
+
+/** A heading of a page: its words, and which one of several with the same words. */
+export interface PageHeading {
+  readonly id: string;
+  readonly nth: number;
+}
+/** A part of a page: from its heading to the next one. `null`: the page's top, the page's end. */
+export interface PagePart {
+  readonly from: PageHeading | null;
+  readonly to: PageHeading | null;
+}
+
+/** The parts of `now` that are new or say something else than in `before`, neighbours as one. */
+export const changedParts = (before: string, now: string): readonly PagePart[] => {
+  const seen = new Map<string, number>();
+  const sections = diffSections(before, now).sections.map(({ heading, change }) => {
+    if (heading === '') return { from: null, change };
+    const id = plainLine(heading);
+    const nth = seen.get(headingWords(id)) ?? 0;
+    seen.set(headingWords(id), nth + 1);
+    return { from: { id, nth }, change };
+  });
+  const parts: PagePart[] = [];
+  sections.forEach(({ from, change }, index) => {
+    if (change === 'same') return;
+    const to = sections[index + 1]?.from ?? null;
+    const last = sections[index - 1]?.change === 'same' ? undefined : parts.pop();
+    parts.push({ from: last === undefined ? from : last.from, to });
+  });
+  return parts;
 };
 
 // ─── search ────────────────────────────────────────────────────────────────────────────────────────────────────────────

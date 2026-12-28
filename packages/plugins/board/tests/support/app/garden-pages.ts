@@ -83,3 +83,11 @@ export const manyPages = (count: number): readonly WorkDocumentPage[] =>
       ...(index + 1 === count ? ['## The light', '', 'A lantern hangs over the last bed.'] : []),
     ]),
   );
+
+/** The page "When it waters" as it was before: it was watered at noon, and said nothing about beds that are skipped. */
+export const WHEN_BEFORE = (GARDEN.find(({ id }) => id === 'when')?.markdown ?? '')
+  .replace(
+    'In the cool hours less water is lost to the sun, and the leaves are dry again by noon.',
+    'It is quiet then.',
+  )
+  .split('## When a bed is skipped')[0];

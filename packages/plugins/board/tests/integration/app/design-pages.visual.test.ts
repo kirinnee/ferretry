@@ -60,4 +60,32 @@ describe('a document of several pages', () => {
           expect(run.errors).toEqual([]);
         });
   });
+
+  it('marks the parts that changed since the page was read, and shows before and after', async () => {
+    for (const view of VIEWS)
+      for (const mode of ['light', 'dark'] as const)
+        await scene.open({ width: view.width, scheme: mode }, async (page, run) => {
+          await run.goto(`/?theme=watercolour-${mode}&style=paint&open=when&was=1${view.query}`);
+          await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
+          await settled(page);
+          // The last two parts changed, so one line runs from the first of them to the end of the text.
+          const line = page.locator('.fy-work-doc__changed');
+          expect(await line.count()).toBe(1);
+          const [mark, from, text, foot] = await Promise.all([
+            line.boundingBox(),
+            page.locator('.fy-work-doc__text h2', { hasText: 'Why before sunrise' }).boundingBox(),
+            page.locator('.fy-work-doc__text').boundingBox(),
+            page.locator('[data-changes-line]').boundingBox(),
+          ]);
+          expect(Math.abs((mark?.y ?? 0) - (from?.y ?? 99))).toBeLessThan(2);
+          expect((mark?.x ?? 0) + (mark?.width ?? 0), 'beside the text, never on it').toBeLessThan(text?.x ?? 0);
+          expect((mark?.y ?? 0) + (mark?.height ?? 0)).toBeLessThanOrEqual((foot?.y ?? 0) + 1);
+          await run.shot(page, `changed-${view.name}-${mode}`);
+          await page.locator('[data-changes-line]').click();
+          await page.getByText('It is quiet then.').waitFor();
+          await settled(page);
+          await run.shot(page, `before-after-${view.name}-${mode}`);
+          expect(run.errors).toEqual([]);
+        });
+  });
 });
