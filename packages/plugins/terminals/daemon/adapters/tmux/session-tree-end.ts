@@ -247,7 +247,8 @@ async function locate(host: PaneProcessHost, target: DoomedProcess): Promise<Sta
     if (fresh?.start !== target.start) return ENDED;
     if (target.scope === undefined || fresh.scope === target.scope) return { kind: 'running', target };
     // It runs, elsewhere: tmux or our own put-back moved the pane while this stop is on, or it is somebody else's now.
-    if (isTheirs(fresh.scope, target.owner, target.scope) || APP_GROUP.test(unitOf(fresh.scope))) return PROTECTED;
+    if (isTheirs(fresh.scope, target.owner, target.scope) || (await isPersons(host, target.pid, fresh.scope)))
+      return PROTECTED;
     const owned = target.owner === undefined ? undefined : await host.ownedProcess?.(target.pid, target.owner);
     if (owned?.start === target.start && owned.scope === fresh.scope)
       return { kind: 'running', target: { ...target, scope: fresh.scope } };
