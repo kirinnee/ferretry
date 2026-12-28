@@ -153,7 +153,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
-import { startExplanation } from './start-explanation.ts';
+import { FILES_NOT_KEPT, type FirstMessageKept, firstMessageKept, startExplanation } from './start-explanation.ts';
 import { untypedStart, type UntypedStart } from './untyped-start.ts';
 import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
@@ -974,12 +974,13 @@ export class FerretsService
   /**
    * The words of a start that waited and will not run now: written where a start writes them (the assigned task, its files, the stamp), so
    * a Resume still sends them, once. Only for a ferret that is still waiting to begin: one its launch reached has them there already, and
-   * one somebody stopped was given up. Files that cannot be taken any more leave the words alone. It never changes how the start ends.
+   * one somebody stopped was given up. Files that cannot be taken any more leave the words, which then say so. It never changes how the start ends.
    */
   private async keepWaitingWords(id: FerretId, request: StartRequest, notInWardenTree?: true): Promise<void> {
     const record = this.registry.get(id);
     if (record?.state !== 'starting' || record.handle !== undefined) return;
-    const alone = { prompt: request.prompt, files: [] };
+    // Only a request with files can be refused here.
+    const alone = { prompt: `${request.prompt ?? ''}\n\n${FILES_NOT_KEPT}`, files: [] };
     const { prompt, files } = await this.openingFor(id, request.prompt, request.options?.initialAttachments).then(
       opening => (opening.ok ? opening.value : alone),
       () => alone,
@@ -3179,13 +3180,12 @@ export class FerretsService
 
   /**
    * Whether a ferret whose start failed still holds the message it was started with, never typed: a Resume sends it, once. The same proof
-   * the resume makes, asked without doing anything; a doubt is a no.
+   * the resume makes, asked without doing anything; a doubt is a no. It says so too when the files of that message are gone.
    */
-  async firstMessageKept(ferret: FerretId): Promise<boolean> {
+  async firstMessageKept(ferret: FerretId): Promise<FirstMessageKept> {
     const record = this.registry.get(ferret);
-    if (record?.state !== 'stopped' || record.handle !== undefined || record.cause?.kind !== 'start_failed')
-      return false;
-    return (await this.firstTaskOwed(record, 'refused', () => undefined)) !== undefined;
+    if (record?.state !== 'stopped' || record.handle !== undefined || record.cause?.kind !== 'start_failed') return {};
+    return firstMessageKept((await this.firstTaskOwed(record, 'refused', () => undefined))?.prompt);
   }
 
   /**

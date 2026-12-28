@@ -66,33 +66,33 @@ describe('a refused start gets its first message once, when it finally starts', 
   test('the page is told that the message is kept exactly while a Resume would send it, and asking changes nothing', async () => {
     const w = await world();
     refusing(w, 2);
-    expect(await w.service.firstMessageKept(ID)).toBe(false);
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
     await startRefused(w);
-    expect(await w.service.firstMessageKept(ID)).toBe(true);
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
     expect((await resume(w)).ok).toBe(false);
-    expect(await w.service.firstMessageKept(ID)).toBe(true);
+    expect(await w.service.firstMessageKept(ID)).toEqual({ messageKept: true });
     expect(w.runner.deliveries).toHaveLength(0);
 
     expect((await resume(w)).ok).toBe(true);
     expect(typed(w)).toEqual([first(w)]);
-    expect(await w.service.firstMessageKept(ID)).toBe(false);
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
     // It ran and was stopped, and then a Resume failed: the first message went out long ago.
     await w.service.stop(ID, 'now');
-    expect(await w.service.firstMessageKept(ID)).toBe(false);
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
     refusing(w, 1);
     expect((await resume(w)).ok).toBe(false);
     expect(w.registry.get(ID)?.cause).toEqual({
       kind: 'start_failed',
       explained: 'the repository files wait for an approval',
     });
-    expect(await w.service.firstMessageKept(ID)).toBe(false);
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
   });
 
   test('a start without a message keeps none', async () => {
     const w = await world();
     refusing(w, 1);
     await startRefused(w, { prompt: undefined });
-    expect(await w.service.firstMessageKept(ID)).toBe(false);
+    expect(await w.service.firstMessageKept(ID)).toEqual({});
   });
 
   test('a later stop and resume is an ordinary revive: the first task is not typed again', async () => {

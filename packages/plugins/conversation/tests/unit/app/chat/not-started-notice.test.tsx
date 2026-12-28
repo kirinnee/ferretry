@@ -38,6 +38,12 @@ describe('NotStartedNotice', () => {
     expect(await drawn(KEPT, { helper: true })).toContain('Its first message is kept: Resume sends it.');
   });
 
+  test('says that the files are gone when only the words are kept', async () => {
+    expect(await drawn(async () => ({ messageKept: true, filesLost: true }))).toBe(
+      'It did not start.The shed is locked.Your message is kept, but its files could not be: Resume sends it without them.',
+    );
+  });
+
   test('promises nothing it was not told: no message, an older machine, a refusal, a reader who may not press Resume', async () => {
     const plain = 'It did not start.The shed is locked.';
     for (const answer of [

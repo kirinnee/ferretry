@@ -10,6 +10,7 @@ import {
   type StartRequest,
 } from '../../../../contract/index.ts';
 import type { QueuedStart } from '../../../../contract/state/start-queue.state.ts';
+import { FILES_NOT_KEPT } from '../../../../daemon/lib/ferrets/start-explanation.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
 import type { FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { turnFileInstruction } from '../../../../daemon/lib/protocol/turn-handoff.ts';
@@ -72,13 +73,14 @@ describe('the words of a start that waited in line', () => {
     });
     expect(files.size).toBe(0);
     expect(await task(w)).toContain('water the shed');
-    expect(await w.service.firstMessageKept(KID)).toBe(true);
+    expect(await task(w)).not.toContain(FILES_NOT_KEPT);
+    expect(await w.service.firstMessageKept(KID)).toEqual({ messageKept: true });
     expect(each.typed()).toEqual([]);
 
     ports.folder = folder;
     expect((await resume(w)).ok).toBe(true);
     expect(each.typed()).toEqual([turnFileInstruction(turnFile(w, KID, 1))]);
-    expect(await w.service.firstMessageKept(KID)).toBe(false);
+    expect(await w.service.firstMessageKept(KID)).toEqual({});
   });
 
   test('are kept when it could not even be put in line', async () => {
@@ -89,10 +91,10 @@ describe('the words of a start that waited in line', () => {
     });
     expect((await each.w.service.start(ASK, AGENT_ORIGIN)).ok).toBe(false);
     expect(await task(each.w)).toContain('water the shed');
-    expect(await each.w.service.firstMessageKept(KID)).toBe(true);
+    expect(await each.w.service.firstMessageKept(KID)).toEqual({ messageKept: true });
   });
 
-  test('take their files along, and stay without them when those cannot be taken any more', async () => {
+  test('take their files along, and stay without them, saying so, when those cannot be taken any more', async () => {
     let takes: 'yes' | 'refused' | 'broken' = 'yes';
     const source: OpeningAttachmentsSource = {
       plan: ({ directory }) => {
@@ -114,6 +116,10 @@ describe('the words of a start that waited in line', () => {
       const words = await task(each.w);
       expect(words).toContain('water the shed');
       expect(words.includes('One file came along.')).toBe(still);
+      expect(words.includes(FILES_NOT_KEPT)).toBe(!still);
+      expect(await each.w.service.firstMessageKept(KID)).toEqual(
+        still ? { messageKept: true } : { messageKept: true, filesLost: true },
+      );
       expect(
         await access(`${each.w.folderOf(KID)}/attachments/a.txt`).then(
           () => true,
@@ -152,6 +158,6 @@ describe('the words of a start that waited in line', () => {
     };
     expect((await released(broken))?.ok).toBe(false);
     expect(broken.w.registry.get(KID)?.cause).toEqual({ kind: 'start_failed', explained: 'gone' });
-    expect(await broken.w.service.firstMessageKept(KID)).toBe(false);
+    expect(await broken.w.service.firstMessageKept(KID)).toEqual({});
   });
 });

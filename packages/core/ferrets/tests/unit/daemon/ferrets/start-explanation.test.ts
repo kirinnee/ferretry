@@ -22,6 +22,7 @@ describe('the sentence a failed start leaves on its record', () => {
     ['a file under the home', 'the file ~/.keys/team could not be read'],
     ['a file beside it', "the file '../keys/team' could not be read"],
     ['a file in brackets', 'the sign-in could not be read (/srv/keys/team)'],
+    ['a file right behind a comma', 'could not read a.json,/srv/keys/team'],
     ['a folder that only begins like its own', 'the file /work/my gardener/key could not be read'],
     ['a way out of its own folder', `${FOLDER}/../keys/team could not be read`],
     ['a file of its own and one of another', `${FOLDER}/a.json points at /srv/keys/team`],
@@ -37,6 +38,16 @@ describe('the sentence a failed start leaves on its record', () => {
   test("without a folder of its own every path counts, and the root is nobody's own", () => {
     expect(startExplanation({ reason: '/work/a could not be read' }, undefined).explained).toBe(START_REASON_NOT_KEPT);
     expect(keep('/work/a could not be read', '/')).toBe(START_REASON_NOT_KEPT);
+  });
+
+  test('a cut never leaves half an emoji, wherever it falls', () => {
+    for (const before of ['', 'x']) {
+      const kept = keep(`${before}${'🌱'.repeat(START_EXPLAINED_MAX)}`) ?? '';
+      expect(kept.isWellFormed()).toBe(true);
+      expect(kept.length).toBeLessThanOrEqual(START_EXPLAINED_MAX);
+      expect(kept.length).toBeGreaterThan(START_EXPLAINED_MAX - 3);
+      expect(kept.endsWith('🌱…')).toBe(true);
+    }
   });
 
   test('a sentence too long for the record is cut to fit and says so; an empty one is none', () => {

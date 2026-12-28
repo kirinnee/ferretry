@@ -11,8 +11,22 @@ import { START_EXPLAINED_MAX, type StartFailure } from '../../../contract/index.
 export const START_REASON_NOT_KEPT =
   'the reason names a file, a secret or a setting of this computer, so it is not kept here. Resume tries again and shows it';
 
+/** Stands beneath a kept first message whose files could not be taken any more: whoever reads it is told, so none is missing unsaid. */
+export const FILES_NOT_KEPT = 'The files that came with it could not be kept: ask for them.';
+
+/** What the page of a failed start may promise: its first message is kept, and whether the files that came with it are gone. Empty: nothing. */
+export interface FirstMessageKept {
+  readonly messageKept?: true;
+  readonly filesLost?: true;
+}
+
+export const firstMessageKept = (words: string | undefined): FirstMessageKept => {
+  if (words === undefined) return {};
+  return { messageKept: true, ...(words.trimEnd().endsWith(FILES_NOT_KEPT) ? { filesLost: true as const } : {}) };
+};
+
 /** A path from the root, the home or a relative start, at the beginning of a word (an address on the web is held for one as well). */
-const PATH = /(?:^|[\s"'`(=:<[])(?:~|\.{1,2})?\/[^\s]/u;
+const PATH = /(?:^|[\s"'`(=:,;<[])(?:~|\.{1,2})?\/[^\s]/u;
 /** A name as the environment and the Vault write them (`TEAM_TOKEN`), a value given to one, or a reference to one. */
 const VARIABLE = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\b|\b[A-Z][A-Z0-9_]*=|\$\{?[A-Za-z_]/u;
 const SECRET = /\bsecrets?\b/iu;
@@ -40,6 +54,13 @@ const namesThisComputer = (words: string, folder: string | undefined): boolean =
   return PATH.test(rest) || VARIABLE.test(rest) || SECRET.test(rest);
 };
 
+/** The first of the words, at most `most` long, and never half of a sign that is written in two halves (an emoji). */
+const cutTo = (words: string, most: number): string =>
+  words
+    .slice(0, most)
+    .replace(/[\uD800-\uDBFF]$/u, '')
+    .trimEnd();
+
 /** The cause's `explained` for this failure, always within its bound; a longer sentence is cut, said by its last character. */
 export function startExplanation(
   failure: Pick<StartFailure, 'reason'>,
@@ -49,6 +70,6 @@ export function startExplanation(
   if (words === '') return {};
   if (namesThisComputer(words, folder)) return { explained: START_REASON_NOT_KEPT };
   return {
-    explained: words.length <= START_EXPLAINED_MAX ? words : `${words.slice(0, START_EXPLAINED_MAX - 1).trimEnd()}…`,
+    explained: words.length <= START_EXPLAINED_MAX ? words : `${cutTo(words, START_EXPLAINED_MAX - 1)}…`,
   };
 }

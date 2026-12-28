@@ -1600,7 +1600,7 @@
         "capability": "fleet"
       },
       "guard": {
-        "none": "one fixed sentence of the start line, or one yes: no message, no pane, vault or credential text, no id or path"
+        "none": "one fixed sentence of the start line, or a yes or two: no message, no pane, vault or credential text, no id or path"
       },
       "key": "GET /v1/ferrets/:ferretId/start-wait",
       "method": "GET",
