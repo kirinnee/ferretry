@@ -69,36 +69,52 @@ export const readAgoWords = (at: number, now: number): string => {
   return `Read ${String(days)} ${days === 1 ? 'day' : 'days'} ago`;
 };
 
-/** How fast a maker's week is spent (the daemon keeps the readings; the page draws the last 24 hours and the last 14 days). */
+/**
+ * How fast a maker's week is spent, in CREDITS (the daemon keeps the readings; the page draws the last day by the quarter hour, the last 24
+ * hours by the hour and the last 14 days by the day, one at a time).
+ */
 export interface StatusBurnView {
-  /** Percent of one week (`unit`) spent in each of the last 24 hours, oldest first. */
+  /** Credits used in each of the last 96 quarter hours, oldest first, the last being the quarter of now. */
+  readonly quarters: readonly number[];
+  /** The same for each of the last 24 hours. */
   readonly hours: readonly number[];
   /** The same for the last 14 days, the last bar being today. */
   readonly days: readonly number[];
-  /** What 100% is: "one Ultra week" for Claude, "one week" for a maker with no plan table. */
+  /** What one credit is: "1 credit = a week of Pro". */
   readonly unit: string;
-  /** Logins whose plan size is not known: named, not counted. */
+  /** A used amount in words, made by the owner of the unit ("0.5 credits, 6 %"): never finer than what was read. */
+  readonly words: (credits: number) => string;
+  /** Logins whose size is not known: named, counted apart. */
   readonly unknown: readonly string[];
-  /** "At this speed the week needs 1.4 Ultras, you have 3." Absent where it cannot be said. */
+  /** "At this speed a week needs 14 credits; you have 80." Absent where it cannot be said. */
   readonly line?: string;
-  /** The words of each bar, oldest first ("Sat 3 PM", "Fri Dec 26", "Today"): what a press, a hover or an arrow key says first. */
+  /** The words of each bar, oldest first ("Sat 3:15 PM", "Sat 3 PM", "Today"): what a press, a hover or an arrow key says first. */
+  readonly quarterLabels: readonly string[];
   readonly hourLabels: readonly string[];
   readonly dayLabels: readonly string[];
   /** The first bar that was read: the ones before it are drawn as not read, never as nothing used. */
+  readonly quarterFrom: number;
   readonly hourFrom: number;
   readonly dayFrom: number;
 }
 
-/** A spent amount in words: one decimal below 10%, whole numbers above; never "0%" for something that moved. */
-export const spentWords = (value: number): string =>
-  value > 0 && value < 0.1 ? '<0.1%' : `${String(value >= 10 ? Math.round(value) : Math.round(value * 10) / 10)}%`;
+/** What a maker's credits say on the page: the left of the total, when it comes back, what a credit is, who is counted apart. */
+export interface StatusCreditsView {
+  /** "62.5 of 80 credits left, 78 %"; absent where no login has a known size. */
+  readonly line?: string;
+  /** "Tue 9:00 AM +7.0 (9 %)", in order of time. */
+  readonly back: readonly string[];
+  readonly unit: string;
+  /** "Size not known: 2 logins, counted apart". */
+  readonly notKnown?: string;
+}
 
 /** One row of bars: the height is the share of the tallest bar (never taller than the box), with the numbers said beside it. */
 function Bars({
   title,
   values,
   labels,
-  unit,
+  words,
   firstRead,
   from,
   to,
@@ -107,7 +123,7 @@ function Bars({
   /** The words of each bar. */
   readonly labels: readonly string[];
   readonly values: readonly number[];
-  readonly unit: string;
+  readonly words: (credits: number) => string;
   /** The first bar that was read. */
   readonly firstRead: number;
   readonly from: string;
@@ -122,7 +138,7 @@ function Bars({
     const label = labels[index] ?? '';
     const value = values[index] ?? 0;
     if (index < firstRead) return `${label}: not read`;
-    return value <= 0 ? `${label}: nothing used` : `${label}: ${spentWords(value)} of ${unit}`;
+    return value <= 0 ? `${label}: nothing used` : `${label}: ${words(value)}`;
   };
   const onKey = (event: KeyboardEvent): void => {
     const to =
@@ -144,12 +160,12 @@ function Bars({
     <div className="fy-status__burn" data-status-burn="">
       <p className="fy-status__burn-title">
         <span>{title}</span>
-        <b>{total === 0 ? 'Nothing' : `${spentWords(total)} of ${unit}`}</b>
+        <b>{total === 0 ? 'Nothing' : words(total)}</b>
       </p>
       {/* One tab stop for the whole row; the arrow keys walk the bars, a press or a hover says one. */}
       {/* biome-ignore lint/a11y/useSemanticElements: a row of bars read with the arrow keys is a group, not a form fieldset */}
       <div
-        aria-label={`${title}: ${total === 0 ? 'nothing used' : `${spentWords(total)} of ${unit}`}. Arrow keys read each bar.`}
+        aria-label={`${title}: ${total === 0 ? 'nothing used' : words(total)}. Arrow keys read each bar.`}
         className="fy-status__bars"
         // biome-ignore lint/a11y/noStaticElementInteractions: the row takes the arrow keys and the mouse leaving; a bar says itself on a press or a hover
         onBlur={() => setPicked(undefined)}
@@ -190,33 +206,86 @@ function Bars({
   );
 }
 
-/** The spending of one maker: per hour and per day, and the one line of what that means. */
+const STEPS = [
+  { id: 'quarter', name: '15 min' },
+  { id: 'hour', name: 'Hour' },
+  { id: 'day', name: 'Day' },
+] as const;
+
+/** The spending of one maker in credits: bars by the quarter hour, the hour or the day (one at a time), and the one line of what that means. */
 function Burn({ burn }: { readonly burn: StatusBurnView }) {
+  const [step, setStep] = useState<(typeof STEPS)[number]['id']>('hour');
+  const name = useId();
   return (
     <div className="fy-status__spend" data-status-spend="">
       <h3 className="fy-status__sub">Used</h3>
-      <Bars
-        firstRead={burn.hourFrom}
-        from="24 hours ago"
-        labels={burn.hourLabels}
-        title="Last 24 hours"
-        to="Now"
-        unit={burn.unit}
-        values={burn.hours}
-      />
-      <Bars
-        firstRead={burn.dayFrom}
-        from="14 days ago"
-        labels={burn.dayLabels}
-        title="Last 14 days"
-        to="Today"
-        unit={burn.unit}
-        values={burn.days}
-      />
+      <div aria-label="Step of the bars" className="fy-status__steps" data-status-steps="" role="radiogroup">
+        {STEPS.map(each => (
+          <label className="fy-status__step" data-on={each.id === step ? '' : undefined} key={each.id}>
+            <input
+              checked={each.id === step}
+              name={name}
+              onChange={() => setStep(each.id)}
+              type="radio"
+              value={each.id}
+            />
+            {each.name}
+          </label>
+        ))}
+      </div>
+      {step === 'quarter' ? (
+        <Bars
+          firstRead={burn.quarterFrom}
+          from="24 hours ago"
+          labels={burn.quarterLabels}
+          title="Last 24 hours, by 15 minutes"
+          to="Now"
+          values={burn.quarters}
+          words={burn.words}
+        />
+      ) : step === 'hour' ? (
+        <Bars
+          firstRead={burn.hourFrom}
+          from="24 hours ago"
+          labels={burn.hourLabels}
+          title="Last 24 hours"
+          to="Now"
+          values={burn.hours}
+          words={burn.words}
+        />
+      ) : (
+        <Bars
+          firstRead={burn.dayFrom}
+          from="14 days ago"
+          labels={burn.dayLabels}
+          title="Last 14 days"
+          to="Today"
+          values={burn.days}
+          words={burn.words}
+        />
+      )}
       {burn.line === undefined ? null : <p className="fy-status__small">{burn.line}</p>}
       {burn.unknown.length === 0 ? null : (
-        <p className="fy-status__small">{`Plan not known for ${burn.unknown.join(', ')}: not counted.`}</p>
+        <p className="fy-status__small">{`Size not known for ${burn.unknown.join(', ')}: counted apart.`}</p>
       )}
+    </div>
+  );
+}
+
+/** What a maker has in credits: the left of the total and its percent, when it comes back, what a credit is. */
+function Credits({ credits }: { readonly credits: StatusCreditsView }) {
+  return (
+    <div className="fy-status__credits" data-status-credits="">
+      {credits.line === undefined ? null : <p className="fy-status__credits-line">{credits.line}</p>}
+      {credits.back.length === 0 ? null : (
+        <p className="fy-status__small" data-status-credits-back="">
+          {`Comes back: ${credits.back.join(' · ')}`}
+        </p>
+      )}
+      <p className="fy-status__small" data-status-credits-unit="">
+        {credits.unit}
+      </p>
+      {credits.notKnown === undefined ? null : <p className="fy-status__small">{credits.notKnown}</p>}
     </div>
   );
 }
@@ -347,10 +416,12 @@ function Maker({
   rows,
   signInTo,
   burn,
+  credits,
 }: {
   readonly kind: StatusKindView;
   readonly rows: readonly StatusRowView[];
   readonly burn?: StatusBurnView;
+  readonly credits?: StatusCreditsView;
   readonly signInTo?: (loginId: string) => string | undefined;
 }) {
   const [open, setOpen] = useState(false);
@@ -408,6 +479,7 @@ function Maker({
           {how}
         </p>
       )}
+      {credits === undefined ? null : <Credits credits={credits} />}
       {burn === undefined ? null : <Burn burn={burn} />}
       <ul className="fy-status__logins">
         {rows.map(row => (
@@ -441,11 +513,14 @@ export function StatusMakers({
   readAgo,
   signInTo,
   burn,
+  credits,
 }: {
   readonly kinds: readonly StatusKindView[];
   readonly rows: readonly StatusRowView[];
   /** How fast each maker's week is spent, by maker id; a maker with none draws no bars. */
   readonly burn?: ReadonlyMap<string, StatusBurnView>;
+  /** What each maker has in credits, by maker id; a maker with none says nothing of credits. */
+  readonly credits?: ReadonlyMap<string, StatusCreditsView>;
   /** The one button of the page ("Check now"). */
   readonly action?: ReactNode;
   readonly said?: ReactNode;
@@ -481,6 +556,7 @@ export function StatusMakers({
         {speaking.map(kind => (
           <Maker
             burn={burn?.get(kind.id)}
+            credits={credits?.get(kind.id)}
             key={kind.id}
             kind={kind}
             rows={rows.filter(row => row.kindId === kind.id)}

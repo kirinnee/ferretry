@@ -1,6 +1,7 @@
-/** What Status draws from the climbs the daemon sends: the viewer's hours and days, the line, the bars not read. Invented numbers only. */
+/** What Status draws from the climbs the daemon sends: the viewer's quarters, hours and days in credits, the line, the bars not read. Invented numbers only. */
 import { describe, expect, it } from 'bun:test';
-import { burnViews } from '../../../../app/features/status/status-section.tsx';
+import type { CreditsKind } from '@ferretry/plugin-logins/contract';
+import { burnViews, creditViews, usedWords } from '../../../../app/features/status/status-section.tsx';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -21,10 +22,29 @@ const maker = (over: Partial<Maker> = {}): Maker => ({
   since: NOW - 20 * DAY,
   ...over,
 });
-const views = (makers: Maker[], now = NOW) => burnViews({ format: 1, makers }, now, ZONE);
+/** Two Ultra weeks held = 20 credits, 16 of them left. */
+const claudeCredits: CreditsKind = {
+  id: 'claude',
+  label: 'Claude',
+  unit: '1 credit = a week of Pro',
+  total: 20,
+  left: 16,
+  percent: 80,
+  line: '16 of 20 credits left, 80 %',
+  back: [],
+  notKnown: [],
+};
+const codexCredits: CreditsKind = {
+  ...claudeCredits,
+  id: 'chatgpt',
+  label: 'Codex',
+  unit: '1 credit = a week of Plus',
+};
+const views = (makers: Maker[], credits: readonly CreditsKind[] = [claudeCredits, codexCredits], now = NOW) =>
+  burnViews({ format: 1, makers }, credits, now, ZONE);
 
 describe('burnViews', () => {
-  it('puts each climb in the viewer’s hour and day', () => {
+  it('puts each climb in the viewer’s quarter hour, hour and day, in credits (10 points of an Ultra week are one credit)', () => {
     const view = views([
       maker({
         rises: [
@@ -33,32 +53,43 @@ describe('burnViews', () => {
         ],
       }),
     ]).get('claude');
-    expect(view?.hours[22]).toBe(14);
-    expect(view?.days[11]).toBe(56);
-    expect(view?.unit).toBe('one Ultra week');
+    expect(view?.hours[22]).toBe(1.4);
+    expect(view?.quarters[91]).toBe(1.4);
+    expect(view?.days[11]).toBe(5.6);
+    expect(view?.unit).toBe('1 credit = a week of Pro');
+    expect(view?.quarterFrom).toBe(0);
     expect(view?.hourFrom).toBe(0);
     expect(view?.dayFrom).toBe(0);
   });
+  it('says a used amount in credits and in percent of the total, never finer than was read', () => {
+    const view = views([maker()]).get('claude');
+    expect(view?.words(1.4)).toBe('1.4 credits, 7 %');
+    expect(view?.words(1)).toBe('1 credit, 5 %');
+    expect(view?.words(0.004)).toBe('<0.01 credits, <1 %');
+    expect(usedWords(2, undefined)).toBe('2 credits');
+    expect(usedWords(2, 0)).toBe('2 credits');
+  });
   it('says the speed from the last 7 FINISHED days only: today so far is left out', () => {
-    // 3 finished days of 20 each and 90 today: 60 points = 0.6 Ultras (today's 90 would make it 1.5).
+    // 3 finished days of 20 points each and 90 today: 60 points = 6 credits needed (today's 90 would make it 15).
     const rises = [
       { at: NOW - 1 * DAY, points: 20 },
       { at: NOW - 2 * DAY, points: 20 },
       { at: NOW - 3 * DAY, points: 20 },
       { at: NOW - HOUR, points: 90 },
     ];
-    expect(views([maker({ rises })]).get('claude')?.line).toBe('At this speed the week needs 0.6 Ultras; you have 2.');
+    expect(views([maker({ rises })]).get('claude')?.line).toBe('At this speed a week needs 6 credits; you have 20.');
   });
   it('before 7 whole days were read there is no speed, and the line says since when: one day of readings', () => {
     const view = views([maker({ since: NOW - HOUR, rises: [{ at: NOW - HOUR / 2, points: 30 }] })]).get('claude');
     expect(view?.line).toBe('Counted since Dec 27. The speed comes after 7 days.');
     expect(view?.dayFrom).toBe(13);
     expect(view?.hourFrom).toBe(22);
+    expect(view?.quarterFrom).toBe(91);
   });
   it('8 days of readings is enough for the line; 7 days is not', () => {
     const rises = [{ at: NOW - 2 * DAY, points: 70 }];
     expect(views([maker({ since: NOW - 8 * DAY, rises })]).get('claude')?.line).toBe(
-      'At this speed the week needs 0.7 Ultras; you have 2.',
+      'At this speed a week needs 7 credits; you have 20.',
     );
     expect(views([maker({ since: NOW - 6 * DAY, rises })]).get('claude')?.line).toContain('Counted since Dec 21.');
   });
@@ -67,24 +98,30 @@ describe('burnViews', () => {
     expect(view?.line).toBe('Counting starts with the next reading.');
     expect(view?.dayFrom).toBe(14);
     expect(view?.hourFrom).toBe(24);
+    expect(view?.quarterFrom).toBe(96);
   });
-  it('says no line when nothing was spent or no week is held, and keeps the names of unknown plans', () => {
+  it('says no line when nothing was spent or no week is held, and keeps the names of logins of unknown size', () => {
     expect(views([maker({ unknownSize: ['x'] })]).get('claude')?.line).toBeUndefined();
     expect(views([maker({ unknownSize: ['x'] })]).get('claude')?.unknown).toEqual(['x']);
     expect(views([maker({ held: 0, rises: [{ at: NOW - 2 * DAY, points: 5 }] })]).get('claude')?.line).toBeUndefined();
   });
-  it('ChatGPT is one week of its own, with no Ultra word, under its own block id', () => {
-    const view = views([maker({ kind: 'chatgpt', held: 1, rises: [{ at: NOW - 2 * DAY, points: 50 }] })]).get(
+  it('Codex is counted in its own unit (a week of Plus), under its own block id, and a maker with no credits has no total in words', () => {
+    const view = views([maker({ kind: 'chatgpt', held: 0.1, rises: [{ at: NOW - 2 * DAY, points: 5 }] })]).get(
       'chatgpt',
     );
-    expect(view?.unit).toBe('one week');
-    expect(view?.line).toBe('At this speed the week needs 0.5 weeks; you have 1.');
-    expect(JSON.stringify(view)).not.toContain('Ultra');
+    expect(view?.unit).toBe('1 credit = a week of Plus');
+    expect(view?.days[11]).toBe(0.5);
+    const none = views([maker({ kind: 'chatgpt' })], []).get('chatgpt');
+    expect(none?.unit).toBe('');
+    expect(none?.words(1)).toBe('1 credit');
   });
-  it('says the hour or day of each bar in the viewer’s zone, the last bar being now’s hour and today', () => {
+  it('says the quarter, hour or day of each bar in the viewer’s zone, the last bar being now’s quarter, hour and today', () => {
     const view = views([maker()]).get('claude');
+    expect(view?.quarterLabels).toHaveLength(96);
     expect(view?.hourLabels).toHaveLength(24);
     expect(view?.dayLabels).toHaveLength(14);
+    expect(view?.quarterLabels[95]).toBe('Sun 12:30 PM');
+    expect(view?.quarterLabels[94]).toBe('Sun 12:15 PM');
     expect(view?.hourLabels[23]).toBe('Sun 12 PM');
     expect(view?.hourLabels[22]).toBe('Sun 11 AM');
     expect(view?.dayLabels[13]).toBe('Today');
@@ -93,5 +130,28 @@ describe('burnViews', () => {
   });
   it('no mark is drawn for anybody', () => {
     expect(JSON.stringify(views([maker()]).get('claude'))).not.toContain('Mark');
+  });
+});
+
+describe('creditViews', () => {
+  it('hands the page the line, the refreshes in words, the unit, and who is counted apart', () => {
+    const view = creditViews([
+      {
+        ...claudeCredits,
+        back: [{ at: NOW + HOUR, words: 'Sun 1:30 PM +4 (20 %)' }],
+        notKnown: [{ id: 'a', name: 'a' }],
+      },
+    ]).get('claude');
+    expect(view).toEqual({
+      line: '16 of 20 credits left, 80 %',
+      back: ['Sun 1:30 PM +4 (20 %)'],
+      unit: '1 credit = a week of Pro',
+      notKnown: 'Size not known: 1 login, counted apart',
+    });
+  });
+  it('says no total line and no counted-apart line where there is none', () => {
+    const { line: _line, ...bare } = claudeCredits;
+    const view = creditViews([bare]).get('claude');
+    expect(view).toEqual({ back: [], unit: '1 credit = a week of Pro' });
   });
 });

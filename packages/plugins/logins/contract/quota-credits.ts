@@ -1,0 +1,108 @@
+/**
+ * QUOTA IN CREDITS (owner, Dec 28: "we use 5% of a 10x, then we use 0.5 worth of usage ... show how much we have total, that would be 80
+ * credit, and the status should show how many credit left, and how much will add back (each refresh add back 10). show in both credit
+ * and % of total credit"). A pure function of `GET /v1/logins`: it reads nothing, stores nothing, asks nobody.
+ *
+ * The rules:
+ *   - A credit is ONE WEEK of the smallest plan a maker states: Claude, a week of Pro; Codex, a week of Plus (OpenAI's own unit: it
+ *     states Pro as "5x or 20x" of Plus). A login is worth its plan's size in credits: Claude Pro 1, Max 5, Ultra 10; Codex Plus 1.
+ *   - The size comes from the plan word the tool or maker says (`creditSizeOf`), never from a name. A login whose size is not known is
+ *     counted APART ("size not known"): it is in no total, and it is never a 0.
+ *   - A login's credits left are its size times the percent of its week left (whole percents are what is read, so no finer figure is
+ *     drawn). What comes back at a refresh is what was used: the login fills up to its size, and nothing carries over.
+ *   - Two agents on one login, and every `store: host` login of one tool, count once (that is the rule of `quotaTogether`, which
+ *     decides who counts; this file asks it).
+ *   - Only the kinds that have a login that counts are here: a kind with none draws nothing.
+ */
+import { creditSizeOf, quotaTogether, quotaWhen } from './quota-together.ts';
+import type { LoginView } from './wire.ts';
+
+/** What one credit is, said once for each kind. */
+export const CREDIT_UNITS = { claude: '1 credit = a week of Pro', chatgpt: '1 credit = a week of Plus' } as const;
+export type CreditKindId = keyof typeof CREDIT_UNITS;
+
+const isCreditKind = (id: string): id is CreditKindId => Object.hasOwn(CREDIT_UNITS, id);
+
+/** Credits in words: whole where whole, else as few decimals as say it ("62.5", "0.78"); never finer than two. */
+export const creditText = (value: number): string => {
+  const rounded = Math.round(value * 100) / 100;
+  return String(rounded);
+};
+
+/** "Tue 9:00 AM +7.0 (9 %)": when a refresh comes and how much it gives back, in credits and in percent of the total. */
+export interface CreditsBack {
+  readonly at: number;
+  readonly words: string;
+}
+
+export interface CreditsKind {
+  readonly id: CreditKindId;
+  readonly label: string;
+  /** "1 credit = a week of Pro". */
+  readonly unit: string;
+  /** What the logins of known size are worth together; absent when none has a known size. */
+  readonly total?: number;
+  readonly left?: number;
+  /** Whole percent of the total left. */
+  readonly percent?: number;
+  /** "62.5 of 80 credits left, 78 %"; absent with the total. */
+  readonly line?: string;
+  /** The coming refreshes in order of time, the ones that give credits back. */
+  readonly back: readonly CreditsBack[];
+  /** Logins that count but whose size is not known: named, in no total, never 0. */
+  readonly notKnown: readonly { readonly id: string; readonly name: string }[];
+}
+
+const LABELS: Readonly<Record<CreditKindId, string>> = { claude: 'Claude', chatgpt: 'Codex' };
+
+/** The credits of every kind that has a login that counts, Claude first. */
+export function creditsOf(logins: readonly LoginView[], now: number, zone?: string): readonly CreditsKind[] {
+  const rows = quotaTogether(logins, now, zone).rows.filter(row => row.counts && isCreditKind(row.kindId));
+  const kinds: CreditsKind[] = [];
+  for (const id of Object.keys(CREDIT_UNITS) as CreditKindId[]) {
+    const mine = rows.filter(row => row.kindId === id);
+    if (mine.length === 0) continue;
+    const sized = mine.flatMap(row => {
+      const size = creditSizeOf(id, row.size);
+      return size === undefined || row.week === undefined ? [] : [{ row, size, left: (size * row.week) / 100 }];
+    });
+    const notKnown = mine
+      .filter(row => creditSizeOf(id, row.size) === undefined)
+      .map(row => ({ id: row.id, name: row.screen.name }));
+    const total = sized.reduce((sum, each) => sum + each.size, 0);
+    const left = sized.reduce((sum, each) => sum + each.left, 0);
+    // The refreshes still to come: logins that refill within one minute are one line, and a full week gives nothing back.
+    const comes = new Map<number, number>();
+    for (const each of sized) {
+      const at = each.row.weekResetsAt;
+      if (at === undefined || at <= now || each.size - each.left <= 0) continue;
+      const minute = Math.floor(at / 60_000) * 60_000;
+      comes.set(minute, (comes.get(minute) ?? 0) + (each.size - each.left));
+    }
+    const back = [...comes]
+      .sort(([a], [b]) => a - b)
+      .map(([at, credits]) => ({
+        at,
+        words: `${quotaWhen(at, now, zone, 'short')} +${creditText(credits)} (${String(Math.round((credits / total) * 100))} %)`,
+      }));
+    const percent = total === 0 ? undefined : Math.round((left / total) * 100);
+    kinds.push({
+      id,
+      label: LABELS[id],
+      unit: CREDIT_UNITS[id],
+      ...(total === 0 ? {} : { total, left: Math.round(left * 100) / 100, percent }),
+      ...(total === 0
+        ? {}
+        : {
+            line: `${creditText(left)} of ${creditText(total)} credit${total === 1 ? '' : 's'} left, ${String(percent)} %`,
+          }),
+      back,
+      notKnown,
+    });
+  }
+  return kinds;
+}
+
+/** "Size not known: 2 logins, counted apart", or nothing. */
+export const notKnownWords = (count: number): string | undefined =>
+  count === 0 ? undefined : `Size not known: ${String(count)} login${count === 1 ? '' : 's'}, counted apart`;
