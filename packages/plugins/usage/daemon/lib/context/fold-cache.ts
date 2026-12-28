@@ -13,6 +13,13 @@ interface Entry {
 
 /** Estimated JS heap, conservatively four times JSON characters (UTF-16 plus object/index overhead). */
 export const FOLD_CACHE_LIMITS = { count: 2_000, bytes: 128 * 1024 * 1024, perFold: 4 * 1024 * 1024 } as const;
+/** The limits of a cache of its own (the Insights index keeps a small one, so a recount never pushes a running ferret's fold out of the shared one). */
+export interface FoldCacheLimits {
+  readonly count: number;
+  readonly bytes: number;
+  readonly perFold: number;
+}
+export const INDEX_FOLD_LIMITS: FoldCacheLimits = { count: 8, bytes: 16 * 1024 * 1024, perFold: 4 * 1024 * 1024 };
 export const estimatedFoldBytes = (fold: FerretFold): number => 4 * JSON.stringify(fold).length;
 
 /**
@@ -52,6 +59,8 @@ export class MemoryFoldCache implements FoldStore {
   readonly #reading = new Set<string>();
   #bytes = 0;
 
+  constructor(private readonly limits: FoldCacheLimits = FOLD_CACHE_LIMITS) {}
+
   pin(ferret: string): () => void {
     this.#reading.add(ferret);
     return () => this.#reading.delete(ferret);
@@ -88,7 +97,7 @@ export class MemoryFoldCache implements FoldStore {
     this.#dropSnapshot(ferret);
     const bytes = 4 * JSON.stringify(value).length;
     this.#makeRoom(bytes, SNAPSHOT_LIMIT);
-    if (this.#snapshots.size >= SNAPSHOT_LIMIT || this.#bytes + bytes > FOLD_CACHE_LIMITS.bytes) return;
+    if (this.#snapshots.size >= SNAPSHOT_LIMIT || this.#bytes + bytes > this.limits.bytes) return;
     entry.snapshot = { key, value, bytes };
     this.#bytes += bytes;
     this.#snapshots.add(ferret);
@@ -104,7 +113,7 @@ export class MemoryFoldCache implements FoldStore {
   /** Drops the oldest snapshots until `bytes` more (and one more snapshot, under `count`) fit. */
   #makeRoom(bytes: number, count: number): void {
     for (const other of this.#snapshots) {
-      if (this.#snapshots.size < count && this.#bytes + bytes <= FOLD_CACHE_LIMITS.bytes) break;
+      if (this.#snapshots.size < count && this.#bytes + bytes <= this.limits.bytes) break;
       this.#dropSnapshot(other);
     }
   }
@@ -116,14 +125,14 @@ export class MemoryFoldCache implements FoldStore {
     // Nothing folded: it is the same fold, and what was made of it still stands (its key says if its place moved).
     const carried = !folded && prior?.fold === fold ? prior.snapshot : undefined;
     this.remove(ferret);
-    if (bytes > FOLD_CACHE_LIMITS.perFold) return false;
+    if (bytes > this.limits.perFold) return false;
     // A snapshot never costs a fold its place: the oldest snapshots go first, so the folds are kept as they were without any.
     this.#makeRoom(bytes, Number.POSITIVE_INFINITY);
     for (const [key] of this.#entries) {
-      if (this.#entries.size < FOLD_CACHE_LIMITS.count && this.#bytes + bytes <= FOLD_CACHE_LIMITS.bytes) break;
+      if (this.#entries.size < this.limits.count && this.#bytes + bytes <= this.limits.bytes) break;
       if (!this.#reading.has(key)) this.remove(key);
     }
-    if (this.#entries.size >= FOLD_CACHE_LIMITS.count || this.#bytes + bytes > FOLD_CACHE_LIMITS.bytes) return false;
+    if (this.#entries.size >= this.limits.count || this.#bytes + bytes > this.limits.bytes) return false;
     this.#entries.set(ferret, { fold, bytes, header, ...(carried === undefined ? {} : { snapshot: carried }) });
     this.#bytes += bytes + (carried?.bytes ?? 0);
     if (carried !== undefined) this.#snapshots.add(ferret);

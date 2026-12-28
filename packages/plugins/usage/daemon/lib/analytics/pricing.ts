@@ -47,6 +47,14 @@ export interface AnalyticsTokenUsage {
   readonly cacheWriteInputTokens: number | null | undefined;
   readonly cacheWrite5mInputTokens?: number | null;
   readonly cacheWrite1hInputTokens?: number | null;
+  /**
+   * What the session cost, priced request by request where Context's fold read it (so with the cache lifetime of every
+   * write), in USD micros; `null` when any request had no price (never a floor passed off as a total). Absent: price the token
+   * counts here, as a reader that states no per-request price must.
+   */
+  readonly costUsdMicros?: number | null;
+  /** The model a request ran on that has no price, and why, where the fold priced request by request and met one. */
+  readonly unpriced?: { readonly model: string; readonly reason: AnalyticsPricingUnknownReason };
   /** Gross output including any separately billed reasoning tokens. */
   readonly outputTokens: number | null | undefined;
   /**
@@ -127,6 +135,7 @@ export type AnalyticsPricingUnknownReason =
   | 'missing_anthropic_cache_write_split'
   | 'inconsistent_anthropic_cache_write_split'
   | 'missing_reasoning_rate'
+  | 'missing_cache_write_rate'
   | 'invalid_rate_table'
   | 'cost_out_of_range';
 

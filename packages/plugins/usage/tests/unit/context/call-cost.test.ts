@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { type PricedCall, priceCall } from '../../../daemon/lib/context/call-cost.ts';
+import {
+  isMissingPriceReason,
+  mostMendableWhy,
+  type PricedCall,
+  priceCall,
+  unpricedModelOf,
+} from '../../../daemon/lib/context/call-cost.ts';
 import { at, CATALOG, T0 } from '../../support/context-fixtures.ts';
 
 const base: PricedCall = {
@@ -153,5 +159,38 @@ describe('what one request cost, apart by what it was spent on', () => {
     expect(price).toMatchObject({
       parts: { cached: 300_000, written: 1_350_000, fresh: 3_000_000, output: 1_500_000 },
     });
+  });
+
+  test('names the reasons only a price edit can mend: the model or a rate is missing from the list', () => {
+    const unknownModel = priceCall({ ...base, model: 'not-on-the-list' }, CATALOG);
+    expect(isMissingPriceReason('why' in unknownModel ? unknownModel.why : undefined)).toBe(true);
+    expect(isMissingPriceReason('the catalog has no reasoning price for sonnet-x')).toBe(true);
+    expect(isMissingPriceReason('the lists state different prices for sonnet-x and its maker states none')).toBe(true);
+    // A transcript that cannot be priced for its own reasons, and no reason at all, are not a missing price.
+    expect(
+      isMissingPriceReason('the transcript does not split this call’s cache write into 5-minute and 1-hour parts'),
+    ).toBe(false);
+    expect(isMissingPriceReason('the request has no readable timestamp for price selection')).toBe(false);
+    expect(isMissingPriceReason(undefined)).toBe(false);
+  });
+
+  test('names the model that a missing price is about, from every sentence of its own, and none from the others', () => {
+    const unknown = priceCall({ ...base, model: 'mystery-1' }, CATALOG);
+    expect(unpricedModelOf('why' in unknown ? unknown.why : undefined)).toBe('mystery-1');
+    expect(unpricedModelOf('the catalog has no reasoning price for sonnet-x')).toBe('sonnet-x');
+    expect(unpricedModelOf('the catalog has no cache-write price for sonnet-x')).toBe('sonnet-x');
+    expect(unpricedModelOf('the lists state different prices for sonnet-x and its maker states none')).toBe('sonnet-x');
+    expect(unpricedModelOf('the request has no readable timestamp for price selection')).toBeUndefined();
+    expect(unpricedModelOf(undefined)).toBeUndefined();
+  });
+
+  test('names the reason a price edit can mend, whatever order the calls came in', () => {
+    const split = 'the transcript does not split this call’s cache write into 5-minute and 1-hour parts';
+    const missing = 'no price for claude-haiku-5-5 in the rate catalog at that time';
+    expect(mostMendableWhy([split, missing])).toBe(missing);
+    expect(mostMendableWhy([missing, split])).toBe(missing);
+    expect(mostMendableWhy([undefined, split])).toBe(split);
+    expect(mostMendableWhy([undefined])).toBeUndefined();
+    expect(mostMendableWhy([])).toBeUndefined();
   });
 });

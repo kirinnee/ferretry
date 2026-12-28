@@ -12,7 +12,14 @@
 // A daemon or session switch remounts the body (it is keyed), so a late answer for the previous session
 // lands in an unmounted instance and is never shown.
 
-import { type AnalyticsRawSession, type AnalyticsResponse, InsightsChanged } from '../../../contract/index.ts';
+import {
+  type AnalyticsRawSession,
+  type AnalyticsResponse,
+  costFloorReason,
+  costFloorSentence,
+  notCountedAgainLine,
+  InsightsChanged,
+} from '../../../contract/index.ts';
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -191,6 +198,10 @@ const readMoney = async (client: UsageClient, ferretId: string) => {
 
 const rawRows = (response: AnalyticsResponse): readonly AnalyticsRawSession[] =>
   response.kind === 'raw' ? response.results : [];
+
+/** The ids of the tree's rows that `mark` holds for. */
+const idsOf = (tree: AnalyticsResponse | undefined, mark: (row: AnalyticsRawSession) => boolean): ReadonlySet<string> =>
+  new Set((tree === undefined ? [] : rawRows(tree)).filter(mark).map(row => row.id));
 
 function SessionCostBody({
   connection,
@@ -405,11 +416,20 @@ function SessionCostBody({
           : sessionMoney(priced, sessionId, {
               ...(final || (cost !== undefined && cost !== priced && usable !== undefined)
                 ? {
-                    own: { micros: usable?.equivalentApiCostUsdMicros ?? null, floor: usable?.costFloor !== undefined },
+                    own:
+                      // Not counted again yet: the cost route's figure is the right one. One that KEEPS its older count is the best there is.
+                      waits(usable)
+                        ? { micros: null, floor: false }
+                        : {
+                            micros: usable?.equivalentApiCostUsdMicros ?? null,
+                            floor: usable !== undefined && costFloorReason(usable) !== undefined,
+                          },
                   }
                 : {}),
               previous: lastMicros.current,
               finalRows: below,
+              floorRows: idsOf(tree, row => costFloorReason(row) !== undefined),
+              oldRows: idsOf(tree, waits),
               unpricedRows,
               treeIncomplete: tree === undefined || (tree.kind === 'raw' && tree.truncated),
             });
@@ -601,6 +621,10 @@ function CostFigure({
   );
 }
 
+/** Whether a row still waits to be counted again; one that was tried and keeps its older count does not. */
+const waits = (row: Pick<AnalyticsRawSession, 'countedOldWay' | 'keepsOldPrice'> | undefined): boolean =>
+  row?.countedOldWay === true && row.keepsOldPrice !== true;
+
 /** A sum of money in words: "At least" when it leaves something out, "Not known yet" when no priced call stands behind it. */
 const moneyWords = (micros: number | null, floor: boolean, noPrice = false): string => {
   // A floor below one cent says nothing ("at least" can be much more): it is no figure. Calls with no price are said as that.
@@ -631,6 +655,8 @@ function SessionCostFigures({
   const childrenCount = money?.children ?? cost?.children ?? 0;
   const childrenPartial = money?.childrenPartial ?? cost?.childrenPartial ?? false;
   const unseen = money?.unseen ?? 0;
+  // Why this ferret's own ended cost is "at least" (which model has no price, a long prompt, a count that is not exact).
+  const floor = session === undefined || ownSo || own === null ? undefined : costFloorReason(session);
   const facts = [
     ...(session === undefined || session.contextEndPercent === null
       ? []
@@ -651,7 +677,7 @@ function SessionCostFigures({
                 ? live
                   ? 'Not known yet'
                   : 'No list price'
-                : formatUsd(own)
+                : moneyWords(own, floor !== undefined)
               : moneyWords(own, money.ownFloor, money.ownNoPrice)
           }
           note={
@@ -674,8 +700,10 @@ function SessionCostFigures({
           unpriced={money === undefined ? (cost?.unpriced ?? 0) : 0}
         />
       </div>
+      {/* The split is made from the rows: one still to be counted again would name dollars the figure above does not. */}
       {cost !== undefined &&
         cost.session.equivalentApiCostUsdMicros !== null &&
+        !waits(cost.session) &&
         (cool ? (
           <>
             <CostDonut
@@ -701,6 +729,16 @@ function SessionCostFigures({
           {ownSo
             ? 'This ferret is still running, so these figures grow. They are read again by themselves.'
             : 'A ferret under this one is still running, so the total grows. It is read again by itself.'}
+        </p>
+      )}
+      {session?.countedOldWay === true && !waits(session) && (
+        <p className="m-0 text-meta text-muted" data-cost-older="">
+          {notCountedAgainLine({ waiting: 0, kept: 1 })}
+        </p>
+      )}
+      {floor !== undefined && (
+        <p className="m-0 text-meta text-muted" data-cost-floor="">
+          {costFloorSentence(floor, { model: session?.pricingModel })}
         </p>
       )}
       {facts.length > 0 && <p className="m-0 text-meta text-muted">{facts.join(' · ')}</p>}
