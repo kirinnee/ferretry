@@ -213,7 +213,7 @@ interface OpenList {
   last: number;
 }
 /** A line that ends every list it does not stand inside of, with no empty line before it: a rule, a heading, a quote, the line under a table's head. */
-const ENDS_LISTS = /^(?:#{1,6}(?:[ \t]|$)|>|(?:[-*_][ \t]*){3,}$|[|:\-][|:\- \t]*[|:-]$)/u;
+const ENDS_LISTS = /^(?:#{1,6}(?:[ \t]|$)|>|(?:[-*_][ \t]*){3,}$|[|:-][|:\- \t]*[|:-]$)/u;
 
 /**
  * WHERE A LINE STANDS. Two readers do not always agree on where a list ends, and a line that is an item's words for one is code for the other. So every
@@ -299,6 +299,12 @@ export interface OpenedCode {
 }
 export interface WrittenLine {
   readonly text: string;
+  /** Which line of the text it was made of, from 0 on. */
+  readonly at: number;
+  /** The words behind the mark of the block that opens next, which stand above it. */
+  readonly names?: true;
+  /** On the line that opens a block: the words behind its mark, when that mark stands at the very edge of the page. */
+  readonly word?: string;
   readonly opens?: OpenedCode;
   readonly closes?: true;
 }
@@ -309,6 +315,8 @@ export interface WrittenLine {
  */
 export const writtenLines = (markdown: string, live: StaysLive = NOTHING): readonly WrittenLine[] => {
   const lines: WrittenLine[] = [];
+  let at = -1;
+  const push = (line: Omit<WrittenLine, 'at'>): void => void lines.push({ ...line, at });
   let open: (OpenedCode & { readonly indent: number }) | undefined;
   // The columns of the table the lines may be in, until an empty line ends it: the fewest that any line named.
   let columns = 0;
@@ -319,10 +327,12 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
   let last = '';
   let plain: string | undefined;
   for (const raw of markdown.split(/\r\n|\r|\n/u)) {
+    at += 1;
     const [, lead = '', mark = '', behind = ''] = FENCE.exec(raw) ?? [];
     const deep = /^(?: {4}| {0,3}\t)/u.test(raw) && raw.trim() !== '';
     if (inset && open !== undefined && !deep && raw.trim() !== '') {
-      lines.push({ text: open.mark, closes: true });
+      // It ended with the line before: this one is no part of it.
+      lines.push({ text: open.mark, at: at - 1, closes: true });
       open = undefined;
       inset = false;
     } else if (open === undefined && deep && fresh && lists.around(indentOf(raw)) === undefined) {
@@ -330,7 +340,7 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
       open = { mark: plain, line: plain, indent: 4 };
       inset = true;
       columns = 0;
-      lines.push({ text: plain, opens: open });
+      push({ text: plain, opens: open });
     }
     fresh = /^[ \t]*$/u.test(raw);
     const before = last;
@@ -343,18 +353,18 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
         mark[0] === open.mark[0] &&
         mark.length >= open.mark.length
       ) {
-        lines.push({ text: open.mark, closes: true });
+        push({ text: open.mark, closes: true });
         open = undefined;
-      } else lines.push({ text: everySignSeen(raw.replace(/^\s*/u, spaces => spaces.slice(open?.indent ?? 0))) });
+      } else push({ text: everySignSeen(raw.replace(/^\s*/u, spaces => spaces.slice(open?.indent ?? 0))) });
       continue;
     }
     if (mark !== '' && !(mark.startsWith('`') && behind.includes('`'))) {
       const words = behind.trim();
       const known = LANGUAGES.has(words.toLowerCase());
       const above = proseLine(nearItsMark(words), live);
-      if (words !== '' && !known) lines.push({ text: columns === 0 ? above : wholeRow(above, columns) });
+      if (words !== '' && !known) push({ text: columns === 0 ? above : wholeRow(above, columns), names: true });
       open = { mark, line: known ? mark + words : mark, indent: lead.length };
-      lines.push({ text: open.line, opens: open });
+      push({ text: open.line, opens: open, ...(lead === '' ? { word: words } : {}) });
       columns = 0;
       lists.end();
       continue;
@@ -362,7 +372,7 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
     if (fresh) {
       lists.empty();
       columns = 0;
-      lines.push({ text: '' });
+      push({ text: '' });
       continue;
     }
     const named = columnsOf(raw);
@@ -370,15 +380,15 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
     if (named === 0 && before.includes('|') && underAHead(raw)) {
       lists.empty();
       columns = 0;
-      lines.push({ text: '' });
+      push({ text: '' });
     }
     const { indent, counted } = lists.line(raw);
     const words = proseLine(nearItsMark(' '.repeat(indent) + raw.trimStart()), live);
     const text = counted ? words : words.replace(/^(\s*\d+)/u, '$1\\');
     if (named > 0) columns = columns === 0 ? named : Math.min(columns, named);
-    lines.push({ text: columns === 0 ? text : wholeRow(text, columns) });
+    push({ text: columns === 0 ? text : wholeRow(text, columns) });
   }
-  if (inset && open !== undefined) lines.push({ text: open.mark, closes: true });
+  if (inset && open !== undefined) push({ text: open.mark, closes: true });
   return lines;
 };
 

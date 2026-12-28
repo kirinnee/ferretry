@@ -450,3 +450,60 @@
   color: var(--err);
   font-size: var(--text-sm);
 }
+
+/* A drawing or a picture on a page of a design, and what stands behind it (page-body.tsx). */
+.fy-page-drawing,
+.fy-page-picture {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-xs);
+  margin: var(--gap-md) 0;
+}
+.fy-page-drawing > :first-child {
+  align-self: stretch;
+}
+.fy-page-picture > img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-control);
+}
+.fy-page-picture > p {
+  margin: 0;
+}
+.fy-page-picture__name,
+.fy-page-source__name {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-page-picture__path {
+  font-family: var(--font-mono);
+}
+.fy-page-source {
+  min-width: 0;
+  align-self: stretch;
+}
+/* A line cut off at the edge is not shown whole: the source goes on in the next line, never out of its box. */
+.fy-page-source :is(pre, pre *) {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+button.fy-page-source__name {
+  min-height: var(--control-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  button.fy-page-source__name {
+    min-height: 44px;
+  }
+}
