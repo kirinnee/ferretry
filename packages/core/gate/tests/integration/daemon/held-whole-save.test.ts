@@ -80,7 +80,7 @@ const LIMITS: Setup = {
  * its passkey enrolled over Access's real step-up service.
  */
 async function machine(setup: Setup = LIMITS) {
-  const access = fixture({ nowMs: NOW_MS, settings: {} });
+  const access = fixture({ window: { minutes: 0 }, nowMs: NOW_MS, settings: {} });
   const authenticator = await es256Authenticator();
   const caller = { device: phone, hostLocal: false };
   expect((await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId)).ok).toBe(true);
@@ -761,7 +761,7 @@ const NARROW = { terminal: { use: false } };
 
 /** Gate as the daemon builds it, `gate.yaml` in effect as GOOD and `onDisk` written over it by somebody else. */
 async function gateMachine(onDisk: string, seed: string | undefined = GOOD) {
-  const access = fixture({ nowMs: GATE_NOW_MS, settings: {} });
+  const access = fixture({ window: { minutes: 0 }, nowMs: GATE_NOW_MS, settings: {} });
   const fs = state.createMemoryHostFs();
   const make = () =>
     config.createConfigFiles({

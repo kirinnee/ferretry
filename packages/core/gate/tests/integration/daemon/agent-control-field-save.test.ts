@@ -67,7 +67,7 @@ interface Setup {
 /** One machine: the real writer holding `limits.yaml`, the owner's phone with a real passkey, and the other callers. */
 async function machine(setup: Setup = {}) {
   const seed = setup.seed ?? IN_EFFECT;
-  const access = fixture({ nowMs: NOW_MS, settings: {} });
+  const access = fixture({ window: { minutes: 0 }, nowMs: NOW_MS, settings: {} });
   const authenticator = await es256Authenticator();
   const caller = { device: phone, hostLocal: false };
   expect((await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId)).ok).toBe(true);
