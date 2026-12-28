@@ -7412,6 +7412,7 @@ int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.v
 int	5.5	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
 int	15.3	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/new-ferret-continue.visual.test.ts
+int	24.2	packages/plugins/conversation/tests/integration/app/picture-numbers.visual.test.ts
 int	0.3	packages/plugins/conversation/tests/integration/app/question-drawer.visual.test.ts
 int	1.2	packages/plugins/conversation/tests/integration/app/send-handover.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/vite-durian-child-environment.test.ts
