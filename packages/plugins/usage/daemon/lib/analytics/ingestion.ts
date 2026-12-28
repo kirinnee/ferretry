@@ -99,6 +99,11 @@ export interface AnalyticsIngestionParts {
    * propagates out of the pass rather than being caught and counted the way a single transcript read is.
    */
   readonly pricing: () => Promise<readonly AnalyticsPricingRate[]>;
+  /**
+   * Why a model has no list price, by model identity (its maker's own sentence), read with the catalog. A read that fails is an
+   * empty answer: the gap then says only that no price is listed, as it did before. Absent: no reasons.
+   */
+  readonly noPriceReasons?: () => Promise<ReadonlyMap<string, string>>;
   readonly clock: AnalyticsIngestClock;
   /** How many transcripts may be folded at once. Each read is bounded on its own; this bounds how
    *  many of those bounds are resident at the same instant. */
@@ -298,6 +303,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private admitted: ReadonlySet<string> = new Set();
   /** The catalog the last pass priced with: what "today's rates" means to a read between passes. */
   private catalog: readonly AnalyticsPricingRate[] | undefined;
+  /** The reasons models have no list price, read with that catalog. */
+  private noPrice: ReadonlyMap<string, string> | undefined;
 
   constructor(private readonly parts: AnalyticsIngestionParts) {}
 
@@ -412,7 +419,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       now,
       rows: this.parts.store
         .rows()
-        .map(row => withCostEvidence(row, this.catalog, now))
+        .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
         // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
         .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row)),
       status: {
@@ -478,6 +485,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private async sweep(): Promise<AnalyticsIngestSummary> {
     const catalog = await this.parts.pricing();
     this.catalog = catalog;
+    this.noPrice = await this.parts.noPriceReasons?.().catch(() => undefined);
     const pricingFingerprint = analyticsPricingCatalogFingerprint(catalog);
     const stored = this.parts.store.ingested();
     // The live list FIRST and the archive after: a session archived between the two reads is in the second, and one archived

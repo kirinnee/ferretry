@@ -47,7 +47,11 @@ import { JscStackSampler } from './adapters/performance/jsc-stack-sampler.ts';
 import { ProcessGauges } from './adapters/performance/process-gauges.ts';
 import { polledDirectoryLimitations } from './lib/performance/fallbacks.ts';
 import { ProfileStackSampling } from './lib/performance/stack-sampling.ts';
-import { effectiveAnalyticsPricing, modelCatalogPricingRates } from './lib/analytics/model-catalog-rates.ts';
+import {
+  effectiveAnalyticsPricing,
+  modelCatalogNoPriceReasons,
+  modelCatalogPricingRates,
+} from './lib/analytics/model-catalog-rates.ts';
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from './lib/analytics/ingestion.ts';
 import type { AnalyticsPricingRate } from './lib/analytics/pricing.ts';
 import { AnalyticsPricingService } from './lib/analytics/pricing-service.ts';
@@ -204,6 +208,7 @@ export default implementDaemon(manifest, {
       },
       store: opened.store,
       pricing: effectiveRates,
+      noPriceReasons: async () => modelCatalogNoPriceReasons(await needs.logins.modelPrices()),
       clock: { now: () => kernel.clock.now() },
       concurrency: 2,
       readsPerPass: 200,
