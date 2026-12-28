@@ -31,6 +31,9 @@ export const TOPIC_PREVIOUS = 'GET /v1/topics/:id/previous';
 /** One search over every task and agenda item (Conversation's; the index is Asks' and Board's own). */
 export const WORK_SEARCH = 'GET /v1/search';
 
+/** The talk of one item, read when History is opened (Asks'; `ItemTalkSchema` is its answer). */
+export const AGENDA_TALK = 'GET /v1/agendas/:id/talk';
+
 /** The version an agenda's last whole write replaced (Asks'). */
 export const AGENDA_PREVIOUS = 'GET /v1/agendas/:id/previous';
 
