@@ -667,7 +667,12 @@ export class BoardService {
    * `fy signal done` on the ferret's focus task (§3.1 item 5): the message as the ferret's note. A task finishes by its
    * stage, never by a ferret saying it is done. `null` when the session has no focus task here.
    */
-  async signalDone(ferret: string, message: string | undefined): Promise<SignalDoneOutcome | null> {
+  async signalDone(
+    ferret: string,
+    message: string | undefined,
+    /** Its ferret has to answer something first (`outgrown.ts`): the done is noted, and moves nothing. */
+    asked = false,
+  ): Promise<SignalDoneOutcome | null> {
     const machineId = this.requireMachine();
     const focus = await this.ports.focus.focusOf(ferret);
     if (focus === null || (focus.machineId !== undefined && focus.machineId !== machineId)) return null;
@@ -695,7 +700,7 @@ export class BoardService {
           noted.work.origin?.kind !== 'part' &&
           (answered.work.answer === undefined || (noted.assignee ?? noted.owner) !== ferret);
         const finished =
-          unseen || silent ? noted : doneSignalled(answered, context, this.ports.githubWatching?.() ?? true);
+          asked || unseen || silent ? noted : doneSignalled(answered, context, this.ports.githubWatching?.() ?? true);
         return { task: requireValidTask(finished), result: { task: finished } };
       });
       // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).

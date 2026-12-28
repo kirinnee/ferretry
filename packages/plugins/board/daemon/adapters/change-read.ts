@@ -11,6 +11,10 @@ const LOG_ENTRIES = 400;
 const MAX_COMMITS = 50;
 /** The most uncommitted files whose time is looked at. */
 const MAX_UNCOMMITTED = 200;
+/** The most NEW uncommitted files whose lines are counted, one git child each; the ones after them count as files with no lines. */
+const MAX_NEW_COUNTED = 20;
+/** How every size is read. */
+const SIZES = ['--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'] as const;
 
 const NUL = '\0';
 
@@ -95,12 +99,13 @@ class NotNow extends Error {}
 export class GitChangeRead {
   constructor(private readonly spawn: Pick<KernelPorts['spawn'], 'run'>) {}
 
-  /** The change in `folder` since `since` (an instant). `files` reaches the ferret's own folder, to look at the time of an edit. */
+  /** The change in `folder` since `since` (an instant). `files` reaches the ferret's own folder, to look at the time of an edit. `counted`: with the lines of what is not committed. */
   async read(
     folder: string,
     since: string,
     linked: readonly string[],
     files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    counted = false,
   ): Promise<RealChange> {
     const git = async (args: readonly string[]): Promise<string | undefined> => await this.git(folder, args);
     const start = Math.floor(Date.parse(since) / 1000);
@@ -116,8 +121,9 @@ export class GitChangeRead {
         return { kind: 'unread', lacks: 'log', why: 'the folder is not a working copy' };
       const prefix = ((await git(['rev-parse', '--show-prefix'])) ?? '').replace(/\n$/u, '');
       const uncommitted = await this.editedSince(git, files, prefix, start);
-      if ((await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) === undefined)
-        return { kind: 'read', commits: [], files: [], uncommitted, others: [] };
+      const begun = (await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) !== undefined;
+      const loose = counted ? { loose: await this.looseSizes(folder, prefix, uncommitted, begun) } : {};
+      if (!begun) return { kind: 'read', commits: [], files: [], uncommitted, ...loose, others: [] };
       const log = parseLog(
         (await git([
           ...['log', '-g', `-n${String(LOG_ENTRIES)}`, '--date=unix'],
@@ -146,6 +152,7 @@ export class GitChangeRead {
         commits,
         files: await this.sizes(git, commits),
         uncommitted,
+        ...loose,
         others: named.length === 0 ? [] : own.filter(sha => !named.includes(sha)),
       };
     } catch (error) {
@@ -198,16 +205,38 @@ export class GitChangeRead {
     const [first] = commits;
     const last = commits.at(-1);
     if (first === undefined || last === undefined) return [];
-    const options = ['--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'];
     const between = (await git(['rev-list', '--reverse', `${first}^..${last}`, '--']))?.trim().split('\n') ?? [];
     if (between.length === commits.length && between.every(sha => commits.includes(sha))) {
-      const whole = await git(['diff', ...options, `${first}^`, last, '--']);
+      const whole = await git(['diff', ...SIZES, `${first}^`, last, '--']);
       if (whole !== undefined) return parseNumstat(whole);
     }
     const lists: (readonly ChangedFile[])[] = [];
-    for (const sha of commits)
-      lists.push(parseNumstat((await git(['show', '--format=', ...options, sha, '--'])) ?? ''));
+    for (const sha of commits) lists.push(parseNumstat((await git(['show', '--format=', ...SIZES, sha, '--'])) ?? ''));
     return together(lists);
+  }
+
+  /** The lines of the files that are in no commit: what git knows against the last commit, a new one against nothing. */
+  private async looseSizes(
+    folder: string,
+    prefix: string,
+    uncommitted: readonly string[],
+    begun: boolean,
+  ): Promise<readonly ChangedFile[]> {
+    const wanted = uncommitted.filter(path => !path.endsWith('/'));
+    const text = begun && wanted.length > 0 ? await this.git(folder, ['diff', ...SIZES, 'HEAD', '--']) : '';
+    if (text === undefined) throw new NotNow('git could not count what is not committed');
+    const known = parseNumstat(text).filter(file => wanted.includes(file.path));
+    const fresh = wanted.filter(path => !known.some(file => file.path === path));
+    const news: ChangedFile[] = [];
+    for (const [at, path] of fresh.entries()) {
+      // Two files that differ are exit 1, which is the answer here.
+      const own =
+        at < MAX_NEW_COUNTED
+          ? await this.run(folder, ['diff', '--no-index', ...SIZES, '--', '/dev/null', path.slice(prefix.length)])
+          : undefined;
+      news.push({ path, lines: own === undefined ? 0 : (parseNumstat(own.stdout)[0]?.lines ?? 0) });
+    }
+    return [...known, ...news];
   }
 
   /** The files that are in no commit and were written since `start`; one outside the ferret's own folder has no time to look at. */
