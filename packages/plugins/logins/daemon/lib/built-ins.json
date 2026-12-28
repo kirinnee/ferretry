@@ -140,7 +140,7 @@
       "docs": "https://learn.chatgpt.com/docs/models",
       "verified": "2026-10-18",
       "unverified": [
-        "GPT-6 requests over 272K input tokens (cache included) cost more, and the live session cost prices each request at its tier (longContext below). Insights still prices a whole session at the short-context rate, so a long-context session is under-counted THERE."
+        "GPT-6 requests over 272K input tokens (cache included) cost more, and the live session cost prices each request at its tier (longContext below). Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least."
       ],
       "customIds": false,
       "codex": {
@@ -1696,7 +1696,7 @@
         "Google does not rank the Gemini 4 family, so each model's tier and the default follow its list price (https://ai.google.dev/gemini-api/docs/pricing); a person's own file can re-rank them.",
         "No reasoning effort is listed: the API takes a thinking budget or level per model, which this catalog does not model yet.",
         "Prices are the Gemini API standard (paid tier) list prices read 2026-12-26; a model the price page does not list says why in \"noPrice\". Gemini 4 models: Google charges no cache write until 2027-01-12 (then 1.25x the input price), caching is implicit only. Gemini 3.8 Flash and 3.5 Flash-Lite: Google takes a price for keeping a cache by the hour, which is not counted here.",
-        "Gemini 3.8 Flash carries both prices Google states: introductory through 2026-12-31, the list price from 2027-01-01 (days read as UTC; Google does not name a zone). A session is priced at the one in force on the day it ran.",
+        "Gemini 3.8 Flash carries both prices Google states: introductory through 2026-12-31, the list price from 2027-01-01 (days read as UTC; Google does not name a zone). A session is priced at the one in force the day it started; a session that ran across 2027-01-01 is priced at the lower of the two and says at least.",
         "Ids were read on the Gemini API models page and cross-checked against models.dev (provider google), 2026-11-23."
       ],
       "customIds": true,
@@ -1874,6 +1874,7 @@
       "unverified": [
         "Which of these a person can use depends on their Copilot plan and their organization's policy; Copilot's own list is the final word.",
         "Each tier and the default follow list price; Copilot does not rank its models.",
+        "GPT-6 requests over 272K input tokens cost more (longContext in the OpenAI catalog); Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least.",
         "No reasoning effort is listed here (`copilot --effort` takes its own levels per model). Copilot bills premium requests, not tokens, so a model here is priced at its maker list price (the same model in the own catalog of the maker) and that price is a value, not a bill; only gpt-6.1-terra, which no maker catalog here lists, carries its own; its cache-write price is the 30-minute one (OpenAI also lists a 12-hour write at 2.50, long prompts 5.00).",
         "Ids were read from models.dev (provider github-copilot) and each name was found on GitHub's supported-models page, 2026-11-23; models that models.dev marks as going away are left out."
       ],
@@ -2013,7 +2014,7 @@
       "unverified": [
         "xAI does not rank its models, so each tier and the default follow list price and release order; a person's own file can re-rank them.",
         "No reasoning effort is listed: xAI's reasoning controls differ by model and are not modelled here yet.",
-        "Prices are xAI's list prices read 2026-12-26 (docs.x.ai/developers/pricing); a prompt of 200,000 tokens or more is priced whole at the higher rate (longContext above 199999).",
+        "Prices are xAI's list prices read 2026-12-26 (docs.x.ai/developers/pricing); a prompt of 200,000 tokens or more is priced whole at the higher rate (longContext above 199999). The live session cost prices each request at its tier; Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least.",
         "Ids were read on xAI's models page and cross-checked against models.dev (provider xai), 2026-11-23."
       ],
       "customIds": true,

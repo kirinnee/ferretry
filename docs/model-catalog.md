@@ -457,7 +457,9 @@ price:
 ```
 
 The live session cost (Usage, `GET /v1/usage/cost`) prices each call at its own tier. Insights prices a whole session, so it still uses the short
-rates and a long-context session is under-counted THERE (the catalog's `unverified:` says so). Not for Anthropic, whose cache writes are priced by lifetime.
+rates, so a finished session whose prompts could hold a long request is under-counted THERE (the catalog's `unverified:` says so) and
+says "at least": the row carries `costFloor: long_prompt` and a total that holds one is shown with `≥`. A price that changed while a
+session ran is the same: the lower price stands and the row says `price_changed`. Not for Anthropic, whose cache writes are priced by lifetime.
 
 **Every shipped model is priced, or says why not in one sentence.** A model with no list price carries `noPrice:` (a person reads it:
 `gpt-oss` on Ollama "runs on your own computer"; Kiro Auto "bills credits"; a Mistral `-latest` alias "moves to the newest model"),

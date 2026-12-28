@@ -12,6 +12,7 @@ import {
   type AnalyticsMetric,
   type AnalyticsResponse,
   analyticsMetricValue,
+  costFloorSentence,
 } from '../../../contract/index.ts';
 import { ArrowDown, ArrowDownUp, ArrowUp } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -21,6 +22,7 @@ import {
   type AnalyticsCostGaps,
   costGapEntries,
   costGapReason,
+  floorLabel,
   sumCostGaps,
   unpricedLabel,
 } from './analytics-cost-gaps.ts';
@@ -57,6 +59,8 @@ export interface AnalyticsTableRow {
   readonly costNowDollars: AnalyticsMeasure;
   /** Why some sessions have no cost, counted by reason; absent when every session has one. */
   readonly costGaps?: AnalyticsCostGaps | undefined;
+  /** Why some sessions' costs are floors (at least that much), counted by reason; absent when every cost is exact. */
+  readonly costFloors?: AnalyticsCostGaps | undefined;
   /** The selected metric in its own unit (dollars, seconds, a count); unknown when none is selected. */
   readonly metric: AnalyticsMeasure;
 }
@@ -164,6 +168,7 @@ export const analyticsTableRows = (
     costNow: result.equivalentApiCostCurrentUsdMicros ?? UNKNOWN_MEASURE,
     costNowDollars: analyticsMetricMeasure(result, 'cost_now_usd'),
     costGaps: result.costGaps,
+    costFloors: result.costFloors,
     metric: metric ? analyticsMetricMeasure(result, metric) : UNKNOWN_MEASURE,
   }));
 
@@ -222,10 +227,13 @@ export const analyticsTotalRow = (rows: readonly AnalyticsTableRow[]): Analytics
   costNow: sumMeasures(rows.map(row => row.costNow)),
   costNowDollars: sumMeasures(rows.map(row => row.costNowDollars)),
   costGaps: sumCostGaps(rows.map(row => row.costGaps)),
+  costFloors: sumCostGaps(rows.map(row => row.costFloors)),
   metric: sumMeasures(rows.map(row => row.metric)),
 });
 
-const lowerBound = (measure: AnalyticsMeasure): string => (measure.known < measure.total ? '≥ ' : '');
+/** "≥ " before a figure that is short: a session in it has no cost, or its cost is a floor (`floors`). */
+const lowerBound = (measure: AnalyticsMeasure, floors?: AnalyticsCostGaps): string =>
+  measure.known < measure.total || floorLabel(floors) !== undefined ? '≥ ' : '';
 
 /** The figure to print: the group's value, or the lower bound its stated sessions add up to. */
 const shownValue = (measure: AnalyticsMeasure | undefined): number | null => sortableValue(measure);
@@ -244,11 +252,11 @@ export const formatUsdMicros = (value: bigint): string => {
   return `${sign}$${whole.toLocaleString('en-US')}.${fraction}`;
 };
 
-export const formatEquivalentCost = (measure: AnalyticsMeasure | undefined): string => {
+export const formatEquivalentCost = (measure: AnalyticsMeasure | undefined, floors?: AnalyticsCostGaps): string => {
   const value = shownValue(measure);
   return value === null || measure === undefined
     ? 'No list price'
-    : `${lowerBound(measure)}${formatUsdMicros(BigInt(Math.round(value)))}`;
+    : `${lowerBound(measure, floors)}${formatUsdMicros(BigInt(Math.round(value)))}`;
 };
 
 export const coverageNote = (measure: AnalyticsMeasure | undefined): string | undefined => {
@@ -320,11 +328,16 @@ export const formatDurationSeconds = (seconds: number): string => {
 };
 
 /** A metric's value in its own unit; the gap is worded per metric, never a zero. */
-export const formatMetricMeasure = (metric: AnalyticsMetric, measure: AnalyticsMeasure): string => {
+export const formatMetricMeasure = (
+  metric: AnalyticsMetric,
+  measure: AnalyticsMeasure,
+  floors?: AnalyticsCostGaps,
+): string => {
   const isCost = metric === 'cost_usd' || metric === 'cost_now_usd';
   const value = shownValue(measure);
   if (value === null) return isCost ? 'No list price' : 'Unknown';
-  const bound = lowerBound(measure);
+  // Only the price a session was charged at can be a floor; "today's price" of the same tokens is a plain sum.
+  const bound = lowerBound(measure, metric === 'cost_usd' ? floors : undefined);
   // The metric column is read, not audited: to the cent, as every other cost on the page.
   if (isCost) return `${bound}${formatDollars(value)}`;
   if (metric.startsWith('duration_')) return `${bound}${formatDurationSeconds(value)}`;
@@ -341,20 +354,47 @@ function MetricCell({
   metric,
   measure,
   gaps,
+  floors,
 }: {
   readonly metric: AnalyticsMetric;
   readonly measure: AnalyticsMeasure;
   readonly gaps?: AnalyticsCostGaps | undefined;
+  readonly floors?: AnalyticsCostGaps | undefined;
 }) {
   const note = gaps ? undefined : metricCoverageNote(metric, measure);
   return (
     <td className="whitespace-nowrap px-cell-x py-row-y text-right font-mono tabular-nums text-fg">
       <span className={shownValue(measure) === null ? 'text-muted' : 'font-semibold'}>
-        {formatMetricMeasure(metric, measure)}
+        {formatMetricMeasure(metric, measure, floors)}
       </span>
       {note && <span className="ml-1 text-2xs text-faint">{note}</span>}
       <UnpricedReasons gaps={gaps} />
+      <FloorReasons floors={metric === 'cost_usd' ? floors : undefined} />
     </td>
+  );
+}
+
+/** "3 at least", openable: why those sessions' costs are floors (a request over the long-prompt size, a price that changed). */
+function FloorReasons({
+  floors,
+  className,
+}: {
+  readonly floors: AnalyticsCostGaps | undefined;
+  readonly className?: string;
+}) {
+  const label = floorLabel(floors);
+  if (label === undefined || floors === undefined) return null;
+  return (
+    <details className={cn('text-2xs text-faint', className)} data-analytics-floors="">
+      <summary className="cursor-pointer select-none">{label}</summary>
+      <ul className="m-0 list-none p-0">
+        {costGapEntries(floors).map(([reason, count]) => (
+          <li key={reason}>
+            {NUMBER_FORMAT.format(count)} · {costFloorSentence(reason)}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -386,16 +426,18 @@ function MeasureCell({
   measure,
   cost = false,
   gaps,
+  floors,
 }: {
   readonly measure: AnalyticsMeasure;
   readonly cost?: boolean;
   readonly gaps?: AnalyticsCostGaps | undefined;
+  readonly floors?: AnalyticsCostGaps | undefined;
 }) {
   const coverage = coverageNote(measure);
   return (
     <td className="whitespace-nowrap px-cell-x py-row-y text-right font-mono tabular-nums text-fg">
       <span className={cost && shownValue(measure) !== null ? 'font-semibold' : undefined}>
-        {cost ? formatEquivalentCost(measure) : formatTokenMeasure(measure)}
+        {cost ? formatEquivalentCost(measure, floors) : formatTokenMeasure(measure)}
       </span>
       {coverage && !gaps && (
         <span className="ml-1 text-2xs text-faint" title={`counted for ${coverage} sessions`}>
@@ -403,6 +445,7 @@ function MeasureCell({
         </span>
       )}
       <UnpricedReasons gaps={gaps} />
+      <FloorReasons floors={floors} />
     </td>
   );
 }
@@ -450,6 +493,7 @@ function Row({
               metric={metric}
               measure={row.metric}
               gaps={isCostMetric(metric) ? row.costGaps : undefined}
+              floors={row.costFloors}
             />
           );
         return (
@@ -458,6 +502,7 @@ function Row({
             measure={row[column.key]}
             cost={column.key === 'cost' || column.key === 'costNow'}
             gaps={column.key === 'cost' ? row.costGaps : undefined}
+            floors={column.key === 'cost' ? row.costFloors : undefined}
           />
         );
       })}
@@ -494,7 +539,9 @@ function AnalyticsResultList({
               )}
             >
               <span className="min-w-0 break-words text-fg">{row.group}</span>
-              <span className="mono text-right tabular-nums text-fg">{formatMetricMeasure(metric, row.metric)}</span>
+              <span className="mono text-right tabular-nums text-fg">
+                {formatMetricMeasure(metric, row.metric, row.costFloors)}
+              </span>
               <span className="text-2xs text-muted">
                 {NUMBER_FORMAT.format(row.sessions)} session{row.sessions === 1 ? '' : 's'}
                 {metric === 'cost_usd' ? ` · ${formatTokenMeasure(row.total)} tokens` : ''}
@@ -510,6 +557,7 @@ function AnalyticsResultList({
                 </span>
               )}
               {isCostMetric(metric) && <UnpricedReasons gaps={row.costGaps} className="col-span-2" />}
+              {metric === 'cost_usd' && <FloorReasons floors={row.costFloors} className="col-span-2" />}
             </li>
           );
         })}
@@ -532,7 +580,9 @@ function AnalyticsResultList({
           >
             <span className="min-w-0 break-words text-fg">{row.group}</span>
             {cost ? (
-              <span className="mono text-right tabular-nums text-fg">{formatEquivalentCost(row.cost)}</span>
+              <span className="mono text-right tabular-nums text-fg">
+                {formatEquivalentCost(row.cost, row.costFloors)}
+              </span>
             ) : (
               <span />
             )}
@@ -550,6 +600,7 @@ function AnalyticsResultList({
               <span />
             )}
             {cost && <UnpricedReasons gaps={row.costGaps} className="col-span-2" />}
+            {cost && <FloorReasons floors={row.costFloors} className="col-span-2" />}
           </li>
         );
       })}

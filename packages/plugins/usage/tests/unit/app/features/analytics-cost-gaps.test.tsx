@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { AnalyticsAggregateResult, AnalyticsMeasure } from '../../../../contract/index.ts';
-import { costGapReason, unpricedLabel } from '../../../../app/features/analytics/analytics-cost-gaps.ts';
+import { costGapReason, floorLabel, unpricedLabel } from '../../../../app/features/analytics/analytics-cost-gaps.ts';
 import {
   type AnalyticsAggregateResponse,
   AnalyticsResultTable,
@@ -119,6 +119,39 @@ describe('a cost that some sessions could not state', () => {
     expect(unpricedLabel({ transcript_unresolved: 6, missing_pricing_model: 4 })).toBe('10 without a cost');
     expect(unpricedLabel({ unknown: 1 })).toBe('1 without a cost');
     expect(unpricedLabel(undefined)).toBeUndefined();
+  });
+});
+
+describe('a cost that is only a floor', () => {
+  // 3 of the 4 sessions of this group could hold a request over the long-prompt size (invented figures: $2.00 in all).
+  const floored = { ...sonnet, costFloors: { long_prompt: 3 } };
+
+  it('prints "≥" before the figure, in the cost column and the value column, and not before the tokens', () => {
+    expect(formatEquivalentCost(measure(2_000_000), { long_prompt: 3 })).toBe('≥ $2.00');
+    expect(formatMetricMeasure('cost_usd', measure(2), { long_prompt: 3 })).toBe('≥ $2.00');
+    expect(formatEquivalentCost(measure(2_000_000))).toBe('$2.00');
+    // What the same tokens cost TODAY is one price times the tokens: a floor of the first says nothing about it.
+    expect(formatMetricMeasure('cost_now_usd', measure(2.5), { long_prompt: 3 })).toBe('$2.50');
+    expect(formatTokenMeasure(measure(1_000))).toBe('1,000');
+  });
+
+  it('counts the floors in a label and adds them into the total', () => {
+    expect(floorLabel({ long_prompt: 3, price_changed: 1 })).toBe('4 at least');
+    expect(floorLabel(undefined)).toBeUndefined();
+    const total = analyticsTotalRow(analyticsTableRows(response([floored, sonnet, opus])));
+    expect(total.costFloors).toEqual({ long_prompt: 3 });
+    expect(
+      formatEquivalentCost(analyticsTotalRow(analyticsTableRows(response([floored]))).cost, { long_prompt: 3 }),
+    ).toBe('≥ $2.00');
+  });
+
+  it('says why in the ledger, on desktop and phone, and says nothing for a group of exact costs', () => {
+    const text = textOf(render(<AnalyticsResultTable response={response([floored])} today="2026-10-31" />).toJSON());
+    expect(text).toContain('≥ $2.00');
+    expect(text).toContain('3 at least');
+    expect(text).toContain('A request may have gone over the long-prompt size');
+    const exact = textOf(render(<AnalyticsResultTable response={response([sonnet])} today="2026-10-31" />).toJSON());
+    expect(exact).not.toContain('at least');
   });
 });
 

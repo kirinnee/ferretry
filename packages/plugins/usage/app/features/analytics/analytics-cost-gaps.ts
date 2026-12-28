@@ -16,6 +16,12 @@ export const unpricedLabel = (gaps: AnalyticsCostGaps | undefined): string | und
   return count === 0 ? undefined : `${count} without a cost`;
 };
 
+/** "3 at least", or nothing when every cost is exact. The reasons open under it, each a sentence. */
+export const floorLabel = (floors: AnalyticsCostGaps | undefined): string | undefined => {
+  const count = Object.values(floors ?? {}).reduce((sum, n) => sum + n, 0);
+  return count === 0 ? undefined : `${count} at least`;
+};
+
 /** Reasons biggest first, so the one that matters most is read first. */
 export const costGapEntries = (gaps: AnalyticsCostGaps): readonly (readonly [string, number])[] =>
   Object.entries(gaps).sort(([a, x], [b, y]) => y - x || a.localeCompare(b));

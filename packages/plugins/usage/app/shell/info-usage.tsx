@@ -16,6 +16,7 @@ import {
   type AnalyticsRawSession,
   type CostFigure,
   figureKind,
+  costFloorSentence,
   costOfLoginWords,
   partlyRead,
   sessionsMissing,
@@ -392,8 +393,15 @@ export function FerretUsageInfoPanel({
               </Muted>
             ) : (
               <>
-                {costOfLoginWords(formatUsd(row.equivalentApiCostUsdMicros), quota?.billing, row.harness)}
+                {costOfLoginWords(
+                  `${row.costFloor === undefined ? '' : 'at least '}${formatUsd(row.equivalentApiCostUsdMicros)}`,
+                  quota?.billing,
+                  row.harness,
+                )}
                 <Muted>this ferret</Muted>
+                {row.costFloor === undefined ? null : (
+                  <Muted>{costFloorSentence(row.costFloor, { model: row.pricingModel })}</Muted>
+                )}
               </>
             )}
           </Row>

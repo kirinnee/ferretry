@@ -70,6 +70,22 @@ export function costGapSentence(reason: string, about: CostGapAbout = {}): strin
 }
 
 /**
+ * Why a session's cost is "at least" (`AnalyticsRawSession.costFloor`), in a sentence a person can act on; `model` is its name. An
+ * unknown reason is shown as itself. Never empty.
+ */
+export function costFloorSentence(reason: string, about: CostGapAbout = {}): string {
+  const model = named(about.model);
+  switch (reason) {
+    case 'long_prompt':
+      return `A request may have gone over the long-prompt size of ${model}, where the whole request costs more: at least this much`;
+    case 'price_changed':
+      return `The price of ${model} changed while this ran, and the lower price is counted: at least this much`;
+    default:
+      return `${reason.replaceAll('_', ' ')}: at least this much`;
+  }
+}
+
+/**
  * A cost on a login that is NOT billed per token (a plan, or Copilot's premium requests) as what it is: a VALUE at list price, never a
  * bill. `usd` is the amount already written ("$4.10"). Copilot adds what it does count, so the number is not mistaken for its bill.
  */

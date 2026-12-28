@@ -5,7 +5,7 @@ verified: '2026-11-23'
 unverified:
   - "xAI does not rank its models, so each tier and the default follow list price and release order; a person's own file can re-rank them."
   - "No reasoning effort is listed: xAI's reasoning controls differ by model and are not modelled here yet."
-  - "Prices are xAI's list prices read 2026-12-26 (docs.x.ai/developers/pricing); a prompt of 200,000 tokens or more is priced whole at the higher rate (longContext above 199999)."
+  - "Prices are xAI's list prices read 2026-12-26 (docs.x.ai/developers/pricing); a prompt of 200,000 tokens or more is priced whole at the higher rate (longContext above 199999). The live session cost prices each request at its tier; Insights prices a whole session at the short-context rate, so a finished long-context session is under-counted THERE and says at least."
   - "Ids were read on xAI's models page and cross-checked against models.dev (provider xai), 2026-11-23."
 customIds: true
 opencode:
