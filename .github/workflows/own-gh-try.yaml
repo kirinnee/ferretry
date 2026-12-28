@@ -1,0 +1,39 @@
+name: Own gh, one try
+on:
+  push:
+    branches: ['try/own-gh-*']
+permissions:
+  contents: read
+jobs:
+  try:
+    name: Own gh on ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04-arm, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    env:
+      FY_MODEL_CATALOG: 'off'
+      FY_LOCAL_MODELS: 'off'
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      FY_UPDATE_CHECK: 'off'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: A computer without gh
+        run: |
+          uname -sm
+          for p in /usr/bin/gh /opt/homebrew/bin/gh /usr/local/bin/gh /home/linuxbrew/.linuxbrew/bin/gh; do if [ -e "$p" ]; then echo "removing $p"; sudo rm -f "$p"; fi; done
+      - uses: ./.github/actions/install-nix
+      - run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: Own gh on the real disk
+        run: ./scripts/ci/in-devshell.sh bun test --config=bunfig.int.toml --timeout 120000 packages/plugins/git-accounts/tests/integration/daemon/own-gh-real.test.ts packages/plugins/git-accounts/tests/integration/daemon/gh-own-nix-real.test.ts
+      - name: The journey without a line
+        if: always()
+        run: ./scripts/ci/in-devshell.sh bun test --config=bunfig.sit.toml --timeout 240000 packages/plugins/git-accounts/tests/sit
+      - name: The true download, a fresh home
+        if: always()
+        run: ./scripts/ci/in-devshell.sh bun test --config=bunfig.realworld.toml --timeout 240000 packages/plugins/git-accounts/tests/realworld
