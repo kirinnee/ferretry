@@ -111,6 +111,7 @@ export {
   useOverlayOwnChat,
   useOverlayRoute,
   useOwnOverlayHead,
+  PageCoveredProvider,
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';

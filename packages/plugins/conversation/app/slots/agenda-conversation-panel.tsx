@@ -4,12 +4,18 @@
  * the ask, as today's ask page did — the conversation ALONE (`embedded`): not the ferret's toolbar or side panels
  * (terminals, browser, files, Warden…), so viewing an item opens no terminal and asks for no passkey. Conversation imports nothing of Agenda's (Agenda already uses Conversation), so the
  * two props are narrowed here.
+ *
+ * OVER ITS OWN FERRET'S CHAT the box is drawn at the foot of that chat, in the place the chat lends (`item-box.ts`), so the page has one message box.
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { ChatScreen } from '../chat/chat-screen.tsx';
+import { itemBoxKey, nameItemBox, setBoxTo, takeItemBox, useItemBox } from '../chat/item-box.ts';
 import type { AskReply } from '../chat/session-chat-page.tsx';
+import { useOverItsChat } from '../composer/item-sign.tsx';
+import { useConversationDaemon } from '../client.ts';
 
 /**
  * What the slot's page hands its panels: the ferret whose conversation it is, and the ask open above it — and, when the
@@ -46,8 +52,43 @@ export function isAgendaConversationProps(props: unknown): props is AgendaConver
   return typeof candidate['ferret'] === 'string' && typeof candidate['ask'] === 'string';
 }
 
+/** The place of the box at the foot of the item's own chat, and what goes with it; nothing where the item stands over another page. */
+function useOneBox({ ferret, ask, topic, asked }: AgendaConversationProps) {
+  const daemon = useConversationDaemon() ?? '';
+  const key = itemBoxKey(daemon, ferret);
+  const box = useItemBox(key);
+  const place = useOverItsChat(daemon, ferret) ? box.place : undefined;
+  const here = place !== undefined;
+  const title = typeof topic === 'string' && topic.trim() !== '' ? topic : `^${ask}`;
+  useLayoutEffect(() => (here ? takeItemBox(key, ask) : undefined), [here, key, ask]);
+  useLayoutEffect(() => {
+    if (here) nameItemBox(key, ask, title);
+  }, [here, key, ask, title]);
+  // A part of the item was asked about: the question stands in the item's box, so that one comes back.
+  const last = useRef(asked);
+  useEffect(() => {
+    if (last.current === asked) return;
+    last.current = asked;
+    setBoxTo(key, 'item');
+  }, [asked, key]);
+  const away = here && box.item?.id === ask && box.to === 'chat';
+  return useMemo(
+    () =>
+      place === undefined
+        ? undefined
+        : { place, oneBox: { away, toChat: () => setBoxTo(key, 'chat'), toItem: () => setBoxTo(key, 'item') } },
+    [place, away, key],
+  );
+}
+
 export function AgendaConversationPanel(props: PanelProps): ReactNode {
   if (!isAgendaConversationProps(props) || props.ferret.trim() === '') return null;
+  // A box per item: the words of the one before are kept with it the moment the next one comes.
+  return <ItemConversation key={props.ask} {...props} />;
+}
+
+function ItemConversation(props: AgendaConversationProps): ReactNode {
+  const shared = useOneBox(props);
   const {
     ask,
     topic,
@@ -63,7 +104,7 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
     closed,
     fields,
   } = props;
-  return (
+  const screen = (
     <ChatScreen
       ask={{
         id: ask,
@@ -79,9 +120,11 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
         ...(typeof asked === 'number' ? { asked } : {}),
         ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
         ...(closed === true ? { closed } : {}),
+        ...(shared === undefined ? {} : { oneBox: shared.oneBox }),
       }}
       embedded
       params={{ ferret: props.ferret }}
     />
   );
+  return shared === undefined ? screen : createPortal(screen, shared.place);
 }

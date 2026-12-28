@@ -429,6 +429,8 @@ export function AskPage({
   const extras = () => (subject?.raisedBy === 'agent' && ferret !== undefined ? composer()?.extras?.() : undefined);
   /** Why what stands in the box beside the words cannot go with an answer now, in one sentence; nothing when it can. */
   const heldBack = (): string | undefined => {
+    const unseen = composer()?.unseen?.();
+    if (unseen !== undefined) return unseen;
     if (composer()?.holdsMore?.() !== true) return undefined;
     const more = extras();
     return more === undefined ? HOLDS_MORE : 'wait' in more ? more.wait : undefined;
@@ -713,6 +715,11 @@ export function AskPage({
   };
   /** Change on the Board's question: the box opens in place; the words already in the message box move into it, and no question comes. */
   const openChange = (): void => {
+    const unseen = composer()?.unseen?.();
+    if (unseen !== undefined) {
+      setHint(unseen);
+      return;
+    }
     if (composer()?.holdsMore?.() === true) {
       setHint(HOLDS_MORE);
       return;

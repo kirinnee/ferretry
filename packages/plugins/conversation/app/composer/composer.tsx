@@ -31,6 +31,7 @@ import { Button, escapeCloses, readInputModality, Spinner, useInputModality, use
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
@@ -193,6 +194,12 @@ export interface ComposerProps {
   readonly draftSlot?: string;
   /** The whole title of the item these words answer: the box wears the item's sign (item-sign.tsx). */
   readonly answering?: string;
+  /**
+   * This box is not the one on the screen (the words go to the chat now, `chat/item-box.ts`). What stands in it never goes with an answer unseen:
+   * the press brings the box back (`onWanted`) and says so, and the next press sends it.
+   */
+  readonly outOfSight?: boolean | undefined;
+  readonly onWanted?: (() => void) | undefined;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
   /**
@@ -494,6 +501,8 @@ export function Composer({
   draftStore = documentDraftStore,
   draftSlot,
   answering,
+  outOfSight = false,
+  onWanted,
   account,
   onSent,
   onSending,
@@ -842,6 +851,19 @@ export function Composer({
   useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || extras.holds));
 
   const appNote = useAppDraftNote(draft, setDraft);
+  const sight = useRef({ away: false, wanted: onWanted });
+  sight.current = { away: outOfSight, wanted: onWanted };
+  const target = useMemo(
+    () => ({
+      ...extras.target,
+      unseen: () => {
+        if (!sight.current.away || (draftRef.current.trim() === '' && !extras.target.holdsMore())) return undefined;
+        sight.current.wanted?.();
+        return 'You wrote something for this item. It is in the box again: press once more to send both.';
+      },
+    }),
+    [extras.target],
+  );
 
   // The quote target for its own (daemon, session): two panes can belong to different daemons, so quoting never takes "whatever is visible".
   useEffect(
@@ -851,8 +873,11 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            ...extras.target,
+            ...target,
             replaceDraft: appNote.around(next => {
+              // Words for a box that is out of sight are typed on there: it stands on the screen before it takes the caret.
+              const { away, wanted } = sight.current;
+              if (away && wanted !== undefined) flushSync(wanted);
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
               setVim(initialVimState);
@@ -876,7 +901,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around, extras.target],
+    [scope, setDraft, isDetached, appNote.around, target],
   );
 
   useEffect(() => {

@@ -55,6 +55,7 @@ import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
+import { itemBoxKey, useItemBox } from './item-box.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { startChatCompanions, type ChatCompanionControl } from './chat-companions.ts';
@@ -348,11 +349,15 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
   // words quoted there must never land in the chat the item covers.
   const itemId = ask?.id;
+  const itemAway = ask?.oneBox?.away === true;
+  const lent = useItemBox(itemBoxKey(daemonId, ferretId));
+  const chatBehind = itemId === undefined && !embedded && lent.item !== undefined && lent.to === 'item';
   useEffect(() => {
+    if (itemAway || chatBehind) return undefined;
     const front = itemId === undefined ? scope : { ...scope, item: itemId };
     setForegroundPinScope(front);
     return () => clearForegroundPinScope(front);
-  }, [scope, itemId]);
+  }, [scope, itemId, itemAway, chatBehind]);
 
   const refresh = useCallback(() => {
     if (questionFailed.current) setQuestionTick(tick => tick + 1);

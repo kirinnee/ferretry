@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
+import { useState } from 'react';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
@@ -28,10 +29,31 @@ const StripAt = () => {
 };
 const Covered = ({ id }: { readonly id: string }) => <i data-testid={id}>{usePageCovered() ? 'covered' : 'seen'}</i>;
 
+/** A chat that keeps the box of its ferret's item at its own foot (Conversation's `item-box.ts`): two boxes, one of them on the screen. */
+const boxes = { item: true, here: 'item' as 'item' | 'chat', draw: () => undefined as void };
+const ChatWithBoxes = () => {
+  const [, draw] = useState(0);
+  boxes.draw = () => draw(turn => turn + 1);
+  return (
+    <div className="fy-ferret-row" data-testid="row">
+      <div data-chat-of="d1/f3" data-testid="chat">
+        <a data-testid="open-own-item" href="/d/d1/agenda/f3/A5">
+          own
+        </a>
+        <div data-chat-foot={boxes.item && boxes.here === 'item' ? 'away' : 'here'} />
+        <div
+          data-chat-foot={boxes.item && boxes.here === 'item' ? 'here' : 'away'}
+          {...(boxes.item ? { 'data-ask-reply': '' } : {})}
+        />
+      </div>
+    </div>
+  );
+};
+
 /**
  * AN OVERLAY SCREEN (`ScreenDecl.layer: 'overlay'`): the address is the only truth, and the page the person was on stays MOUNTED under
  * it — the same element, with what was typed in it — until the overlay closes by its X, Escape or the browser's Back, each of which
- * leaves the address where it was. A link opened cold stands over the machine's home page.
+ * leaves the address where it was. A link opened cold stands over the chat of the item's own ferret, or the machine's home page.
  */
 
 const manifest = manifestOf('notes', {
@@ -48,26 +70,29 @@ const half = provideToShell(
   implementApp(manifest, {
     build: () => ({
       screens: {
-        chat: () => (
-          <div className="fy-ferret-row" data-testid="row">
-            <div data-chat-of="d1/f1" data-testid="chat">
-              <button data-side-toggle="" data-testid="side-toggle" type="button">
-                panel
-              </button>
-              <a data-testid="open-own-item" href="/d/d1/agenda/f1/A3">
-                own
-              </a>
-              <a data-testid="open-other-ferret-item" href="/d/d1/agenda/f2/A4">
-                other ferret
-              </a>
+        chat: ({ params }: { readonly params: Readonly<Record<string, string>> }) =>
+          params.ferret === 'f3' ? (
+            <ChatWithBoxes />
+          ) : (
+            <div className="fy-ferret-row" data-testid="row">
+              <div data-chat-of="d1/f1" data-testid="chat">
+                <button data-side-toggle="" data-testid="side-toggle" type="button">
+                  panel
+                </button>
+                <a data-testid="open-own-item" href="/d/d1/agenda/f1/A3">
+                  own
+                </a>
+                <a data-testid="open-other-ferret-item" href="/d/d1/agenda/f2/A4">
+                  other ferret
+                </a>
+              </div>
+              <aside className="fy-ferret-side" data-testid="side">
+                <button data-testid="side-button" type="button">
+                  in the panel
+                </button>
+              </aside>
             </div>
-            <aside className="fy-ferret-side" data-testid="side">
-              <button data-testid="side-button" type="button">
-                in the panel
-              </button>
-            </aside>
-          </div>
-        ),
+          ),
         page: () => {
           useReportUnsaved(true);
           return (
@@ -330,7 +355,7 @@ describe('an overlay screen', () => {
   type Box = { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
   const asRect = (b: Box): DOMRect =>
     ({ ...b, x: b.left, y: b.top, right: b.left + b.width, bottom: b.top + b.height, toJSON: () => ({}) }) as DOMRect;
-  const faked: { chat: Box; row: Box } = {
+  const faked: { chat: Box; row: Box; foot?: Box | undefined } = {
     chat: { left: 0, top: 0, width: 0, height: 0 },
     row: { left: 0, top: 0, width: 0, height: 0 },
   };
@@ -342,6 +367,9 @@ describe('an overlay screen', () => {
     faked.row = row;
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       if (this.hasAttribute('data-chat-of')) return asRect(faked.chat);
+      if (this.dataset['chatFoot'] === 'here' && faked.foot !== undefined) return asRect(faked.foot);
+      if (this.classList.contains('fy-overlay') && faked.foot !== undefined)
+        return asRect({ left: 0, top: 0, width: 1280, height: 800 });
       if (this.classList.contains('fy-ferret-row')) return asRect(faked.row);
       return asRect({ left: 0, top: 0, width: 0, height: 0 });
     };
@@ -357,6 +385,9 @@ describe('an overlay screen', () => {
     })) as unknown as typeof window.matchMedia;
   };
   const unfake = () => {
+    faked.foot = undefined;
+    boxes.item = true;
+    boxes.here = 'item';
     putRectBack();
     putMatchMediaBack();
     putElementsFromPointBack();
@@ -430,6 +461,48 @@ describe('an overlay screen', () => {
       expect(must(overlay(), 'the frame').className, 'the whole sheet on a phone').not.toContain(
         'fy-overlay--over-chat',
       );
+    });
+
+    describe('ONE MESSAGE BOX: a chat that keeps the box of its item at its own foot', () => {
+      const FOOT: Box = { left: 280, top: 700, width: 600, height: 100 };
+      const openItem = async (phone = false, column = COLUMN) => {
+        fakeLayout(column, undefined, phone);
+        faked.foot = FOOT;
+        await boot('/d/d1/ferrets/f3/chat');
+        await interact(() => must(q('open-own-item'), 'the link').click());
+        await settle();
+      };
+      const at = (edge: 'top' | 'bottom') => must(overlay(), 'the frame').style.getPropertyValue(`--fy-chat-${edge}`);
+
+      test('the sheet ends above the box, follows it as it grows, and follows the one that stands there', async () => {
+        await openItem();
+        expect([at('top'), at('bottom')]).toEqual(['32px', '100px']);
+        faked.foot = { ...FOOT, top: 640, height: 160 };
+        await reMeasure();
+        expect(at('bottom'), 'four lines were typed').toBe('160px');
+        // The words go to the chat now: its own box stands there, less high.
+        faked.foot = { ...FOOT, top: 720, height: 80 };
+        boxes.here = 'chat';
+        await interact(() => boxes.draw());
+        await settle();
+        expect(at('bottom')).toBe('80px');
+        boxes.item = false;
+        await interact(() => boxes.draw());
+        await reMeasure();
+        expect(at('bottom'), 'no box of the item there: down to the foot, as before').toBe('0px');
+      });
+
+      test('on a phone too the box is in reach, so nothing claims the rest is not', async () => {
+        await openItem(true);
+        expect(panelOf().getAttribute('aria-modal')).toBeNull();
+        expect(at('bottom')).toBe('100px');
+      });
+
+      test('with a keyboard up the sheet takes the head of the chat as well, and still ends above the box', async () => {
+        await openItem(true, { ...COLUMN, height: 370 });
+        expect(must(overlay(), 'the frame').className).toContain('fy-overlay--over-chat');
+        expect([at('top'), at('bottom')]).toEqual(['0px', '100px']);
+      });
     });
 
     test('with the side column expanded the chat has no width: the sheet goes out of sight WITH the chat (hidden, inert, still mounted, nothing modal), and comes back at back to size', async () => {
@@ -575,17 +648,27 @@ describe('an overlay screen', () => {
     const home = marked();
     expect(home).not.toContain('Agenda');
     await view?.unmount();
-    await boot('/d/d1/agenda/f1/A3', ['d1'], withMenu());
+    await boot('/d/d1/agenda', ['d1'], withMenu());
     expect(marked()).toEqual(['Agenda']);
     await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
     await settle();
     expect(marked()).toEqual(home);
   });
 
-  test("a link opened cold stands over the machine's home page, and Escape goes there", async () => {
+  test('an item opened cold, or after a reload, stands over the chat of its own ferret, and Escape goes there', async () => {
     await boot('/d/d1/agenda/f1/A3');
     expect(q('item')?.textContent).toBe('item A3');
-    expect(q('page')).toBeNull();
+    expect(q('chat')).not.toBeNull();
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/ferrets/f1/chat');
+    expect(overlay()).toBeNull();
+  });
+
+  test("a screen of no ferret opened cold stands over the machine's home page, and Escape goes there", async () => {
+    await boot('/d/d1/agenda');
+    expect(q('list')).not.toBeNull();
+    expect(q('chat')).toBeNull();
     await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
     await settle();
     expect(window.location.pathname).toBe('/d/d1');

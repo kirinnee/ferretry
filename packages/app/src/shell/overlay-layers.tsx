@@ -3,7 +3,7 @@
  *
  * - UNDER: the last ordinary page the person was on, kept mounted whatever the address says now, so a chat keeps its scroll place,
  *   its draft, its voice and its terminals while the agenda is open over it. With no such page (a link opened cold, a reload) the
- *   machine's home page stands under it.
+ *   chat of the item's own ferret stands under it, else the machine's home page.
  * - OVER: the overlay screen itself, in a panel at the wide width and a sheet over the whole height on a phone. X, Escape and a press
  *   beside the panel close it by taking the history steps back out, so the next Back is the page's own and nothing springs open later.
  *
@@ -22,7 +22,7 @@ import {
   useState,
 } from 'react';
 import { daemonHomeHref } from '../router/routes.ts';
-import type { Route } from '../router/routes.ts';
+import type { Route, RouteTable } from '../router/routes.ts';
 import { HeldRoute, useRouter } from '../router/router.tsx';
 import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
@@ -41,6 +41,9 @@ const MIN_OWN_CHAT_ROOM = 420;
 /**
  * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
  * own head and tabs (version 4's look), instead of the whole page. The chat marks its message area `data-chat-of="<computer>/<ferret>"`.
+ *
+ * ONE MESSAGE BOX: a chat that keeps the item's box at its own foot marks the box that stands there now (`data-chat-foot="here"`, the other one
+ * `"away"`). The sheet then ends above it, and grows and shrinks with it.
  */
 const overOwnChat = (under: HeldPage, over: OverlayRoute): boolean => {
   const route = under.route;
@@ -67,6 +70,17 @@ const chatUnder = (under: HeldPage): string | null => {
     : null;
 };
 
+/** The chat of the ferret an item is about: what a link opened cold, or a reload, stands over. None for a screen of no ferret, or without a chat. */
+const chatOf = (over: OverlayRoute, routes: RouteTable): HeldPage | undefined => {
+  const ferret = over.params.ferret;
+  if (ferret === undefined) return undefined;
+  const href = `${daemonHomeHref(over.daemon)}/ferrets/${encodeURIComponent(ferret)}/chat`;
+  const route = routes.parse(href);
+  return route.kind === 'screen' && route.screen.id === 'chat'
+    ? { route, entryKey: `under:${over.daemon}/${ferret}`, href, index: -1 }
+    : undefined;
+};
+
 /** The screen routes that are drawn over a page. */
 export type OverlayRoute = Extract<Route, { readonly kind: 'screen' }> & { readonly daemon: string };
 
@@ -83,16 +97,19 @@ export interface HeldPage {
   readonly index: number;
 }
 
-/** The page under an overlay: whatever page was last on screen, on ANY machine (an item of another computer stands over this one's chat), else that machine's home page. */
-const underOf = (over: OverlayRoute, held: HeldPage | undefined): HeldPage =>
+/**
+ * The page under an overlay: whatever page was last on screen, on ANY machine (an item of another computer stands over this one's chat); with none, the
+ * chat of the item's own ferret, else that machine's home page.
+ */
+const underOf = (over: OverlayRoute, held: HeldPage | undefined, routes: RouteTable): HeldPage =>
   held !== undefined
     ? held
-    : {
+    : (chatOf(over, routes) ?? {
         route: { kind: 'daemon-home', daemon: over.daemon },
         entryKey: `under:${over.daemon}`,
         href: daemonHomeHref(over.daemon),
         index: -1,
-      };
+      });
 
 /** Whether the screen drawn in the overlay brings its own head and close button (the frame then draws none, so there is one X). */
 const OwnHead = createContext<((own: boolean) => void) | undefined>(undefined);
@@ -118,7 +135,7 @@ export const useOverlayOwnChat = (): string | null | undefined => useContext(Own
 
 /** Whether an overlay stands over the page this is drawn in (false in the overlay itself, and with none open). */
 const PageCovered = createContext(false);
-/** For a harness that draws a covered page without the frame. */
+/** For a part of the page under an overlay that stays in sight and in use (the message box of a chat under its own ferret's item), and for a harness. */
 export const PageCoveredProvider = PageCovered.Provider;
 export const OverlayOwnChatProvider = OwnChat.Provider;
 /**
@@ -146,6 +163,7 @@ export function useLayers(): {
   readonly overChat: string | null;
 } {
   const { route, entryKey, index } = useRouter();
+  const { routes } = useShell();
   const held = useRef<HeldPage | undefined>(undefined);
   const over = overlayOf(route);
   if (over === undefined) {
@@ -158,7 +176,7 @@ export function useLayers(): {
   let under: HeldPage;
   if (over === undefined) under = held.current as HeldPage;
   else {
-    const known = overs.current.get(entryKey) ?? underOf(over, held.current);
+    const known = overs.current.get(entryKey) ?? underOf(over, held.current, routes);
     overs.current.set(entryKey, known);
     under = known;
   }
@@ -238,6 +256,8 @@ export function OverlayFrame({
   // THE SIDE COLUMN EXPANDED over the whole row hides the chat (no width); the item is part of the chat's column, so it goes out of sight WITH it:
   // still mounted (its unsent words and scroll place stay), hidden and inert, no scrim, nothing modal. "Back to size" shows both as they were.
   const [columnHidden, setColumnHidden] = useState(false);
+  /** The message box under the sheet is in use while the item is open (one box for both): nothing then claims that the rest is out of reach. */
+  const [oneBox, setOneBox] = useState(false);
   // AN ITEM OPENED (or another one, or Back to one) while the panel is expanded takes "expanded" back: the person asked to see it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `overKey` is the trigger (each item the person opens is a new entry), nothing in the body reads it
   useLayoutEffect(() => {
@@ -257,10 +277,22 @@ export function OverlayFrame({
       return undefined;
     }
     let watch: ResizeObserver | undefined;
+    let feet: MutationObserver | undefined;
+    let coming: MutationObserver | undefined;
     let watched: Element | null = null;
     const measure = (): void => {
       const chat = document.querySelector(`[data-chat-of="${chatKey}"]`);
       const columns = sheet.getBoundingClientRect();
+      // A chat under a link opened cold is still being read: looked for until it is there.
+      if (chat === null && ownChat !== null && coming === undefined && typeof MutationObserver !== 'undefined') {
+        coming = new MutationObserver(() => {
+          if (document.querySelector(`[data-chat-of="${chatKey}"]`) !== null) measure();
+        });
+        coming.observe(document.body, { childList: true, subtree: true });
+      } else if (chat !== null) {
+        coming?.disconnect();
+        coming = undefined;
+      }
       // An item of ANOTHER ferret and the list take the chat's column on a wide screen only: a phone keeps the whole sheet, as before.
       const phone = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767.98px)').matches;
       if (chat === null || (ownChat === null && phone)) {
@@ -277,6 +309,14 @@ export function OverlayFrame({
         watch.observe(sheet);
         const row = chat.closest('.fy-ferret-row');
         if (row !== null) watch.observe(row);
+        // Each of its two message boxes, for the one on the screen grows with every line; and which of them that is.
+        feet?.disconnect();
+        const boxes = ownChat === null ? [] : [...chat.children].filter(child => child.hasAttribute('data-chat-foot'));
+        if (boxes.length > 0) feet = new MutationObserver(measure);
+        for (const each of boxes) {
+          watch.observe(each);
+          feet?.observe(each, { attributes: true, attributeFilter: ['data-chat-foot'] });
+        }
         watched = chat;
       }
       // The sheet is as wide as the chat's own column (never the side panel beside it), from the top of the chat's own area to its foot.
@@ -285,7 +325,15 @@ export function OverlayFrame({
       // sight. (No layout at all, height 0, is not "too little".)
       // (The room is the chat's own height: the sheet ends at the chat's foot, which on a narrow window is above the side panel below it.)
       const room = box.height;
-      if (room > 0 && room < MIN_OWN_CHAT_ROOM) {
+      // The item's own box at the foot of this chat (two of them, and the item's one is filled): the sheet ends above whichever stands there.
+      const boxes = ownChat === null ? [] : [...chat.children].filter(child => child.hasAttribute('data-chat-foot'));
+      const foot =
+        boxes.length > 1 && boxes.some(each => each.hasAttribute('data-ask-reply'))
+          ? boxes.find(each => each.getAttribute('data-chat-foot') === 'here')?.getBoundingClientRect()
+          : undefined;
+      setOneBox(foot !== undefined);
+      const low = room > 0 && room < MIN_OWN_CHAT_ROOM;
+      if (low && foot === undefined) {
         setChatRect(null);
         setColumnHidden(false);
         return;
@@ -299,10 +347,11 @@ export function OverlayFrame({
       }
       setColumnHidden(false);
       const next = {
-        top: Math.max(0, Math.round(box.top - columns.top)),
+        // Too little height: the sheet takes the chat's head as well, and still ends above the box.
+        top: low ? 0 : Math.max(0, Math.round(box.top - columns.top)),
         left: Math.max(0, Math.round(box.left - columns.left)),
         width: Math.round(box.width),
-        bottom: Math.max(0, Math.round(columns.bottom - box.bottom)),
+        bottom: Math.max(0, Math.round(columns.bottom - (foot?.top ?? box.bottom))),
       };
       setChatRect(previous =>
         previous !== null &&
@@ -319,6 +368,8 @@ export function OverlayFrame({
     return () => {
       window.removeEventListener('resize', measure);
       watch?.disconnect();
+      feet?.disconnect();
+      coming?.disconnect();
     };
   }, [chatKey, ownChat]);
   // NOT MODAL over a chat's column on a wide screen: the side panel beside it is in sight and is used while the item stays open, so Tab may leave
@@ -333,7 +384,7 @@ export function OverlayFrame({
     query.addEventListener('change', read);
     return () => query.removeEventListener('change', read);
   }, []);
-  const modal = (chatRect === null && !columnHidden) || phoneWidth;
+  const modal = (chatRect === null && !columnHidden) || (phoneWidth && !oneBox);
   const { onKeyDown } = useDialogFocus(!columnHidden, panel, close, { trap: modal, escapeNotFrom: '.fy-ferret-side' });
   // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
   // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this
