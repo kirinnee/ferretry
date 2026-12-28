@@ -9,6 +9,16 @@ const PRIVATE_FILE_MODE = 0o600;
 /** Scratch names are constructed here, never taken from a caller, and always live beside the target. */
 const SAFE_TEMP_TOKEN = /^[A-Za-z0-9_-]{1,64}$/u;
 
+/** What {@link RandomTempNameSource} makes, and nothing wider: a name with any other token was not made by a write of ours. */
+const MADE_TOKEN = /^[0-9a-f]{16}$/u;
+
+/** Whether `name` is the scratch name {@link AtomicFileWriter} makes for a file called `leaf` in the same folder. */
+export function isScratchOf(name: string, leaf: string): boolean {
+  const before = `.${leaf}.`;
+  const after = '.tmp';
+  return name.startsWith(before) && name.endsWith(after) && MADE_TOKEN.test(name.slice(before.length, -after.length));
+}
+
 /**
  * Writes one file so that a reader never observes a partial document: the payload lands in a scratch
  * file in the *same* directory, is flushed, then renamed over the target before the directory entry
