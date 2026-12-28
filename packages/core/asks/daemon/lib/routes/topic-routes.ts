@@ -281,6 +281,11 @@ export function topicRoutes(
       const read = await service.previousAgenda(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    'GET /v1/agendas/:id/talk': guarded(async call => {
+      // An app over the MCP server reads the item as it stands now, and not what was said before.
+      const read = inChat(call) ? undefined : await service.talk(pathId(call) as never);
+      return read === undefined ? notThere() : jsonResponse(read);
+    }),
     'PUT /v1/agendas/:id': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
