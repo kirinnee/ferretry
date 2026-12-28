@@ -1,4 +1,5 @@
 import {
+  clipText,
   type ItemType,
   MAX_ITEM_OPTION_LABEL,
   MAX_ITEM_OPTIONS,
@@ -111,7 +112,7 @@ export const namesFile = (raw: readonly string[]): boolean => (typedOf(raw).flag
 const oneLine = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim();
 /** Cut to fit its field; the whole of it then stands in the tab "More". */
 const clip = (text: string, max: number): string =>
-  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+  text.length <= max ? text : `${clipText(text, max - 1).trimEnd()}…`;
 const valuesOf = (typed: Typed, name: string): readonly string[] =>
   (typed.flags.get(name) ?? []).filter(value => value !== '');
 

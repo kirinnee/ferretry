@@ -1,6 +1,6 @@
 # Insights query language
 
-Insights › Analytics › Query, `fy analytics` and `GET /v1/analytics?q=…` all take one small query
+Insights › Analytics › Query, `fy usage` and `GET /v1/analytics?q=…` all take one small query
 language. It is shaped like PromQL: an aggregation over a metric, grouped by labels, filtered by a
 selector, over a time range. This page is the contract. Anything that writes or reads a query
 implements against it, not against the code.
@@ -538,7 +538,7 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   after its row was kept says "at least" from the daemon's memory only, so after a restart an archived one shows the kept figure alone.
 - **On the page.** While sessions wait to be counted again (`countedOldWay` less `oldWayKept`), Insights says in one quiet line how many sessions are not counted again yet
   and puts "~" before the sums that hold them (an old number may be too high, so "≥" would be untrue); Home's week says "still being
-  counted"; `fy insights` prints the same line. The line and the "~" are gone once the last one is counted. Where some can never be
+  counted"; `fy usage` prints the same line. The line and the "~" are gone once the last one is counted. Where some can never be
   counted again, the same line then says how many keep an older count, and the "~" stays while the period holds them.
 - **Questions that come together share one read.** A page over a full month asks once per day, all at once. The finished rows are made
   once and handed to every question of the next 5 seconds; a write of the index, a kept row, a new price list or a new reason throws

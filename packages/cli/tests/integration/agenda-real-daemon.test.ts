@@ -24,7 +24,7 @@ beforeAll(async () => {
   daemon = await bootAgendaDaemon();
 });
 afterAll(async () => await daemon?.dispose());
-const { boardOf, openIds } = boardReader(() => daemon);
+const { openIds } = boardReader(() => daemon);
 
 describe('fy agenda: an unknown sub-verb after flags is refused, a known one is run', () => {
   it('V-0030: should exit 2 for `agenda --json frobnicate` and name the real sub-verbs, and change nothing', async () => {

@@ -1257,7 +1257,7 @@ const AgendaItemBaseShape = {
   task: TaskRefSchema.nullable().optional(),
   /**
    * The owner's one tap may close the linked task too: the answer row offers "Done · closes &F12". Set by
-   * `fy agenda add --offer-close`, and by the daemon for a to-do or review on a task in the to-test lane.
+   * an older `fy`, and by the daemon for a to-do or review on a task in the to-test lane.
    */
   offerClose: z.literal(true).optional(),
   /** The input request an `input` card presents; present exactly on that kind (`agendaInputProblems`). */

@@ -2,8 +2,8 @@
  * The item verbs: `fy agenda add|put|show|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
  * routes (`/v1/ferrets/:ferretId/agenda…`), which are Asks' own: answering is a security act (§2.2). Asks is core, so a ferret can
  * raise, follow and answer its owner with the Agenda plugin off; the Agenda plugin adds only its own views (`fy agenda`, `open`,
- * `mode`, `clear`). The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0
- * (`cli/index.ts` answers an old spelling "removed in 5.0").
+ * `mode`, `clear`). The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone; `answer` and
+ * `patch` are still known, only to say what to run instead.
  */
 import { manifestFragment, verb } from '@ferretry/kernel/manifest';
 import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';

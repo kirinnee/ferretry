@@ -1,5 +1,5 @@
 /**
- * THE FIELDS OF AN OLDER FORM (`fy agenda add --kind form --field …`): the whole ask (`GET /v1/agenda/asks/:ask`) carries none, so the
+ * THE FIELDS OF AN OLDER FORM (raised with the flags `fy agenda add` had before): the whole ask (`GET /v1/agenda/asks/:ask`) carries none, so the
  * page reads them from the ferret's own agenda item, the read the chat's form already uses. Nothing here is a new route or schema.
  */
 

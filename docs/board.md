@@ -81,7 +81,7 @@ tap and has no such hole.
 Otherwise the create (or refile) is refused (`403 forbidden`) with one message that says what to do instead:
 
 ```text
-The ferretry board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …). To track it anyway, ask first with the command below, then, once the owner says Yes: fy task create … --approval ^A<n>.
+The ferretry board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …). To track it anyway, ask first; once the owner says Yes: fy task new … --approval <item>. The question, as one command: …
 ```
 
 A named approval that does not count adds why (`The approval does not count: the owner did not answer Yes to ^A12.`).

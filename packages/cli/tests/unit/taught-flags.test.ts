@@ -38,7 +38,12 @@ function problemOf(command: string): string | undefined {
   // `fy agenda` alone is a verb too: a plain word behind it that begins one of its sub-verbs' places is a verb that is gone.
   const next = words[entry.words.length];
   const under = table.some(each => each.words.length > entry.words.length && each.words[0] === entry.words[0]);
-  if (under && (entry.args ?? []).length === 0 && next !== undefined && /^[a-z][a-z-]+$/u.test(next))
+  if (
+    under &&
+    (entry.args ?? []).every(arg => arg.name === 'verb') &&
+    next !== undefined &&
+    /^[a-z][a-z-]+$/u.test(next)
+  )
     return `"${next}" is no verb under it`;
   const known = declaredOptionNames(entry.options);
   const strange = [...command.matchAll(/(?<=\s|\[)--?([a-zA-Z][\w-]*)/gu)]
