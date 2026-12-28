@@ -27,7 +27,22 @@ import {
   type ToolWay,
 } from '../../../contract/index.ts';
 import './tools-pick.css';
-import { managerWord, fromWords, nixBox, offeredWords, noBoxLine, nixUsable, offLine } from './nix-words.ts';
+import {
+  fromWords,
+  managerWord,
+  NIX_PRESS,
+  NIX_STEP_LINE,
+  NIX_STEP_TITLE,
+  nixBox,
+  nixFacts,
+  nixThereWords,
+  nixUsable,
+  noBoxLine,
+  offeredWords,
+  offLine,
+  thenWords,
+  whereWords,
+} from './nix-words.ts';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
 import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
@@ -70,7 +85,7 @@ export interface ToolsListProps {
   /** Reads the machine's tools and the install job (one call of the daemon's route). Rejects when the machine did not answer. */
   readonly read: () => Promise<ToolsView>;
   /** Starts the one install job for these ids; answers the job (the running one when a job already runs). */
-  readonly install: (ids: readonly ToolId[], password?: string, way?: ToolWay) => Promise<InstallJob>;
+  readonly install: (ids: readonly ToolId[], password?: string, way?: ToolWay, step?: 'nix') => Promise<InstallJob>;
   /** How often the machine is read while a job runs. */
   readonly pollMs?: number;
   readonly write?: ClipboardWriter;
@@ -166,6 +181,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const [said, setSaid] = useState<string | undefined>();
   /** The press asked for the password: the page shows the password view in place of the list until it is sent or Back is pressed. */
   const [asking, setAsking] = useState(false);
+  /** The Nix step was pressed: when its job ends the programs come by themselves (no second question, no password). */
+  const [secondPending, setSecondPending] = useState(false);
   const [reader, setReader] = useState(() => read);
   /** Set at the first press or look: after it the page never skips itself, whatever the machine then has. */
   const pressed = useRef(false);
@@ -178,7 +195,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const box = nixLook === undefined ? undefined : nixBox(nixLook);
   const viaNix = nixTick ?? box?.ticked ?? false;
   /** The way a press takes; none named when the read has no Nix part (the daemon then uses its own default). */
-  const way: ToolWay | undefined = nixLook === undefined ? undefined : box !== undefined && viaNix ? 'nix' : 'system';
+  const way: ToolWay | undefined =
+    nixLook === undefined
+      ? undefined
+      : step !== undefined && nixLook.fits
+        ? nixLook.way // first run: where Nix fits it is the step below, not a box; a way chosen before without Nix stands
+        : box !== undefined && viaNix
+          ? 'nix'
+          : 'system';
 
   // The first look (and the unreadable page's "Check again"): a fresh read; a job that is still running is picked up where it is.
   useEffect(() => {
@@ -322,14 +346,16 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   }, [closeField]);
   const { take: takePassword } = field;
   const press = useCallback(
-    (ids: readonly ToolId[]): void => {
+    (ids: readonly ToolId[], nixFirst?: 'nix'): void => {
       if (ids.length === 0 || pressing) return;
       pressed.current = true;
       setAsking(false);
       setPressing(true);
       setSaid(undefined);
+      // The first of two presses (Nix alone): the programs follow it by themselves, so the page stays "installing" in between.
+      if (nixFirst !== undefined) setSecondPending(true);
       // The password leaves the field for the one request and the field is empty again at once.
-      install(ids, takePassword(), way).then(
+      install(ids, takePassword(), way, nixFirst).then(
         started => {
           setJob(started);
           setPressing(false);
@@ -350,16 +376,36 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
               : 'The machine did not start the install.',
           );
           setPressing(false);
+          setSecondPending(false);
         },
       );
     },
     [install, pressing, read, takePassword, way],
   );
 
-  const phase: Phase =
+  const phaseRead: Phase =
     view === undefined
       ? 'idle'
       : phaseOf(view, job, pressing, looked, job === undefined || job.state === 'running' || settledJob === job.id);
+  const phase: Phase = secondPending && phaseRead !== 'failed' ? 'running' : phaseRead;
+  /** The press is the Nix step: Nix has to be installed here, and something Nix carries is to be installed. */
+  const nixStepNow =
+    step !== undefined &&
+    view?.nix !== undefined &&
+    view.nix.fits &&
+    !view.nix.there &&
+    view.nix.half === undefined &&
+    way === 'nix' &&
+    pick.some(id => view.tools.find(row => row.id === id)?.nixGet !== undefined);
+  // The second press: Nix is in; what is still missing is pressed by itself, with no password (a program that still needs one waits for the person).
+  useEffect(() => {
+    if (!secondPending || job?.state !== 'finished' || view === undefined || settledJob !== job.id) return;
+    setSecondPending(false);
+    if (job.refused !== undefined || view.nix?.there !== true) return;
+    const rest = pressIds(view, ticked, way);
+    if (rest.length === 0 || needsPassword(view, rest, way)) return;
+    press(rest);
+  }, [secondPending, job, view, settledJob, ticked, way, press]);
   /** The computer's name as the frame shows it (only when this run is of exactly one computer). */
   const machine = step?.appliesTo.length === 1 ? step.appliesTo[0]?.name : undefined;
   const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
@@ -388,9 +434,9 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
         return;
       }
       setAsking(false);
-      press(ids);
+      press(ids, nixStepNow ? 'nix' : undefined);
     },
-    [askNeeded, askView, press],
+    [askNeeded, askView, press, nixStepNow],
   );
   // The words in the frame's heading (first run only).
   useEffect(() => {
@@ -407,13 +453,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       return () => step.say?.(null);
     }
     const line = lineOf(view, phase, machine);
+    const nixPage = nixStepNow && phase !== 'running' && phase !== 'done' && finished === undefined;
     step.say({
-      title: titleOf(view, phase, finished === undefined ? 0 : failedIds(finished).length),
-      ...(line === undefined ? {} : { line }),
+      title: nixPage ? NIX_STEP_TITLE : titleOf(view, phase, finished === undefined ? 0 : failedIds(finished).length),
+      ...(nixPage ? { line: NIX_STEP_LINE } : line === undefined ? {} : { line }),
       pose: 'think',
     });
     return () => step.say?.(null);
-  }, [step, view, phase, finished, machine, askView, sendable]);
+  }, [step, view, phase, finished, machine, askView, sendable, nixStepNow]);
 
   // The frame's main button IS the press (first run only). The frame's own "Skip for now" is the way out: no second word here.
   useEffect(() => {
@@ -431,7 +478,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     else if (askView)
       step.act({
         label: 'Install',
-        onClick: () => press(sendable),
+        onClick: () => press(sendable, nixStepNow ? 'nix' : undefined),
         disabled: !field.filled || paused,
         quiet: { label: 'Back', onClick: backToList },
       });
@@ -439,7 +486,11 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     else if (phase === 'failed' && finished !== undefined)
       step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else if (pick.length > 0)
-      step.act({ label: mainLabel(pick.length), onClick: () => request(pick), disabled: paused });
+      step.act({
+        label: nixStepNow && finished === undefined ? NIX_PRESS : mainLabel(pick.length),
+        onClick: () => request(pick),
+        disabled: paused,
+      });
     else if (handOnly) step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else step.act(null);
     return () => step.act?.(null);
@@ -458,6 +509,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     backToList,
     field.timedOut,
     paused,
+    nixStepNow,
   ]);
 
   if (result === undefined || decision === 'hide') return null;
@@ -689,10 +741,29 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half, nixLook.there)}
         </p>
       ) : null}
+      {askView || jobRows !== undefined || step === undefined || nixLook === undefined ? null : nixStepNow ? (
+        <div className="flex min-w-0 flex-col gap-2" data-tools-nix-step="">
+          <dl className="m-0 flex flex-col gap-2" data-tools-nix-facts="">
+            {nixFacts(nixLook, askNeeded).map(fact => (
+              <div key={fact.label} className="flex flex-wrap gap-x-3">
+                <dt className="min-w-[72px] text-muted">{fact.label}</dt>
+                <dd className="m-0">{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="m-0 text-cell text-muted" data-tools-nix-then="">
+            {thenWords(sentenceNames(pick.map(id => view.tools.find(row => row.id === id)?.label ?? id)))}
+          </p>
+        </div>
+      ) : nixLook.there && missingAny ? (
+        <p className="m-0 text-cell text-muted" data-tools-nix-there="">
+          {nixThereWords(nixLook)}
+        </p>
+      ) : null}
       {askView || handRows.length === 0 ? null : <ToolRows rows={handRows} />}
       {!askView && jobRows === undefined && (mainRows.length > 0 || extraRows.length > 0) ? (
         <div className="fy-tp" data-tools-pick="">
-          {box === undefined ? null : mainRows.length === 0 ? null : (
+          {box === undefined || step !== undefined ? null : mainRows.length === 0 ? null : (
             <ChoiceList
               label="How to install"
               mode="many"
@@ -725,6 +796,22 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
                 disabled={pressing}
               />
             </div>
+          )}
+          {mainRows.length === 0 ? null : (
+            <details className="min-w-0" data-tools-where="">
+              <summary className="cursor-pointer text-cell text-muted">Where it goes</summary>
+              <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0 text-cell text-muted">
+                {mainRows.flatMap(row => {
+                  const where = whereWords(
+                    view.tools.find(entry => entry.id === row.id) ?? view.tools[0]!,
+                    way ?? 'system',
+                    nixLook,
+                    view.manager,
+                  );
+                  return where === undefined ? [] : [<li key={row.id}>{`${row.title}: ${where}`}</li>];
+                })}
+              </ul>
+            </details>
           )}
           {extraRows.length === 0 ? null : (
             <details className="min-w-0" data-tools-extras="">

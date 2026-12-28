@@ -8,7 +8,18 @@ import { browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef } from 'react';
 import { byHandAll, type ToolsView } from '../../../contract/index.ts';
-import { managerWord, noBoxLine, nixUsable, ONE_LINE_TITLE, passwordFromLine } from '../host-tools/nix-words.ts';
+import {
+  managerWord,
+  NIX_PRESS,
+  NIX_STEP_LINE,
+  NIX_STEP_TITLE,
+  nixFacts,
+  noBoxLine,
+  nixUsable,
+  ONE_LINE_TITLE,
+  passwordFromLine,
+  thenWords,
+} from '../host-tools/nix-words.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
 import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
 import {
@@ -17,10 +28,11 @@ import {
   TIMED_OUT_WORDS,
   PAUSED_WORDS,
   pausedWords,
+  sentenceNames,
   whatRuns,
   wrongPasswordWords,
 } from '../host-tools/tools-model.ts';
-import { passwordWords, type ToolsPlan } from './express-tools.ts';
+import { nixStepNeeded, passwordWords, type ToolsPlan } from './express-tools.ts';
 import { Page } from './pages.tsx';
 
 /** What the page says above the field, in the order of how much it matters. */
@@ -62,7 +74,10 @@ export function AskPage({
   const jobPaused = job?.state === 'finished' && job.refused === 'paused';
   const paused = pausedUntil !== undefined || jobPaused;
   const wrong = job?.state === 'finished' && job.refused === 'wrong-password';
-  const field = usePasswordField({ open: !paused && !asking });
+  // The first press may be the Nix step: Nix is its own page, with its folder and what comes after it, and a field only where sudo asks.
+  const nixLook = nixStepNeeded(plan, view) ? view.nix : undefined;
+  const wantsField = plan.asks;
+  const field = usePasswordField({ open: wantsField && !paused && !asking });
   usePasswordPause({
     pausedUntil,
     toldByJob: jobPaused && pausedUntil === undefined ? job?.id : undefined,
@@ -73,7 +88,7 @@ export function AskPage({
   // The field stays drawn while sudo is asked, so it is not drawn new when the answer is a no: the cursor goes back into it then.
   const wasAsking = useRef(asking);
   const fieldRef = field.ref;
-  const fieldOpen = !paused && !field.timedOut;
+  const fieldOpen = wantsField && !paused && !field.timedOut;
   useEffect(() => {
     if (wasAsking.current && !asking && fieldOpen) fieldRef.current?.focus();
     wasAsking.current = asking;
@@ -88,25 +103,44 @@ export function AskPage({
       : undefined;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const send = (): void => {
-    if (!field.filled || paused || asking) return;
-    onInstall(field.take());
+    if ((wantsField && !field.filled) || paused || asking) return;
+    onInstall(wantsField ? field.take() : undefined);
   };
   return (
     <Page
-      title="Your computer’s password"
-      line={passwordWords(view.password?.computer ?? 'this computer', plan)}
+      title={nixLook === undefined ? 'Your computer’s password' : NIX_STEP_TITLE}
+      line={nixLook === undefined ? passwordWords(view.password?.computer ?? 'this computer', plan) : NIX_STEP_LINE}
       page="express.ask"
       pose="sit"
       back={{ onClick: onBack, disabled: asking }}
       next={{
-        label: 'Install',
+        label: nixLook === undefined ? 'Install' : NIX_PRESS,
         onClick: send,
-        disabled: !field.filled || paused || field.timedOut,
+        disabled: (wantsField && !field.filled) || paused || (wantsField && field.timedOut),
         busy: asking,
       }}
-      quiet={{ label: 'Go on without it', onClick: onWithout, disabled: asking }}
+      quiet={{
+        label: nixLook === undefined ? 'Go on without it' : 'Skip for now',
+        onClick: onWithout,
+        disabled: asking,
+      }}
     >
       <div className="fy-ex-stack" data-express-ask="">
+        {nixLook === undefined ? null : (
+          <dl className="fy-ex-facts m-0" data-express-nix-facts="">
+            {nixFacts(nixLook, wantsField).map(fact => (
+              <div key={fact.label} className="fy-ex-fact">
+                <dt className="text-muted">{fact.label}</dt>
+                <dd className="m-0">{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {nixLook === undefined ? null : (
+          <p className="m-0 text-cell text-muted" data-express-nix-then="">
+            {thenWords(sentenceNames(plan.head))}
+          </p>
+        )}
         {words.restarted ? (
           <p className="fy-ex-said m-0" data-express-restarted="">
             {RESTARTED_WORDS}
@@ -127,7 +161,7 @@ export function AskPage({
             {pausedUntil === undefined ? PAUSED_WORDS : pausedWords(Date.parse(pausedUntil), zone)}
           </p>
         ) : null}
-        {field.timedOut ? (
+        {wantsField && field.timedOut ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2" data-tools-timed-out="">
             <p className="fy-ex-said m-0">{TIMED_OUT_WORDS}</p>
             <Button variant="secondary" size="sm" onClick={field.again} data-tools-again-here="">
@@ -135,7 +169,7 @@ export function AskPage({
             </Button>
           </div>
         ) : null}
-        {paused || field.timedOut ? null : (
+        {!wantsField || paused || field.timedOut ? null : (
           <PasswordAsk
             secret={field.ref}
             user={view.password?.user}
@@ -144,7 +178,7 @@ export function AskPage({
             runs={runs}
           />
         )}
-        {fromLine !== undefined && !paused && !field.timedOut ? (
+        {fromLine !== undefined && nixLook === undefined && !paused && !field.timedOut ? (
           <p className="m-0 text-cell text-muted" data-express-from="">
             {fromLine}
           </p>

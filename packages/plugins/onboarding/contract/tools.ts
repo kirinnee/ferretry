@@ -131,6 +131,11 @@ export const NixLookSchema = z.strictObject({
   way: ToolWaySchema,
   /** The person's own choice (the tick box), kept on this computer; absent until made. */
   chosen: ToolWaySchema.optional(),
+  /**
+   * The REAL folders of this computer, said by the daemon (the page prints them and guesses none): where Nix itself is (the whole
+   * computer's `/nix`) and where Ferretry's own programs through Nix go. `programs` is absent where this home cannot hold them.
+   */
+  folder: z.strictObject({ nix: z.string().min(1), programs: z.string().min(1).optional() }).optional(),
 });
 export type NixLook = z.infer<typeof NixLookSchema>;
 

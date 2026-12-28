@@ -104,6 +104,44 @@ export function nixRow(
   return { words: 'Installing Nix', neutral: false };
 }
 
+/**
+ * THE NIX STEP (Express and Custom, first run): Nix is its own first step, said before the press and never installed in silence. The
+ * words are plain values; the folders are the daemon's (`NixLook.folder`), never a guess of the page.
+ */
+export const NIX_STEP_TITLE = 'Ferretry needs Nix';
+export const NIX_STEP_LINE =
+  'Nix installs programs without touching the ones you have. Ferretry gets its programs through it.';
+export const NIX_PRESS = 'Install Nix';
+/** The three facts on the Nix page; "Asks" only where sudo asks for the password. */
+export function nixFacts(look: NixLook, asks: boolean): readonly { readonly label: string; readonly value: string }[] {
+  return [
+    { label: 'Goes to', value: `${look.folder?.nix ?? '/nix'}, for the whole computer` },
+    { label: 'Size', value: `About ${look.install.sizeMb} MB with the programs` },
+    ...(look.folder?.programs === undefined ? [] : [{ label: 'Programs', value: look.folder.programs }]),
+    ...(asks ? [{ label: 'Asks', value: 'Your computer’s password, once' }] : []),
+  ];
+}
+/** The line before the press that says what comes by itself after it. */
+export const thenWords = (names: string): string => `Then it installs ${names}.`;
+/** The row at the top of the programs page where Nix is there already (E4): its version and its folder. */
+export function nixThereWords(look: NixLook): string {
+  const name = look.version === undefined ? 'Nix' : `Nix ${look.version}`;
+  return `${name} is already on this computer, in ${look.folder?.nix ?? '/nix'}. Your Nix settings stay as they are.`;
+}
+/** "Where it goes" of one program row: the folder as it is on this computer; nothing when the daemon names none. */
+export function whereWords(
+  row: ToolRow,
+  way: ToolWay,
+  look: NixLook | undefined,
+  manager: 'apt' | 'dnf' | 'brew' | 'nix' | 'none',
+): string | undefined {
+  const source = row.from?.[way] ?? row.from?.system;
+  if (source === undefined) return undefined;
+  if (source === 'nix')
+    return look?.folder?.programs === undefined ? undefined : `Ferretry’s own folder: ${look.folder.programs}`;
+  return `The system’s own folders, put there by ${source === 'google' ? managerWord(manager) : SOURCE_WORDS[source]}.`;
+}
+
 /** E6: the title of the page that gives the one line. */
 export const ONE_LINE_TITLE = 'One line for you';
 
