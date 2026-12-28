@@ -257,6 +257,10 @@ describe('the text of a pull request and of an issue', () => {
     it(`a Markdown file of it is drawn by Durian's diff and read like its comments, at ${String(width)}, ${scheme}`, () =>
       scene.open({ width, scheme }, async (page, run) => {
         const asked: string[] = [];
+        const told: string[] = [];
+        page.on('console', message => {
+          if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
+        });
         page.on('request', request => asked.push(request.url()));
         await open(page, run.goto, CHAT, scheme);
         await durianStyles(page);
@@ -267,7 +271,17 @@ describe('the text of a pull request and of an issue', () => {
         // One bar over every file (`diff-view-bar.tsx`): Code or Rendered.
         await page.locator('[data-diff-bar]').first().getByText('Rendered', { exact: true }).click();
         const viewer = file.locator('[data-md-diff="stranger"]');
-        await viewer.locator('.dh-doc').first().waitFor({ timeout: 30_000 });
+        await viewer
+          .locator('.dh-doc')
+          .first()
+          .waitFor({ timeout: 30_000 })
+          .catch(async (error: unknown) => {
+            const said = await file.innerText().catch(() => '');
+            throw new Error(
+              `the viewer did not draw. The file says: ${said.slice(0, 700)} | the page said: ${told.slice(0, 5).join(' // ')}`,
+              { cause: error },
+            );
+          });
         // A stranger's text: nothing is drawn that asks, runs or presses.
         expect(await viewer.locator('img, iframe, a[data-fy-reference], video, audio, form, input').count()).toBe(0);
         // The links that lead out are OUR link (it says where it goes); the others are the headings' own, to a place in this same text.
