@@ -54,11 +54,11 @@ const observing = (near: boolean): void => {
   } as never;
 };
 
-const open = async (blocks: number) => {
+const open = async (blocks: number, illustrations = true) => {
   const surface: ReferenceSurface = fixture().surface;
   const tree = inShell(
     <ReferenceSurfaceProvider surface={surface}>
-      <ProvidedProse illustrations text={page(blocks)} />
+      <ProvidedProse text={page(blocks)} {...(illustrations ? { illustrations } : {})} />
     </ReferenceSurfaceProvider>,
   ) as ReactNode;
   const started = performance.now();
@@ -72,13 +72,20 @@ describe('a page of blocks, opened with every block far from the screen', () => 
   it('starts no frame and draws no block at 0, 3 and 10 blocks, and prints the opening time', async () => {
     observing(false);
     const rows: string[] = [];
-    for (const blocks of [0, 3, 10]) {
-      const { container, unmount, ms } = await open(blocks);
+    for (const [blocks, illustrations] of [
+      [0, false],
+      [3, false],
+      [10, false],
+      [0, true],
+      [3, true],
+      [10, true],
+    ] as const) {
+      const { container, unmount, ms } = await open(blocks, illustrations);
       expect(container.querySelectorAll('iframe').length).toBe(0);
       expect(container.querySelectorAll('canvas').length).toBe(0);
       expect(container.querySelectorAll('img[src^="data:image"]').length).toBe(0);
       rows.push(
-        `${String(blocks).padStart(2)} blocks: ${ms.toFixed(0)} ms, ${String(container.querySelectorAll('[data-fy-render-type]').length)} block shells, 0 frames`,
+        `${illustrations ? 'after ' : 'before'} ${String(blocks).padStart(2)} blocks: ${ms.toFixed(0)} ms, ${String(container.querySelectorAll('[data-fy-render-type]').length)} block shells, 0 frames`,
       );
       await unmount();
     }
