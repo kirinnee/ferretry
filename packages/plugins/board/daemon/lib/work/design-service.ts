@@ -1,0 +1,750 @@
+/**
+ * A DESIGN'S VERSIONS AND ITS YES (`contract/work/design.ts`). A Discovery CAN end with a design; nothing here ever asks for one.
+ *
+ * What is true stands in the design's own store, written first. The task then follows: its story, its block "waits for the owner", its move to
+ * the spec. Each of those can be done again: after a crash the same answer finds the version approved already and only brings the task after it.
+ */
+import { createHash } from 'node:crypto';
+import {
+  type DesignApproveRequest,
+  type DesignMissingAnswer,
+  type DesignPage,
+  type DesignPart,
+  type DesignPartAnswer,
+  type DesignPartRequest,
+  type DesignReadAnswer,
+  type DesignReadRequest,
+  type DesignView,
+  type DesignWithdrawRequest,
+  type DesignWriteAnswer,
+  type DesignWriteRequest,
+  DESIGN_LIMITS,
+  discoveryDone,
+  formatTaskRef,
+  newDecisionsIn,
+  type Task,
+  type TaskId,
+} from '../../../contract/index.ts';
+import { MAX_DESIGN_DECISIONS, type StoredDesign } from '../../../contract/designs-db.ts';
+import type { BoardCaller } from '../board/authority.ts';
+import { BoardError, BoardUnavailableError } from '../board/errors.ts';
+import { requireStanding, withEvent } from '../board/task-actions.ts';
+import { writeStamp } from '../board/working-index.ts';
+import type {
+  DesignApprovals,
+  DesignAsks,
+  DesignChange,
+  DesignRecord,
+  DesignRow,
+  DesignStore,
+  DesignTold,
+  HeldPart,
+} from './design-ports.ts';
+import {
+  type CountedDesign,
+  designHolds,
+  designRefusal,
+  type DesignStanding,
+  everHandedOver,
+  HANDED_OVER,
+  designStanding,
+  freeDesignBlock,
+  notTiny,
+  pictureTypeOf,
+  shownVersion,
+  withDesignBlock,
+  specOnOlder,
+} from './design-rules.ts';
+import type { WorkHost, WorkPorts } from './stage-service.ts';
+import { rank, standsAt } from './step-back.ts';
+
+export interface DesignServicePorts {
+  readonly work: Pick<WorkPorts, 'store' | 'clock' | 'serial' | 'valid' | 'actorOf'>;
+  readonly host: Pick<WorkHost, 'write' | 'standing' | 'afterWrite'>;
+  readonly designs: DesignStore;
+  readonly approvals: DesignApprovals;
+  readonly asks: DesignAsks;
+  /** Moves the task by the stage service's own checks: after the yes to its spec (a find-out: to done), after "Not now" aside. */
+  readonly move: (task: Task, to: 'spec' | 'done' | 'parked', caller: BoardCaller, requestId: string) => Promise<void>;
+  /** Why the task could not leave its Discovery now, a yes given or not; `undefined`: it could. */
+  readonly holds: (task: Task) => Promise<string | undefined>;
+  /** Tells the task's ferret what the owner decided. It rejects when that has to be tried again. */
+  readonly told: (event: DesignTold) => Promise<void>;
+  readonly warn: (message: string) => void;
+  readonly mint: () => string;
+}
+
+const DAY_MS = 86_400_000;
+const NOTE_LENGTH = 2000;
+
+const shaOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export class DesignService {
+  constructor(private readonly ports: DesignServicePorts) {}
+
+  // ── reading ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async view(id: TaskId, caller: BoardCaller, version?: number): Promise<DesignView | null> {
+    const task = await this.requireTask(id);
+    const standing = designStanding(await this.ports.designs.rows(id));
+    if (standing === undefined) {
+      if (version !== undefined) throw this.noVersion(task, version);
+      return null;
+    }
+    return await this.viewOf(task, standing, version ?? shownVersion(standing), caller);
+  }
+
+  /** A page or a picture that a version of THIS task names; anything else is not found, also when another task has it. */
+  async part(id: TaskId, sha: string): Promise<DesignPart> {
+    const task = await this.requireTask(id);
+    const found = await this.ports.designs.part(id, sha);
+    if (found === undefined)
+      throw new BoardError(
+        'not-found',
+        `no version of the design of ${formatTaskRef(task)} holds this page or picture`,
+      );
+    const { type } = found.part;
+    return type === undefined
+      ? { kind: 'page', text: new TextDecoder().decode(found.bytes) }
+      : { kind: 'picture', type, base64: Buffer.from(found.bytes).toString('base64') };
+  }
+
+  /** The owner read a page to its end. Kept beside the design: it moves nothing, so no other page is told. */
+  async read(id: TaskId, request: DesignReadRequest, caller: BoardCaller): Promise<DesignReadAnswer> {
+    const task = await this.requireTask(id);
+    if (caller.kind !== 'owner') throw new BoardError('forbidden', 'only the owner’s own reading of a design is kept');
+    for (const { version } of await this.ports.designs.rows(id)) {
+      const pages = (await this.ports.designs.record(id, version))?.body.content.pages ?? [];
+      if (!pages.some(page => page.id === request.page && page.sha === request.sha)) continue;
+      await this.ports.designs.noteRead(id, { ...request, at: this.ports.work.clock.now() });
+      return { ok: true };
+    }
+    throw new BoardError('not-found', `the design of ${formatTaskRef(task)} never had this page like that`);
+  }
+
+  // ── writing a version ─────────────────────────────────────────────────────────────────────────────────────────────
+
+  async missing(id: TaskId, shas: readonly string[], caller: BoardCaller): Promise<DesignMissingAnswer> {
+    await this.requireMayWrite(id, caller);
+    const held = new Set((await this.ports.designs.held(id, shas)).map(part => part.sha));
+    return { missing: [...new Set(shas)].filter(sha => !held.has(sha)) };
+  }
+
+  async keepPart(id: TaskId, sha: string, request: DesignPartRequest, caller: BoardCaller): Promise<DesignPartAnswer> {
+    await this.requireMayWrite(id, caller);
+    const bytes =
+      request.kind === 'page'
+        ? new TextEncoder().encode(request.text)
+        : new Uint8Array(Buffer.from(request.base64, 'base64'));
+    const limit = request.kind === 'page' ? DESIGN_LIMITS.pageBytes : DESIGN_LIMITS.pictureBytes;
+    if (bytes.byteLength > limit)
+      throw new BoardError(
+        'invalid',
+        `this ${request.kind} is ${String(bytes.byteLength)} bytes, more than ${String(limit)}`,
+      );
+    if (shaOf(bytes) !== sha)
+      throw new BoardError('invalid', `this ${request.kind} is not what its sha-256 says: send it again`);
+    const type = request.kind === 'picture' ? pictureTypeOf(bytes) : undefined;
+    if (request.kind === 'picture' && type === undefined)
+      throw new BoardError('invalid', 'this file is no picture a design can show: use png, jpeg, webp, gif or svg');
+    if (request.kind === 'page' && request.text.includes('\u0000'))
+      throw new BoardError('invalid', 'this page holds a character no text has: save it as plain Markdown');
+    const part: HeldPart = {
+      sha,
+      bytes: bytes.byteLength,
+      kind: request.kind,
+      ...(type === undefined ? {} : { type }),
+    };
+    await this.ports.designs.keep(id, part, bytes, this.ports.work.clock.now());
+    return { sha, bytes: bytes.byteLength };
+  }
+
+  /** `fy task design <id> --from <folder>`: the next version, whole. A draft is shown and asks nobody. */
+  async hand(
+    id: TaskId,
+    request: DesignWriteRequest,
+    caller: BoardCaller,
+    requestId?: string,
+  ): Promise<DesignWriteAnswer> {
+    return await this.ports.work.serial.run(`board:design:${id}`, async () => {
+      const stamp = {
+        ...pickStamp(caller, requestId ?? this.ports.mint(), { design: id, ...request }),
+        asked: { design: id, ...request },
+      };
+      const made = await this.ports.designs.madeBy(stamp);
+      if (made !== undefined) return await this.handed(await this.requireTask(id), made, caller);
+      const task = await this.requireMayWrite(id, caller);
+      const standing = designStanding(await this.ports.designs.rows(id));
+      const refused = designRefusal(task, standing);
+      if (refused !== undefined) throw new BoardError('invalid', refused);
+      const { content } = request;
+      await this.requireParts(task, request);
+      const draft = request.draft === true;
+      if (!draft && standing?.inForce === undefined) await this.requireSettled(task);
+      const text = async (page: DesignPage): Promise<string> => await this.textOf(id, page.sha);
+      const decisions = await this.decisionsOf(id, content.pages);
+      const judged = draft
+        ? undefined
+        : standing?.unsettled === undefined
+          ? await this.ports.approvals.judge(task, content.pages, text, decisions.length > 0)
+          : {
+              approver: 'owner' as const,
+              reasons: [
+                {
+                  code: 'design-unsettled',
+                  text: `the owner was asked about version ${String(standing.unsettled.version)} and did not say yes to it`,
+                },
+              ],
+            };
+      const body: StoredDesign = {
+        content,
+        reasons: [...(judged?.reasons ?? [])],
+        decisions: decisions.slice(0, MAX_DESIGN_DECISIONS),
+      };
+      const version = (standing?.newest ?? 0) + 1;
+      const replaced: DesignChange[] = draft ? [] : replacedBy(standing, judged?.approver === 'none');
+      let written = version;
+      const after = await this.ports.host.write(id, async current => {
+        const held = this.requireRow(current, id);
+        requireStanding('move', await this.ports.host.standing(caller, held), held);
+        const late = designRefusal(held, standing);
+        if (late !== undefined) throw new BoardError('invalid', late);
+        const now = this.ports.work.clock.now();
+        const record: DesignRecord = {
+          version,
+          state: draft ? 'draft' : judged?.approver === 'none' ? 'approved' : 'waits',
+          approver: judged?.approver ?? null,
+          at: now,
+          body: judged?.approver === 'none' ? { ...body, since: now } : body,
+        };
+        written = await this.ports.designs.add(id, record, replaced, stamp);
+        const story = withEvent(
+          held,
+          { type: 'note', text: handedNote(record, content.pages.length) },
+          { now, actor: await this.ports.work.actorOf(caller) },
+        );
+        const waits =
+          record.state === 'waits' ? withDesignBlock(story, version, now) : draft ? story : freeDesignBlock(story, now);
+        const next = this.ports.work.valid(draft ? waits : notTiny(waits));
+        return { task: next, result: next };
+      });
+      await this.ports.host.afterWrite(caller, after, [after.projectId]);
+      for (const change of replaced)
+        if (change.from === 'waits') await this.closeItem(id, change.version, 'superseded');
+      await this.ports.designs
+        .clearLoose(new Date(Date.parse(this.ports.work.clock.now()) - DAY_MS).toISOString())
+        .catch((error: unknown) => this.ports.warn(`old pages nobody uses were not cleared: ${messageOf(error)}`));
+      return await this.handed(after, written, caller);
+    });
+  }
+
+  /** What follows a version that stands: the owner is asked, or the task goes on. Safe to do again. */
+  private async handed(task: Task, version: number, caller: BoardCaller): Promise<DesignWriteAnswer> {
+    const id = task.id;
+    const record = await this.requireRecord(task, version);
+    const name = `Version ${String(version)}`;
+    let next: string;
+    if (record.state === 'draft') next = `${name} is a draft: nobody is asked about it.`;
+    else if (record.state === 'waits')
+      next =
+        (await this.ask(task, record, caller)) ?? `${name} waits for the owner’s yes: ask nothing about it yourself.`;
+    else if (record.state === 'approved') {
+      const held = await this.goOn(task, version, caller, `board.design-on.${id}.v${String(version)}`);
+      next = isPastSpec(task)
+        ? `${name} counts now and needs no yes: look at what the spec of ${formatTaskRef(task)} says about the changed pages.`
+        : task.work.kind === 'find-out'
+          ? `${name} needs no yes: it is the result. Finish the task when nothing else is open.`
+          : `${name} needs no yes${held === undefined ? '' : `, but ${formatTaskRef(task)} stays where it is (${held})`}: ${writeSpec(task)}`;
+    } else next = `${name} is not the one that counts any more: read the design again.`;
+    const standing = designStanding(await this.ports.designs.rows(id));
+    if (standing === undefined) throw new BoardUnavailableError(`the design of ${id} is gone after it was written`);
+    return { design: await this.viewOf(await this.requireTask(id), standing, version, caller), next };
+  }
+
+  /** Raises the owner's item. A question that cannot be raised never takes the design with it: the answer says so. */
+  private async ask(task: Task, record: DesignRecord, caller: BoardCaller): Promise<string | undefined> {
+    const by = `the owner can still say yes on the page of ${formatTaskRef(task)}`;
+    try {
+      const placed = await this.ports.approvals.topicFor(task, caller);
+      if (placed === 'none')
+        return `The design waits for the owner’s yes, but no topic could be made for the question: ${by}.`;
+      const standing = designStanding(await this.ports.designs.rows(task.id));
+      const first = record.body.content.pages[0];
+      await this.ports.asks.raise({
+        task,
+        topic: placed.topic,
+        version: record.version,
+        body: record.body,
+        first: first === undefined ? '' : await this.textOf(task.id, first.sha),
+        ...(standing?.inForce === undefined ? {} : { inForce: standing.inForce.version }),
+      });
+      return undefined;
+    } catch (error) {
+      const why = `the owner’s question about design version ${String(record.version)} could not be raised: ${messageOf(error)}`;
+      await this.note(task.id, caller, why).catch(() => undefined);
+      return `The design waits for the owner’s yes, but ${why}. ${by[0]?.toUpperCase() ?? ''}${by.slice(1)}.`;
+    }
+  }
+
+  // ── the owner's answer ────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Whether the version the owner answered is still the one that waits. */
+  async waitingFor(id: TaskId, version: number): Promise<boolean> {
+    return designStanding(await this.ports.designs.rows(id))?.waits?.version === version;
+  }
+
+  /** What the owner read is what is stored: every page and picture of the version is read again and compared with its sha-256 before a yes. */
+  async requireWhole(id: TaskId, version: number): Promise<void> {
+    const task = await this.requireTask(id);
+    const { content } = (await this.requireRecord(task, version)).body;
+    const named = [
+      ...content.pages.map(page => ({ sha: page.sha, name: page.id })),
+      ...content.pictures.map(picture => ({ sha: picture.sha, name: picture.path })),
+    ];
+    for (const { sha, name } of named)
+      await this.ports.designs.bytes(id, sha).catch((error: unknown) => {
+        this.ports.warn(`design ${id} v${String(version)}, ${name}: ${messageOf(error)}`);
+        throw new BoardError(
+          'invalid',
+          `${name} of design version ${String(version)} is not as it was handed over, so no yes was taken: its ferret hands the design over again`,
+        );
+      });
+  }
+
+  /** The yes. Nobody but the owner gives it: a version that needs none never waits. */
+  async approve(
+    id: TaskId,
+    request: DesignApproveRequest,
+    caller: BoardCaller,
+    requestId?: string,
+  ): Promise<DesignWriteAnswer> {
+    return await this.ports.work.serial.run(`board:design:${id}`, async () => {
+      const { version } = request;
+      this.requireOwner(await this.requireTask(id), caller);
+      if (await this.waitingFor(id, version)) await this.requireWhole(id, version);
+      const settled = await this.settle(id, caller, version, 'approved', undefined, async standing =>
+        standing.inForce === undefined ? [] : [{ version: standing.inForce.version, from: 'approved', to: 'older' }],
+      );
+      const later = settled.standing.inForce !== undefined && settled.standing.inForce.version !== version;
+      await this.closeItem(id, version, 'approved');
+      const holds = later
+        ? undefined
+        : await this.goOn(settled.task, version, caller, requestId ?? `board.design-on.${id}.v${String(version)}`);
+      await this.ports.told({
+        verb: 'approve',
+        task: settled.task,
+        version,
+        ...(later || isPastSpec(settled.task) ? { later: true as const } : {}),
+        ...(holds === undefined ? {} : { holds }),
+        ...(requestId === undefined ? {} : { requestId }),
+      });
+      return await this.answered(id, version, caller, holds);
+    });
+  }
+
+  /** "Change it": the task stays in its Discovery, and its ferret gets the words. */
+  async change(id: TaskId, version: number, words: string, caller: BoardCaller, requestId: string): Promise<void> {
+    await this.ports.work.serial.run(`board:design:${id}`, async () => {
+      const { task } = await this.settle(id, caller, version, 'changes', words);
+      await this.closeItem(id, version, 'changes-asked');
+      await this.ports.told({ verb: 'change', task, version, words, requestId });
+    });
+  }
+
+  /** "Not now": nothing is decided. The version waits on, and a task that has no approved design yet is put aside. */
+  async park(id: TaskId, version: number, caller: BoardCaller, requestId: string): Promise<void> {
+    await this.ports.work.serial.run(`board:design:${id}`, async () => {
+      const task = await this.requireTask(id);
+      this.requireOwner(task, caller);
+      const standing = designStanding(await this.ports.designs.rows(id));
+      if (standing?.waits?.version !== version) throw this.notWaiting(task, version);
+      if (standing.inForce === undefined && task.work.stage !== 'parked')
+        await this.ports.move(task, 'parked', caller, requestId);
+      await this.closeItem(id, version, 'not-now');
+      await this.ports.told({
+        verb: 'park',
+        task,
+        version,
+        ...(standing.inForce === undefined ? {} : { later: true as const }),
+        requestId,
+      });
+    });
+  }
+
+  /** `--withdraw`: its ferret takes back the version that waits or was sent back. What the owner never said yes to stays known: the spec asks. */
+  async withdraw(id: TaskId, request: DesignWithdrawRequest, caller: BoardCaller): Promise<DesignWriteAnswer> {
+    return await this.ports.work.serial.run(`board:design:${id}`, async () => {
+      const task = await this.requireMayWrite(id, caller);
+      const row = designStanding(await this.ports.designs.rows(id))?.unsettled;
+      if (row === undefined || (row.state !== 'waits' && row.state !== 'changes')) {
+        if (row?.state === 'withdrawn')
+          return await this.answered(id, row.version, caller, undefined, 'It was taken back before.');
+        throw new BoardError(
+          'invalid',
+          `${formatTaskRef(task)} has no design that waits for the owner: there is nothing to take back`,
+        );
+      }
+      const { version } = row;
+      if (row.state === 'waits') {
+        const taken = await this.ports.asks.takeBack(id, version, `Its ferret took the design back: ${request.reason}`);
+        if (taken === 'busy')
+          throw new BoardError(
+            'blocked-by',
+            `the owner is just answering the design of ${formatTaskRef(task)}, so it was not taken back: look at the answer first`,
+          );
+      }
+      const after = await this.ports.host.write(id, async current => {
+        const held = this.requireRow(current, id);
+        requireStanding('move', await this.ports.host.standing(caller, held), held);
+        const now = this.ports.work.clock.now();
+        if (
+          !(await this.ports.designs.change(
+            id,
+            [{ version, from: row.state, to: 'withdrawn', words: request.reason }],
+            now,
+          ))
+        )
+          throw new BoardError(
+            'version-conflict',
+            `the design of ${formatTaskRef(held)} was answered a moment ago: read it again`,
+          );
+        const next = this.ports.work.valid(
+          withEvent(
+            freeDesignBlock(held, now),
+            {
+              type: 'note',
+              text: `took design version ${String(version)} back before the owner’s yes: ${request.reason}`.slice(
+                0,
+                NOTE_LENGTH,
+              ),
+            },
+            { now, actor: await this.ports.work.actorOf(caller) },
+          ),
+        );
+        return { task: next, result: next };
+      });
+      await this.ports.host.afterWrite(caller, after, [after.projectId]);
+      const next =
+        after.work.kind === 'find-out'
+          ? 'It is not done without the owner: hand over another design, or leave its end to them.'
+          : 'Its spec asks the owner, and says that the design was taken back and why.';
+      return await this.answered(id, version, caller, undefined, next);
+    });
+  }
+
+  // ── what the rest of the Board asks ───────────────────────────────────────────────────────────────────────────────
+
+  /** Refuses a ferret's move past a design that is not settled. `said`: the owner's own words let the task begin without a plan. */
+  async requireGo(task: Task, to: Task['work']['stage'], said: boolean): Promise<void> {
+    const holds = designHolds(task, to, await this.standingOf(task), said);
+    if (holds !== undefined) throw new BoardError('blocked-by', holds);
+  }
+
+  /** Why the spec of a task has to ask the owner whatever else is true: a design they were asked about and never said yes to. */
+  async specAsks(id: TaskId): Promise<{ readonly version: number; readonly words?: string } | undefined> {
+    const standing = await this.standingOf(await this.requireTask(id));
+    if (standing?.unsettled === undefined || standing.inForce !== undefined) return undefined;
+    const { version, state } = standing.unsettled;
+    const words = state === 'withdrawn' ? (await this.ports.designs.record(id, version))?.body.words : undefined;
+    return { version, ...(words === undefined ? {} : { words }) };
+  }
+
+  /** Designs that cannot be read hold the tasks that have one. A task whose story knows of none goes on as if there were no designs at all. */
+  private async standingOf(task: Task): Promise<DesignStanding | undefined> {
+    try {
+      return designStanding(await this.ports.designs.rows(task.id));
+    } catch (error) {
+      if (everHandedOver(task)) throw error;
+      this.ports.warn(`the designs cannot be read; ${formatTaskRef(task)} has none and goes on: ${messageOf(error)}`);
+      return undefined;
+    }
+  }
+
+  // ── the steps they share ──────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The owner's answer to the version that waits, written once. The same answer again (its line could not be sent, the daemon stopped) finds the
+   * version in that state already, writes nothing to it and only brings the task after it.
+   */
+  private async settle(
+    id: TaskId,
+    caller: BoardCaller,
+    version: number,
+    to: 'approved' | 'changes',
+    words: string | undefined,
+    also: (standing: DesignStanding) => Promise<readonly DesignChange[]> = async () => [],
+  ): Promise<{ readonly task: Task; readonly standing: DesignStanding }> {
+    this.requireOwner(await this.requireTask(id), caller);
+    const standing = designStanding(await this.ports.designs.rows(id));
+    if (standing === undefined) throw this.noVersion(await this.requireTask(id), version);
+    const task = await this.ports.host.write(id, async current => {
+      const held = this.requireRow(current, id);
+      if (held.dropped !== null)
+        throw new BoardError('invalid', `${formatTaskRef(held)} was dropped: its design is not decided any more`);
+      const now = this.ports.work.clock.now();
+      const row = await this.ports.designs.record(id, version);
+      if (row === undefined) throw this.noVersion(held, version);
+      const again = row.state === to;
+      if (!again) {
+        const change: DesignChange = { version, from: 'waits', to, ...(words === undefined ? {} : { words }) };
+        if (!(await this.ports.designs.change(id, [...(await also(standing)), change], now)))
+          throw this.notWaiting(held, version);
+      }
+      const freed = freeDesignBlock(held, now);
+      if (again && freed === held) return { task: null, result: held };
+      const said = to === 'approved' ? 'approved design version' : 'asked for changes to design version';
+      const text = `the owner ${said} ${String(version)}${words === undefined || words === '' ? '' : `: ${words}`}`;
+      const next = this.ports.work.valid(
+        withEvent(
+          freed,
+          { type: 'note', text: text.slice(0, NOTE_LENGTH) },
+          { now, actor: await this.ports.work.actorOf(caller) },
+        ),
+      );
+      return { task: next, result: next };
+    });
+    await this.ports.host.afterWrite(caller, task, [task.projectId]);
+    return { task, standing };
+  }
+
+  /** After the yes: the Discovery ends clear and the task goes to its spec; a find-out is done. Answers what holds it: the yes stands all the same. */
+  private async goOn(task: Task, version: number, caller: BoardCaller, requestId: string): Promise<string | undefined> {
+    const standing = designStanding(await this.ports.designs.rows(task.id));
+    if (standing?.inForce?.version !== version) return undefined;
+    const { stage, kind } = task.work;
+    const to =
+      stage === 'discovery'
+        ? 'spec'
+        : kind === 'find-out' && stage === 'work' && caller.kind === 'owner'
+          ? 'done'
+          : undefined;
+    if (to === undefined) return undefined;
+    try {
+      await this.ports.move(task, to, caller, requestId);
+      return undefined;
+    } catch (error) {
+      if (error instanceof BoardError) return error.message;
+      throw error;
+    }
+  }
+
+  private async answered(
+    id: TaskId,
+    version: number,
+    caller: BoardCaller,
+    holds: string | undefined,
+    said?: string,
+  ): Promise<DesignWriteAnswer> {
+    const task = await this.requireTask(id);
+    const standing = designStanding(await this.ports.designs.rows(id));
+    if (standing === undefined) throw this.noVersion(task, version);
+    const next =
+      said ?? (holds === undefined ? undefined : `The yes stands. ${formatTaskRef(task)} stays where it is: ${holds}`);
+    return { design: await this.viewOf(task, standing, version, caller), ...(next === undefined ? {} : { next }) };
+  }
+
+  private async viewOf(
+    task: Task,
+    standing: DesignStanding,
+    version: number,
+    caller: BoardCaller,
+  ): Promise<DesignView> {
+    const record = await this.requireRecord(task, version);
+    const { content, reasons, words } = record.body;
+    const waits = record.state === 'waits';
+    const reads = caller.kind === 'owner' ? await this.ports.designs.reads(task.id) : [];
+    const agenda = waits ? await this.ports.asks.open(task.id, version).catch(() => undefined) : undefined;
+    const older = await this.specStandsOn(task);
+    return {
+      task: task.id,
+      version,
+      state: record.state,
+      at: record.at,
+      pages: content.pages,
+      pictures: content.pictures,
+      newest: standing.newest,
+      inForce: standing.inForce?.version ?? null,
+      approver: record.approver,
+      canApprove: waits && task.dropped === null && (await this.ports.host.standing(caller, task)) === 'owner-human',
+      reasons,
+      reads: reads.filter(read => content.pages.some(page => page.id === read.page)),
+      ...(agenda === undefined ? {} : { agenda }),
+      ...(words === undefined ? {} : { words }),
+      ...(older === undefined ? {} : { specOnOlder: older }),
+    };
+  }
+
+  /** The spec was written on a version that does not count any more, and names a page that changed since. */
+  private async specStandsOn(task: Task): Promise<ReturnType<typeof specOnOlder>> {
+    const { spec } = task.work;
+    if (spec?.markdown === undefined) return undefined;
+    const rows = (await this.ports.designs.rows(task.id)).filter(
+      row => row.state === 'approved' || row.state === 'older',
+    );
+    const writtenAt = task.history.findLast(
+      event => event.type === 'spec-written' && event.version === spec.version,
+    )?.at;
+    if (writtenAt === undefined || rows.length < 2) return undefined;
+    const counted: CountedDesign[] = [];
+    for (const { version } of rows) {
+      const body = (await this.ports.designs.record(task.id, version))?.body;
+      if (body?.since === undefined) continue;
+      counted.push({ version, since: body.since, pages: body.content.pages });
+      if (Date.parse(body.since) <= Date.parse(writtenAt)) break;
+    }
+    return specOnOlder(task.id, { markdown: spec.markdown, writtenAt }, counted);
+  }
+
+  /** Every part of the version was sent, and is what the list says. */
+  private async requireParts(task: Task, { content }: DesignWriteRequest): Promise<void> {
+    const named = [
+      ...content.pages.map(page => ({ ...page, name: page.id, kind: 'page' as const, type: undefined })),
+      ...content.pictures.map(picture => ({ ...picture, name: picture.path, kind: 'picture' as const })),
+    ];
+    const held = new Map(
+      (
+        await this.ports.designs.held(
+          task.id,
+          named.map(each => each.sha),
+        )
+      ).map(part => [part.sha, part]),
+    );
+    const wrong = named.filter(each => {
+      const part = held.get(each.sha);
+      return part === undefined || part.kind !== each.kind || part.bytes !== each.bytes || part.type !== each.type;
+    });
+    if (wrong.length > 0)
+      throw new BoardError(
+        'invalid',
+        `these are not here, or are not what the list says: ${wrong
+          .slice(0, 5)
+          .map(each => each.name)
+          .join(
+            ', ',
+          )}${wrong.length > 5 ? ` and ${String(wrong.length - 5)} more` : ''}. Send them, then the list again`,
+      );
+  }
+
+  /** The yes ends the Discovery, so it is asked only when nothing else keeps the Discovery open. */
+  private async requireSettled(task: Task): Promise<void> {
+    const open = (task.work.discovery?.assumptions ?? []).filter(each => each.blocking && each.status === 'open');
+    const holds = discoveryDone(open)
+      ? await this.ports.holds(task)
+      : `open: ${open
+          .slice(0, 3)
+          .map(each => each.text)
+          .join('; ')}`;
+    if (holds !== undefined)
+      throw new BoardError(
+        'blocked-by',
+        `the Discovery of ${formatTaskRef(task)} is not over, so the owner is not asked about its design yet (${holds}). Settle that first, or show it as a draft (--draft)`,
+      );
+  }
+
+  private async decisionsOf(id: TaskId, pages: readonly DesignPage[]): Promise<StoredDesign['decisions']> {
+    const found: StoredDesign['decisions'] = [];
+    for (const page of pages)
+      for (const words of newDecisionsIn(await this.textOf(id, page.sha)))
+        found.push({ page: page.id, words: words.slice(0, 400) });
+    return found;
+  }
+
+  /** The words of a page this task sent, a version naming it or not yet. */
+  private async textOf(id: TaskId, sha: string): Promise<string> {
+    return new TextDecoder().decode(await this.ports.designs.bytes(id, sha));
+  }
+
+  private async closeItem(id: TaskId, version: number, reason: Parameters<DesignAsks['close']>[2]): Promise<void> {
+    // The version's own state decides whether a yes counts: an item left open is refused when it is answered.
+    await this.ports.asks
+      .close(id, version, reason)
+      .catch((error: unknown) =>
+        this.ports.warn(`the item about design ${id} v${String(version)} was not closed: ${messageOf(error)}`),
+      );
+  }
+
+  private async note(id: TaskId, caller: BoardCaller, text: string): Promise<void> {
+    const actor = await this.ports.work.actorOf(caller);
+    await this.ports.host.write(id, async current => ({
+      task:
+        current === undefined
+          ? null
+          : withEvent(
+              current,
+              { type: 'note', text: text.slice(0, NOTE_LENGTH) },
+              { now: this.ports.work.clock.now(), actor },
+            ),
+      result: undefined,
+    }));
+  }
+
+  private async requireMayWrite(id: TaskId, caller: BoardCaller): Promise<Task> {
+    const task = await this.requireTask(id);
+    requireStanding('move', await this.ports.host.standing(caller, task), task);
+    return task;
+  }
+
+  private requireOwner(task: Task, caller: BoardCaller): void {
+    if (caller.kind !== 'owner')
+      throw new BoardError('forbidden', `only the owner approves the design of ${formatTaskRef(task)}`);
+  }
+
+  private requireRow(task: Task | undefined, id: TaskId): Task {
+    if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this board`);
+    return task;
+  }
+
+  private async requireTask(id: TaskId): Promise<Task> {
+    return this.requireRow(await this.ports.work.store.get(id), id);
+  }
+
+  private async requireRecord(task: Task, version: number): Promise<DesignRecord> {
+    const record = await this.ports.designs.record(task.id, version);
+    if (record === undefined) throw this.noVersion(task, version);
+    return record;
+  }
+
+  private noVersion(task: Task, version: number): BoardError {
+    return new BoardError('not-found', `${formatTaskRef(task)} has no design version ${String(version)}`);
+  }
+
+  private notWaiting(task: Task, version: number): BoardError {
+    return new BoardError(
+      'version-conflict',
+      `design version ${String(version)} of ${formatTaskRef(task)} does not wait for a yes any more: read it again`,
+    );
+  }
+}
+
+/** Past its spec, so an approved design changes under the work: nothing is moved, the spec is looked at again. */
+const isPastSpec = (task: Task): boolean => {
+  const stands = standsAt(task);
+  return task.work.kind !== 'find-out' && rank(stands) > rank('spec');
+};
+
+/** What a new version takes the place of: the one that waits, and the one in force when it needs no yes itself. */
+const replacedBy = (standing: DesignStanding | undefined, takesForce: boolean): DesignChange[] =>
+  [
+    [standing?.waits, 'waits' as const] as const,
+    [takesForce ? standing?.inForce : undefined, 'approved' as const] as const,
+  ].flatMap(([row, from]): DesignChange[] =>
+    row === undefined ? [] : [{ version: (row as DesignRow).version, from, to: 'older' }],
+  );
+
+const pickStamp = (caller: BoardCaller, requestId: string, asked: unknown): { caller: string; id: string } => {
+  const stamp = writeStamp(caller, requestId, asked);
+  return { caller: stamp.caller, id: stamp.requestId };
+};
+
+const handedNote = (record: DesignRecord, pages: number): string => {
+  const what = `${String(record.version)} (${String(pages)} page${pages === 1 ? '' : 's'})`;
+  if (record.state === 'draft') return `wrote design version ${what} as a draft`;
+  const why = record.body.reasons.map(reason => reason.text).join('; ');
+  return record.state === 'waits'
+    ? `${HANDED_OVER}${what}: it waits for the owner’s yes (${why})`
+    : `${HANDED_OVER}${what}: it needs no yes (${why})`;
+};
+
+const writeSpec = (task: Task): string =>
+  `write its spec from it (fy task spec ${task.id} --file <file>) and name the pages it stands on, like &${task.id}/<page>.`;

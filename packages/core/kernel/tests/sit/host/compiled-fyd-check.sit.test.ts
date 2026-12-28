@@ -87,7 +87,8 @@ describe.skipIf(binary === undefined && !inCi)(`compiled ${DAEMON} --check on a 
     expect(code, report).toBe(0);
     const workers = out.split('\n').filter(line => line.startsWith('workers '));
     expect(workers, report).toHaveLength(1);
-    for (const name of ['reservations', 'loops-db', 'board-db']) expect(workers[0], report).toContain(name);
+    for (const name of ['reservations', 'loops-db', 'board-db', 'designs-db'])
+      expect(workers[0], report).toContain(name);
     expect(workers[0], report).toEndWith(' ready');
     expect(existsSync(home), 'a check creates no home').toBe(false);
   });
