@@ -24,10 +24,11 @@ it('knows the file name and the lines, and nothing of a reference without them',
   expect(endOf(`@src/${'long'.repeat(20)}.ts:7`)).toHaveLength(26);
 });
 
+/** Both widths on `HTMLElement`: the test DOM keeps `clientWidth` there, so a stand-in on `Element` is never read. */
 const drawn = async (raw: string, whole: number, room: number) => {
-  put.push(rememberOwn(Element.prototype, 'scrollWidth'), rememberOwn(Element.prototype, 'clientWidth'));
-  Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get: () => whole });
-  Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get: () => room });
+  put.push(rememberOwn(HTMLElement.prototype, 'scrollWidth'), rememberOwn(HTMLElement.prototype, 'clientWidth'));
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => whole });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => room });
   view = await mount(<ChipReference raw={raw} reference={must(parseReferenceToken(raw), raw)} surface={{}} />);
   return view.container;
 };
