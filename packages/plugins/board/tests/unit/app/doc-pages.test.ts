@@ -121,6 +121,21 @@ describe('searchPages', () => {
     expect(`${hit?.line?.before ?? ''}${hit?.line?.after ?? ''}`.length).toBeLessThan(150);
   });
 
+  it('reads a line of any length at once', () => {
+    const LONG = 100_000;
+    const wide = ' '.repeat(LONG);
+    const text = [
+      `## Rain${wide}counts`,
+      'It rains.',
+      `| a${wide}b |`,
+      '['.repeat(LONG),
+      `## Dry${wide}#`,
+      'It is dry.',
+    ].join('\n');
+    expect(searchPages([page('a', text)], 'it is dry')[0]?.heading?.id).toBe('Dry');
+    expect(changedParts(text, text.replace('is dry', 'was dry'))).toEqual([{ from: { id: 'Dry', nth: 0 }, to: null }]);
+  });
+
   it('stops at the most places it shows', () => {
     const text = Array.from({ length: 90 }, (_, index) => `## Part ${String(index)}\n\nwater\n`).join('\n');
     expect(searchPages([page('a', text)], 'water')).toHaveLength(MOST_HITS);

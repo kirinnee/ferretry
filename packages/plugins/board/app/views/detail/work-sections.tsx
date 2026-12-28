@@ -8,7 +8,7 @@
 
 import { Check } from 'lucide-react';
 import { useState } from 'react';
-import type { BoardResult, WorkSpecResponse } from '../../../contract/index.ts';
+import type { BoardResult } from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';

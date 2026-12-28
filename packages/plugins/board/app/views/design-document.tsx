@@ -238,7 +238,9 @@ function DesignReading({
     line.current?.focus();
   }, [version]);
   // A version that waits is newer than the one on screen: a yes would say something about pages nobody opened.
-  const canApprove = design.canApprove && settled && now.version === version;
+  // And a page nobody could read is no part of a yes: its own sentence and Try again stand in its place.
+  const unread = pages.find(page => page.failed !== undefined);
+  const canApprove = design.canApprove && settled && now.version === version && unread === undefined;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
@@ -277,14 +279,21 @@ function DesignReading({
   const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
   const mine = approve === 'here';
   const button =
-    !mine || !design.canApprove || now.version !== version ? null : settled ? (
+    !mine || !design.canApprove || now.version !== version || unread !== undefined ? null : settled ? (
       <ApproveSpec onApprove={say} version={version} />
     ) : (
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
-  // Said beside the yes, whoever draws its button. It never holds the yes back.
+  // Said beside the yes, whoever draws its button. How much was read never holds the yes back; a page that could not be read does.
   const count =
-    design.state !== 'waits' || pages.length < 2 ? null : (
+    design.state === 'waits' && unread !== undefined ? (
+      <p className="fy-board-detail__quiet" data-approve-held="" role="status">
+        The page “{unread.title}” could not be read, so you cannot approve yet.{' '}
+        <button className="kt-btn" onClick={retry} type="button">
+          Read it again
+        </button>
+      </p>
+    ) : design.state !== 'waits' || pages.length < 2 ? null : (
       <p className="fy-board-detail__quiet" data-read-count={read}>
         You have read {read === pages.length ? `all ${pages.length}` : `${read} of ${pages.length}`} pages.
       </p>

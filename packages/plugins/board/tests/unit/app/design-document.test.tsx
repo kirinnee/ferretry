@@ -297,6 +297,25 @@ describe('a task’s design', () => {
     expect([...w.parts].sort()).toEqual(texts);
   });
 
+  it('holds the yes while one of its pages could not be read, wherever the reader is, and says which', async () => {
+    const seen: (SpecSeen | null)[] = [];
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    w.broken.add('b');
+    await show(w, { onDesign: each => seen.push(each) });
+    expect(find('[data-doc-page]').dataset.docPage).toBe('a');
+    expect(button('Approve version 2')).toBeUndefined();
+    expect(find('[data-approve-held]').textContent).toContain(
+      'The page “Page b” could not be read, so you cannot approve yet.',
+    );
+    // The item that draws the button itself is told the same.
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: false });
+    w.broken.clear();
+    await press(must(button('Read it again'), 'read it again'));
+    expect(document.querySelector('[data-approve-held]')).toBeNull();
+    expect(button('Approve version 2')).toBeDefined();
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true });
+  });
+
   it('says why one page could not be read, and tries it again', async () => {
     const w = world(design(1, { a: 'a', b: 'b' }), ['a', 'b']);
     w.broken.add('a');

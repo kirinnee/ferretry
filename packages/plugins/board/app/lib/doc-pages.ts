@@ -3,6 +3,7 @@
  * one of them names (`[Rain](rain.md#how-we-know)`). No read, no DOM.
  */
 import { headingWords } from '@ferretry/app';
+import { headingLine } from './heading-line.ts';
 import { diffSections } from './spec-sections.ts';
 
 /** What this file needs of a page (`WorkDocumentPage` is one). */
@@ -103,17 +104,21 @@ export interface PageHit {
 /** The most places shown: past this a reader types another word instead of scrolling. */
 export const MOST_HITS = 60;
 const FENCE = /^\s*(`{3,}|~{3,})/u;
-const HEADING = /^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/u;
 const BEFORE = 40;
 const AFTER = 100;
 
-/** A line of Markdown as the reader sees it, near enough to recognise: links and pictures as their words, no marks of emphasis or lists. */
+/**
+ * A line of Markdown as the reader sees it, near enough to recognise: links and pictures as their words, no marks of emphasis or lists. A link
+ * is looked for only so far ({0,500}), and cells are cut apart rather than matched with their spaces: a line may be of any length.
+ */
 const plainLine = (line: string): string =>
   line
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/!?\[([^\]]{0,500})\]\([^)]{0,500}\)/gu, '$1')
     .replace(/^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+)?/u, '')
     .replace(/\*\*|__|`/gu, '')
-    .replace(/\s*\|\s*/gu, '  ')
+    .split('|')
+    .map(cell => cell.trim())
+    .join('  ')
     .trim();
 
 const cut = (line: string, at: number, length: number): NonNullable<PageHit['line']> => {
@@ -142,7 +147,7 @@ const hitsOf = (page: DocPage, words: RegExp): readonly PageHit[] => {
       fence = fence === undefined ? mark : undefined;
       continue;
     }
-    const head = fence === undefined ? HEADING.exec(raw)?.[1] : undefined;
+    const head = fence === undefined ? headingLine(raw)?.words : undefined;
     const line = plainLine(head ?? raw);
     if (head !== undefined) {
       const key = headingWords(line);

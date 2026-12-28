@@ -41,7 +41,7 @@ import { Prose } from './board-detail-sections.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
 
-interface WorkDocumentPage {
+export interface WorkDocumentPage {
   readonly id: string;
   readonly title: string;
   /** Pages with the same group stand together under its name in the list. */
