@@ -154,6 +154,8 @@ export const DesignViewSchema = z.strictObject({
   words: DesignWordsSchema.optional(),
   /** Which text of each page the owner last read to its end, and when. Empty when nothing was read, and always for a ferret. */
   reads: z.array(DesignReadSchema),
+  /** The task's spec was written on an older design: the version it stands on, and the pages it names that are not the same any more. */
+  specOnOlder: z.strictObject({ version: VersionSchema, pages: z.array(DesignPageIdSchema).min(1) }).optional(),
 });
 export type DesignView = z.infer<typeof DesignViewSchema>;
 
