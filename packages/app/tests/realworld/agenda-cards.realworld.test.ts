@@ -101,7 +101,13 @@ describe('the cards of an agenda item', () => {
                   ?.getAttribute('data-ask-part'),
               };
             });
-            expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
+            // An item that asks nothing is its words alone, on the sheet: no card at all.
+            if (kind === 'said' || kind === 'item-got-it')
+              expect(
+                await page.locator('[data-ask-part="now"], [data-ask-part="about"], [data-ask-part="where"]').count(),
+                'its words',
+              ).toBeGreaterThan(0);
+            else expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
             for (const edge of facts.edges) {
               expect(edge.left, `${edge.name}: a border all round, no stripe`).toBe(edge.right);
               expect(edge.ground, `${edge.name}: its own ground`).not.toBe('rgba(0, 0, 0, 0)');
