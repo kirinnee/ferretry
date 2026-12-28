@@ -7,15 +7,16 @@
  */
 
 import { AsksChangedV2, type TopicReadView } from '@ferretry/core-asks/contract/v2';
-import { ITEM_TOPIC_PAGE_SLOT, type ItemTopicPageSlotProps } from '../../../../contract/index.ts';
+import { type AskRow, ITEM_TOPIC_PAGE_SLOT, type ItemTopicPageSlotProps } from '../../../../contract/index.ts';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
 import type { PlanOnPage } from '../../../hooks/use-plan-ask.ts';
 import type { AgendaRound } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
-import { itemPageOf, partShown, tickItem, topicOf } from '../../../lib/item-page.ts';
+import { itemPageOf, partShown, taskOfItem, tickItem, topicOf } from '../../../lib/item-page.ts';
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
+import { AskedElsewhere } from './asked-elsewhere.tsx';
 import { ItemAsk, type ItemAskProps, ItemParts } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -32,6 +33,8 @@ export interface ItemRoundProps {
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages for the item's answers (`ItemPartsProps.onActions`). */
   readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
+  /** Goes to another item; absent where the page belongs to a frame that goes on by itself. */
+  readonly onItem?: ((row: AskRow) => void) | undefined;
   /** The item is a ferret's own (no Request, not a right the program asks): its own tabs may draw illustrations (`ItemPartsProps.illustrations`). */
   readonly illustrations?: boolean | undefined;
 }
@@ -146,6 +149,7 @@ function Parts({
   children,
   plan,
   onActions,
+  onItem,
   renderTopicTab,
   topicPages,
   topicComing,
@@ -163,6 +167,8 @@ function Parts({
       daemon={runtime.connection.daemonId}
       onActions={onActions}
       plan={plan}
+      renderAsked={asked => <AskedElsewhere onOpen={onItem} plan={asked} runtime={runtime} />}
+      task={taskOfItem(read, plan?.plan.task)}
       illustrations={illustrations}
       read={read}
       renderTopicTab={renderTopicTab}
@@ -188,8 +194,9 @@ export function ItemRound(props: ItemRoundProps) {
   const topicsOff = useTopicsOff(props.runtime.connection.daemonId);
   const page = itemPageOf(props.read);
   const topic = topicOf(props.read);
-  // An old item with no page of its own has only its topic's pages to show here.
-  if (page === undefined && (topicsOff || topic === undefined)) return props.children;
+  // An old item with no page of its own has only the pages of its topic and the documents of its task to show here.
+  if (page === undefined && (topicsOff || topic === undefined) && taskOfItem(props.read, undefined) === undefined)
+    return props.children;
   // Off is said, not read: the machine would answer "no such topic", and that is not true.
   if (topicsOff) return <Parts {...props} renderTopicTab={() => <p className="fy-item__line">Topics are off.</p>} />;
   if (topic !== undefined && topic !== props.read.id) return <WithTopic {...props} topic={topic} />;

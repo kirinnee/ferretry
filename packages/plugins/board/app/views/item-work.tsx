@@ -6,6 +6,7 @@
  *    approval (`approve: 'host'`), without it.
  *  - `design`: the pages its Discovery put out, with what it found (`design-document.tsx`), and the same two ways to say yes.
  *  - `plans`, `discovery`, `result`: the same documents the task's page shows.
+ *  - `documents`: nothing is drawn; the item is told which documents the task has, and shows each as a tab by itself.
  *  - `cards`: the task and its children in their lanes, the same mini board a chat block draws (`embed.tsx`), live through `board.changed`.
  *  - A task that is unknown, that this caller cannot read, a board that cannot be read, or a document the task has not got is ONE sentence, never
  *    an empty tab; the item is told so (`onSpec(null)`) and can show the copy it holds.
@@ -13,8 +14,9 @@
 
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useRef } from 'react';
-import { formatTaskRef } from '../../contract/index.ts';
+import { formatTaskRef, type TaskView } from '../../contract/index.ts';
 import { useBoardTask } from '../hooks/use-board.ts';
+import { useDesign } from '../hooks/use-design.ts';
 import type { FerretNames } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { TASK_DOCUMENTS, type TaskDocumentKind } from '../lib/task-documents.ts';
@@ -22,21 +24,29 @@ import { DesignDocument } from './design-document.tsx';
 import { TaskEmbed } from './embed.tsx';
 import type { BoardRuntime } from './runtime.ts';
 import { SpecDocument, type SpecSeen } from './spec-document.tsx';
-import { TaskDocument } from './task-document.tsx';
+import { documentText, TaskDocument } from './task-document.tsx';
 
 /** What the Agenda hands the panel, written out as it names it (`AgendaItemWorkSlotProps`). Board imports nothing of Agenda's, and `scripts/gen/tests/plugins-that-pair.test.ts` pairs the two. */
 export interface ItemWorkProps {
   readonly item: string;
   readonly task: string;
-  readonly kind: 'design' | 'spec' | 'plans' | 'discovery' | 'result' | 'cards';
+  readonly kind: 'design' | 'spec' | 'plans' | 'discovery' | 'result' | 'cards' | 'documents';
   readonly stamp: string;
   readonly approve?: 'here' | 'host';
   readonly onSpec?: (seen: SpecSeen | null) => void;
-  /** Given the empty place at the foot of a design where the item stands its own answers, and `null` when it goes. */
+  /** With `documents`: told which the task has, in the order they are read; `null`: the task cannot be read here. */
+  readonly onDocuments?: (documents: readonly NamedDocument[] | null) => void;
+  /** Given the empty place at the foot of a spec or a design where the item stands its own answers, and `null` when it goes. */
   readonly onActions?: (place: HTMLElement | null) => void;
 }
 
-const KINDS: readonly unknown[] = ['design', ...TASK_DOCUMENTS, 'cards'];
+/** One document a task has, by the name its tab gets. */
+export interface NamedDocument {
+  readonly kind: 'discovery' | 'design' | 'spec' | 'plans';
+  readonly name: string;
+}
+
+const KINDS: readonly unknown[] = ['design', ...TASK_DOCUMENTS, 'cards', 'documents'];
 
 /** A narrowing for the panel: the props are untyped at the shell, so the panel checks what it reads. */
 export const isItemWorkProps = (props: unknown): props is ItemWorkProps => {
@@ -50,7 +60,8 @@ export const isItemWorkProps = (props: unknown): props is ItemWorkProps => {
     typeof candidate.stamp === 'string' &&
     (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
     (candidate.onSpec === undefined || typeof candidate.onSpec === 'function') &&
-    (candidate.onActions === undefined || typeof candidate.onActions === 'function')
+    (candidate.onActions === undefined || typeof candidate.onActions === 'function') &&
+    (candidate.onDocuments === undefined || typeof candidate.onDocuments === 'function')
   );
 };
 
@@ -89,6 +100,43 @@ function CardsTab({
   );
 }
 
+/** The documents of a task that are there now, and nothing on the page. A design is asked for: only its own read knows whether there is one. */
+function Documents({
+  runtime,
+  task,
+  stamp,
+  onDocuments,
+}: {
+  readonly runtime: BoardRuntime;
+  readonly task: TaskView;
+  readonly stamp: string;
+  readonly onDocuments: ItemWorkProps['onDocuments'];
+}) {
+  const design = useDesign(runtime.store, THIS_MACHINE, task, stamp);
+  // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
+  const there: Readonly<Record<NamedDocument['kind'], boolean>> = {
+    discovery: documentText('discovery', task, []) !== null,
+    design: design.kind === 'here' || design.kind === 'failed',
+    spec: task.work?.spec !== undefined,
+    plans: documentText('plans', task, []) !== null,
+  };
+  const has = design.kind === 'reading' ? null : IN_ORDER.filter(({ kind }) => there[kind]);
+  const key = has?.map(each => each.kind).join(' ');
+  const tell = useRef(onDocuments);
+  tell.current = onDocuments;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is what moves when `has` does
+  useEffect(() => {
+    if (has !== null) tell.current?.(has);
+  }, [key]);
+  return null;
+}
+const IN_ORDER: readonly NamedDocument[] = [
+  { kind: 'discovery', name: 'Discovery' },
+  { kind: 'design', name: 'Design' },
+  { kind: 'spec', name: 'Spec' },
+  { kind: 'plans', name: 'Plans' },
+];
+
 /** What stands in place of a document the task has not got. */
 const missing = (task: string, kind: 'design' | TaskDocumentKind): string => {
   const ref = formatTaskRef({ id: task });
@@ -126,7 +174,23 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
     useEffect(() => {
       if (none) tell.current?.(null);
     }, [none]);
+    const tellDocuments = useRef(slot?.onDocuments);
+    tellDocuments.current = slot?.onDocuments;
+    const unread = words !== null;
+    useEffect(() => {
+      if (unread) tellDocuments.current?.(null);
+    }, [unread]);
     if (slot === null) return null;
+    if (slot.kind === 'documents')
+      return state.task === null ? null : (
+        <Documents
+          key={state.task.id}
+          onDocuments={slot.onDocuments}
+          runtime={runtime}
+          stamp={stamp}
+          task={state.task}
+        />
+      );
     if (state.task === null)
       return words === null ? (
         <div aria-hidden="true" className="fy-card-embed-loading" data-item-work-loading={id} />
@@ -163,6 +227,7 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
         approve={slot.approve ?? 'here'}
         key={state.task.id}
         machine={THIS_MACHINE}
+        onActions={slot.onActions}
         onSpec={slot.onSpec}
         stamp={stamp}
         store={runtime.store}

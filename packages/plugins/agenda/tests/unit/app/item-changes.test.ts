@@ -254,11 +254,13 @@ describe('what changed on an item: every kind of part', () => {
       { id: 'a', title: 'Plan', body: 'New.' },
       { id: 'w', fromWork: 'spec', task: 'F12' },
       { id: 'c', fromWork: 'cards', task: 'F13' },
+      { id: 'd', fromWork: 'design', task: 'F13' },
     );
     const text = JSON.stringify(itemChanges(a, b));
     expect(text).toContain('Tab: Plan');
-    expect(text).toContain('The plan of F12 is shown here');
+    expect(text).toContain('The spec of F12 is shown here');
     expect(text).toContain('The task list of F13 is shown here');
+    expect(text).toContain('The design of F13 is shown here');
   });
 });
 
