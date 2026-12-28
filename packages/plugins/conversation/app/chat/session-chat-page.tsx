@@ -95,6 +95,7 @@ import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
 import { AboutAskChip } from './about-ask-chip.tsx';
 import { EndedUnderAsk } from './ended-under-ask.tsx';
+import { NotStartedNotice } from './not-started-notice.tsx';
 import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
@@ -542,6 +543,9 @@ export function SessionChatPage({
           Starting. The first answer will stand here.
         </p>
       ) : null}
+      {session.notStarted === undefined || session.movedTo !== undefined ? null : (
+        <NotStartedNotice {...session.notStarted} canResume={canControl} client={client} ferret={ferretId} />
+      )}
     </>
   );
 
