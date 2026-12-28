@@ -38,6 +38,19 @@ const settle = async (): Promise<void> => {
   });
 };
 
+/** Drawn while the panel's own module is on its way: the half loads it at its first draw, and a busy computer needs a while for that. */
+const LOADING = <i data-loading="" />;
+
+/** Until the panel itself is drawn and at rest: its module is there, however long that took. */
+const arrived = async (view: Mounted): Promise<void> => {
+  await settle();
+  for (let look = 0; view.container.querySelector('[data-loading]') !== null; look += 1) {
+    if (look === 1_000) throw new Error('the panel’s module never arrived');
+    await settle();
+  }
+  await settle();
+};
+
 const READS = {
   'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-a' }), runtimeView({ wrapper: 'codex-b' })),
   'GET /v1/logins': loginList(loginView('login-claude-a'), loginView('login-codex-b', 'needs_sign_in')),
@@ -90,16 +103,16 @@ const props = (page: Page, extra: Record<string, unknown> = {}) => ({
 const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Record<string, unknown> = {}) => {
   const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
   const element = (
-    <Suspense fallback={null}>
+    <Suspense fallback={LOADING}>
       <Panel {...props(page, extra)} />
     </Suspense>
   );
   const view = await mount(element);
   mounted.push(view);
-  await settle();
+  await arrived(view);
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(
-    <Suspense fallback={null}>
+    <Suspense fallback={LOADING}>
       <Panel {...props(page, extra)} />
     </Suspense>,
   );
@@ -289,12 +302,12 @@ describe('the new-ferret account slot, Usage on', () => {
   it('draws nothing for props that are not the slot’s, rather than a half-wired picker', async () => {
     const Panel = panelFor(NEW_FERRET_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={null}>
+      <Suspense fallback={LOADING}>
         <Panel subject="f1" />
       </Suspense>,
     );
     mounted.push(view);
-    await settle();
+    await arrived(view);
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
 });
@@ -434,12 +447,12 @@ describe('the move account slot', () => {
   it('draws nothing without the harness the move page owes it', async () => {
     const Panel = panelFor(MOVE_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={null}>
+      <Suspense fallback={LOADING}>
         <Panel {...props({ value: '', chosen: undefined })} />
       </Suspense>,
     );
     mounted.push(view);
-    await settle();
+    await arrived(view);
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
 });
@@ -457,7 +470,7 @@ describe('the move account slot on a page that keeps the chosen account in state
       const [, setChosen] = useState<ChosenFerretAccount | null>(null);
       renders += 1;
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={LOADING}>
           <Panel
             fallbackId="agent-fallback"
             fallbackPlaceholder="runtime"
@@ -478,7 +491,7 @@ describe('the move account slot on a page that keeps the chosen account in state
     // Act: a render loop throws React's "maximum update depth" out of the act scope
     const view = await mount(<Page />);
     mounted.push(view);
-    await settle();
+    await arrived(view);
 
     // Assert
     expect(proposals).toBeGreaterThan(0);
