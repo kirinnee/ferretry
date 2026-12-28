@@ -8,11 +8,11 @@
  * Usage (from the NEW tree, devshell entered, both trees installed):  bun scripts/test/going-back/going-back.ts <old-root> [--one]
  * `--one` writes only the todo item. Fake values only; loopback only; the home is a temp folder and is removed at the end.
  */
-import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { itemFile } from '../../../packages/core/asks/contract/testing/item-file.ts';
 
 const NEW = resolve(import.meta.dir, '../../..');
 const OLD = resolve(process.argv[2] ?? '');
