@@ -4,6 +4,8 @@
  * keeps none otherwise). Scroll far down the list, open a chat, come back, and the same row stands at the same place:
  *   - by the screen's own way (Menu, then the Ferrets place in the drawer),
  *   - by the browser's Back,
+ *   - with the first item of the ferret, which opens over its chat by itself: closed by its X, by Back or by a press on the chat's head, once,
+ *   - from a ferret that has nothing for the person: straight to its chat, and one Back is the list,
  *   - after an old chat, another page and a fresh load (an old chat is not the last word),
  *   - a chat from a link, then its neighbours (the first return puts the ferret in sight, every later one keeps that place).
  * The put-back's own rules (a list that got shorter, a changed list, the end for sure) are unit cases (`putBack()`, no browser).
@@ -120,6 +122,28 @@ const toChat = async (tab: Page, ferret: string): Promise<{ top: number; first: 
   return left;
 };
 
+/** The ferret's first item stands over its chat (every ferret of this world has questions): the way from the list goes through it. */
+const ITEM = '.fy-overlay [data-ask-page]';
+const LEAVE = {
+  x: (tab: Page) => tab.locator('[data-ask-close]').click(),
+  back: (tab: Page) => tab.goBack(),
+  /** The head of a ferret's chat stays in sight over an item of its OWN: the first press there closes the item, whatever stands under it. */
+  head: async (tab: Page) => {
+    const menu = await tab.locator('button[data-chat-menu]').boundingBox();
+    if (menu === null) throw new Error('no Menu button in sight over the item');
+    await tab.mouse.click(menu.x + menu.width / 2, menu.y + menu.height / 2);
+  },
+} as const;
+const leaveItem = async (tab: Page, by: keyof typeof LEAVE, tapped: string): Promise<void> => {
+  await tab.waitForSelector(ITEM, { timeout: 30_000 });
+  await settled(tab, { within: 30_000 });
+  await LEAVE[by](tab);
+  await tab.waitForSelector(ITEM, { state: 'detached' });
+  await settled(tab, { within: 30_000 });
+  expect(new URL(tab.url()).pathname, 'the chat of the ferret that was tapped').toBe(`/d/ws/ferrets/${tapped}/chat`);
+  expect(await tab.locator(ITEM).count(), 'the item does not come up again').toBe(0);
+};
+
 const LIST = '/d/ws/ferrets?crowd=40&theme=studio-light&scroll=real';
 
 /** The screen's own way from a chat to the list: the Menu button, then the Ferrets place in the drawer (a chat draws no bottom bar). */
@@ -140,6 +164,7 @@ const back = async (tab: Page): Promise<void> => {
     },
   );
   await rest(tab);
+  expect(await tab.locator(ITEM).count(), 'the list alone, no item').toBe(0);
 };
 
 const same = (after: { top: number; first: string | null }, before: { top: number; first: string | null }): void => {
@@ -156,6 +181,7 @@ describe('the phone list keeps its place after a chat', () => {
       const seen = await place(tab);
       expect(seen.top, 'the list really scrolled').toBeGreaterThan(500);
       const before = await toChat(tab, seen.first ?? '');
+      await leaveItem(tab, 'x', seen.first ?? '');
       await viaMenu(tab);
       await back(tab);
       same(await place(tab), before);
@@ -173,6 +199,25 @@ describe('the phone list keeps its place after a chat', () => {
       const seen = await place(tab);
       expect(seen.top).toBeGreaterThan(500);
       const before = await toChat(tab, seen.first ?? '');
+      await leaveItem(tab, 'back', seen.first ?? '');
+      await tab.goBack();
+      await back(tab);
+      same(await place(tab), before);
+      expect(problems).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  it.concurrent('a ferret with nothing for the person is its chat at once, and ONE Back is the list, the same row at the same place', async () => {
+    const { tab, problems, close } = await open(`${LIST}&asksOf=zoe`);
+    try {
+      await ready(tab);
+      await scrollDown(tab);
+      const seen = await place(tab);
+      expect(seen.top).toBeGreaterThan(500);
+      const before = await toChat(tab, seen.first ?? '');
+      expect(await tab.locator(ITEM).count(), 'no item').toBe(0);
       await tab.goBack();
       await back(tab);
       same(await place(tab), before);
@@ -187,6 +232,7 @@ describe('the phone list keeps its place after a chat', () => {
     try {
       await ready(tab);
       await toChat(tab, 'zoe'); // opened from the top of the list
+      await leaveItem(tab, 'head', 'zoe');
       await viaMenu(tab);
       await back(tab);
       await scrollDown(tab);
@@ -228,7 +274,9 @@ describe('the phone list keeps its place after a chat', () => {
       const first = await place(tab);
       expect(await inSight(tab, 'fx12'), 'the ferret just left is in sight').toBe(true);
       for (let neighbour = 0; neighbour < 2; neighbour += 1) {
-        await toChat(tab, (await place(tab)).first ?? '');
+        const next = (await place(tab)).first ?? '';
+        await toChat(tab, next);
+        await leaveItem(tab, 'x', next);
         await viaMenu(tab);
         await back(tab);
         same(await place(tab), first);
