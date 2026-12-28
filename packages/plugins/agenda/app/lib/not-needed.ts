@@ -1,5 +1,5 @@
 /**
- * NOT NEEDED CLOSES AT THE PRESS (Kirin, 2026-12-27: "or just dont ask at all -- not needed == dismissed"). No question comes before it; one line
+ * NOT NEEDED CLOSES AT THE PRESS (owner, 27 Dec 2026: "or just dont ask at all -- not needed == dismissed"). No question comes before it; one line
  * after it says "Closed as not needed" with an Undo, for some seconds, wherever the person is by then: over the next item, a list, or the chat
  * (the page's own lines, `pageLines`). Until those seconds are over the closing waits on this device, so an Undo leaves no trace with the
  * ferret. Whoever leaves the page before that has closed it: it is sent at once.

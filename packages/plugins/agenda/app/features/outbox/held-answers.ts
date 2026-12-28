@@ -1,5 +1,5 @@
 /**
- * THE ANSWERS THAT WAIT A FEW SECONDS FOR AN UNDO (Kirin, 2026-12-27: "not needed == dismissed", no question asked). Such an answer is on
+ * THE ANSWERS THAT WAIT A FEW SECONDS FOR AN UNDO (owner, 27 Dec 2026: "not needed == dismissed", no question asked). Such an answer is on
  * this device at once, like every other, but its row says the instant before which it is not sent. Until then the machine and its ferret
  * have not heard of it, so an Undo is a real one: the row is simply taken away.
  *
