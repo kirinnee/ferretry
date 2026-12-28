@@ -115,6 +115,10 @@ describe('the badge on the button', () => {
     line.world.changed();
     await spin();
     expect(line.badge()?.textContent).toBe('1');
+  });
+  it('starts with ONE waiting item, which is answered somewhere else: no button, no badge', async () => {
+    const line = await mountLine([mine(1)]);
+    expect(line.badge()?.textContent).toBe('1');
     line.world.daemon.pages[''] = page([]);
     line.world.changed();
     // The list is read at most once a second, so the fall to nothing may take that long.
