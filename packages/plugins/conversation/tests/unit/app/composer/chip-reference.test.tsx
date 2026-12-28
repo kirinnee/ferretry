@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'bun:test';
 import { parseReferenceToken } from '@ferretry/app';
-import { mount, type Mounted, must } from '@ferretry/app/testing';
+import { ensureDom, mount, type Mounted, must } from '@ferretry/app/testing';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ChipReference, endOfReference } from '../../../../app/composer/chip-reference.tsx';
 
@@ -26,6 +26,7 @@ it('knows the file name and the lines, and nothing of a reference without them',
 
 /** Both widths on `HTMLElement`: the test DOM keeps `clientWidth` there, so a stand-in on `Element` is never read. */
 const drawn = async (raw: string, whole: number, room: number) => {
+  ensureDom();
   put.push(rememberOwn(HTMLElement.prototype, 'scrollWidth'), rememberOwn(HTMLElement.prototype, 'clientWidth'));
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => whole });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => room });
