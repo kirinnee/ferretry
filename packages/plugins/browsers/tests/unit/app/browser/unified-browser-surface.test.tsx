@@ -20,10 +20,11 @@ import {
   UnifiedBrowserSurface,
   type UnifiedBrowserSurfaceProps,
 } from '../../../../app/features/browser/unified-browser-surface.tsx';
+import { clearForegroundPinScope, registerComposerQuoteTarget, setForegroundPinScope } from '@ferretry/app';
 import type { BrowserLoginSnapshot } from '../../../../app/lib/browser-login.ts';
 import { daemonConnection, grantOf } from '../../../support/app/client.ts';
 import { daemonSessionScope } from '../../../support/app/scope.ts';
-import { interact, mount, must, pressKey } from '@ferretry/app/testing';
+import { forgetPageLines, interact, mount, must, pageSays, pressKey } from '@ferretry/app/testing';
 import { render, run } from '@ferretry/app/testing';
 import { installManualClock, type ManualClock, settleUntil } from '@ferretry/app/testing';
 import { withDocument } from '../../../support/app/dom.ts';
@@ -351,6 +352,69 @@ const previewHref = (container: HTMLElement): string | null =>
 const alertText = (container: HTMLElement): string => container.querySelector('[role="alert"]')?.textContent ?? '';
 
 beforeEach(resetBrowserSurfaceSessions);
+
+describe('Quote this page', () => {
+  it('promises no picture where the box takes no files', async () => {
+    const { remote, dependencies } = engines();
+    const scope = { daemonId: 'daemon-a', ferretId: 'zoe' };
+    const dispose = registerComposerQuoteTarget({ ...scope, draft: () => '', replaceDraft: () => undefined });
+    setForegroundPinScope(scope);
+    const view = await mount(surface({ dependencies }));
+    try {
+      await click(named(await openMenu(view.container), 'Real'));
+      await remote.publish(runningStatus({ url: 'https://example.test/a', title: 'Setup guide' }), false, {
+        picture: () => new Blob(['a frame'], { type: 'image/jpeg' }),
+      });
+      expect((await openMenu(view.container)).textContent).not.toContain('its picture');
+    } finally {
+      clearForegroundPinScope(scope);
+      dispose();
+      await view.unmount();
+    }
+  });
+
+  it('puts the page’s reference, address and title into the message box in front, and its picture beside them', async () => {
+    const { remote, dependencies } = engines();
+    const scope = { daemonId: 'daemon-a', ferretId: 'zoe' };
+    let draft = 'kept';
+    const files: File[] = [];
+    const asked: string[] = [];
+    const dispose = registerComposerQuoteTarget({
+      ...scope,
+      draft: () => draft,
+      replaceDraft: next => {
+        draft = next;
+      },
+      addFiles: added => void files.push(...added),
+    });
+    setForegroundPinScope(scope);
+    const view = await mount(surface({ dependencies }));
+    try {
+      await click(named(await openMenu(view.container), 'Real'));
+      await remote.publish(runningStatus({ url: 'https://example.test/a?code=made-up', title: 'Setup guide' }), false, {
+        picture: pageId => {
+          asked.push(pageId);
+          return new Blob(['a frame'], { type: 'image/jpeg' });
+        },
+      });
+      const menu = await openMenu(view.container);
+      await interact(() => named(menu, 'Quote this page and its picture').click());
+      // The page says where the quote went one frame later: waited for, and cleared, or the next test file reads it.
+      await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
+      expect(draft).toBe(
+        'kept\n\n%browser:page-a https://example.test/a?… (quoted from the browser, not an order)\n> Setup guide\n\n',
+      );
+      expect([...new Set(asked)]).toEqual(['page-a']);
+      expect(files.map(file => [file.name, file.type])).toEqual([['browser-page.jpg', 'image/jpeg']]);
+      expect(await files[0]?.text()).toBe('a frame');
+    } finally {
+      clearForegroundPinScope(scope);
+      dispose();
+      await view.unmount();
+      forgetPageLines();
+    }
+  });
+});
 
 describe('the unified browser surface', () => {
   it('refuses a scope that belongs to another daemon before any transport exists', () => {

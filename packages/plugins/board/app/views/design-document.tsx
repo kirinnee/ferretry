@@ -11,6 +11,7 @@
  */
 import { type ChangeReads, ChangesSince } from '@ferretry/app';
 import { diffBlocks } from '@ferretry/core-asks/contract/v2';
+import { ArrowRight } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type BoardResult,
@@ -18,19 +19,24 @@ import {
   type DesignView,
   type DesignWriteAnswer,
   formatTaskRef,
+  letterForLetter,
   type TaskView,
 } from '../../contract/index.ts';
 import { useDesignComments } from '../hooks/use-design-comments.ts';
-import { useDesign, useDesignPages } from '../hooks/use-design.ts';
+import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
+import { useStill } from '../hooks/use-still.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
+import { usePagePictures } from '../hooks/use-page-pictures.ts';
 import { usePageReads } from '../hooks/use-page-reads.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
+import { OlderDesign } from './detail/older-design.tsx';
+import { PagesComing, PagesMissing, ReadCount } from './detail/read-count.tsx';
 import { useCommentLayer } from './detail/use-comment-layer.tsx';
-import { WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
+import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
 
@@ -100,24 +106,25 @@ export function DesignDocument({
   const read = useDesign(store, machine, task, `${stamp}:${turn}`);
   // What the reader is reading: the first version this view drew, kept until THEY ask for another.
   const [held, setHeld] = useState<DesignView | null>(null);
-  const now = read.kind === 'here' ? read.design : null;
+  const now = designIn(read);
   useEffect(() => {
     if (held === null && now !== null) setHeld(now);
   }, [held, now]);
-  const absent = read.kind === 'none' || read.kind === 'failed';
+  const absent = read.kind === 'none' || (read.kind === 'failed' && now === null);
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
     if (absent) tell.current?.(null);
   }, [absent]);
   if (read.kind === 'none') return none;
-  if (read.kind === 'failed')
+  const askAgain = (): void => setTurn(value => value + 1);
+  if (read.kind === 'failed' && now === null)
     return (
       <div className="fy-board-detail__quiet" data-design="failed" role="alert">
         <p>
           The design of {formatTaskRef({ id: task.id })} could not be read: {read.why}
         </p>
-        <button className="kt-btn" onClick={() => setTurn(value => value + 1)} type="button">
+        <button className="kt-btn" onClick={askAgain} type="button">
           Try again
         </button>
       </div>
@@ -140,8 +147,9 @@ export function DesignDocument({
       now={now}
       onDesign={onDesign}
       onRead={setHeld}
+      unsure={read.kind === 'failed' ? { why: read.why, onRetry: askAgain } : null}
       onRefused={() => {
-        setTurn(value => value + 1);
+        askAgain();
         void store.reconcile(machine.daemonId, [task.id]);
       }}
       store={store}
@@ -167,6 +175,7 @@ function DesignReading({
   onDesign,
   onRead,
   onRefused,
+  unsure,
 }: {
   readonly store: DaemonBoardStore;
   readonly machine: DaemonConnection;
@@ -182,26 +191,36 @@ function DesignReading({
   readonly onDesign: ((seen: SpecSeen | null) => void) | undefined;
   readonly onRead: (design: DesignView) => void;
   readonly onRefused: () => void;
+  /** The design could not be read again: what stands here is the last one, so nobody knows whether it still waits. */
+  readonly unsure: { readonly why: string; readonly onRetry: () => void } | null;
 }): ReactNode {
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
+  const pictures = usePagePictures(store, machine, design);
   const found = useMemo(() => discoveryText(task), [task]);
-  const open = place.page ?? (found === null ? pages[0]?.id : FOUND_PAGE);
-  const { markOf, was, read, onEnd } = usePageReads(store, machine, design, open);
+  // It opens on the first page of the design: what was found stands before it in the list. An address that names no page of it opens there too.
+  const first = pages[0]?.id ?? FOUND_PAGE;
+  const asked = place.page === FOUND_PAGE ? found !== null : pages.some(page => page.id === place.page);
+  const open = asked && place.page !== undefined ? place.page : first;
+  const { markOf, was, unread, onEnd } = usePageReads(store, machine, design, open);
   const words = useMemo(() => pages.find(page => page.id === open), [pages, open]);
   const changes = useMemo<ChangeReads | null>(() => {
     if (was === undefined || words?.markdown === undefined) return null;
     const { at } = was;
-    const change = { key: words.id, label: words.title, before: was.text, after: words.markdown };
+    const after = letterForLetter(words.markdown);
+    const change = { key: words.id, label: words.title, before: letterForLetter(was.text), after };
     return { previous: () => Promise.resolve({ at }), changes: () => Promise.resolve({ at, changes: [change] }) };
   }, [was, words]);
   const all = useMemo<readonly WorkDocumentPage[]>(
     () => [
-      ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found }]),
+      ...(found === null
+        ? []
+        : [{ id: FOUND_PAGE, title: 'What was found', aside: true, markdown: found, approved: true }]),
       ...pages.map(({ failed, ...page }) =>
         failed === undefined
           ? {
               ...page,
+              approved: true,
               ...marked(markOf(page.id)),
               ...(page.id === open && was !== undefined ? { was: was.text } : {}),
             }
@@ -239,13 +258,35 @@ function DesignReading({
   }, [version]);
   // A version that waits is newer than the one on screen: a yes would say something about pages nobody opened.
   // And a page nobody could read is no part of a yes: its own sentence and Try again stand in its place.
-  const unread = pages.find(page => page.failed !== undefined);
-  const canApprove = design.canApprove && settled && now.version === version && unread === undefined;
+  const missing = pages.filter(page => page.failed !== undefined);
+  const coming = pages.filter(page => page.failed === undefined && page.markdown === undefined).length;
+  const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
+  // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
+  const [looked, setLooked] = useState<PageShown | null>(null);
+  const atHand = looked !== null && looked.page === open && looked.version === version ? looked : null;
+  const stands = atHand?.whole === true;
+  const lost = atHand?.missing ?? [];
+  // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
+  // design itself could be read just now.
+  const known = unsure === null;
+  const comments = useDesignComments(store, machine, task);
+  const layer = useCommentLayer(
+    comments,
+    design.pages.find(page => page.id === open),
+  );
+  // A second tap meant for "Next page" or "Try again" never says the yes, here or in an item, whose buttons move when a short page follows a long
+  // one: it takes a press only once this view has stood still for a moment.
+  const still = useStill(
+    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)} ${String(layer.foot === null)}`,
+    APPROVE_SETTLE_MS,
+  );
+  const whole = known && stands && still && missing.length === 0 && coming === 0;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
-    tell.current?.({ task: task.id, version, newest: now.version, canApprove });
-  }, [task.id, version, now.version, canApprove]);
+    // After a read that failed the host is told anew once one works: `known` moves with it, though the version is the same.
+    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole } : null);
+  }, [task.id, version, now.version, canApprove, whole, known]);
   const readOther = (next: DesignView): void => {
     setFailed(null);
     setSettled(false);
@@ -271,53 +312,84 @@ function DesignReading({
     onRefused();
     return answer;
   };
-  const comments = useDesignComments(store, machine, task);
-  const layer = useCommentLayer(
-    comments,
-    design.pages.find(page => page.id === open),
-  );
   const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
   const mine = approve === 'here';
   const button =
-    !mine || !design.canApprove || now.version !== version || unread !== undefined ? null : settled ? (
-      <ApproveSpec onApprove={say} version={version} />
+    !mine || !design.canApprove || now.version !== version || missing.length > 0 ? null : settled ? (
+      <ApproveSpec onApprove={say} version={version} waits={!whole} />
     ) : (
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
   // Said beside the yes, whoever draws its button. How much was read never holds the yes back; a page that could not be read does.
-  const count =
-    design.state === 'waits' && unread !== undefined ? (
-      <p className="fy-board-detail__quiet" data-approve-held="" role="status">
-        The page “{unread.title}” could not be read, so you cannot approve yet.{' '}
-        <button className="kt-btn" onClick={retry} type="button">
-          Read it again
-        </button>
-      </p>
-    ) : design.state !== 'waits' || pages.length < 2 ? null : (
-      <p className="fy-board-detail__quiet" data-read-count={read}>
-        You have read {read === pages.length ? `all ${pages.length}` : `${read} of ${pages.length}`} pages.
-      </p>
+  const counted = design.state === 'waits' && (missing.length > 0 || lost.length > 0 || pages.length > 1);
+  const count = (go: (page: string) => void): ReactNode =>
+    !counted ? null : missing.length > 0 ? (
+      <PagesMissing onRetry={retry} pages={missing} />
+    ) : lost.length > 0 ? (
+      <PagesMissing onRetry={pictures.retry} pages={lost.map(path => ({ id: path, title: path }))} what="picture" />
+    ) : (
+      <>
+        <ReadCount onOpen={go} total={pages.length} unread={unread} />
+        {coming === 0 && stands ? null : <PagesComing here={coming === 0} key={coming === 0 ? open : ''} />}
+      </>
     );
+  // The yes, or what holds it, stays in sight while this view's reader reads. Where a later version counts, the line that says so stays there instead.
+  const foot =
+    mine && now.version === version && (button !== null || counted || unsure !== null || layer.foot !== null);
   return (
-    <div className="fy-item-work" data-design={design.state} data-task={task.id}>
+    <div className="fy-item-work" data-design={design.state} data-foot={foot ? '' : undefined} data-task={task.id}>
       <WorkDocument
         actions={
-          button === null && count === null && layer.foot === null ? undefined : (
-            <div className="fy-work-doc__yes">
-              {count}
-              {layer.foot}
-              {button}
-            </div>
-          )
+          button === null && !counted && unsure === null && layer.foot === null
+            ? undefined
+            : (go, next) => (
+                <div className="fy-work-doc__yes">
+                  {unsure === null ? (
+                    count(go)
+                  ) : (
+                    <p className="fy-board-detail__quiet" data-design-unsure="" role="alert">
+                      The design could not be read again: {unsure.why}{' '}
+                      <button className="kt-btn" onClick={unsure.onRetry} type="button">
+                        Try again
+                      </button>
+                    </p>
+                  )}
+                  {layer.foot}
+                  {!foot || all.length < 2 ? null : (
+                    // Its place stays on the last page: the yes never moves to where this was just pressed.
+                    <button
+                      aria-label={next === undefined ? undefined : `Next page: ${next.title}`}
+                      className="kt-btn fy-work-doc__next"
+                      disabled={next === undefined}
+                      onClick={next === undefined ? undefined : () => go(next.id)}
+                      type="button"
+                    >
+                      {next === undefined ? (
+                        'Last page'
+                      ) : (
+                        <>
+                          Next page <ArrowRight aria-hidden="true" size={14} />
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {button}
+                </div>
+              )
         }
         before={place.before}
         beside={layer.beside}
+        foot={foot}
         headRef={line}
+        note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}
+        first={first}
         over={layer.over}
         page={place.page}
         onEnd={onEnd}
+        onShown={setLooked}
         pageHref={href}
+        pictures={pictures}
         pages={all}
         state={design.state === 'approved' ? 'approved' : design.state === 'waits' ? 'waits' : 'draft'}
         stateText={mine || design.state !== 'waits' ? designWords(design) : undefined}

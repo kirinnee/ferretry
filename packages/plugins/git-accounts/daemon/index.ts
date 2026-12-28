@@ -26,13 +26,14 @@ import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
 import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
+import { AskPasses } from './features/gh-ask/passes.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
 import { mergeOrderVia } from './features/gh-run/merge-order.ts';
 import { ghLocator } from './lib/gh-locator.ts';
 import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
-import { ghRunRoutes } from './features/gh-run/routes.ts';
+import { ghRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
 import { repositoryAndCopyRoutes } from './features/copy/wire.ts';
 import { repositoryService } from './features/repositories/wire.ts';
@@ -41,7 +42,7 @@ import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
 import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { bootGitAccounts } from './lib/boot.ts';
-import { mergeWiring } from './features/merge-consent/wiring.ts';
+import { machinePorts, mergeWiring } from './features/merge-consent/wiring.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { type CommonDirectory, folderWantsGithub } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
@@ -78,7 +79,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel, hooks }) => {
-      const { projects, ferrets, pulls, asks, board, loops, sshAgents } = uses;
+      const { projects, ferrets, pulls, asks, board, loops, sshAgents, access } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -174,6 +175,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       // Late-bound: the key services ask the account service (for the API on an account's behalf), which in turn tells
       // them when an account goes. Neither holds a token.
       const keys: { service?: ProjectKeyService; gpg?: GpgKeyService } = {};
+      const passes = new AskPasses();
       const service = new GitAccountsService(
         book,
         http,
@@ -198,6 +200,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ghLocator(locatorPorts),
         (id, work) => locks.run(id, work),
         () => ghRulesFrom(kernel.config),
+        passes,
       );
       const signedOut = new SignedOutNotices({
         asks: () => asks.current(),
@@ -252,22 +255,21 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const closedPushes = closedPushSettings(shimFolder, async () => projects.current()?.list(), kernel, git);
       // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant once the judge passed, else the owner's yes.
       const merge = mergeWiring({
-        state: kernel.state,
-        clock: kernel.clock,
-        stopping: () => kernel.lifecycle.stopping(),
+        ...machinePorts(kernel, needs.gate, access),
         ferrets: () => ferrets.current(),
         projects: () => projects.current(),
         asks: () => asks.current(),
         board: () => board.current(),
         loops: () => loops.current(),
         api: (account, call) => service.api(account, call),
-        plugins: kernel.plugins,
+        passes,
       });
-      const { consent } = merge;
+      const { consent, asking } = merge;
       const gh = new GhRunner({
         ...folderDeps,
         rules: () => ghRulesFrom(kernel.config),
         consent,
+        asking,
         poke: async request => await pulls.current()?.poke(request),
         // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
         mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
@@ -322,7 +324,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...keyRoutes(keyService, gpgService),
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
-          ...ghRunRoutes(gh),
+          ...ghRoutes(gh, kernel.config),
           ...gitSshRoutes(ssh),
           ...merge.routes,
           ...mergeConsentRoutes({
@@ -337,6 +339,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             accounts: () => service.list(),
             projectKeys: async () => (await keyService.read()).keys,
           }),
+          'ferret.changed': payload => asking.changed(payload),
           // A ferret in a project linked to an account pushes and signs as it (r9 B4); every ferret gets Ferretry's `gh` (B10).
           'launch.parts': () => [
             {

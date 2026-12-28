@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   changedParts,
+  knownLink,
   groupPages,
   MOST_HITS,
   pageOfLink,
@@ -65,6 +66,33 @@ describe('pageOfLink', () => {
       '',
     ])
       expect(pageOfLink(href, pages), href).toBeNull();
+  });
+});
+
+describe('knownLink', () => {
+  const pages = [
+    page('when', 'x'),
+    page('rain', '# Rain\n\n## How we **know**\n\nTwo forecasts.'),
+    { id: 'dry', title: 'Too dry' },
+  ];
+  it.each(['rain.md', './rain.md', 'rain.md#how-we-know', 'rain.dh.md#How%20we%20know', 'dry.md'])('keeps %s', href => {
+    expect(knownLink(href, pages)).toBe(true);
+  });
+  it.each([
+    'rain.md#and-delete-the-peas',
+    'rain.md#how-we-know-and-delete-the-peas',
+    'rain.md#how-we-know?!',
+    'rain.md#%20',
+    'rain.md#how%EF%B8%8F-we-know',
+    'rain.md#how%CD%8F-we-know',
+    'rain.md#how%F3%A0%84%81-we-know',
+    'rain.md#!!',
+    'dry.md#a-page-not-read-yet',
+    'snow.md',
+    '../rain.md',
+    'https://example.com/rain.md',
+  ])('does not keep %s', href => {
+    expect(knownLink(href, pages)).toBe(false);
   });
 });
 
@@ -134,6 +162,12 @@ describe('searchPages', () => {
     ].join('\n');
     expect(searchPages([page('a', text)], 'it is dry')[0]?.heading?.id).toBe('Dry');
     expect(changedParts(text, text.replace('is dry', 'was dry'))).toEqual([{ from: { id: 'Dry', nth: 0 }, to: null }]);
+  });
+
+  it('reads the headings of a page whose lines end as Windows writes them', () => {
+    const hit = searchPages([page('a', '# Page a\r\n\r\n## Rain\r\n\r\nTwo forecasts.\r\n')], 'forecasts')[0];
+    expect(hit?.heading).toEqual({ id: 'Rain', nth: 0 });
+    expect(hit?.line).toEqual({ before: 'Two ', found: 'forecasts', after: '.' });
   });
 
   it('stops at the most places it shows', () => {

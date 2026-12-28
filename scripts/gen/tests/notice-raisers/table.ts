@@ -34,6 +34,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/browsers/daemon/chrome-question/service.ts`]: {
     tests: [`${P}plugins/browsers/tests/unit/chrome-question/service.test.ts`],
   },
+  [`${P}plugins/board/daemon/adapters/design-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/board/design-asks.test.ts`],
+  },
   [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
     tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
   },
@@ -62,6 +65,10 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/create/daemon/lib/spend.ts`]: { tests: [`${P}plugins/create/tests/unit/spend.test.ts`] },
   [`${P}plugins/create/daemon/lib/spend-recovery.ts`]: {
     tests: [`${P}plugins/create/tests/unit/spend-recovery-archived.test.ts`],
+  },
+  [`${P}plugins/git-accounts/daemon/features/gh-ask/ask.ts`]: {
+    tests: [`${P}plugins/git-accounts/tests/unit/gh-ask.test.ts`],
+    via: 'gh-ask-world',
   },
   [`${P}plugins/git-accounts/daemon/features/merge-consent/resolver.ts`]: {
     tests: [`${P}plugins/git-accounts/tests/unit/merge-consent.test.ts`],
@@ -193,6 +200,11 @@ export const COVERED: Readonly<Record<string, Covered>> = {
 };
 
 export const DELEGATES: Readonly<Record<string, Delegates>> = {
+  [`${P}plugins/git-accounts/daemon/features/owner-question/owner-question.ts`]: {
+    to: `${P}plugins/git-accounts/daemon/features/merge-consent/resolver.ts`,
+    reason:
+      'puts on the agenda the words its callers make: merge-consent/resolver.ts for a merge, gh-ask/ask.ts for a gh command at Ask me',
+  },
   [`${P}plugins/board/daemon/adapters/unreviewed-asks.ts`]: {
     to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
     reason: 'puts on the agenda the words unreviewed-wiring.ts makes',
@@ -200,6 +212,10 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/board/daemon/lib/work/built-first-service.ts`]: {
     to: `${P}plugins/board/daemon/built-first-wiring.ts`,
     reason: 'hands the case to its items port; the words are made in built-first-wiring.ts',
+  },
+  [`${P}plugins/board/daemon/lib/work/design-service.ts`]: {
+    to: `${P}plugins/board/daemon/adapters/design-asks.ts`,
+    reason: 'hands the version to its items port; the words are made for design-asks.ts by design-item.ts',
   },
   [`${P}plugins/board/daemon/lib/work/job-result-service.ts`]: {
     to: `${P}plugins/board/daemon/job-result-wiring.ts`,

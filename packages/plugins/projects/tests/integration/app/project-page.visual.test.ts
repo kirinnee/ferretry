@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { PHONE_LONG_START_NAME } from '../../../app/features/project-page/project-header.tsx';
 
 setDefaultTimeout(60_000);
 
@@ -164,9 +165,10 @@ describe('the project page', () => {
         expect(m.dotsHidden, `${name}: the extras are behind the three dots`).toBe(true);
         expect(m.dotsDrawn, `${name}: the closed panel is not drawn at all`).toBe(false);
         process.stdout.write(`J1 ${name}: name ${JSON.stringify(m.nameBox)} start ${JSON.stringify(m.startText)}\n`);
-        expect(m.startText.seen, `${name}: on a phone, with a short name, the button says "Start a ferret"`).toEqual([
-          'Start a ferret',
-        ]);
+        expect(
+          m.startText.seen,
+          `${name}: on a phone the name comes first: long words only beside a very short name`,
+        ).toEqual([(m.nameBox?.own.text.length ?? 99) <= PHONE_LONG_START_NAME ? 'Start a ferret' : 'Start']);
         if (name === 'board') {
           await tab.click('[data-project-more]');
           const open = await tab.evaluate(() => {

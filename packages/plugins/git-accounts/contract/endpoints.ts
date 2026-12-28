@@ -9,6 +9,8 @@ import {
   BackupSwitchAnswerSchema,
   BackupSwitchRequestSchema,
 } from './backup.ts';
+import { GhLeavesSchema } from './gh-ask.ts';
+import { GhActSaveAnswerSchema, GhActSaveSchema, GhActsViewSchema } from './gh-page.ts';
 import { GhRunAnswerSchema, GhRunRequestSchema, MAX_GH_REQUEST_BYTES } from './gh.ts';
 import { MergeConsentStatusSchema, MergeGrantsAnswerSchema } from './merge.ts';
 import {
@@ -51,6 +53,22 @@ export const GitAccountEndpoints = endpoints({
   }),
   list: endpoint('GET /v1/git-accounts', { response: GitAccountListSchema }),
   remove: endpoint('DELETE /v1/git-accounts/:id', { response: GitAccountRemovedSchema, names: account }),
+});
+
+/** The page "GitHub": what ferrets may do on GitHub, read as it stands and saved one row at a time (a person's own act). */
+export const GhActsEndpoints = endpoints({
+  read: endpoint('GET /v1/git-accounts/gh-acts', { response: GhActsViewSchema }),
+  save: endpoint('PATCH /v1/git-accounts/gh-acts', {
+    request: GhActSaveSchema,
+    maxBytes: 1024,
+    response: GhActSaveAnswerSchema,
+  }),
+});
+
+/** What stands allowed for a while ("For 1 hour", "For today"), and "Take back". */
+export const GhLeaveEndpoints = endpoints({
+  leaves: endpoint('GET /v1/git-accounts/gh-leaves', { response: GhLeavesSchema }),
+  takeBack: endpoint('DELETE /v1/git-accounts/gh-leaves/:ask', { response: GhLeavesSchema }),
 });
 
 /** An account's GPG signing key, and the keys Ferretry made for projects (public facts only). */

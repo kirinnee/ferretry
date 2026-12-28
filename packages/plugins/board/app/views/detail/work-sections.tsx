@@ -73,22 +73,25 @@ export function TriageSection({ view }: { readonly view: TriageView }) {
   );
 }
 
+/**
+ * A refusal that lands below the fold on a phone is brought into view: the button then reads as refused. Made once, so React calls it when
+ * the sentence appears and not at every drawing, which would pull a reader back who has scrolled on.
+ */
+const bringIntoView = (node: Element | null): void => node?.scrollIntoView?.({ block: 'nearest' });
+
 /** The yes on a spec: pending, a refusal in the daemon's words, or done (the task then says approved). */
 export function ApproveSpec({
   version,
   onApprove,
-  onRefusal,
   note,
+  waits,
 }: {
   readonly version: number;
+  /** The text the yes is for does not stand on the page whole, or not yet: the button is there and takes no press. Asked of every host. */
+  readonly waits: boolean;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
   readonly onApprove: (version: number) => Promise<BoardResult<unknown, BoardWriteError>>;
-  /**
-   * Told the refusal's sentence (and `null` when a new press starts) INSTEAD of drawing it here: a host whose button can go away once the
-   * state is read again (the Decisions row) keeps the sentence itself, so the owner still reads why.
-   */
-  readonly onRefusal?: (sentence: string | null) => void;
 }) {
   const [state, setState] = useState<{ readonly pending: boolean; readonly refusal: string | null }>({
     pending: false,
@@ -96,14 +99,7 @@ export function ApproveSpec({
   });
   const press = (): void => {
     setState({ pending: true, refusal: null });
-    onRefusal?.(null);
-    const refused = (sentence: string | null): void => {
-      if (onRefusal === undefined) setState({ pending: false, refusal: sentence });
-      else {
-        setState({ pending: false, refusal: null });
-        onRefusal(sentence);
-      }
-    };
+    const refused = (sentence: string | null): void => setState({ pending: false, refusal: sentence });
     onApprove(version).then(
       answer => refused(answer.ok ? null : specApprovalRefusal(answer.error)),
       () => refused('The yes was not saved: the machine did not answer.'),
@@ -111,17 +107,12 @@ export function ApproveSpec({
   };
   return (
     <div className="fy-work-approve">
-      <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">
+      <button className="kt-btn" data-variant="primary" disabled={state.pending || waits} onClick={press} type="button">
         <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
       </button>
       {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
       {state.refusal === null ? null : (
-        <p
-          className="fy-work-approve__refusal"
-          // A refusal that lands below the fold on a phone is brought into view: the button then reads as refused.
-          ref={node => node?.scrollIntoView?.({ block: 'nearest' })}
-          role="alert"
-        >
+        <p className="fy-work-approve__refusal" ref={bringIntoView} role="alert">
           {state.refusal}
         </p>
       )}

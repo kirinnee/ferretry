@@ -1,8 +1,10 @@
 /** THE LIST UNDER A GROUP'S TAB: it opens under the tab while there is room on the page, above it when there is not (the answer buttons under the page would hide it), and scrolls in itself. */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { groupTabs } from '@ferretry/core-asks/contract/v2';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
+import { pushEscapeLayer } from '../../../src/ui/hooks/use-dialog-focus.ts';
 import { PageGroupList } from '../../../src/ui/page-group-list.tsx';
-import { type Mounted, mount, registerDom } from '../../support/dom.ts';
+import { interact, type Mounted, mount, registerDom } from '../../support/dom.ts';
 
 registerDom();
 
@@ -15,7 +17,7 @@ const GROUP = FOUND;
 
 let view: Mounted | null = null;
 const rects = new Map<string, { top: number; bottom: number; left: number }>();
-const kept = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getBoundingClientRect');
+const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
 beforeEach(() => {
   rects.clear();
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -35,7 +37,7 @@ beforeEach(() => {
 afterEach(async () => {
   await view?.unmount();
   view = null;
-  if (kept !== undefined) Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', kept);
+  putRectBack();
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
 });
 
@@ -78,5 +80,70 @@ describe('where the list stands', () => {
     const list = await open(20, 100);
     expect(list.style.top).toBe('66px');
     expect(Number.parseInt(list.style.maxHeight, 10)).toBeGreaterThanOrEqual(88);
+  });
+});
+
+describe('Escape beside the list', () => {
+  test('the first press closes the list and goes no further (the page under it hears nothing), the focus goes back to the tab', async () => {
+    rects.set('tab', { top: 100, bottom: 140, left: 20 });
+    let closed = 0;
+    const under: string[] = [];
+    const hear = (event: Event): void => void under.push((event as KeyboardEvent).key);
+    document.addEventListener('keydown', hear);
+    view = await mount(
+      <div id="page" style={{ overflowY: 'auto' }}>
+        <button id="tab" type="button">
+          Plan
+        </button>
+        <PageGroupList
+          anchorId="tab"
+          group={GROUP}
+          onChoose={() => undefined}
+          onClose={() => {
+            closed += 1;
+          }}
+          openId={undefined}
+        />
+      </div>,
+    );
+    // The page under the list (its own listener, as the item page's is) and the document, both in the bubble phase.
+    view.container.addEventListener('keydown', hear);
+    const row = view.container.querySelector('[data-pagelist-page]') as HTMLElement;
+    const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await interact(() => void row.dispatchEvent(press));
+    document.removeEventListener('keydown', hear);
+    view.container.removeEventListener('keydown', hear);
+    expect(closed).toBe(1);
+    expect(press.defaultPrevented).toBe(true);
+    // Neither the document's bubbling listeners nor the page's own heard it.
+    expect(under).toEqual([]);
+    expect(document.activeElement?.id).toBe('tab');
+  });
+
+  test('only the top layer answers: a window opened above the list keeps the key for itself', async () => {
+    rects.set('tab', { top: 100, bottom: 140, left: 20 });
+    let closed = 0;
+    view = await mount(
+      <div id="page" style={{ overflowY: 'auto' }}>
+        <button id="tab" type="button">
+          Plan
+        </button>
+        <PageGroupList
+          anchorId="tab"
+          group={GROUP}
+          onChoose={() => undefined}
+          onClose={() => {
+            closed += 1;
+          }}
+          openId={undefined}
+        />
+      </div>,
+    );
+    const release = pushEscapeLayer({});
+    const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await interact(() => void document.dispatchEvent(press));
+    release();
+    expect(closed).toBe(0);
+    expect(press.defaultPrevented).toBe(false);
   });
 });

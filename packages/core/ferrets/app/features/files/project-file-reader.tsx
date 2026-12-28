@@ -17,6 +17,7 @@ import type {
 } from '../../../contract/index.ts';
 import { callFailure, type FerretsClient } from '../../lib/client.ts';
 import { FsFileSchema, type FsFile } from './wire.ts';
+import { FileQuote } from './file-quote.tsx';
 import { Failed, FileBody, Loading, Note } from './files-views.tsx';
 // The line numbers' column, the code's font and the sideways scroll live in this file; a page where no ferret file was ever opened has not loaded it.
 import './files.css';
@@ -186,7 +187,9 @@ function ProjectFileReaderView({
       {read.state === 'failed' && <Failed what="the file" error={read.error} onRetry={retry} />}
       {file !== undefined && (
         <div ref={bodyRef} className="min-w-0 max-w-full overflow-x-auto" data-file-reader-body="">
-          <FileBody file={file} path={path} {...(selection === undefined ? {} : { selection })} />
+          <FileQuote path={path}>
+            <FileBody file={file} path={path} {...(selection === undefined ? {} : { selection })} />
+          </FileQuote>
         </div>
       )}
     </div>

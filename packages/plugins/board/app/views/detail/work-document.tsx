@@ -17,27 +17,32 @@ import {
   type HeadingRequest,
   type ProseTerm,
   ReferenceSurfaceProvider,
+  ShownWhole,
   useHeadingLanding,
   useReferenceSurface,
   WorkProse,
 } from '@ferretry/app';
 import { Dialog, scrollerOf } from '@ferretry/app/ui';
+import { everySignSeen } from '@ferretry/std';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
 import {
   type ReactNode,
   type Ref,
   type RefObject,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { formatTaskRef } from '../../../contract/index.ts';
+import { formatTaskRef, letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
-import { pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
+import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
+import type { PagePictures } from '../../hooks/use-page-pictures.ts';
 import { Prose } from './board-detail-sections.tsx';
+import { PageBody } from './page-body.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
 
@@ -46,14 +51,30 @@ export interface WorkDocumentPage {
   readonly title: string;
   /** Pages with the same group stand together under its name in the list. */
   readonly group?: string;
+  /** Stands beside the document's own pages (what was found, before a design): it is in the list, and "4 of 9" does not count it. */
+  readonly aside?: boolean;
   /** Said beside the page's name in the list. */
   readonly mark?: 'new' | 'changed';
   /** The page's text; absent while it is still being read. */
   readonly markdown?: string;
+  /**
+   * The text is one a person says yes to: it is drawn whole, letter for letter (`letterForLetter`), and the only thing that stays live in it is a
+   * link to another of these pages (`knownLink`).
+   */
+  readonly approved?: boolean;
   /** The text the reader read last, when it was another one: a line stands beside each part that changed. */
   readonly was?: string;
   /** Drawn in place of the plain text, by a host that marks something in it (what changed since the last version read). */
   readonly body?: ReactNode;
+}
+
+/** What stands on the screen of one version, and whether it is all of that page. */
+export interface PageShown {
+  readonly page: string;
+  readonly version: number | null;
+  readonly whole: boolean;
+  /** Pictures of this page that could not be read, by their paths. */
+  readonly missing?: readonly string[];
 }
 
 export interface WorkDocumentProps {
@@ -72,16 +93,24 @@ export interface WorkDocumentProps {
   readonly pages: readonly WorkDocumentPage[];
   /** The page on show; absent: the first. */
   readonly page?: string;
+  /** The page it opens on, and that Back ends at; not said: the first in the list. */
+  readonly first?: string;
   readonly onPage?: (id: string) => void;
   /** The way back to the page before, for a host whose address does not remember it (`useDocPlace`). */
   readonly before?: DocPlace['before'];
   /** The address of a page. Given, a link written in one page to another (`rain.md#why`) opens that page here; absent, it is its words. */
   readonly pageHref?: (id: string) => string;
+  /** The pages of a design show drawings and pictures (`page-body.tsx`): the pictures of this version. Absent: such lines stay text. */
+  readonly pictures?: PagePictures;
   /** Told when the end of a page's text was on the screen. */
   readonly onEnd?: (page: string) => void;
+  /** Told whether every sign of the open page stands there: `false` while it is read or drawn. A yes waits for it. */
+  readonly onShown?: (shown: PageShown) => void;
   readonly terms?: readonly ProseTerm[];
-  /** The host's own buttons. */
-  readonly actions?: ReactNode;
+  /** The host's own buttons. A function is given the way to a page, and the page that follows the open one. */
+  readonly actions?: ReactNode | ((open: (page: string) => void, next: WorkDocumentPage | undefined) => ReactNode);
+  /** Where the view is narrow, the host's buttons stay in sight at the foot while the page is read. */
+  readonly foot?: boolean;
   /** Drawn at the head of the open page. */
   readonly tools?: ReactNode;
   /** Drawn in the box of the page's text, placed by itself (numbers at the words). */
@@ -119,19 +148,25 @@ export function WorkDocument({
   onPage,
   before,
   pageHref,
+  pictures,
   onEnd,
+  onShown,
   terms,
   actions,
+  foot = false,
   tools,
   over,
   beside,
   headRef,
   note,
+  first,
   children,
 }: WorkDocumentProps): ReactNode {
-  const shown = pages.find(each => each.id === page) ?? pages[0];
+  const start = pages.find(each => each.id === first) ?? pages[0];
+  const shown = pages.find(each => each.id === page) ?? start;
   const ordered = useMemo(() => readingOrder(pages), [pages]);
   const at = ordered.findIndex(each => each.id === shown?.id);
+  const counted = ordered.filter(each => each.aside !== true);
   const several = pages.length > 1;
   const [listed, setListed] = useState(false);
   const [landing, setLanding] = useState<Landing | null>(null);
@@ -148,7 +183,7 @@ export function WorkDocument({
     if (id !== open) onPage?.(id);
   };
   const goBack = (): void => {
-    const id = before?.page ?? pages[0]?.id;
+    const id = before?.page ?? start?.id;
     if (id === undefined) return;
     setLanding({ page: id, top: places.current.get(id) ?? 0 });
     before?.back();
@@ -178,7 +213,18 @@ export function WorkDocument({
     onSettled: () => setLanding(null),
     scroll: (_pane, target) => bring(target, false),
   });
+  /** What stays in sight is placed from INSIDE the padding of the box that scrolls: it is paid back, or the text would show above and below it. */
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = frame.current;
+    const scroller = scrollerOf(box);
+    if (box === null || scroller === null) return;
+    const { paddingTop, paddingBottom } = getComputedStyle(scroller);
+    box.style.setProperty('--fy-doc-over', paddingTop === '' ? '0px' : paddingTop);
+    box.style.setProperty('--fy-doc-under', paddingBottom === '' ? '0px' : paddingBottom);
+  }, []);
   const end = useRef<HTMLSpanElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
   const surface = useReferenceSurface();
   const opening = useRef(go);
   opening.current = go;
@@ -205,11 +251,54 @@ export function WorkDocument({
           },
     [surface, names, pageHref],
   );
+  /** What stays live: a link to one of these pages, by our own address on the page and as the text writes it (`knownLink` has read all of that one). */
+  const live = useMemo(
+    () => ({
+      link: (address: string) => pageHref !== undefined && pages.some(each => pageHref(each.id) === address),
+      written: (address: string) => pageHref !== undefined && knownLink(address, pages),
+    }),
+    [pages, pageHref],
+  );
+  // The one place where a page's text goes to the prose, so it is said once: a second pass would show its own signs.
+  const written = useMemo(
+    () =>
+      shown?.markdown === undefined || shown.approved !== true
+        ? shown?.markdown
+        : letterForLetter(shown.markdown, { link: live.written }),
+    [shown?.markdown, shown?.approved, live],
+  );
   const docKey = `task:${task}:${open ?? ''}:${String(version ?? 0)}`;
+  // An approved text is looked at once it stands there. The answer belongs to one page of one version: after a step to another it is asked anew.
+  const [stands, setStands] = useState<string | null>(null);
+  const whole = written !== undefined && (shown?.approved !== true || stands === docKey);
+  const [lost, setLost] = useState<{ readonly of: string; readonly paths: readonly string[] } | null>(null);
+  const missing = lost?.of === docKey && lost.paths.length > 0 ? lost.paths : undefined;
+  const tellShown = useRef(onShown);
+  tellShown.current = onShown;
+  useEffect(() => {
+    if (open !== undefined)
+      tellShown.current?.({ page: open, version, whole, ...(missing === undefined ? {} : { missing }) });
+  }, [open, version, whole, missing]);
+  const looked = (prose: ReactNode): ReactNode =>
+    shown?.approved !== true || shown.markdown === undefined || written === undefined ? (
+      prose
+    ) : (
+      <ShownWhole
+        live={live}
+        onShown={now => setStands(now ? docKey : null)}
+        plain={everySignSeen(shown.markdown)}
+        written={written}
+      >
+        {prose}
+      </ShownWhole>
+    );
   useEndSeen(
     end,
-    shown?.markdown === undefined ? undefined : docKey,
+    // A page counts as read only when all of it stood there.
+    whole ? docKey : undefined,
     onEnd === undefined || open === undefined ? undefined : () => onEnd(open),
+    // Words under the foot are not in sight yet.
+    foot ? buttons : undefined,
   );
   const step = (to: WorkDocumentPage | undefined, words: string, Arrow: typeof ArrowLeft): ReactNode =>
     to === undefined ? (
@@ -228,7 +317,9 @@ export function WorkDocument({
       data-doc-page={shown?.id}
       data-doc-task={task}
       data-doc-version={version ?? undefined}
+      data-foot={foot ? '' : undefined}
       data-pages={several ? '' : undefined}
+      ref={frame}
     >
       <div className="fy-work-doc__grid">
         {version === null ? null : (
@@ -264,9 +355,11 @@ export function WorkDocument({
                 {shown?.title}
                 {shown?.mark === undefined ? null : <span className="fy-work-doc__mark">{shown.mark}</span>}
               </span>
-              <span className="fy-work-doc__count">
-                {at + 1} of {ordered.length}
-              </span>
+              {shown?.aside === true ? null : (
+                <span className="fy-work-doc__count">
+                  {counted.findIndex(each => each.id === open) + 1} of {counted.length}
+                </span>
+              )}
             </div>
             <nav aria-label="Pages" className="fy-work-doc__pages">
               <PageList onOpen={go} open={open} pages={pages} />
@@ -289,7 +382,7 @@ export function WorkDocument({
               {before === undefined ? null : (
                 <button className="fy-work-doc__back" onClick={goBack} type="button">
                   <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
-                  {(pages.find(each => each.id === before.page) ?? pages[0])?.title}
+                  {(pages.find(each => each.id === before.page) ?? start)?.title}
                 </button>
               )}
               {tools}
@@ -299,23 +392,41 @@ export function WorkDocument({
             {shown === undefined
               ? null
               : (shown.body ??
-                (shown.markdown === undefined ? (
+                (written === undefined ? (
                   <p className="fy-board-detail__quiet" role="status">
                     Reading {shown.title}…
                   </p>
                 ) : pageHref === undefined ? (
-                  <Prose docKey={docKey} text={shown.markdown} {...(terms === undefined ? {} : { terms })} />
+                  looked(<Prose docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />)
                 ) : (
                   // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
                   <ReferenceSurfaceProvider surface={linked}>
                     <div className="fy-board-detail__prose">
-                      <WorkProse
-                        className="fy-seg"
-                        docKey={docKey}
-                        fileKey={`page:${docKey}`}
-                        text={shown.markdown}
-                        {...(terms === undefined ? {} : { terms })}
-                      />
+                      {pictures !== undefined && shown.approved === true && shown.markdown !== undefined ? (
+                        <PageBody
+                          docKey={docKey}
+                          key={docKey}
+                          live={live}
+                          markdown={shown.markdown}
+                          onStands={now => {
+                            setStands(now.whole ? docKey : null);
+                            setLost({ of: docKey, paths: now.missing });
+                          }}
+                          pictures={pictures}
+                          terms={terms}
+                          waits={state === 'waits'}
+                        />
+                      ) : (
+                        looked(
+                          <WorkProse
+                            className="fy-seg"
+                            docKey={docKey}
+                            fileKey={`page:${docKey}`}
+                            text={written}
+                            {...(terms === undefined ? {} : { terms })}
+                          />,
+                        )
+                      )}
                     </div>
                   </ReferenceSurfaceProvider>
                 )))}
@@ -334,7 +445,11 @@ export function WorkDocument({
             </div>
           ) : null}
         </div>
-        {actions === undefined ? null : <div className="fy-work-doc__actions">{actions}</div>}
+        {actions === undefined ? null : (
+          <div className="fy-work-doc__actions" ref={buttons}>
+            {typeof actions === 'function' ? actions(go, ordered[at + 1]) : actions}
+          </div>
+        )}
       </div>
     </div>
   );

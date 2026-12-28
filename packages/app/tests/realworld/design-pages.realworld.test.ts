@@ -5,7 +5,7 @@
  * - from the press to the first page on screen, and until the last page can be searched: the two numbers are printed;
  * - the search finds the word that stands only on the last page;
  * - two windows press Approve on one version: one yes counts, the other window says how it stands;
- * - a page read to its end on the phone is no longer new on the other window.
+ * - a page read to its end on the phone counts as read on the other window.
  *
  * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
  */
@@ -15,6 +15,7 @@ import { mkdir } from 'node:fs/promises';
 import { deflateSync } from 'node:zlib';
 import type { BrowserContext, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
+import { LEAD_FERRET } from './bad-network/seed.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(600_000);
@@ -52,12 +53,29 @@ const picture = (): Uint8Array => {
     chunk('IEND', new Uint8Array()),
   ]);
 };
+/** A bed as shapes, with one line of words the picture does not show. */
+const PLAN = [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="140" viewBox="0 0 320 140">',
+  '  <desc>The bed stands north to south.</desc>',
+  '  <rect x="8" y="24" width="304" height="100" rx="14" fill="#8a5a3c"/>',
+  ...[52, 124, 196, 268].map(x => `  <circle cx="${x}" cy="74" r="22" fill="#4f8a4b"/>`),
+  '</svg>',
+].join('\n');
+const DRAWING = [
+  '```mermaid',
+  'flowchart TD',
+  '  A[Before sunrise] --> B[Is the bed dry?]',
+  '  B --> C[Water it]',
+  '  %% Never at noon.',
+  '```',
+];
 const texts = Array.from({ length: PAGES }, (_, index) => {
   const number = index + 1;
   return [
     `# Bed ${number}`,
     '',
-    ...(number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
+    ...(number === 1 ? ['![The plan of the bed](pictures/plan.svg)', '', ...DRAWING, ''] : []),
+    ...(number > 1 && number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
     ...Array.from(
       { length: 30 },
       (_each, line) => `Line ${line + 1} of bed ${number}: it is watered before sunrise.\n`,
@@ -80,12 +98,12 @@ const call = async (method: string, path: string, body?: unknown): Promise<unkno
 const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): Promise<void> => {
   const at = `/v1/board/tasks/${task}/design`;
   for (const text of pages) await call('PUT', `${at}/parts/${shaOf(text)}`, { kind: 'page', text });
-  for (const bytes of pictures)
+  for (const bytes of [...pictures, Buffer.from(PLAN)])
     await call('PUT', `${at}/parts/${shaOf(bytes)}`, {
       kind: 'picture',
       base64: Buffer.from(bytes).toString('base64'),
     });
-  await call('PUT', at, {
+  const handed = (await call('PUT', at, {
     content: {
       pages: pages.map((text, index) => ({
         id: `bed-${index + 1}`,
@@ -94,14 +112,20 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
         sha: shaOf(text),
         bytes: Buffer.byteLength(text),
       })),
-      pictures: pictures.map((bytes, index) => ({
-        path: `pictures/bed-${index + 1}.png`,
-        sha: shaOf(bytes),
-        bytes: bytes.byteLength,
-        type: 'png',
-      })),
+      pictures: [
+        ...pictures.map((bytes, index) => ({
+          path: `pictures/bed-${index + 1}.png`,
+          sha: shaOf(bytes),
+          bytes: bytes.byteLength,
+          type: 'png',
+        })),
+        { path: 'pictures/plan.svg', sha: shaOf(PLAN), bytes: Buffer.byteLength(PLAN), type: 'svg' },
+      ],
     },
-  });
+  })) as { design: { state: string; version: number; pages: unknown[] }; next?: string };
+  say(`handed over: version ${handed.design.version}, ${handed.design.pages.length} pages, ${handed.design.state}`);
+  say(handed.next ?? 'nothing to do next');
+  expect(handed.design.state).toBe('waits');
 };
 
 /** One more window of the owner's, paired with the machine. */
@@ -116,25 +140,53 @@ const paired = async (width: number): Promise<Page> => {
   await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
-  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  await page
+    .waitForFunction(
+      () => !location.pathname.startsWith('/pair') || document.querySelector('[data-first-passkey-offer]') !== null,
+      null,
+      { timeout: 90_000 },
+    )
+    .catch(async (error: unknown) => {
+      // What stands on the screen, by its headings and alerts only: never the address or the code.
+      say(
+        `pairing is stuck: ${(await page.locator('h1, h2, [role="alert"], [role="status"]').allInnerTexts()).join(' | ')}`,
+      );
+      await shot(page, 'pairing-stuck');
+      throw error;
+    });
+  // The offer goes away by itself when the page moves on first.
   if (await offer.isVisible())
     await page
-      .locator('[data-step-quiet]')
-      .first()
-      .evaluate(button => (button as HTMLElement).click());
+      .getByRole('button', { name: 'Not now' })
+      .click({ timeout: 10_000 })
+      .catch(() => undefined);
   await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
   windows.push({ context, page });
   return page;
 };
 const taskUrl = (): string => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/task/${task}`;
 const shot = async (page: Page, name: string): Promise<void> => {
-  if (shots !== undefined) await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
+  if (shots === undefined) return;
+  // The notice that names the machine is waved off, so no picture holds it.
+  const notice = page.locator('[data-paired-toast]');
+  if (await notice.isVisible()) {
+    await notice.locator('button').first().click();
+    await notice.waitFor({ state: 'detached' });
+  }
+  await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
 };
 
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 27, relay: true, board: false });
-  task = ((await call('POST', '/v1/board/tasks', { title: 'How shall the garden be watered?' })) as { id: string }).id;
+  const made = (await call('POST', '/v1/board/tasks', {
+    kind: 'feature',
+    title: 'Water the garden',
+    assignee: LEAD_FERRET,
+    ask: { text: 'How shall the garden be watered?', source: 'owner' },
+  })) as { task?: { id: string }; card?: { id: string } };
+  task = (made.task ?? made.card)?.id ?? '';
+  expect(task).toMatch(/^[A-Z][0-9]+$/u);
   await call('POST', `/v1/board/tasks/${task}/triage`, {
     triage: {
       kind: 'make',
@@ -171,12 +223,69 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await page.goto(taskUrl());
   const tab = page.getByRole('tab', { name: 'Design' });
   await tab.waitFor({ timeout: 90_000 });
+  // A task in Discovery opens on its design by itself: from another tab the press is a real one, and the pages are read anew.
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.locator('[data-doc-page]').waitFor({ state: 'detached' });
   world.resetCounters();
   const pressed = performance.now();
   await tab.click();
-  await page.locator('[data-doc-page="bed-1"] h1, [data-doc-page="bed-1"] h2').first().waitFor({ timeout: 60_000 });
+  await page
+    .locator('[data-doc-page="bed-1"]')
+    .getByText('Line 1 of bed 1: it is watered before sunrise.')
+    .waitFor({ timeout: 60_000 })
+    .catch(async (error: unknown) => {
+      say(`no first page: ${(await page.locator('main').innerText()).slice(0, 600)}`);
+      await shot(page, 'no-first-page');
+      throw error;
+    });
+  // The numbers are said to be over the relay, so it has to carry this window.
+  expect(world.relay?.open().client).toBeGreaterThan(0);
   say(`press to the first page: ${Math.round(performance.now() - pressed)} ms`);
   await shot(page, 'first-390');
+  // All of the page stands there as a page, with its link to the next one, and only then the yes takes a press.
+  await page.getByRole('button', { name: 'Approve version 1' }).and(page.locator(':enabled')).waitFor();
+  expect(
+    await page.locator('[data-shown-whole]').evaluateAll(all => all.map(each => each.getAttribute('data-shown-whole'))),
+  ).not.toContain('code');
+  // The diagram is drawn, the picture is a picture, and what neither shows is read under them.
+  await shot(page, 'drawn-390');
+  // A diagram is drawn when it comes near the screen, so the reader goes there.
+  await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'center' }));
+  await page.locator('[data-page-drawing] img').first().waitFor({ timeout: 60_000 });
+  const drawnWidths = await page
+    .locator('[data-page-picture] img')
+    .evaluateAll(all => all.map(each => (each as HTMLImageElement).naturalWidth));
+  expect(drawnWidths).toEqual([320]);
+  expect(await page.locator('[data-page-drawing] [data-source="open"]').innerText()).toContain('%% Never at noon.');
+  expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
+    'The bed stands north to south.',
+  );
+  // No line of a source runs out of its box.
+  const tooWide = await page
+    .locator('.fy-page-source :is(pre, code)')
+    .evaluateAll(all => all.filter(each => each.scrollWidth > each.clientWidth + 1 && each.clientWidth > 0).length);
+  expect(tooWide).toBe(0);
+  await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'start' }));
+  await shot(page, 'drawing-390');
+  expect(await page.locator('[data-doc-page="bed-1"] a.fy-page-link', { hasText: 'bed 2' }).count()).toBe(1);
+  // In the middle of the page: how much was read, the next page and the yes are still in sight.
+  const foot = page.locator('[data-foot] .fy-work-doc__actions');
+  await page
+    .locator('[data-doc-page="bed-1"]')
+    .getByText('Line 9 of bed 1: it is watered before sunrise.')
+    .evaluate(line => line.scrollIntoView({ block: 'center' }));
+  for (const name of ['You have read 0 of 40 pages.', 'Next page: Bed 2', 'Approve version 1']) {
+    const box = await foot.getByRole('button', { name }).boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0), `${name} is in sight`).toBeLessThanOrEqual(
+      page.viewportSize()?.height ?? 0,
+    );
+  }
+  // Nothing of the text shows under it.
+  const { y = 0, height = 0 } = (await foot.boundingBox()) ?? {};
+  expect(Math.abs(y + height - (page.viewportSize()?.height ?? 0)), 'the foot ends where the window does').toBeLessThan(
+    2,
+  );
+  await shot(page, 'middle-390');
   await page.getByRole('button', { name: 'All pages' }).click();
   await page.locator('[role="dialog"] input').fill('lantern');
   await page.locator('[role="dialog"] .fy-doc-hit').first().waitFor({ timeout: 120_000 });
@@ -186,7 +295,36 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'found-390');
 });
 
-test('what was read on the phone is no longer new on the computer', async () => {
+test('two quick taps on Next page before the last page approve nothing', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  const approve = phone.getByRole('button', { name: 'Approve version 1' });
+  const middle = async (): Promise<{ readonly x: number; readonly y: number }> => {
+    const box = await phone.locator('.fy-work-doc__next').boundingBox();
+    if (box === null) throw new Error('no Next page');
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  for (const between of [40, 120, 300, 500]) {
+    await phone.goto(`${taskUrl()}?tab=design&page=bed-39`);
+    await phone.locator('[data-doc-page="bed-39"]').waitFor({ timeout: 90_000 });
+    await approve.and(phone.locator(':enabled')).waitFor({ timeout: 90_000 });
+    const before = await approve.boundingBox();
+    const { x, y } = await middle();
+    await phone.mouse.click(x, y);
+    await phone.locator('[data-doc-page="bed-40"]').waitFor();
+    await sleep(between);
+    await phone.mouse.click(x, y);
+    expect(await approve.boundingBox(), 'Approve stays where it was').toEqual(before);
+    // It can be pressed again a moment later, and nobody pressed it.
+    await approve.and(phone.locator(':enabled')).waitFor();
+    expect(await phone.locator('[data-design="waits"]').count()).toBe(1);
+  }
+  await shot(phone, 'last-390');
+  const { design } = (await call('GET', `/v1/board/tasks/${task}/design`)) as { design: { state: string } };
+  expect(design.state).toBe('waits');
+});
+
+test('what was read on the phone is read on the computer', async () => {
   const phone = windows[0]?.page;
   if (phone === undefined) throw new Error('no phone');
   await phone.locator('[data-doc-page="bed-40"]').getByText('Only this bed has a lantern.').scrollIntoViewIfNeeded();
@@ -198,8 +336,9 @@ test('what was read on the phone is no longer new on the computer', async () => 
   await desk.goto(`${taskUrl()}?tab=design`);
   const list = desk.locator('nav.fy-work-doc__pages');
   await list.getByRole('button', { name: /^Bed 40/u }).waitFor({ timeout: 90_000 });
-  expect(await list.getByRole('button', { name: /^Bed 40/u }).innerText()).not.toContain('new');
-  expect(await list.getByRole('button', { name: /^Bed 39/u }).innerText()).toContain('new');
+  // Nothing of a first version is called new; the count says how much of it was read.
+  expect(await list.innerText()).not.toContain('new');
+  await desk.getByRole('button', { name: 'You have read 1 of 40 pages.' }).waitFor();
   await shot(desk, 'list-1280');
 });
 
@@ -208,17 +347,22 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
   await phone.goto(`${taskUrl()}?tab=design`);
   const button = (page: Page) => page.getByRole('button', { name: 'Approve version 1' });
-  await Promise.all([button(phone).waitFor({ timeout: 90_000 }), button(desk).waitFor()]);
-  await Promise.all([button(phone).click(), button(desk).click()]);
+  const ready = (page: Page) => button(page).and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+  await Promise.all([ready(phone), ready(desk)]);
+  // Both presses go off at one moment: neither waits for what the other did.
+  await Promise.all([phone, desk].map(page => button(page).evaluate(press => (press as HTMLElement).click())));
   for (const page of [phone, desk]) {
     await page.locator('[data-design="approved"]').waitFor({ timeout: 60_000 });
     expect(await button(page).count()).toBe(0);
   }
   await shot(phone, 'approved-390');
   await shot(desk, 'approved-1280');
-  const answered = (await call('GET', `/v1/board/tasks/${task}`)) as {
-    card: { history: { type: string; text?: string }[] };
-  };
-  const yes = answered.card.history.filter(event => event.text?.includes('approved design version'));
+  const answered = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
+    'card' | 'task',
+    { history?: { type: string; text?: string }[] } | undefined
+  >;
+  const yes = ((answered.card ?? answered.task)?.history ?? []).filter(event =>
+    event.text?.includes('approved design version'),
+  );
   expect(yes).toHaveLength(1);
 });

@@ -6,10 +6,11 @@
  * person's own open/close is kept while the run refreshes underneath.
  */
 import { ExternalLink, Loading } from '@ferretry/app/ui';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CiRun } from '../../../contract/wire.ts';
 import { CiFailedPanel } from './ci-failed.tsx';
 import { type PullsClient, pullsApi, repoParams } from '../../lib/client.ts';
+import { useGoTo } from '../../lib/go-to.ts';
 import type { CiScope } from './ci-api.ts';
 import {
   barMs,
@@ -33,6 +34,12 @@ export interface CiRunPageProps {
   readonly scope: CiScope;
   readonly runId: number;
   readonly attempt?: number;
+  /** The job a link led to: it is open, and the page stands at it. */
+  readonly jobId?: number;
+  /** Moves when it is asked for again: the page goes there again. */
+  readonly asked?: number;
+  /** Told the run's name once it is read (a tab is named by it). */
+  readonly onNamed?: (name: string) => void;
   /** A fixed clock (a test, a screenshot): no timer starts and "now" is this instant. */
   readonly nowMs?: number;
 }
@@ -43,7 +50,11 @@ function RunView({
   refreshFailed,
   logs,
   onSent,
+  jobId,
+  asked,
 }: {
+  readonly jobId: number | undefined;
+  readonly asked: number;
   readonly logs: { readonly client: PullsClient; readonly scope: CiScope };
   /** A re-run went out (or may have): read the run again until its new attempt shows. */
   readonly onSent: () => void;
@@ -53,7 +64,25 @@ function RunView({
 }) {
   // The person's own choices; a job they never touched follows `opensByDefault` (a bounded few, never every failed job).
   const [chosen, setChosen] = useState<ReadonlyMap<number, boolean>>(new Map());
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const goal = jobId === undefined ? '' : `${String(asked)}/${String(jobId)}`;
+  const [opened, setOpened] = useState('');
+  if (goal !== opened) {
+    setOpened(goal);
+    if (jobId !== undefined) setChosen(new Map(chosen).set(jobId, true));
+  }
+  useGoTo(root, within => [...within.querySelectorAll<HTMLElement>(`[data-ci-job="${String(jobId)}"]`)], goal);
+  // Its log comes later and is long: the box, which stands at the log's end, is brought into the window when it is there.
+  useGoTo(
+    root,
+    within =>
+      [...within.querySelectorAll<HTMLElement>(`[data-ci-job="${String(jobId)}"] [data-ci-log-box]`)].slice(0, 1),
+    goal === '' ? '' : `${goal}/log`,
+    false,
+  );
   const byDefault = useMemo(() => opensByDefault(run.jobs), [run.jobs]);
+  // Which logs are read by themselves: of a job somebody opened (or a link led to), and of the first red one. The others wait for a press.
+  const firstRed = run.jobs.find(job => job.status === 'failed')?.id;
   const shut = needLookCount(run.jobs) - byDefault.size;
   // The slowest step is only named once the run has finished: a step still running has no final length.
   const slowest = isLive(run) ? undefined : slowestStep(run, nowMs);
@@ -66,6 +95,7 @@ function RunView({
       className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-sm"
       data-ci-run-page={run.id}
       data-ci-run-status={run.status}
+      ref={setRoot}
     >
       <header className="kt-panel grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 p-panel">
         <div className="flex flex-wrap items-center gap-x-sm gap-y-1">
@@ -131,6 +161,7 @@ function RunView({
               }
               slowestStep={slowest?.job.id === job.id ? slowest.step.number : undefined}
               logs={logs}
+              readLog={chosen.get(job.id) === true || (jobId === undefined && job.id === firstRed)}
             />
           ))}
         </div>
@@ -148,7 +179,16 @@ function Fact({ term, value }: { readonly term: string; readonly value: string }
   );
 }
 
-export function CiRunPage({ client, scope, runId, attempt, nowMs: fixedNow }: CiRunPageProps) {
+export function CiRunPage({
+  client,
+  scope,
+  runId,
+  attempt,
+  jobId,
+  asked = 0,
+  onNamed,
+  nowMs: fixedNow,
+}: CiRunPageProps) {
   const key = `${scope.project}/${scope.repo.owner}/${scope.repo.name}/${runId}/${attempt ?? ''}`;
   const { watch, watching } = useAttemptWatch();
   const { state, reload, refresh } = useLiveRead(
@@ -167,6 +207,10 @@ export function CiRunPage({ client, scope, runId, attempt, nowMs: fixedNow }: Ci
     watch();
     refresh();
   }, [watch, refresh]);
+  const name = state.kind === 'ready' ? state.value.name : undefined;
+  useEffect(() => {
+    if (name !== undefined && name !== '') onNamed?.(name);
+  }, [name, onNamed]);
   const now = useSecondClock(state.kind === 'ready' && isLive(state.value), fixedNow);
   if (state.kind === 'loading') return <Loading kind="page" compact label="Reading this run…" />;
   if (state.kind === 'failed') return <CiFailedPanel failure={state.failure} onRetry={reload} />;
@@ -177,6 +221,8 @@ export function CiRunPage({ client, scope, runId, attempt, nowMs: fixedNow }: Ci
       nowMs={now}
       refreshFailed={state.refreshFailed?.message}
       onSent={onSent}
+      jobId={jobId}
+      asked={asked}
     />
   );
 }

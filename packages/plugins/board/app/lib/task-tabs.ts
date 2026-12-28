@@ -22,10 +22,10 @@ const WANTED: Readonly<Record<string, readonly TaskTabKey[]>> = {
   discovery: ['design', 'discovery'],
   spec: ['spec'],
   plans: ['plans', 'spec'],
-  work: ['plans'],
-  built: ['result'],
-  proven: ['result'],
-  done: ['result'],
+  work: ['plans', 'task', 'spec'],
+  built: ['result', 'task', 'spec'],
+  proven: ['result', 'task', 'spec'],
+  done: ['result', 'task', 'spec'],
 };
 
 export const firstTab = (stage: string, there: readonly TaskTabKey[]): TaskTabKey =>

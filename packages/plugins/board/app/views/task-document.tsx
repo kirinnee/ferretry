@@ -38,7 +38,7 @@ export function WrittenDocument({
   const steps = kind === 'result' ? task.howToTest.trim() : '';
   return (
     <WorkDocument
-      pages={[{ id: kind, title: DOCUMENT_NAMES[kind], markdown: text }]}
+      pages={[{ id: kind, title: DOCUMENT_NAMES[kind], markdown: text, approved: kind === 'plans' }]}
       state={null}
       task={task.id}
       terms={task.terms}

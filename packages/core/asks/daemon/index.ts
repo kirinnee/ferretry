@@ -54,6 +54,7 @@ import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
 import { raiseRefusal } from './lib/background-raise.ts';
 import { isAncestorOf, isSubFerret } from './lib/sub-ferret/index.ts';
+import { NOTICE_ONLY_TO_READ } from '../contract/v2/input.ts';
 import { markOf, type OpenTaskLink } from '../contract/v2/task-link.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -67,8 +68,8 @@ const SYNC_COALESCE_MS = 100;
 /** How often archives a crash left unverified are looked at again (an unreadable Board or Loops answer is retried then). */
 const TOPICS_RECONCILE_MS = 15 * 60 * 1_000;
 
-/** The plugins whose Asks view can tell a ferret something: the Vault (a request ended), Accounts ("Not me") the Board (what the owner decided about a task's plan, told to the task's lead) and the kernel (what the owner decided about the held changes a ferret made, once for the whole list). */
-const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts', 'board', 'kernel']);
+/** The plugins whose Asks view can tell a ferret something: the Vault (a request ended), Accounts ("Not me") the Board (what the owner decided about a task's plan, told to the task's lead), Git accounts (what the person answered to a GitHub command of this ferret) and the kernel (what the owner decided about the held changes a ferret made, once for the whole list). */
+const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts', 'board', 'kernel', 'git-accounts']);
 
 export default implementDaemon(manifest, {
   workers: { 'asks-db': ASKS_DB_WORKER_URL },
@@ -307,7 +308,7 @@ export default implementDaemon(manifest, {
               kind: 'notice',
               title: notice.title,
               why: notice.body,
-              howToResolve: 'Only to read. It goes once you have seen it.',
+              howToResolve: NOTICE_ONLY_TO_READ,
               urgency: 1,
               about: { kind: 'ferret', ref: notice.ferret },
               raisedBy: 'daemon',

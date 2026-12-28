@@ -6,12 +6,12 @@
  * READ-ONLY but for the owner's yes on a spec: the board runs itself, and a question is answered in the agenda.
  */
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
-import { PageTabs, pagePanelId, pageTabId, SegmentCard } from '@ferretry/app/ui';
+import { PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
-import { useDesign } from '../../hooks/use-design.ts';
+import { designIn, useDesign } from '../../hooks/use-design.ts';
 import { useDesignAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
@@ -25,6 +25,7 @@ import { firstTab, TASK_TABS, type TaskTabKey } from '../../lib/task-tabs.ts';
 import { triageView } from '../../lib/work-detail.ts';
 import { BoardIcon } from '../board-icons.tsx';
 import { DesignDocument } from '../design-document.tsx';
+import { OlderDesign } from './older-design.tsx';
 import { taskProse, termedProse } from '../prose.tsx';
 import { SpecDocument } from '../spec-document.tsx';
 import { documentText, WrittenDocument } from '../task-document.tsx';
@@ -127,9 +128,9 @@ function TaskHead({
           <BoardIcon name={activityIcon(task, category === 'verify')} size={13} /> {activityText(task, category)}
         </span>
         {pr === null ? null : (
-          <a className="fy-board-detail__metalink" data-meta="pr" href={pr.url} rel="noreferrer" target="_blank">
+          <TextLink className="fy-board-detail__metalink" data-meta="pr" href={pr.url}>
             <BoardIcon name={prIconName(pr)} size={13} /> {pr.repo}#{pr.number}
-          </a>
+          </TextLink>
         )}
       </div>
       {task.dropped === null ? null : (
@@ -174,6 +175,7 @@ export function TaskPage({
     : {};
 
   const design = useDesign(store, machine.connection, task);
+  const read = designIn(design);
   const { asked, leave } = useDesignAsked(!beside);
   // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
   const designed = design.kind === 'here' || design.kind === 'failed' || (asked && design.kind === 'reading');
@@ -205,10 +207,21 @@ export function TaskPage({
   };
   const tabs = TASK_TABS.filter(tab => there[tab.key]).map(tab => ({ key: tab.key, title: tab.title }));
   const keys = tabs.map(tab => tab.key);
+  // Task is there also when the board knows of nothing in it; the page then opens on a tab that has words.
+  const taskSays =
+    progress.length > 0 ||
+    (written(task.howToTest) && texts.result === null) ||
+    written(task.brief) ||
+    task.terms.length > 0;
+  const first = (): TaskTabKey =>
+    firstTab(
+      task.work.stage,
+      keys.filter(key => key !== 'task' || taskSays),
+    );
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
-  const [picked, setPicked] = useState<TaskTabKey>(() => firstTab(task.work.stage, keys));
+  const [picked, setPicked] = useState<TaskTabKey>(first);
   const wanted = asked || (picked === 'discovery' && designed) ? 'design' : picked;
-  const current = keys.includes(wanted) ? wanted : firstTab(task.work.stage, keys);
+  const current = keys.includes(wanted) ? wanted : first();
   const pick = (key: TaskTabKey): void => {
     setPicked(key);
     if (key !== 'design') leave();
@@ -265,6 +278,7 @@ export function TaskPage({
     ),
     spec: () => (
       <div data-section="spec">
+        {read === null ? null : <OlderDesign design={read} />}
         <SpecDocument
           after={view => <SpecVersions view={view} />}
           key={task.id}

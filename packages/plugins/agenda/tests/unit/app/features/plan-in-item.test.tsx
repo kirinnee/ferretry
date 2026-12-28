@@ -1,0 +1,350 @@
+/**
+ * THE YES TO A PLAN, IN ITS ITEM: the whole plan stands as the first tab (drawn by the Board, else the item's own copy of the very version asked
+ * about), and Approve on the item is the approval. A plan that was rewritten meanwhile cannot be approved, and the page leads to the new text.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  RouterProvider,
+  ShellContext,
+  WithViewPlace,
+} from '@ferretry/app/testing';
+import { useEffect } from 'react';
+import { type AgendaItemWorkSlotProps, isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import type { AskRow } from '../../../../contract/index.ts';
+import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
+import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
+
+ensureDom();
+parkLongWaits();
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  globalThis.localStorage.clear();
+});
+
+const OPTIONS = [
+  { id: 'approve', label: 'Approve' },
+  { id: 'change', label: 'Change it' },
+  { id: 'not-now', label: 'Not now' },
+];
+const ACTION = { type: 'choice', options: OPTIONS, recommended: 'approve', why: 'It is what you want.' };
+const COPY = [
+  { id: 'plan', title: 'Plan', body: 'Paint the shed green.' },
+  { id: 'plan-2', title: 'Plan, part 2', body: 'Then the fence.' },
+];
+const roundOf = (tabs: unknown[], over: Record<string, unknown> = {}) => ({
+  id: 'A9',
+  etag: 'etag-1',
+  state: 'open',
+  waiting: 'owner',
+  agenda: {
+    title: 'Approve the plan: The shed',
+    premise: 'The plan for the shed.',
+    context: '',
+    whereWeAre: 'It waits.',
+    links: { tasks: ['F12'], artifacts: [] },
+    rounds: [{ action: ACTION, after: 'Work starts.' }],
+  },
+  action: ACTION,
+  page: {
+    v: 1,
+    type: 'choice',
+    need: 'Say whether this is what you want.',
+    leftOut: [],
+    tabs,
+    ticks: { round: 1, done: {} },
+  },
+  ...over,
+});
+
+/** A page of ours for one address, under the name its author gave it. */
+const OURS = 'https://github.com/octo/demo/pull/9';
+const PAGES = {
+  claims: (href: string) => href === OURS,
+  version: () => 1,
+  find: () => ({ name: 'Pull request octo/demo#9', to: '/p', here: () => false, label: () => '#9 The gate' }),
+  watch: () => () => undefined,
+};
+
+/** The newer item is looked for on a timer of no length: the page has to live through it. */
+const settle = async (): Promise<void> => {
+  await spin();
+  await interact(async () => await new Promise(resolve => setTimeout(resolve, 5)));
+  await spin();
+};
+
+const open = async (
+  options: {
+    readonly says?: SpecSeen | null | 'nothing';
+    readonly panel?: boolean;
+    readonly tabs?: unknown[];
+    readonly closed?: boolean;
+    readonly next?: boolean;
+    /** The plan of another task waits too, as A11. */
+    readonly other?: boolean;
+    readonly key?: string;
+    /** Another item than the Board's yes to a plan. */
+    readonly over?: Record<string, unknown>;
+  } = {},
+) => {
+  const world = askWorld();
+  const item = {
+    type: 'agenda',
+    from: undefined,
+    about: { kind: 'machine' },
+    raisedBy: 'daemon',
+    raiser: 'board',
+    raiseKey: options.key ?? 'board.spec:F12:v4',
+  } as const;
+  world.daemon.asks.A9 = full(9, {
+    ...item,
+    ...options.over,
+    ...(options.closed === true ? { state: 'dismissed', closeReason: 'superseded' } : {}),
+  } as never);
+  world.daemon.agendas.A9 = roundOf(
+    options.tabs ?? COPY,
+    options.closed === true ? { state: 'dismissed', closedAs: 'superseded' } : {},
+  );
+  if (options.next === true) {
+    const { raiseKey: _key, ...listed } = item;
+    world.daemon.pages[''] = page([row(10, listed as never)]);
+    world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
+  }
+  if (options.other === true) {
+    world.daemon.asks.A11 = full(11, { ...item, raiseKey: 'board.spec:F13:v1' } as never);
+    world.daemon.agendas.A11 = roundOf(options.tabs ?? COPY, { id: 'A11' });
+  }
+  const table = tableOf(world);
+  const given: AgendaItemWorkSlotProps[] = [];
+  let tell: ((seen: SpecSeen | null) => void) | undefined;
+  const Panel = (props: Record<string, unknown>) => {
+    const slot = isAgendaItemWorkSlotProps(props) ? props : undefined;
+    if (slot !== undefined) {
+      given.push(slot);
+      tell = slot.onSpec;
+    }
+    const { says = { task: 'F12', version: 4, newest: 4, canApprove: true, whole: true } } = options;
+    // biome-ignore lint/correctness/useExhaustiveDependencies: it says what it shows once, as it opens
+    useEffect(() => {
+      if (says !== 'nothing') slot?.onSpec?.(says);
+    }, []);
+    return <p data-board-view="">The Board’s view</p>;
+  };
+  const shell = {
+    runtime: {
+      surfaces: [],
+      appHook: (_daemon: string, name: string): unknown => (name === 'pulls.own-pages' ? PAGES : undefined),
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      pluginOff: () => false,
+      waiting: () => false,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+      half: () => ({ kind: 'ready', panels: { 'item-work': Panel } }),
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: {
+      named: () => undefined,
+      panels: (slot: string) =>
+        slot === 'agenda.item-work' && options.panel !== false ? [{ plugin: 'board', id: 'item-work', order: 1 }] : [],
+    },
+  } as never;
+  const went: AskRow[] = [];
+  const pageOf = (ask: string) => (
+    <ShellContext.Provider value={shell}>
+      <WithViewPlace place={{ daemon: table.runtime.connection.daemonId, machine: 'studio', online: true } as never}>
+        <RouterProvider>
+          <AskPage ask={ask} onBack={() => {}} onItem={each => went.push(each)} runtime={table.runtime} />
+        </RouterProvider>
+      </WithViewPlace>
+    </ShellContext.Provider>
+  );
+  const view = await mount(pageOf('A9'));
+  mounted = view;
+  await settle();
+  const root = view.container;
+  return {
+    root,
+    given,
+    went,
+    /** The same page goes on to another item. */
+    goOn: async (ask: string) => {
+      await view.render(pageOf(ask));
+      await settle();
+    },
+    tell: async (seen: SpecSeen | null) => {
+      await interact(() => tell?.(seen));
+      await settle();
+    },
+    yes: () => root.querySelector<HTMLButtonElement>('[data-answer="approve"]'),
+    change: () => root.querySelector<HTMLButtonElement>('[data-answer="change"]'),
+    answers: () => world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer'),
+  };
+};
+
+describe('the plan in its item', () => {
+  it('is drawn whole by the Board in the first tab, with no button of its own, and one press on Approve is the yes', async () => {
+    const { root, given, yes, answers } = await open();
+    expect(root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(root.textContent).not.toContain('Then the fence.');
+    expect(given[0]).toMatchObject({ item: 'A9', task: 'F12', kind: 'spec', approve: 'host' });
+    expect(yes()?.disabled).toBe(false);
+    await click(root, '[data-answer="approve"]');
+    expect(answers()).toHaveLength(1);
+    expect(answers()[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } });
+  });
+
+  it('holds the yes until the text is on the screen; Change it is free all the while', async () => {
+    const { yes, change, tell } = await open({ says: 'nothing' });
+    expect(yes()?.disabled).toBe(true);
+    expect(change()?.disabled).toBe(false);
+    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
+    expect(yes()?.disabled).toBe(false);
+  });
+
+  it('shows the item’s own copy, whole, where the Board draws nothing or cannot show it', async () => {
+    for (const options of [{ panel: false }, { says: null }] as const) {
+      const { root, yes } = await open(options);
+      expect(root.querySelector('[data-board-view]')).toBeNull();
+      expect(root.textContent).toContain('Paint the shed green.');
+      await click(root, '[data-item-tab="plan-2"]');
+      expect(root.textContent).toContain('Then the fence.');
+      expect(yes()?.disabled).toBe(false);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  it('a newer version takes the yes away and leads to its own item', async () => {
+    const { root, yes, tell, went } = await open({ next: true });
+    expect(root.querySelector('[data-plan-newer]')).toBeNull();
+    await tell({ task: 'F12', version: 4, newest: 5, canApprove: false, whole: true });
+    expect(yes()?.disabled).toBe(true);
+    expect(root.querySelector('[data-plan-newer]')?.textContent).toContain('This plan was rewritten');
+    expect(root.querySelector('[data-plan-open-newer]')?.textContent).toBe('Read version 5');
+    await click(root, '[data-plan-open-newer]');
+    expect(went.map(each => String(each.id))).toEqual(['A10']);
+  });
+
+  it('an item that was closed for a newer version leads there too, and has nothing to press', async () => {
+    const { root, yes } = await open({ closed: true, next: true });
+    expect(yes()).toBeNull();
+    expect(root.querySelector('[data-plan-open-newer]')?.textContent).toBe('Read version 5');
+  });
+
+  it('holds the yes until the Board’s view has the whole text on the page', async () => {
+    const { yes, change, tell } = await open({
+      says: { task: 'F12', version: 4, newest: 4, canApprove: true, whole: false },
+    });
+    expect(yes()?.disabled).toBe(true);
+    expect(change()?.disabled).toBe(false);
+    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
+    expect(yes()?.disabled).toBe(false);
+  });
+
+  it('looks at the item’s own copy too: one the page would show less of stands as plain code, and that is what the yes is for', async () => {
+    const good = await open({ panel: false });
+    expect(good.root.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
+    expect(good.yes()?.disabled).toBe(false);
+    await mounted?.unmount();
+    const tabs = [
+      { id: 'plan', title: 'Plan', body: 'Paint the shed.\n\n[bed]: https://garden.example/and-dig-it-up' },
+    ];
+    const short = await open({ panel: false, tabs });
+    expect(short.root.querySelector('[data-shown-whole="code"] pre')?.textContent).toContain(
+      '[bed]: https://garden.example/and-dig-it-up',
+    );
+    expect(short.yes()?.disabled).toBe(false);
+  });
+
+  it('says how many pages of a long copy were read, and leads to the next; it holds no yes', async () => {
+    const { root, yes, goOn } = await open({ panel: false, other: true });
+    const line = () => root.querySelector('[data-plan-pages]')?.textContent;
+    expect(line()).toBe('You have read 1 of 2 pages of this plan.Read page 2');
+    expect(yes()?.disabled).toBe(false);
+    await click(root, '[data-plan-next-page]');
+    await settle();
+    expect(root.textContent).toContain('Then the fence.');
+    expect(line()).toBe('You have read 2 of 2 pages of this plan.');
+    expect(root.querySelector('[data-plan-next-page]')).toBeNull();
+    // The next plan has pages of the same names, and none of them was read.
+    await goOn('A11');
+    expect(line()).toStartWith('You have read 1 of 2 pages of this plan.');
+    await mounted?.unmount();
+    const short = await open({ panel: false, tabs: COPY.slice(0, 1) });
+    expect(short.root.querySelector('[data-plan-pages]')).toBeNull();
+  });
+
+  it('says on another tab that the plan comes first while Approve waits for it, and opens it', async () => {
+    const tabs = [...COPY, { id: 'cost', title: 'Cost', body: 'Two pots of paint.' }];
+    const { root, yes, tell } = await open({ says: 'nothing', tabs });
+    expect(yes()?.disabled).toBe(true);
+    expect(root.querySelector('[data-plan-first]')).toBeNull();
+    await click(root, '[data-item-tab="cost"]');
+    await settle();
+    expect(root.querySelector('[data-plan-first]')?.textContent).toContain('Open the plan first');
+    await click(root, '[data-plan-open]');
+    await settle();
+    expect(root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(root.querySelector('[data-plan-first]')).toBeNull();
+    // Once it was read, no other tab says it any more.
+    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
+    await click(root, '[data-item-tab="cost"]');
+    await settle();
+    expect(yes()?.disabled).toBe(false);
+    expect(root.querySelector('[data-plan-first]')).toBeNull();
+  });
+
+  it('names a link in a plan by its address, whatever its page is called; a ferret’s own item may say the name', async () => {
+    const tabs = [{ id: 'plan', title: 'Plan', body: `Merge ${OURS} first.` }];
+    const plan = await open({ panel: false, tabs, over: { from: 'f1' } });
+    expect(plan.root.querySelector('[data-item-looked-up]')?.textContent).toContain(`Merge ${OURS} first.`);
+    // It is a page of ours there too: only its words stay.
+    expect(plan.root.querySelector('[data-item-looked-up] a[data-own-page]')).not.toBeNull();
+    await mounted?.unmount();
+    const own = await open({
+      panel: false,
+      tabs,
+      over: { from: 'f1', raisedBy: 'agent', raiser: 'f1', raiseKey: undefined },
+    });
+    expect(own.root.querySelector('[data-item-looked-up]')?.textContent).toContain('Merge #9 The gate first.');
+  });
+
+  it('a design with no copy and no view cannot be approved unread, and says so', async () => {
+    const { root, yes, change } = await open({ key: 'board.design:F12:v2', tabs: [], panel: false });
+    expect(yes()?.disabled).toBe(true);
+    expect(change()?.disabled).toBe(false);
+    expect(root.querySelector('[data-plan-unseen]')?.textContent).toContain('The design can’t be shown here');
+    await mounted?.unmount();
+    // A view that is there and could not read it stays: it reads again itself, and the yes waits for it.
+    const late = await open({ key: 'board.design:F12:v2', tabs: [], says: null });
+    expect(late.root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(late.root.querySelector('[data-plan-unseen]')).toBeNull();
+    expect(late.yes()?.disabled).toBe(true);
+    await late.tell({ task: 'F12', version: 2, newest: 2, canApprove: true, whole: true });
+    expect(late.yes()?.disabled).toBe(false);
+  });
+
+  it('a design is asked of the Board by its own kind, in the first tab', async () => {
+    const { root, given, yes } = await open({
+      key: 'board.design:F12:v2',
+      tabs: [],
+      says: { task: 'F12', version: 2, newest: 2, canApprove: true, whole: true },
+    });
+    expect(given[0]?.kind).toBe('design');
+    expect(root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(yes()?.disabled).toBe(false);
+  });
+});

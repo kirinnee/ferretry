@@ -251,6 +251,15 @@ export const COLUMNS: readonly ColumnSpec[] = [
     read: 'parse',
     build: async load => await pick<z.ZodType>(load, 'packages/plugins/board/contract/wire.ts', 'CardEventSchema'),
   },
+  // designs.sqlite
+  {
+    store: 'board:designs.sqlite',
+    table: 'designs',
+    column: 'body',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/board/contract/designs-db.ts', 'StoredDesignSchema'),
+  },
   // loops.sqlite
   {
     store: 'loops:loops.sqlite',
@@ -333,6 +342,8 @@ export const NOT_JSON: Readonly<Record<string, string>> = {
     'the first 4 KiB of the event words, for lists: plain text (the event is in data)',
   'board:board.sqlite#retention_marks.value': 'when the retention job last ran and how far it has read: a plain mark',
   'board:board.sqlite#tasks_fts_state.value': 'a counter of the search index backfill, plain text',
+  'board:designs.sqlite#design_comments.body':
+    'no row is written yet: the build that writes the first one names its schema',
   'loops:loops.sqlite#unsent_wakes.message': 'the words of a wake that could not be sent, plain text',
 };
 

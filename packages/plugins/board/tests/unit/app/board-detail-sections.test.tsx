@@ -6,7 +6,6 @@ import {
   Avatar,
   ChildrenList,
   DependencyChips,
-  DependsLine,
   DetailSection,
   HistorySection,
   HowToTest,
@@ -308,25 +307,6 @@ describe('DependencyChips', () => {
   });
 });
 
-describe('DependsLine', () => {
-  const line = (task: TaskView) => <DependsLine onOpen={() => undefined} task={task} />;
-
-  it('says "Nothing." and offers no way to add a dependency', async () => {
-    const root = await show(line(boardTask('F1')));
-    expect(root.textContent).toBe('Nothing.');
-    expect(root.querySelector('button, form, input, [data-action="add-dependency"]')).toBeNull();
-  });
-
-  it('draws the chips of what it already waits for, and still no way to add or stop one', async () => {
-    const waiting = boardTask('F1', { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
-    const root = await show(line(waiting));
-    expect(root.textContent).not.toContain('Nothing.');
-    expect(root.querySelector('.fy-board-chip')).not.toBeNull();
-    expect(root.querySelector('form, input, [data-action="add-dependency"], .fy-board-chip__x')).toBeNull();
-    expect(root.textContent).not.toContain('Add dependency');
-  });
-});
-
 describe('LinksSection of a card across several repos', () => {
   const across = (repo: string, number: number, extra: Parameters<typeof pr>[1] = {}) => ({
     ...pr(number, extra),
@@ -391,7 +371,7 @@ describe('S-0138 LinksSection', () => {
       'acme/app#7 · Not polled yet',
     ]);
     expect(root.querySelector('a')?.getAttribute('href')).toBe('https://github.com/acme/app/pull/1');
-    expect(root.querySelector('a')?.getAttribute('rel')).toBe('noreferrer');
+    expect(root.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer');
     expect(root.querySelector('li')?.getAttribute('data-tone')).toBe('quiet');
   });
 

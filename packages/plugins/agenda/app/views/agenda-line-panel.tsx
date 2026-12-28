@@ -2,12 +2,15 @@
  * The `conversation.above-composer` panel `ferret-agenda-line`: THE AGENDA NUMBER of the ferret whose chat this is (the slot's `subject`).
  * It stands in the row under the message box (`data-dock-place="agenda"`, drawn by the composer at the right end of the readouts' row):
  * a tray icon and the number of items that need the owner (`chipCount`, with a `+` when the list is cut), a dot on it while a new answer
- * waits, and its spoken name says it all ("Agenda, 5 need you, 1 new answer"). A press opens this ferret's LIST upward out of the box's
+ * waits, and its spoken name says it all ("Agenda, 5 wait for you, 1 new answer"). A press opens this ferret's LIST upward out of the box's
  * foot, over the messages (`features/agenda/agenda-drawer.tsx`); Escape or a press beside closes it and the focus goes back to the button.
  *
  * The number is the ferret's own: it stays while ONE open item of this ferret exists, whether or not it works in agenda mode (an item
  * stays until it is answered), and it is not drawn at 0. Where the chat has no such place (an item's own box) there is no number. The
  * panel itself draws only a zero-size anchor, so the slot pays no gap for it (`.fy-panel:has(> [data-dock-anchor]:only-child)`).
+ *
+ * While EXACTLY ONE item needs the owner and it takes one to three plain answers, they stand right on the message box too, in the chat's place for
+ * them (`features/agenda/chat-answers.tsx`).
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -16,18 +19,20 @@ import { Inbox } from 'lucide-react';
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
+import { ChatAnswers } from '../features/agenda/chat-answers.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
 import { chatLineMode } from '../lib/chat-line-mode.ts';
-import { chipCount } from '../lib/chip-count.ts';
+import { chipCount, needsBadge, spokenPart } from '../lib/chip-count.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { groupAsks } from '../lib/group-asks.ts';
+import { onlyWaiting } from '../lib/plain-answers.ts';
 import { useHarnessPromptCards } from '../shell.ts';
 
-/** The place the composer keeps for the number in the row under its box, if this chat has one; found again whenever the chat's foot changes. */
-function useDockPlace(anchor: RefObject<HTMLElement | null>): HTMLElement | null {
+/** A place this chat's foot keeps (`data-dock-place`), if it has it; found again whenever the foot changes. */
+function useDockPlace(anchor: RefObject<HTMLElement | null>, name: 'agenda' | 'chat-answers'): HTMLElement | null {
   const [place, setPlace] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const scope = anchor.current?.closest('.fy-chat-input') ?? null;
@@ -37,14 +42,14 @@ function useDockPlace(anchor: RefObject<HTMLElement | null>): HTMLElement | null
     }
     // An opened item's own box (`[data-ask-reply]`) shows the row too, but the number is not drawn there: it would be a second way to the same place.
     const find = (): void => {
-      const found = scope.querySelector<HTMLElement>('[data-dock-place="agenda"]');
+      const found = scope.querySelector<HTMLElement>(`[data-dock-place="${name}"]`);
       setPlace(found !== null && found.closest('[data-ask-reply]') === null ? found : null);
     };
     find();
     const watch = new MutationObserver(find);
     watch.observe(scope, { childList: true, subtree: true });
     return () => watch.disconnect();
-  }, [anchor]);
+  }, [anchor, name]);
   return place;
 }
 
@@ -54,7 +59,8 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const [open, setOpen] = useState(false);
   const sheet = useId();
   const anchor = useRef<HTMLSpanElement>(null);
-  const place = useDockPlace(anchor);
+  const place = useDockPlace(anchor, 'agenda');
+  const answersPlace = useDockPlace(anchor, 'chat-answers');
   const close = useCallback(() => setOpen(false), []);
   const { list } = useAskList(runtime, ferretQuery(ferret), { names: false });
   // The harness's own card for a ferret's wait on a permission prompt or a dialog, while it is shown in this chat, says what the
@@ -85,6 +91,8 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const cut = typeof list.next === 'string';
   const count = chipCount(groups, cut);
   const lead = count.shown[0];
+  // The big number: only what needs the owner (one source, the "Needs you" group); nothing waits, no badge.
+  const badge = needsBadge(groups, cut);
   // ONE press, not three (lizzette, 2026-12-26: "5.0 comes to 2 presses tonight"): when EXACTLY ONE item of this ferret needs the owner and nothing else
   // stands in the list (the list is not cut short, no new answer waits to be read, nothing rests), a list of one row is needless: the press opens THAT
   // item at once, over the chat like a press on its row. Two or more, a cut list or a new answer: the list, as before.
@@ -145,6 +153,19 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           runtime={runtime}
         />
       ) : null}
+      {answersPlace === null
+        ? null
+        : createPortal(
+            <ChatAnswers
+              ferret={ferret}
+              onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
+              // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
+              // A list this device only held, or one cut short, does not know that it is the only one.
+              row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
+              runtime={runtime}
+            />,
+            answersPlace,
+          )}
       {drawn && lead !== undefined
         ? createPortal(
             <button
@@ -152,7 +173,7 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
               aria-expanded={only === undefined ? open : undefined}
               aria-haspopup={only === undefined ? 'dialog' : undefined}
               // Whole: with what rests, which the number does not draw; the one that opens an item says so.
-              aria-label={`Agenda, ${count.parts.map(part => part.text).join(', ')}${only === undefined ? '' : ', open it'}`}
+              aria-label={`Agenda, ${count.parts.map(part => spokenPart(part, part.id)).join(', ')}${only === undefined ? '' : ', open it'}`}
               className="fy-agenda-number"
               data-agenda-line=""
               // Two names for one movement, so a second rise replays it without drawing the button again (which would take its focus).
@@ -172,7 +193,13 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
               type="button"
             >
               <Inbox aria-hidden="true" className="fy-agenda-number__icon" size={16} />
-              <span className="fy-agenda-number__n">{lead.number}</span>
+              {badge === undefined ? (
+                <span className="fy-agenda-number__n">{lead.number}</span>
+              ) : (
+                <span aria-hidden="true" className="fy-agenda-number__badge" data-agenda-badge="">
+                  {badge}
+                </span>
+              )}
               {answers !== undefined && answers.id !== lead.id ? (
                 <span aria-hidden="true" className="fy-agenda-number__dot" data-new-answer="" />
               ) : null}

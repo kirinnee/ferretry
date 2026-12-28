@@ -2,7 +2,8 @@
  * WHERE THE PAGE SAYS WHAT CAME OF AN ACT (`page-line-store.ts`): one short column under the title, in the look the ferret
  * menu's notes always had. The frame mounts it once; it is drawn in the document's body, above every menu, drawer and sheet, so
  * a surface that shuts takes nothing with it. At the top on purpose: the message box, the bottom bar and the phone's keyboard are
- * at the foot of the page, and a line never covers them.
+ * at the foot of the page, and a line never covers them. A line that asks for the foot (`at`) stands in the place an open item offers right above its
+ * message box, so the arrows of its head stay free; the region under the title still says it to a screen reader.
  *
  * The region is ALWAYS mounted, empty when there is nothing to say, so a screen reader hears an answer that arrives; a refusal
  * is an alert of its own.
@@ -10,8 +11,10 @@
 import { CircleAlert, X } from 'lucide-react';
 import { useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { usePageStripPlace } from '../shell/page-strip.tsx';
 import { daemonHomeHref } from '../router/routes.ts';
 import { cn } from './lib/class-names.ts';
+import { Button } from './primitives.tsx';
 import { PAGE_ANSWER_MS, type PageLine, pageLines } from './page-line-store.ts';
 
 const chatHref = (daemon: string, ferret: string): string =>
@@ -29,23 +32,27 @@ function Whose({ line }: { readonly line: PageLine }) {
   );
 }
 
+/** An answer's own time. It is kept apart from where the line is drawn: a line that moves to the next item's foot does not start again. */
+function Leaves({ line, answerMs }: { readonly line: PageLine; readonly answerMs: number }) {
+  const leaves = line.kind !== 'refused' && line.stays !== true;
+  const stayMs = line.leavesAfterMs ?? answerMs;
+  useEffect(() => {
+    if (!leaves) return;
+    const timer = setTimeout(() => pageLines.leave(line.serial), stayMs);
+    return () => clearTimeout(timer);
+  }, [leaves, line.serial, stayMs]);
+  return null;
+}
+
 function Line({
   line,
   machine,
-  answerMs,
 }: {
   readonly line: PageLine;
   /** Said first when the line is not about the machine on screen. */
   readonly machine: string | null;
-  readonly answerMs: number;
 }) {
   const refused = line.kind === 'refused';
-  const leaves = !refused && line.stays !== true;
-  useEffect(() => {
-    if (!leaves) return;
-    const timer = setTimeout(() => pageLines.leave(line.serial), answerMs);
-    return () => clearTimeout(timer);
-  }, [leaves, line.serial, answerMs]);
   return (
     <div
       className={cn(
@@ -69,6 +76,11 @@ function Line({
           </details>
         )}
       </div>
+      {line.press === undefined ? null : (
+        <Button className="h-11 shrink-0" data-page-line-press="" onClick={line.press.run} type="button">
+          {line.press.label}
+        </Button>
+      )}
       <button
         aria-label="Dismiss"
         className="kt-btn h-11 w-11 shrink-0 p-0"
@@ -98,17 +110,45 @@ export function PageLines({
   useEffect(() => {
     for (const { line, machine } of lines) if (machine === undefined) pageLines.leave(line.serial);
   });
-  return createPortal(
-    <div
-      aria-atomic="false"
-      aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 top-[calc(var(--app-top,0px)+env(safe-area-inset-top,0px)+3.5rem)] z-[65] mx-auto flex max-h-[calc(var(--app-h,100dvh)*0.4)] max-w-[512px] flex-col gap-2 overflow-y-auto px-4 pb-8"
-      data-page-lines=""
-    >
-      {lines.map(({ line, machine }) =>
-        machine === undefined ? null : <Line answerMs={answerMs} key={line.serial} line={line} machine={machine} />,
+  const foot = usePageStripPlace();
+  const here = lines.flatMap(({ line, machine }) => (machine === undefined ? [] : [{ line, machine }]));
+  const atFoot = foot === null ? [] : here.filter(({ line }) => line.at === 'foot');
+  return (
+    <>
+      {here.map(({ line }) => (
+        <Leaves answerMs={answerMs} key={line.serial} line={line} />
+      ))}
+      {createPortal(
+        <div
+          aria-atomic="false"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 top-[calc(var(--app-top,0px)+env(safe-area-inset-top,0px)+3.5rem)] z-[65] mx-auto flex max-h-[calc(var(--app-h,100dvh)*0.4)] max-w-[512px] flex-col gap-2 overflow-y-auto px-4 pb-8"
+          data-page-lines=""
+        >
+          {here.map(({ line, machine }) =>
+            atFoot.some(each => each.line === line) ? (
+              <p className="sr-only" key={line.serial}>
+                {machine === null ? null : `On ${machine}: `}
+                {line.ferret === undefined ? null : (line.name ?? 'A ferret')}
+                {line.says}
+              </p>
+            ) : (
+              <Line key={line.serial} line={line} machine={machine} />
+            ),
+          )}
+        </div>,
+        document.body,
       )}
-    </div>,
-    document.body,
+      {foot === null || atFoot.length === 0
+        ? null
+        : createPortal(
+            <div className="fy-page-foot-lines" data-page-foot-lines="">
+              {atFoot.map(({ line, machine }) => (
+                <Line key={line.serial} line={line} machine={machine} />
+              ))}
+            </div>,
+            foot,
+          )}
+    </>
   );
 }

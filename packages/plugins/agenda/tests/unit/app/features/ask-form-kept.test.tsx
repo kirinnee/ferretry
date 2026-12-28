@@ -111,8 +111,6 @@ describe('a half-filled agenda form and a new page load', () => {
     );
     await interact(() => (item as HTMLElement | undefined)?.click());
     await spin();
-    await click(root, '[data-ask-close-it]');
-    await spin();
     flushKept();
     expect(Object.keys(stored())).toContain(`${daemon}/A9/form/1`);
   });

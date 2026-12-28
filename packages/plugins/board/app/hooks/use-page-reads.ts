@@ -5,7 +5,7 @@
  * cannot be said, the page only stays new: nothing is lost and nobody is told.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DesignRead, DesignView } from '../../contract/index.ts';
+import type { DesignPage, DesignRead, DesignView } from '../../contract/index.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 
@@ -14,8 +14,8 @@ export interface PageReads {
   readonly markOf: (page: string) => 'new' | 'changed' | undefined;
   /** The open page as it was last read, once it is here; absent for a page that did not change. */
   readonly was: { readonly text: string; readonly at: string } | undefined;
-  /** How many pages of this version were read to their end. */
-  readonly read: number;
+  /** The pages of this version whose text was not read to its end, in the order of reading. */
+  readonly unread: readonly DesignPage[];
   /** The end of a page's text was on the screen. */
   readonly onEnd: (page: string) => void;
 }
@@ -48,15 +48,34 @@ export const usePageReads = (
     },
     [last, shaOf],
   );
+  // "New" is a page the version before did not have. That version is asked for only when a page nobody read could be one.
+  const { version } = design;
+  const asks = version > 1 && last.size > 0 && pages.some(page => !last.has(page.id));
+  const [earlier, setEarlier] = useState<{ readonly of: string; readonly pages: ReadonlySet<string> } | null>(null);
+  const of = `${task}:${String(version)}`;
+  useEffect(() => {
+    if (!asks) return;
+    let live = true;
+    store.designOf(machine, task, version - 1).then(
+      view => {
+        if (live && view !== null) setEarlier({ of, pages: new Set(view.pages.map(page => page.id)) });
+      },
+      // Not known, so it is not said; the count of the pages still names each one that was not read.
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, machine, task, version, asks, of]);
   const markOf = useCallback(
     (page: string): 'new' | 'changed' | undefined => {
       const sha = shaOf.get(page);
-      // Nothing was ever read: every page is new, so saying it of each says nothing.
+      // Nothing was ever read: there is nothing it could have changed since.
       if (sha === undefined || last.size === 0 || (done.has(sha) && page !== open)) return undefined;
-      if (!last.has(page)) return 'new';
+      if (!last.has(page)) return earlier?.of === of && !earlier.pages.has(page) ? 'new' : undefined;
       return changed(page) === undefined ? undefined : 'changed';
     },
-    [last, shaOf, done, open, changed],
+    [last, shaOf, done, open, changed, earlier, of],
   );
   const before = open === undefined ? undefined : changed(open);
   const wanted = before?.sha;
@@ -92,6 +111,6 @@ export const usePageReads = (
     [store, machine, task, shaOf, last],
   );
   const was = useMemo(() => (text === undefined || at === undefined ? undefined : { text, at }), [text, at]);
-  const read = pages.filter(page => last.get(page.id)?.sha === page.sha || done.has(page.sha)).length;
-  return { markOf, was, read, onEnd };
+  const unread = pages.filter(page => last.get(page.id)?.sha !== page.sha && !done.has(page.sha));
+  return { markOf, was, unread, onEnd };
 };

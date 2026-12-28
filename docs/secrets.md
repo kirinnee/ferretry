@@ -3793,7 +3793,7 @@ account's token"). The token is never in the ferret's environment, never in a re
 machine with no file behaves as before. `gh api` follows the same rows as the command, and a GraphQL text needs every row that
 looks. The rows bind **ferrets only**: the person's own `fy gh` keeps the start values. Three places ask them, and the seam
 (`GitAccountsService.run`) is the authority: it reads the file in effect at each call, and again right before the send, so a row
-changed to Off while a run waits is seen. Ask me is refused with a sentence until the question exists. `merge` has no row in the file yet
+changed to Off while a run waits is seen. Ask me asks the person (below), or is refused with a sentence where no question exists. `merge` has no row in the file yet
 (its own consent gate decides), and Delete has no On.
 
 - **A change towards On is a loosening, held for the owner**, judged on the value in effect: removing a line, the `acts` key or the
@@ -3804,6 +3804,50 @@ changed to Off while a run waits is seen. Ask me is refused with a sentence unti
   they start.
 - **What this does not stop:** a ferret's shell runs as the same user, so a `gh` started by its full path with the person's own sign-in
   on that computer, or the person's own SSH key, is outside Ferretry's `gh` and outside these rows, today and after.
+
+**The question at Ask me.** A ferret's command whose row stands at Ask me goes to the person as one agenda question with `Allow once` and
+`No`. Asked for: `workflow run|enable|disable`, `release create|edit|delete|delete-asset`, `variable set|delete`, `secret delete`,
+`label delete` and `issue delete`; and the everyday ones: `pr create|edit|comment|review|close|reopen|ready|update-branch|lock|unlock`,
+`issue create|edit|comment|close|reopen|lock|unlock|pin|unpin`, `run rerun|cancel` and `label create|edit`. Refused at Ask me, with a sentence: `release upload`, `cache delete`, gists, GitHub projects, a new
+repository, `secret set`, and `gh api` (the sentence names the plain command: one form is shown, bound and sent).
+
+- **Nobody is asked about what is refused anyway**: folder, account, project, repository, flags and Vault values are judged first, and all of
+  them again right before the send.
+- **Shown = bound = sent.** The final command is made before the question: the repository, a release's target as a full commit, a workflow's
+  branch or tag. That one is shown and bound by its full name (`refs/heads/…`) and sent by its short one, the only form GitHub's documentation
+  names; a name that can mean two things is refused. `label delete` gets the `--yes` without which `gh` refuses it; an empty variable is refused. A release is refused while a draft has the same tag. That list is shown whole (a long text in a tab of its own; what cannot be shown whole is refused, never cut), and the yes is bound
+  to its hash together with what GitHub had then: the commit of the branch or tag, the release and its files, the value and time of a
+  variable, the label, the issue. It is read again right before the send; a difference is a new question. What a ferret wrote, and every name
+  from GitHub, stands in code it cannot close, with unseen signs written out.
+- **What nobody can take back stands first** ("This cannot be undone.", "Seen by everybody, at once."), and its `Allow once` is drawn as a danger, `No`
+  calm. A workflow says first that what it publishes or costs cannot be taken back, and keeps the ordinary button: the run itself can be stopped,
+  and most workflows are tests, so a red button at each of them would soon mean nothing. The page knows it by the raise key (`right-questions.ts` in Asks), never by the words. A swipe or a key never answers a question.
+- **The question stays open for up to 24 hours**, and closes when its ferret ends or takes it back (`gh ask` lists a ferret's open questions,
+  `gh ask back A12` takes one back). At most three per ferret are open at once. The same command asked again is the same question, after a
+  restart too.
+- **A yes counts once, for 30 minutes from the press**, and only from a paired device; words beside it are no yes. It is written down as used
+  before the send, so a send that failed is not repeated by it. A No holds 30 minutes. The ferret is told and runs its command again.
+- **The seam stays the authority.** It opens the row for one pass that only the daemon can make, for this account and this very command, used up
+  at the seam's last look at the rows. Off, or a file that cannot be read, closes the command whatever was answered.
+- What is kept is one small file per ferret (`state/git-accounts/gh-asks/`): hashes, the question's number and whether it was used, never the
+  command. A question with the long buttons also keeps the row, the repository, the account, the project and who can see the repository. A yes counts only
+  through it. A file that cannot be read is no question: the person is asked anew.
+- **"For 1 hour" and "For today"** stand beside `Allow once` where a later command can do little harm. They let the shown command through, and until
+  they end also what the same ferret does later in the same row, project, account and repository. "Today" ends at the next midnight on that computer's clock
+  (not offered in the last hour before it). Only the commands of a closed list have them (`LEAVABLE`, `gh-ask/leave.ts`): the everyday ones, without
+  `pr review --approve` and `--request-changes`, `pr close --delete-branch`, `pr edit --base` and `run rerun`; a command of two rows at Ask me is asked too. In a
+  repository everybody can see, the question says that everybody reads what is written before the person does.
+- **The leave is the person's answer, never the file.** At every command, and again right before the send, the agenda is asked: is this question about this
+  ferret, does its raise key hold this row, repository, account, project and visibility, did a device that is still paired press a long button, and is
+  now between that press and its end. All refusals run as before, and what is sent is the daemon's own plan of the command.
+- **What stands allowed is shown** in Settings › ‹machine› › GitHub, above the rows, and above the message box of that ferret's chat: the row, the repository, until when, and
+  "Take back" (`GET` and `DELETE /v1/git-accounts/gh-leaves`, `fleet.use`, a person's; it only takes away, so it asks for no passkey). The ferret is told.
+- **What ends a leave early:** "Take back", its ferret ends or gives it back (`gh ask back A12`), the device that gave it is removed, who can see the repository changes,
+  or its row leaves Ask me: that ends it for good, also when the row comes back. The security log has a line when it is given, when it is taken back and for each
+  command sent under it. **GAP:** a row turned Off and back in the file while the daemon does not run is not seen.
+- **GAP:** a workflow starts on a branch or tag, never on a commit, so a push in the moment between the last read and GitHub's start is not seen.
+  The same holds for `pr create`, `pr review` and `pr ready`: GitHub takes the branch as it stands when the command arrives. With
+  `pr close --delete-branch` a push in that moment goes with the branch.
 
 **Which account, which repository.**
 
@@ -3890,8 +3934,8 @@ GraphQL query can ask for everything at once, so it needs every row that looks. 
 `If-None-Match` only. **What no row names is
 refused**: a command a later `gh` adds, an unknown path, a GraphQL mutation, commit statuses and check results. Open by itself: pull requests, issues
 and CI as before, marking a draft as ready, updating a branch, labels, pin and lock, and all reading (variables, the NAMES of secrets, workflows, rules,
-caches, gists and projects too). Closed until the person can choose (Off, Ask me, On): starting a workflow, releases, a new repository, setting a variable or a
-secret, deleting, gists and GitHub projects; the refusal names the row. Never: the token, `gh`'s config, extensions, aliases.
+caches, gists and projects too). At Ask me from the start: starting a workflow, releases, a new repository, setting a variable or a
+secret, and deleting; Off: gists and GitHub projects. The refusal names the row. Never: the token, `gh`'s config, extensions, aliases.
 **Updating a branch** writes the pull request's own branch, so it is read right before: a branch in another repository is refused, and one that is its
 repository's default branch is a push to it, which only the person lets through; GitHub gets the commit that was read and updates no other. **A text from a file** (`--body-file`, or `-` for standard input, up
 to 65,536 characters) is read by the ferret's own process with its own rights and sent as text; the daemon opens no file a ferret names. A command

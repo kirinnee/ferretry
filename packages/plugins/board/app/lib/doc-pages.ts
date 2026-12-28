@@ -3,7 +3,8 @@
  * one of them names (`[Rain](rain.md#how-we-know)`). No read, no DOM.
  */
 import { headingWords } from '@ferretry/app';
-import { headingLine } from './heading-line.ts';
+import { everySignSeen } from '@ferretry/std';
+import { headingLine } from '../../contract/index.ts';
 import { diffSections } from './spec-sections.ts';
 
 /** What this file needs of a page (`WorkDocumentPage` is one). */
@@ -34,6 +35,7 @@ export const readingOrder = <Page extends DocPage>(pages: readonly Page[]): read
 
 // ─── a link from one page to another ───────────────────────────────────────────────────────────────────────────────────
 
+const LINE_ENDS = /\r\n|\r|\n/u;
 /** `rain.md`, `./rain.md`, `rain.dh.md`, each with a heading or none. A folder, a scheme, `..` or a leading slash is none of these. */
 const PAGE_LINK = /^(?:\.\/)?([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)(?:\.dh)?\.md(?:#(.{0,200}))?$/su;
 
@@ -54,6 +56,28 @@ export const pageOfLink = (href: string, pages: readonly DocPage[]): PageTarget 
     // Written with a stray percent sign: the heading is read as it stands.
     return { page, heading: fragment.trim() };
   }
+};
+
+/** What the address of a heading is written with; any other sign in it would be seen by nobody. */
+const HEADING_ADDRESS = /^[\p{L}\p{M}\p{N}_ -]+$/u;
+
+/**
+ * Whether a link may stay a link in a text that is approved: every character of its address has to be known, because a link shows only its words. So
+ * the page is one of this document, and the heading, when it names one, stands on that page. A page not read yet is not known.
+ */
+export const knownLink = (href: string, pages: readonly DocPage[]): boolean => {
+  const target = pageOfLink(href, pages);
+  if (target === null) return false;
+  if (target.heading === undefined) return true;
+  const asked = headingWords(target.heading);
+  // A sign nobody sees can stand there percent-coded, and the words of a heading are compared without it.
+  if (asked === '' || !HEADING_ADDRESS.test(target.heading) || everySignSeen(target.heading) !== target.heading)
+    return false;
+  const text = pages.find(page => page.id === target.page)?.markdown ?? '';
+  return text.split(LINE_ENDS).some(line => {
+    const heading = headingLine(line);
+    return heading !== null && headingWords(plainLine(heading.words)) === asked;
+  });
 };
 
 // ─── what changed since a page was read ───────────────────────────────────────────────────────────────────────────────
@@ -141,7 +165,7 @@ const hitsOf = (page: DocPage, words: RegExp): readonly PageHit[] => {
   let heading: PageHit['heading'];
   let said = false;
   let fence: string | undefined;
-  for (const raw of (page.markdown ?? '').split('\n')) {
+  for (const raw of (page.markdown ?? '').split(LINE_ENDS)) {
     const mark = FENCE.exec(raw)?.[1];
     if (mark !== undefined && (fence === undefined || (mark.startsWith(fence) && raw.trim() === mark))) {
       fence = fence === undefined ? mark : undefined;

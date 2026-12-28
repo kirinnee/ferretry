@@ -8,7 +8,12 @@ import { holdRequestOnScreen, isRequestOnScreen } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import {
+  INPUT_LIST_SUBJECT,
+  INPUT_LIST_WHY,
+  NOTICE_ONLY_TO_READ,
+  NOTICE_READ_THEN_GOT_IT,
+} from '@ferretry/core-asks/contract/v2';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ReferenceSurfaceProvider } from '../../../../app/shell.ts';
@@ -506,7 +511,7 @@ it('never folds what a permission allows, while Approve is in sight', async () =
   expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
   // A permission is no ferret's wish: what the program wrote stands in the need's card over Approve, word for word, and "What you wanted" is nowhere.
   const facts = mounted.container.querySelector('[data-ask-part="about"]') as HTMLElement;
-  expect(facts.closest('[data-ask-answer]')).not.toBeNull();
+  expect(facts.closest('[data-ask-need-card]')).not.toBeNull();
   expect(
     facts.compareDocumentPosition(mounted.container.querySelector('[data-answer]') as HTMLElement) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -946,20 +951,69 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(board.querySelector('[data-agenda-after]')?.textContent?.length).toBeGreaterThan(0);
   });
 
-  it('puts a notice’s Got it at the END of its first card, under the words, and nowhere above them', async () => {
+  it('puts a notice’s Got it UNDER the cards, never inside one, and its words once', async () => {
     const world = askWorld();
-    world.daemon.asks.A5 = full(5, { type: 'notice', why: 'The garden gate was painted green.' });
+    world.daemon.asks.A5 = full(5, { type: 'notice', raisedBy: 'daemon', why: 'The garden gate was painted green.' });
     const root = await open(tableOf(world), 'A5');
     const about = root.querySelector('[data-ask-part="about"]') as HTMLElement;
     expect(about?.textContent).toContain('The garden gate was painted green.');
-    const button = about.querySelector('[data-got-it]') as HTMLElement | null;
-    expect(button?.textContent, 'Got it stands inside the first card').toContain('Got it');
-    const prose = about.querySelector('.fy-ask-part__prose') as HTMLElement;
+    expect(about.querySelector('[data-got-it]'), 'no button inside the first card').toBeNull();
+    const button = root.querySelector('[data-got-it]') as HTMLElement;
+    expect(button?.textContent).toContain('Got it');
     expect(
-      Boolean(prose.compareDocumentPosition(button as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING),
-      'after the words',
+      Boolean(about.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING),
+      'the button stands after the card',
     ).toBe(true);
     expect(root.querySelectorAll('[data-got-it]'), 'one Got it on the page').toHaveLength(1);
+    expect((root.textContent ?? '').split('The garden gate was painted green.').length - 1, 'the words once').toBe(1);
+  });
+
+  it('a notice that says what to do draws those words once, in the need’s box, and its Got it under the cards', async () => {
+    const world = askWorld();
+    world.daemon.asks.A5 = full(5, {
+      type: 'notice',
+      raisedBy: 'daemon',
+      why: 'The garden gate was painted green.',
+      howToResolve: 'Sign in again on Settings, then press Got it.',
+    });
+    const root = await open(tableOf(world), 'A5');
+    const text = root.textContent ?? '';
+    expect(text.split('Sign in again on Settings, then press Got it.').length - 1, 'what to do, once').toBe(1);
+    expect(text.split('The garden gate was painted green.').length - 1, 'what happened, once').toBe(1);
+    expect(root.querySelector('[data-ask-need-card]')?.textContent).toContain('Sign in again on Settings');
+    expect(root.querySelector('[data-ask-need-card] [data-got-it]'), 'no button inside a card').toBeNull();
+    expect(root.querySelector('[data-ask-part="about"] [data-got-it]'), 'no button inside a card').toBeNull();
+    expect(root.querySelectorAll('[data-got-it]')).toHaveLength(1);
+  });
+
+  describe('a notice: every word stands exactly once', () => {
+    const asks: readonly (readonly [string, string | undefined])[] = [
+      ['with words of what to do', 'Sign in again on Settings, then press Got it.'],
+      ['that only tells (no words)', undefined],
+      ['that only tells (the stock line)', NOTICE_ONLY_TO_READ],
+      ['that only tells (the stock Got it line)', NOTICE_READ_THEN_GOT_IT],
+    ];
+    for (const raisedBy of ['agent', 'daemon'] as const)
+      for (const [name, howToResolve] of asks)
+        it(`raised by ${raisedBy === 'agent' ? 'a ferret' : 'a program'}, ${name}`, async () => {
+          const world = askWorld();
+          world.daemon.asks.A5 = full(5, {
+            type: 'notice',
+            raisedBy,
+            why: 'The garden gate was painted green.',
+            howToResolve,
+          });
+          const root = await open(tableOf(world), 'A5');
+          const text = root.textContent ?? '';
+          const times = (words: string): number => text.split(words).length - 1;
+          expect(times('The garden gate was painted green.'), 'what happened').toBe(1);
+          if (howToResolve !== undefined)
+            expect(times(howToResolve), 'what to do: its own words once, the stock lines not at all').toBe(
+              howToResolve === NOTICE_ONLY_TO_READ || howToResolve === NOTICE_READ_THEN_GOT_IT ? 0 : 1,
+            );
+          expect(root.querySelectorAll('[data-got-it]'), 'one Got it').toHaveLength(1);
+          expect(root.querySelector('[data-ask-part] [data-got-it]'), 'never inside a box').toBeNull();
+        });
   });
 
   it('says nothing of what follows when nothing does', async () => {
@@ -1009,7 +1063,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
     // What follows stands right under the buttons, and under it only what is looked up.
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
-    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
     expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
     // The background is there to look up, under the choices (the owner, 2026-12-26: one column, the need first).
@@ -1018,7 +1072,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(context.textContent).toContain('Intent: a clearer badge.');
     expect(
       context.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
-        Node.DOCUMENT_POSITION_PRECEDING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     // The generic Done row does not stand in for the round.
     expect([...root.querySelectorAll('button')].some(button => button.textContent === 'Done')).toBe(false);

@@ -1,4 +1,5 @@
 import {
+  CodeCopy,
   type CodeNode,
   decoratedCodeNodes,
   REFERENCE_ARCHIVED_ATTRIBUTE,
@@ -7,7 +8,7 @@ import {
   revalidateReference,
   useHighlight,
 } from '@ferretry/app';
-import { ExternalLink } from '@ferretry/app/ui';
+import { TextLink } from '@ferretry/app/ui';
 import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-hypermedia/react/strict';
 import type { MouseEvent, ReactNode } from 'react';
 import { type ReferenceProof, referenceClick, useReferenceProof } from './reference-proof.tsx';
@@ -81,9 +82,9 @@ function HypermediaLink({ href, title, external, children }: LinkSlotProps) {
   const proof = useReferenceProof();
   if (external)
     return (
-      <ExternalLink href={href} title={title}>
+      <TextLink href={href} title={title}>
         {children}
-      </ExternalLink>
+      </TextLink>
     );
   // A page of the document this text is a page of: only that document can say so (`ReferenceSurface.pageLink`).
   const page = href.startsWith('#') ? null : (proof?.pageLink?.(href) ?? null);
@@ -214,13 +215,14 @@ export function HypermediaCode({ lang, text }: CodeSlotProps) {
   const html = useHighlight(language)(text, language);
   const nodes = decorated(proof, text, html) ?? (html === null ? null : nodesOfMarkup(html, text));
   return (
-    <div className="code-block">
+    <div className="code-block fy-code">
       {lang === '' ? null : <span className="code-lang">{lang}</span>}
       <pre className="ch-pre">
         <code className={html === null ? undefined : `hljs language-${language}`}>
           {nodes === null ? text : <CodeNodes nodes={nodes} path="code" proof={proof} />}
         </code>
       </pre>
+      <CodeCopy text={text} />
     </div>
   );
 }
