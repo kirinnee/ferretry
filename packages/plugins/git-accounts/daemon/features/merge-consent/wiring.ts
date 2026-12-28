@@ -32,7 +32,7 @@ import { GH_QUESTION, GhAsk } from '../gh-ask/ask.ts';
 import { midnightAfter } from '../gh-ask/leave.ts';
 import { ghLeaveRoutes } from '../gh-ask/leave-routes.ts';
 import type { AskPasses } from '../gh-ask/passes.ts';
-import { OwnerQuestions } from '../owner-question/owner-question.ts';
+import { OwnerQuestions } from '@ferretry/core-asks/contract/v2';
 import { MERGE_QUESTION, MergeConsent } from './resolver.ts';
 
 /** How long one merge command waits for the owner's yes before it answers "still waiting" (the ferret runs it again). */

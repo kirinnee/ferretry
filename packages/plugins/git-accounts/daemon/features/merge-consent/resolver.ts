@@ -48,7 +48,7 @@ import {
   type QuestionBook,
   type QuestionKind,
   type QuestionWords,
-} from '../owner-question/owner-question.ts';
+} from '@ferretry/core-asks/contract/v2';
 import { readMergeLines } from './phrases.ts';
 import type { Lineage } from './grants.ts';
 
