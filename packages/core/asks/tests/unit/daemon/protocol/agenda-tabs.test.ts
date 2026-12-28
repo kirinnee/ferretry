@@ -191,8 +191,8 @@ describe('applying an edit’s tab operations', () => {
       const result = applyAgendaTabEdits(current, edits);
       return result.ok ? undefined : result.problem;
     };
-    should(problem([{ tab: 'main', body: 'x' }])).containEql('--where-file');
-    should(problem([{ tab: 'The full picture', body: 'x' }])).containEql('--body-file');
+    should(problem([{ tab: 'main', body: 'x' }])).containEql('fields of their own');
+    should(problem([{ tab: 'The full picture', body: 'x' }])).containEql('fields of their own');
     should(problem([{ tab: 'Nope', remove: true }])).containEql('no tab "Nope" to remove');
     should(problem([{ tab: 'Nope', rename: 'Yes' }])).containEql('needs its words');
     should(problem([{ tab: 'a=b', body: 'x' }])).containEql('"="');

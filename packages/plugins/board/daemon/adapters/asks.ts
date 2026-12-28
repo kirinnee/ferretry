@@ -49,7 +49,7 @@ const askIdOf = (id: string): AskId | undefined => {
 };
 
 /**
- * What a task carries in Asks: every open ask a ferret raised ABOUT a task (`fy agenda add --task F9`): rows of kind
+ * What a task carries in Asks: every open ask a ferret raised ABOUT a task (`links: {tasks: [F9]}` in its file, or an old item's own task): rows of kind
  * other than a notice, raised by an agent, naming the task.
  * (GAP: an ask names one task; v1's `relatedTasks` extras after a merge are not read.)
  */
@@ -119,14 +119,42 @@ const answeredAsk = (ask: AskFull): AnsweredAsk => {
 };
 
 export class AsksOptIn {
-  constructor(private readonly asks: Pick<AsksApiV2, 'show'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'show' | 'readAgenda'>) {}
 
   /** The answered ask `id` (machine-wide, `A12`); `ferret` is not needed to find it, the caller's own check reads `raisedByFerret`. */
   async answered(_ferret: string, id: string): Promise<AnsweredAsk | undefined> {
     const ref = askIdOf(id);
     const ask = ref === undefined ? undefined : await this.asks.show(ref);
-    if (ask === undefined || ask.state === 'open') return undefined;
-    return answeredAsk(ask);
+    if (ref === undefined || ask === undefined || ask.state === 'open') return undefined;
+    return ask.type === 'agenda' ? await this.answeredItem(ref, ask) : answeredAsk(ask);
+  }
+
+  /**
+   * An item (`fy agenda add --file`) keeps its question and the reply in its last ROUND, and the reply names an option by its id. Only the last
+   * round is read: anything the ferret wrote after the reply is a round of its own, so a Yes to one question never stands under another's title.
+   */
+  private async answeredItem(ref: AskId, ask: AskFull): Promise<AnsweredAsk> {
+    const round = (await this.asks.readAgenda?.(ref))?.agenda.rounds.at(-1);
+    const base = {
+      raisedBy: raisedByOf(ask),
+      ...(ask.raisedBy === 'agent' && ask.from !== undefined ? { raisedByFerret: ask.from } : {}),
+      subject: ask.title,
+    };
+    if (round?.action.type !== 'choice') return { ...base, options: [] };
+    const { options } = round.action;
+    const picked = options.find(option => option.id === round.reply?.answer.choice)?.label;
+    return {
+      ...base,
+      options: options.map(option => option.label),
+      ...(round.reply === undefined
+        ? {}
+        : {
+            answer: {
+              by: isOwner(round.reply.by) ? ('owner' as const) : ('other' as const),
+              ...(picked === undefined ? {} : { choice: picked }),
+            },
+          }),
+    };
   }
 
   /** Composes the switch/name half (from the lanes) with the answered-ask half (from Asks). */

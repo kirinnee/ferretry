@@ -122,7 +122,7 @@ describe('the one sentence', () => {
       clock: { now: () => ({}) as never, nowMs: () => 0 },
     });
     const verbs = half?.verbs as unknown as Record<string, (invocation: unknown) => Promise<number>>;
-    expect(await verbs['agenda answer <id> <text...>']?.({ args: ['A7', 'it is east'], options: {} })).toBe(1);
+    expect(await verbs['agenda answer <id> <text...>']?.({ args: ['A7', 'it is east'], options: {} })).toBe(2);
     expect(err.join('')).toContain(ANSWER_ON_ITEM);
   });
 });

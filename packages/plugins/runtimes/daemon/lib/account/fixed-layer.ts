@@ -67,7 +67,7 @@
  * Pure and total: the machine setting, the launch folder and what the installed Claude accepts are
  * all parameters, read at launch by the caller, so a change applies to new sessions only (F5).
  */
-import { AGENDA_SHAPE_LINE, type LaunchInstructionSectionId, type SessionLaunchInstructions } from '../foreign.ts';
+import type { LaunchInstructionSectionId, SessionLaunchInstructions } from '../foreign.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { deepMergeSettings, type SettingsObject } from '../settings.ts';
 import {
@@ -349,17 +349,17 @@ export { AGENDA_ENV };
  * The Agenda mode teaching. Short on purpose — it is in every prompt that turns it on. It teaches the model first
  * (what an agenda is, the three-part test, search-check-open, the states, the tabs as the live document rewritten
  * whole on every update with the chat as its log, tabs holding any kind of content, chat discussion),
- * then the commands that open, read, change, answer and close one (`add`, `show` and `show --yaml`, `patch`, `answer`, `ls`, `done`: the verbs 5.0 has;
+ * then the commands that open, read, change and close one (`add`, `show` and `show --yaml`, `put`, `ls`, `done`: the verbs 5.0 has;
  * docs/pack-mode.md records their budget). It
  * teaches no item type: the tabs hold any kind of content (the owner, 2026-11-04: "now agenda doesn't have a "main"
- * type any more"), so the stage chain is the daemon's and `--stage`'s help, not the prompt's.
+ * type any more").
  */
 export const AGENDA_INSTRUCTION = (fy: string): string =>
   [
     `Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (\`${fy} search\`): none fits→open, else closest. \`ls\`, \`show <id>\` read them.`,
-    `Open: \`${fy} agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"\`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (\`--term X=meaning\`); short points, answer first, no headings. ${AGENDA_SHAPE_LINE} \`--blocking\`=stuck, \`--will-block\`=later, \`--by <time>\`.`,
-    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`answer <id> "…"\` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: \`show <id> --yaml > f\`, edit, \`patch <id> --file f\` (stale→show). Merge: \`done <from> --reason "merged into ^A<to>"\`, \`patch <to> --file\`. Owner's words VERBATIM in tab \`Conversation\`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→\`History\`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark \`done\` when nothing's left.`,
-    'Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.',
+    `Open: \`${fy} agenda add --file f\`, the whole item as one file (\`${fy} agenda guide\` shows one). Title ≤40, ask ≤80. Read cold: no ids/paths/jargon; short points, answer first, no headings.`,
+    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`put\` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: \`show <id> --yaml > f\`, edit, \`put <id> --file f\` (stale→show). Merge: \`done <from> --reason "merged into ^A<to>"\`, \`put <to> --file f\`. Owner's words VERBATIM in tab \`Conversation\`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→\`History\`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark \`done\` when nothing's left.`,
+    'Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `got-it`.',
   ].join('\n');
 
 /**
