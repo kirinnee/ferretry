@@ -14,7 +14,7 @@ import { ContextRing } from './context-ring.tsx';
 import { type ContextUsage, contextReadout } from './context-readout.ts';
 
 /**
- * THE THREE RINGS UNDER THE MESSAGE BOX: 5 hours, week, context. One row, one small sheet.
+ * THE RINGS UNDER THE MESSAGE BOX: 5h, 1w, and context while there is a live number for it. One row, one small sheet.
  *
  * Nothing here reads usage: a plugin that already has the numbers (Usage's quota panel) hands them over as
  * `RingSpec`s and this draws them. The composer hands the context numbers through `ComposerRingsProvider`;
@@ -24,9 +24,9 @@ import { type ContextUsage, contextReadout } from './context-readout.ts';
 
 export interface RingSpec {
   readonly key: string;
-  /** The word on a big screen: `5 h`, `week`, `context`. */
+  /** The word on a big screen: `5h`, `1w`, `context`. */
   readonly word: string;
-  /** The word on a phone: `5h`, `wk`, `ctx`. */
+  /** The word on a phone: `5h`, `1w`, `ctx`. */
   readonly short: string;
   /** The share used, 0..100; `undefined` is unknown: an empty ring, never 0. */
   readonly percent?: number | undefined;
@@ -279,7 +279,7 @@ export function ContextRingFallback() {
 
 /** The context ring as a spec, and the way to its page; `claim` marks the place taken while the caller is mounted. */
 export function useComposerRings(): {
-  /** `undefined` outside a composer: there is no context to draw. */
+  /** `undefined` outside a composer, and while the context has no live number (and is not compacting): no ring is drawn, never an empty one. */
   readonly context: RingSpec | undefined;
   readonly onOpenContext?: (() => void) | undefined;
   readonly compacting: boolean;
@@ -292,7 +292,7 @@ export function useComposerRings(): {
   const readout = usage === undefined ? undefined : contextReadout(usage);
   return {
     context:
-      rings === null
+      rings === null || (readout === undefined && rings.compacting !== true)
         ? undefined
         : {
             key: 'context',
