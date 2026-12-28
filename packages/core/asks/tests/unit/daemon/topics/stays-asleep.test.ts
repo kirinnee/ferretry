@@ -44,7 +44,8 @@ const got = (title: string, where: string) => ({
   topic,
   title,
   type: 'got-it',
-  context: 'The house is painted this spring, one part after the other.',
+  context:
+    'The house is painted this spring, one part after the other. The walls are done and the shutters are next. It comes up now because the dry weather ends soon.',
   about: 'You asked for it.',
   where,
   need: 'Press Got it.',

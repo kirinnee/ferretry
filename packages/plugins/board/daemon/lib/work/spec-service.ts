@@ -145,6 +145,8 @@ export interface SpecApprovalDraft {
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
 export interface AutonomyDraft {
   readonly topic: AskRef;
+  /** The topic's name now: the question says it in its own words, so a later rename changes nothing the owner reads there. */
+  readonly title: string | undefined;
   /** Loops is off: the item says no word of rounds. */
   readonly loopsOff?: true;
 }
@@ -1523,7 +1525,7 @@ export class SpecService {
         .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
       if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
         return;
-      await this.asks.autonomy({ topic, ...this.loopsOff() });
+      await this.asks.autonomy({ topic, title: fields.title, ...this.loopsOff() });
     } catch (error) {
       await this.noteFailure(
         task.id,

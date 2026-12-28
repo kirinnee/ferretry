@@ -90,6 +90,8 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
               onApprove={approve}
               onRefusal={sentence => outcome?.(gate.task, sentence)}
               version={gate.version}
+              // The row draws no text, so there is none to wait for.
+              waits={false}
             />
           </div>
         )}

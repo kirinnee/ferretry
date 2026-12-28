@@ -12,6 +12,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { daemonHomeHref } from '../router/routes.ts';
 import { cn } from './lib/class-names.ts';
+import { Button } from './primitives.tsx';
 import { PAGE_ANSWER_MS, type PageLine, pageLines } from './page-line-store.ts';
 
 const chatHref = (daemon: string, ferret: string): string =>
@@ -41,11 +42,12 @@ function Line({
 }) {
   const refused = line.kind === 'refused';
   const leaves = !refused && line.stays !== true;
+  const stayMs = line.leavesAfterMs ?? answerMs;
   useEffect(() => {
     if (!leaves) return;
-    const timer = setTimeout(() => pageLines.leave(line.serial), answerMs);
+    const timer = setTimeout(() => pageLines.leave(line.serial), stayMs);
     return () => clearTimeout(timer);
-  }, [leaves, line.serial, answerMs]);
+  }, [leaves, line.serial, stayMs]);
   return (
     <div
       className={cn(
@@ -69,6 +71,11 @@ function Line({
           </details>
         )}
       </div>
+      {line.press === undefined ? null : (
+        <Button className="h-11 shrink-0" data-page-line-press="" onClick={line.press.run} type="button">
+          {line.press.label}
+        </Button>
+      )}
       <button
         aria-label="Dismiss"
         className="kt-btn h-11 w-11 shrink-0 p-0"

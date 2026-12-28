@@ -19,6 +19,8 @@ export {
   ContextMenu,
   type ContextMenuItem,
   CopyButton,
+  type PageLineAbout,
+  pageLines,
   GroupArrow,
   PageGroupList,
   PageTabs,
@@ -93,6 +95,7 @@ export {
   useScreenHref,
   useSwallowLiftClick,
   useTabMenuGesture,
+  QuoteSource,
 } from '@ferretry/app';
 
 export {

@@ -62,7 +62,14 @@ describe('the action Pulls gives the app’s links', () => {
 
 describe('where a link to GitHub leads', () => {
   it('to our own page for a repository of the project, however its name is spelled; every other one stays GitHub’s', async () => {
-    const { client } = daemonOf(answerOf(row('Octo', 'demo'), row('octo', 'locked', { needsAccount: true })));
+    const { client } = daemonOf(
+      answerOf(
+        row('Octo', 'demo', { folder: 'demo' }),
+        row('octo', 'locked', { needsAccount: true }),
+        // Attached from outside the project's folder: our page could not read it.
+        row('octo', 'attached', { folder: '/srv/attached' }),
+      ),
+    );
     const pages = ownPagesFor({ client, daemon: 'studio' });
     const link = 'https://github.com/octo/Demo/pull/9#issuecomment-4';
     expect(pages.claims(link)).toBe(true);
@@ -70,6 +77,8 @@ describe('where a link to GitHub leads', () => {
     expect(pages.find(link, FERRET)).toBeUndefined();
     stops.push(pages.watch(FERRET, () => {}));
     await tick();
+    for (const outside of ['locked', 'attached', 'unknown'])
+      expect(pages.find(`https://github.com/octo/${outside}/pull/9`, FERRET)).toBeUndefined();
     const page = pages.find(link, FERRET);
     expect(page?.name).toBe('Pull request Octo/demo#9');
     expect(page?.to).toBe(`/d/studio/pulls/${PROJECT}/Octo~demo/9?comment=issuecomment-4&from=link`);

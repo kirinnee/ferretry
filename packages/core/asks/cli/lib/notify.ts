@@ -1,3 +1,4 @@
+import { NOTICE_ONLY_TO_READ, NOTICE_READ_THEN_GOT_IT } from '../../contract/v2/input.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import { z } from 'zod';
 
@@ -39,9 +40,9 @@ export interface NoticeFlags {
 }
 
 /** What a notice's `howToResolve` says: reading it and one press are all it asks. */
-const CLEARS_WHEN = 'Read it, then press Got it.';
+const CLEARS_WHEN = NOTICE_READ_THEN_GOT_IT;
 /** The same for one that only tells (`--no-ack`). */
-const ONLY_TELLS = 'Only to read. It goes once you have seen it.';
+const ONLY_TELLS = NOTICE_ONLY_TO_READ;
 
 /** A trimmed value, or nothing when it was absent or blank. */
 function text(value: string | undefined): string | undefined {
