@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import {
   approveSpec,
@@ -6,8 +6,10 @@ import {
   clientBoardPort,
   REQUEST_ID_HEADER,
   specApprovalRefusal,
+  UNANSWERED_MS,
 } from '../../../app/lib/board-client.ts';
 import { DESKTOP_PAGE, NO_BOARD_FILTERS, PHONE_PAGE, toServerQuery } from '../../../app/lib/board-model.ts';
+import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import { boardTask, COUNTS, laptop, PROJECT } from './board-support.ts';
 
 type Call = {
@@ -516,6 +518,69 @@ describe('a task’s design', () => {
     expect(odd.ok).toBe(false);
   });
 
+  it('sends the same words again as the same request until the machine has said what became of them', async () => {
+    let status: number | undefined = 503;
+    const client = clientOf({
+      [COMMENTS]: () => {
+        if (status !== undefined) throw refusal(status, 'no');
+        return { comment: null };
+      },
+    });
+    const say = async (words: string, last?: number): Promise<string | undefined> => {
+      status = last;
+      const act = { kind: 'say', comment: { page: 'rain', sha: SHA, words } } as const;
+      await clientBoardPort(client).commentDesign(laptop, 'F1' as never, act as never);
+      return client.calls.at(-1)?.init.headers?.[REQUEST_ID_HEADER];
+    };
+    const first = await say('water it', 503);
+    expect(first).toBeTruthy();
+    // No answer at all leaves it as open as a failure of the machine does; other words are another request.
+    expect(await say('water it', 0)).toBe(first);
+    expect(await say('water it twice', 503)).not.toBe(first);
+    expect(await say('water it', 503)).toBe(first);
+    expect(await say('water it')).toBe(first);
+    // Done: the same words once more are meant once more. Refused: nothing was made, so the next is a new request too.
+    const second = await say('water it', 409);
+    expect(second).not.toBe(first);
+    expect(await say('water it', 503)).not.toBe(second);
+  });
+
+  it('takes the same words for a new request once the task moved on, or after two minutes', async () => {
+    const ACT = 'POST /v1/board/tasks/:taskId';
+    let status: number | undefined;
+    const client = clientOf({
+      [ACT]: () => {
+        if (status !== undefined) throw refusal(status, 'no');
+        return { odd: 1 };
+      },
+    });
+    const rename = async (title: string, gone: boolean | number, task = 'F1'): Promise<string | undefined> => {
+      status = gone === true ? 503 : gone === false ? undefined : gone;
+      await clientBoardPort(client).act(laptop, task as never, { action: 'edit', title } as never);
+      return client.calls.at(-1)?.init.headers?.[REQUEST_ID_HEADER];
+    };
+    // Renamed to B, and the answer was lost; back to A; to B once more is a third change, not the first one again.
+    const first = await rename('B', true);
+    expect(first).toBeTruthy();
+    // Neither a write on another task nor one that was refused moved it on.
+    await rename('A', false, 'F2');
+    await rename('A', 409);
+    expect(await rename('B', true)).toBe(first);
+    await rename('A', false);
+    const third = await rename('B', true);
+    expect(third).not.toBe(first);
+    const now = Date.now();
+    const clock = spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(now + UNANSWERED_MS - 1_000);
+      expect(await rename('B', true)).toBe(third);
+      clock.mockReturnValue(now + UNANSWERED_MS + 1_000);
+      expect(await rename('B', true)).not.toBe(third);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('posts the yes with the version that was read, and gives a refusal back as a value', async () => {
     const YES = 'POST /v1/board/tasks/:taskId/design/approve';
     const client = clientOf({ [YES]: { design: { ...VIEW, state: 'approved', canApprove: false } } });
@@ -532,4 +597,12 @@ describe('a task’s design', () => {
     const odd = await clientBoardPort(clientOf({ [YES]: { nonsense: true } })).approveDesign(laptop, 'F1' as never, 3);
     expect(odd.ok).toBe(false);
   });
+});
+
+it('a yes that may be saved is never called not saved', () => {
+  const said = (message: string) => specApprovalRefusal({ status: 503, message, boardCode: null });
+  expect(said(BOARD_UNSURE_MESSAGE)).toBe(BOARD_UNSURE_MESSAGE);
+  expect(said('the board cannot be reached right now')).toBe(
+    'The yes was not saved: the board cannot be reached right now',
+  );
 });

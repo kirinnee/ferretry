@@ -5,7 +5,7 @@ import type { SerialRun } from '../../lib/projects/serial.ts';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import { FOCUS_COLUMNS } from './board-db-sql.ts';
 import type { BoardDb } from './lazy-db.ts';
-import { refusalOf } from './sqlite-task-store.ts';
+import { refusalOf, writeRefusalOf } from './sqlite-task-store.ts';
 
 const SECTION = 'board:focus';
 /** Rows one page of {@link SqliteFerretFocus.focusOfAll} reads (halved when a page is too large). */
@@ -144,7 +144,7 @@ export class SqliteFerretFocus implements FerretFocus {
         request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
         statements: [{ sql, params }],
       });
-      if (!done.ok) throw this.damaged('written', ferret, refusalOf(done.error));
+      if (!done.ok) throw this.damaged('written', ferret, writeRefusalOf(done.error));
     });
   }
 }
