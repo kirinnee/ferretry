@@ -193,3 +193,34 @@ describe('the plus on a stored picture', () => {
     }
   });
 });
+
+describe('the plus and the number of a file sent with a number', () => {
+  it('shows its number, names the file by the name a person knows, is a quiet small plus with a 44 px touch target, and adds the numbered reference', async () => {
+    const mine = composer('plus-daemon', 'plus-ferret');
+    const view = await mount(
+      <AttachmentGalleryProvider urls={urls} load={bytes}>
+        <TranscriptAttachmentGallery
+          daemon={daemon}
+          images={[stored({ attachmentId: ID_A, filename: 'picture-2-shot.pdf', mime: 'application/pdf' })]}
+        />
+      </AttachmentGalleryProvider>,
+    );
+    try {
+      expect(view.container.querySelector('[data-attachment-number="2"]')?.textContent).toBe('2');
+      expect(view.container.textContent).toContain('shot.pdf');
+      expect(view.container.textContent).not.toContain('picture-2-shot.pdf');
+      const plus = byLabel(view.container, 'Add shot.pdf to the message');
+      // 44 px to touch, nothing drawn around it: a small plus only.
+      expect(plus.className).toContain('min-h-[44px]');
+      expect(plus.className).toContain('min-w-[44px]');
+      expect(plus.className).not.toContain('border');
+      expect(plus.className).toContain('self-center');
+      await interact(() => {
+        plus.click();
+      });
+      expect(mine.draft).toBe('%attachment:aaaaaaaaaa/picture-2-shot.pdf ');
+    } finally {
+      await view.unmount();
+    }
+  });
+});

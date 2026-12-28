@@ -124,7 +124,7 @@ describe('what stands beside the words', () => {
     await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
     await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
     expect(s.target().holdsMore?.()).toBe(true);
-    expect(s.target().extras?.()).toEqual({ words: 'File: %attachment:0123456789/bed.png' });
+    expect(s.target().extras?.()).toEqual({ words: 'File: %attachment:0123456789/picture-1-bed.png' });
     await interact(() => s.target().clearExtras?.());
     expect(s.target().holdsMore?.()).toBe(false);
   });
