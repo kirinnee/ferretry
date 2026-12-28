@@ -1135,6 +1135,19 @@ describe('how the questions of Ferretry Free and Ferretry Strict are met', () =>
     expect(chosen(view.container)).toEqual(['allow-once', 'auto']);
   });
 
+  it('is not there either while the file could not be read', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => {
+          if (call.query?.path !== YAML) return harnessFiles({})(call);
+          throw Object.assign(new Error('The computer is not reachable.'), { status: 503, code: 'unavailable' });
+        },
+      },
+    });
+    expect(view.container.querySelector('[data-setup-section="ferretry-permissions"]')).toBeNull();
+    expect(view.container.querySelector('[data-setup-section="agent-permissions"]')).not.toBeNull();
+  });
+
   it('is not there where the Ferretry agents are switched off', async () => {
     const view = await open({
       routes: {

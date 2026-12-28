@@ -87,7 +87,7 @@ function hostsIn(text: string): readonly string[] {
         ...(/(?:^|\s)service=/u.test(text) ? [UNKNOWN] : []),
       ]
     : [address ?? text];
-  return names.flatMap(name => name.split(',')).map(name => name.replace(/(^[^:]*|\]):\d+$/u, '$1'));
+  return names.flatMap(name => name.split(',')).map(name => name.replace(/(^[^:]*|\]):[\d\u{E000}-\u{E004}]+$/u, '$1'));
 }
 
 /** Where it goes: `here`, `elsewhere`, or `unsure` when only a variable says it. */
@@ -119,7 +119,7 @@ const EMPTIES =
   /\b(?:drop\s+(?:database|schema|table)|truncate|flushall|flushdb|dropDatabase)\b|\bdelete\s+from\s+\S+\s*(?:;|$)|\bdelete\s+from\s+[^\s;]+;/iu;
 
 /** `psql -c '…'` and its kind. */
-export const statements: Check = given => {
+const statements: Check = given => {
   const client = CLIENTS[given.name];
   const run = client === undefined ? given : { ...given, args: apart(given.args, client.letters) };
   if (EMPTIES.test(`${run.args.map(arg => arg.text).join(' ')} ${run.heredoc ?? ''}`)) run.judge.stop('empties');
@@ -142,7 +142,7 @@ export const statements: Check = given => {
 };
 
 /** What fills or makes a database: asks when that stands elsewhere. */
-export const fills: Check = run => {
+const fills: Check = run => {
   const names = [
     ...valuesOf(run.args, '-h', '--host'),
     ...valuesOf(run.args, '-d', '--dbname', '--uri').filter(({ text }) => /:\/\/|=/u.test(text)),

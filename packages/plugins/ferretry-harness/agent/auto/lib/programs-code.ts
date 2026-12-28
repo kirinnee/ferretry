@@ -111,7 +111,7 @@ export const byName: Check = run => {
 const PACKAGE_ASKS: Readonly<Record<string, Rule>> = {
   publish: 'publish',
   unpublish: 'publish',
-  deprecate: 'publish',
+
   'dist-tag': 'publish',
   owner: 'publish',
   access: 'publish',
@@ -135,7 +135,8 @@ export const packages: Check = run => {
     '-c',
   ]);
   const verb = words[0]?.text ?? '';
-  const rule = PACKAGE_ASKS[verb];
+  // npm's verb for a remark on a version that is out.
+  const rule = /^deprecate$/u.test(verb) ? 'publish' : PACKAGE_ASKS[verb];
   if (rule !== undefined) run.judge.stop(rule);
   if (['exec', 'x', 'dlx'].includes(verb))
     return byName({ ...run, args: run.args.slice(run.args.indexOf(words[0] as Arg) + 1).filter(isNoDash) });

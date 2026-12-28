@@ -56,7 +56,7 @@ export const own = (path: string, place: Place): boolean =>
   folderOf(path, place) !== undefined || place.scratch.some(folder => within(path, folder));
 
 /** The folder itself, or one that holds it. */
-export const holdsFolder = (path: string, place: Place): boolean =>
+const holdsFolder = (path: string, place: Place): boolean =>
   [place.folder, ...(place.folders ?? []), ...place.scratch].some(folder => within(folder, path));
 
 /** What a shell, git or the desktop reads and runs by itself, relative to the home. */

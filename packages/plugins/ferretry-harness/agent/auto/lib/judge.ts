@@ -102,7 +102,7 @@ const RISKS =
 /** The rules that ask only for where it is. */
 const OUTSIDE: ReadonlySet<Rule> = new Set<Rule>(['write-outside', 'delete-outside']);
 
-export class Found extends Error {
+class Found extends Error {
   constructor(
     readonly rule: Rule,
     /** Where, when it is only the place that asks. */

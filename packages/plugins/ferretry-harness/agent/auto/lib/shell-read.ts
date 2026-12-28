@@ -22,7 +22,7 @@ export interface Word {
   readonly quoted: boolean;
 }
 
-export interface Redirect {
+interface Redirect {
   /** `>`, `>>`, `<`, `<>`, `>|`, `&>`, `&>>`, `<<<`. */
   readonly op: string;
   readonly target: Word;

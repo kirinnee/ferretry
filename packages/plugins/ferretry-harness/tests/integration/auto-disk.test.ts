@@ -363,6 +363,16 @@ describe('a file loaded from the web', () => {
   });
 });
 
+describe('a file with keys that is written from its beginning', () => {
+  it('goes when none stands there, and asks before one is gone', async () => {
+    const folder = join(home, 'keyless');
+    mkdirSync(folder);
+    should(await rule('echo A=1 > .env', folder)).equal('goes');
+    writeFileSync(join(folder, '.env'), 'made up');
+    should(await rule('echo A=1 > .env', folder)).equal('lose-work');
+  });
+});
+
 describe('another worktree of the same repository', () => {
   const edit = (filePath: string, cwd: string): Promise<AutoMeta['auto']> =>
     lookIn(cwd)({ name: 'edit', kind: 'edit', input: { filePath } });
@@ -396,6 +406,10 @@ describe('another worktree of the same repository', () => {
     // A folder whose `.git` points here, which the repository does not list.
     const liar = join(home, 'liar');
     mkdirSync(liar);
+    // Half an entry in the repository's own list, and one whose folder is gone, name no folder.
+    mkdirSync(join(work, '.git', 'worktrees', 'half'));
+    mkdirSync(join(work, '.git', 'worktrees', 'gone'));
+    writeFileSync(join(work, '.git', 'worktrees', 'gone', 'gitdir'), `${join(home, 'gone', '.git')}\n`);
     writeFileSync(join(liar, '.git'), `gitdir: ${join(work, '.git', 'worktrees', 'second')}\n`);
     should(await rule('echo x > ../liar/a')).equal('write-outside');
     writeFileSync(join(liar, '.git'), 'nothing\n');

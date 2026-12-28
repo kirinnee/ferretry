@@ -116,12 +116,10 @@ export const HarnessConfigSchema = z.strictObject({
    * risky (`contract/auto.ts`), `allow-once` never. Nothing said, or `default`: strict is on `auto`, free never asks (Freehand has no
    * permission layer).
    */
-  permissions: z
-    .union([
-      z.enum(['default', ...ASK_MODES]),
-      z.strictObject({ free: z.enum(ASK_MODES).optional(), strict: z.enum(ASK_MODES).optional() }),
-    ])
-    .default('default'),
+  permissions: z.union([
+    z.enum(['default', ...ASK_MODES]).default('default'),
+    z.strictObject({ free: z.enum(ASK_MODES).optional(), strict: z.enum(ASK_MODES).optional() }),
+  ]),
   /** Whether a tool result's MCP App is drawn in the chat (Settings › MCP: "Show interactive apps"). Off shows the text only. */
   showApps: z.boolean().default(true),
 });

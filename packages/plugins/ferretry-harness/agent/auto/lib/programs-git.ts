@@ -193,7 +193,7 @@ export const goesPublic = (branch: string): boolean =>
   );
 
 /** A push that is not forced, to a remote the project has (the disk says so) and to a branch nobody lives from. Everything else asks. */
-export function push(run: Run): void {
+function push(run: Run): void {
   const judge: Judge = run.judge;
   if (long(run, '--dry-run') || short(run, 'n')) return;
   for (const arg of run.args)

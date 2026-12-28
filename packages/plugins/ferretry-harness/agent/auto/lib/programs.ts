@@ -613,9 +613,7 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
 ]);
 
 /** Told to a program nobody here knows, one of these names is what it starts (`some-tool kubectl delete …`). */
-export const STARTED: ReadonlySet<string> = new Set(
-  'kubectl helm argocd aws gcloud az terraform tofu sudo rm'.split(' '),
-);
+const STARTED: ReadonlySet<string> = new Set('kubectl helm argocd aws gcloud az terraform tofu sudo rm'.split(' '));
 
 /** A program that is not on the list: what it starts is judged, and where it is told to write. */
 export const anyOther: Check = run => {

@@ -24,7 +24,6 @@ import {
   writing,
 } from './lib/places.ts';
 
-export type { Call } from './lib/call.ts';
 export type AutoLook = (call: Call) => Promise<AutoMeta['auto']>;
 
 export interface AutoOptions {

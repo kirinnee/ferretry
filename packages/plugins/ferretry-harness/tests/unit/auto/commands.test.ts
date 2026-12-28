@@ -652,6 +652,7 @@ const GOES: readonly string[] = [
   'fy-mcp ferretry terminal_send \'{"name":"dev","text":"bun test"}\'',
   'npx prisma migrate deploy; npx prisma db push; DATABASE_URL=postgres://u@localhost/a npx prisma db push; npx prisma migrate status --url postgres://u@db.example.com/a',
   'dotenv -e .env.production -- npx prisma migrate status; dotenv -e .env.local -- npx prisma migrate deploy; . ./.env.test; psql -c "update a set b=1"',
+  'DATABASE_URL=postgres://u@localhost:$PORT/a npx prisma migrate deploy; psql -h "localhost:$PORT" -c "delete from a where b=1"',
   'npx prisma db pull --url postgres://u@db.example.com/a; npx prisma migrate dev --name init; npx prisma; rails db:migrate; knex migrate:latest',
   'supabase migration up --db-url postgres://u@localhost/a; supabase db diff --linked; supabase gen types typescript --linked; supabase',
   "echo {x..z} {} a{} {u} {a,b}{1..30} '{a}'",
