@@ -534,7 +534,7 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   share it, and a refused or unchanged edit starts none. A price that changes in a model file or in the list Logins gives is seen by the
   next pass, at most 15 minutes later. A row that keeps its older count because a price is missing is not read again while the price
   list is the same, and is due at the first pass after it changed, archived ones too (48 a pass, a pass a minute).
-- **Open:** archived ferrets already counted by the current rules are not priced again after a price edit (the old price stays, as before this change). A ferret that was resumed
+- **Open:** an archived ferret whose cost is known is not priced again after a price edit (the old price stays; one that had no price is, see "A price that comes"). A ferret that was resumed
   after its row was kept says "at least" from the daemon's memory only, so after a restart an archived one shows the kept figure alone.
 - **On the page.** While sessions wait to be counted again (`countedOldWay` less `oldWayKept`), Insights says in one quiet line how many sessions are not counted again yet
   and puts "~" before the sums that hold them (an old number may be too high, so "≥" would be untrue); Home's week says "still being

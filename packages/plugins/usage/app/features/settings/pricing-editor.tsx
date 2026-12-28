@@ -184,7 +184,10 @@ export function PricingEditor({
               id={`${formId}-valid-from`}
               label="Effective from"
               error={errors.validFrom}
-              detail={before ?? 'Choose a day only for a price that changes from then on.'}
+              detail={
+                before ??
+                `${draft.from === 'always' ? 'Also for old work that had no price. ' : ''}Choose a day only for a price that changes from then on.`
+              }
             >
               <SelectBox
                 id={`${formId}-valid-from`}
