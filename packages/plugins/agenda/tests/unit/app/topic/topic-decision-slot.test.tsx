@@ -30,6 +30,9 @@ const gatePanels = (seen: (AgendaDecisionSlotProps & { readonly subject?: string
         <button data-claim="" onClick={() => props.claim(['yes'])} type="button">
           claim
         </button>
+        <button data-claim-plan="" onClick={() => props.claim(['approve'])} type="button">
+          claim the plan
+        </button>
         <button data-unclaim="" onClick={() => props.claim([])} type="button">
           unclaim
         </button>
@@ -121,6 +124,56 @@ describe('the decision slot', () => {
     expect(root.querySelector('[data-slot="agenda.decision-action"]')).toBeNull();
     expect(root.querySelector('[data-spec-gate]')).toBeNull();
     expect(buttons(root)).toEqual(['Yes', 'No']);
+  });
+});
+
+describe('the yes to a plan or a design on a row', () => {
+  const PLAN_ACTION = {
+    type: 'choice',
+    options: [
+      { id: 'approve', label: 'Approve' },
+      { id: 'not-now', label: 'Not now' },
+    ],
+    recommended: 'approve',
+    why: 'It is right.',
+  } as never;
+  const planWorld = (raiseKey: string, tasks: string[] = ['F1']) => {
+    const w = world(tasks);
+    const open = openAgenda(2, { action: PLAN_ACTION });
+    w.agendas = { A2: { ...open, agenda: { ...open.agenda, links: { tasks } } } };
+    w.asks = { A2: { raiser: 'board', raiseKey } };
+    return w;
+  };
+
+  it('is offered by no row, with no panel, with a panel that never answers and with one that lets go; the row leads to the text', async () => {
+    for (const [raiseKey, way] of [
+      ['board.spec:F1:v2', 'Read the plan'],
+      ['board.design:F1:v2', 'Read the design'],
+      ['board.spec:F1:v2:after-A7', 'Read the plan'],
+    ] as const) {
+      const w = planWorld(raiseKey);
+      const root = await drawWithGate(w, []);
+      expect(buttons(root)).toEqual(['Not now']);
+      expect(root.querySelector('[data-read-plan]')?.textContent).toBe(way);
+      expect(root.querySelector('[data-read-plan]')?.getAttribute('href')).toContain('A2');
+      await click(root, '[data-unclaim]');
+      expect(buttons(root)).toEqual(['Not now']);
+      await mounted?.unmount();
+      // An agenda about no task mounts no panel at all.
+      const alone = await drawWithGate(planWorld(raiseKey, []), []);
+      expect(alone.querySelector('[data-gate]')).toBeNull();
+      expect(buttons(alone)).toEqual(['Not now']);
+      expect(alone.querySelector('[data-read-plan]')?.textContent).toBe(way);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  it('shows one way, not two: the row’s own goes when the panel shows its own', async () => {
+    const root = await drawWithGate(planWorld('board.spec:F1:v2'), []);
+    await click(root, '[data-claim-plan]');
+    expect(root.querySelector('[data-read-plan]')).toBeNull();
+    expect(buttons(root)).toEqual(['Not now']);
   });
 });
 
