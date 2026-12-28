@@ -74,6 +74,9 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
 }
+.fy-ask-card__folder {
+  overflow-wrap: anywhere;
+}
 .fy-ask-card__list {
   display: flex;
   margin: 0;

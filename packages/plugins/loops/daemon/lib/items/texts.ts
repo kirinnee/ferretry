@@ -15,11 +15,28 @@ export interface WatchItemFacts {
   readonly purpose?: string | undefined;
 }
 
+/** Every sign that is read as a double quotation mark, and two single ones, which look like one. */
+const QUOTES = /[“”„‟«»"″‴‶‷＂〝〞〟❝❞ˮ˝ʺ״🙶🙷🙸]|['’‘ʼ′]{2,}/gu;
+/**
+ * A ferret's words as one line of plain words, so that nothing in them can leave the quotation they stand in, start a heading or hide a link. They are
+ * drawn as Markdown, where "&#8221;" is a quotation mark too: so an "&" is written out as a word, before any other sign goes.
+ */
+const plainWords = (text: string): string =>
+  text
+    .replace(/&/gu, ' and ')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
+    .replace(/[\p{Cf}`*<>[\]|\\]/gu, '')
+    .replace(QUOTES, '')
+    .replace(/^[\s#>+-]+/u, '')
+    .replace(/ {2,}/gu, ' ')
+    .trim();
+
 /** "Approve a watch: <task title>", the title cut at a word; the plain sentence when there is none. */
 export const watchItemTitle = (taskTitle: string | undefined): string => {
-  return taskTitle === undefined || taskTitle.trim() === ''
+  const title = plainWords(taskTitle ?? '');
+  return title === ''
     ? 'A watch waits for your approval'
-    : `${WATCH_ITEM_HEAD}${clipAtWord(taskTitle, NOTICE_TITLE_LENGTH - WATCH_ITEM_HEAD.length)}`;
+    : `${WATCH_ITEM_HEAD}${clipAtWord(title, NOTICE_TITLE_LENGTH - WATCH_ITEM_HEAD.length)}`;
 };
 
 /** The first line: what is asked. */
@@ -28,14 +45,6 @@ export const watchItemWhy = (): string =>
 
 /** The most of a ferret's own words that stand on the item. */
 const PURPOSE_LENGTH = 240;
-/** The ferret's words as one line of plain words: nothing in them can close the quotation they stand in, start a heading or name a link otherwise. */
-const plainWords = (text: string): string =>
-  text
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
-    .replace(/[\p{Cf}“”"`*<>[\]|]/gu, '')
-    .replace(/^[\s#>+-]+/u, '')
-    .replace(/ {2,}/gu, ' ')
-    .trim();
 /** The first two sentences. */
 const opening = (text: string): string => /^[\s\S]*?[.!?](?=\s|$)(?:\s[\s\S]*?[.!?](?=\s|$))?/u.exec(text)?.[0] ?? text;
 
