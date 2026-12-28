@@ -23,7 +23,7 @@ const discovery = (more: Partial<Task> = {}, origin?: Task['work']['origin']): T
     work: {
       kind: 'find-out',
       stage: 'work',
-      triage: triage({ quick: true }),
+      triage: triage({ kind: 'find-out', quick: true }),
       ...(origin === undefined ? {} : { origin }),
     } as never,
     ...more,
@@ -78,7 +78,6 @@ describe('a Discovery that a ferret says it is through with', () => {
 
     should(stored(ports).work.stage).equal('work');
     should(stored(ports).work.answer).be.undefined();
-    should(stored(ports).work.doneSignalledAt).be.undefined();
     should(told).have.length(1);
     should(told[0]?.ferret).equal('child');
     should(told[0]?.message).containEql('is a Discovery and still open: it ends with what you found.');
@@ -118,15 +117,15 @@ describe('a Discovery that a ferret says it is through with', () => {
     should(told).be.empty();
   });
 
-  it('should record the done of the part of a plan, which a plain done does not hold back, and still tell its ferret what is missing', async () => {
-    const { subject, ports, told } = build(discovery({}, { kind: 'part', of: 'F9' as TaskId }));
+  it('should end by a plain done, with no words, when it is the part of a plan: nobody waits for what it found', async () => {
+    const { subject, ports, told, warnings } = build(discovery({}, { kind: 'part', of: 'F9' as TaskId }));
 
     await subject.signalled('child', undefined);
 
+    should(warnings).be.empty();
+    should(told).be.empty();
     should(stored(ports).history.map(event => event.type)).containEql('note');
-    should(stored(ports).work.doneSignalledAt).not.be.undefined();
-    should(told).have.length(1);
-    should(told[0]?.key).equal('unanswered-done-F2');
+    should(stored(ports).work.stage).equal('done');
   });
 });
 
