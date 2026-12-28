@@ -2345,10 +2345,11 @@ button for it yet.
   and the notice swaps its button for **Open its chat**; its line reads "&B1 … — a ferret has picked it up."
   That answer is remembered per key like any other, so a lost reply followed by the holder finishing still gets
   the same answer on retry, and no new ferret.
-- **A task nobody has begun is held by nobody.** While no ferret is assigned to it and it stands at Triage, or at its spec with
-  no word of a plan, the start always starts one: a ferret that has it in focus only looked at it last (every write puts a
-  task into the writer's focus, a triage and a note too). The focus itself stays. The new ferret's brief says who triaged
-  the task, and its lead, when it is alive, is told once who has it now.
+- **A task nobody has begun is held by nobody.** While it stands at Triage, or at its spec with no word of a plan, and
+  no live ferret is assigned to it (one that never launched, or ended before the plan, does not count), the start
+  always starts one: a ferret that has it in focus only looked at it last (every write puts a task into the writer's
+  focus, a triage and a note too). The focus itself stays. The new ferret's brief says who triaged the task, and its
+  lead, when it is alive, is told once who has it now.
 - **One action key per click.** The PWA sends a key with each Start click as `x-fy-request-id`, and sends the SAME
   key on a retry of a click that got no answer. The daemon remembers the result per task and key (a bounded
   in-memory map, separate from liveness) and returns it: a retry after a lost response gets the first start's answer

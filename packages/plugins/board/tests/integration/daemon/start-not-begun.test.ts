@@ -1,12 +1,23 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { APPROVED_SPEC } from '../../support/work.ts';
-import { closeHome, okay, openHome, typed, type World, world } from './flow-world.ts';
+import { closeHome, okay, openHome, typed, type World, world as flowWorld } from './flow-world.ts';
 
 /**
  * THE OWNER STARTS A FERRET ON A TASK NOBODY HAS BEGUN, over the real Board half and the real `fy`: its lead triaged it, so it stands in that
  * lead's focus, and the lead is alive. Work begins all the same, once, and the lead hears it.
  */
+const world = async (): Promise<World> => {
+  const w = await flowWorld();
+  // The fake names the ferrets it starts f1, f2, f3…, and the two leads have the first two: a new ferret must be nobody's namesake.
+  for (const id of ['f1', 'f2']) {
+    const taken = await w.ferrets.start({ folder: '/work/project', prompt: '' } as never);
+    expect(taken.ok && String(taken.value)).toBe(id);
+    w.ferrets.add({ id: ferretId(id) });
+  }
+  w.ferrets.starts.length = 0;
+  return w;
+};
 const press = async (w: World, id: string) => {
   const answer = await w.send('owner', `/${id}/start`, {});
   okay(answer);
@@ -48,6 +59,17 @@ describe('the owner starts a ferret on a task nobody has begun', () => {
     await w.host.settle();
     expect(await told(w)).toBe(1);
     expect(await w.heard('f1')).toContain(`The owner started ${first.ferret} on &${id}.`);
+  });
+
+  test('the new ferret ends before a word of a plan: the next press starts another, though the lead has the task in focus', async () => {
+    const w = await world();
+    const id = await triaged(w);
+    const first = await press(w, id);
+    w.ferrets.setState(ferretId(first.ferret), 'stopped');
+    const second = await press(w, id);
+    expect([second.started, second.ferret === first.ferret]).toEqual([true, false]);
+    expect((await w.get(id))?.assignee).toBe(second.ferret);
+    expect(w.ferrets.starts).toHaveLength(2);
   });
 
   test('two presses at once start one', async () => {

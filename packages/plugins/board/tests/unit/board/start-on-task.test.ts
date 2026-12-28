@@ -256,6 +256,36 @@ describe('starting a ferret on a card', () => {
     should(started).have.length(1);
   });
 
+  it('should start one at the second press when the first never launched, or ended before a word of a plan', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    let press = 0;
+    const failing = world(
+      { owner: 'lead', assignee: null, work },
+      {
+        start: async () => {
+          press += 1;
+          failing.edit({ assignee: `new-${String(press)}` });
+          return press === 1
+            ? { ferret: 'new-1', status: 'failed', reason: 'no quota' }
+            : { ferret: 'new-2', status: 'started' };
+        },
+      },
+    );
+    failing.alive.set('lead', ID);
+    const first = await startOnTask(failing.ports, ID, OWNER).catch((error: unknown) => error);
+    should(first).be.instanceOf(BoardError);
+    should(await startOnTask(failing.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-2', started: true });
+
+    const ended = world({ owner: 'lead', assignee: null, work });
+    ended.alive.set('lead', ID);
+    await startOnTask(ended.ports, ID, OWNER);
+    // Alive, it holds the task though it has written nothing yet.
+    should(await startOnTask(ended.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-1', started: false });
+    ended.alive.delete('new-1');
+    should(await startOnTask(ended.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-2', started: true });
+    should(ended.started[1]?.prompt).containEql('Its last ferret has finished');
+  });
+
   it('should tell the lead of a task nobody had begun once who has it now, and nobody else', async () => {
     const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
     const told: string[] = [];
@@ -717,7 +747,12 @@ describe('the brief of a ferret started on a card', () => {
       boardTask({
         assignee: null,
         work: { kind: 'make', stage: 'spec', triage: triage() },
-        history: [{ seq: 1, at: '2026-10-30T10:00:00.000Z', actor, type: 'triaged', lane: 'new' }] as never,
+        history: [
+          {
+            ...{ seq: 1, at: '2026-10-30T10:00:00.000Z', actor, lane: 'new', type: 'triaged' },
+            ...{ kind: 'make', size: 'small', risk: 'low', route: 'spec', made: [] },
+          },
+        ] as never,
       }) as unknown as TaskView;
     const opening = (task: TaskView) => startOnTaskBrief(task, 'fy').split('\n')[0];
 
