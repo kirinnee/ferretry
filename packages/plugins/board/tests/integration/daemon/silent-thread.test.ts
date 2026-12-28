@@ -125,7 +125,9 @@ const rig = () => {
   };
   /** A thread of its own on the same file: what the one that was stuck still makes, late. */
   const late = () => over(real);
-  return { db, store, mark, marks, timed, silence, freeze, late };
+  /** Lets this much time pass on the fast clock. */
+  const wait = async (ms: number): Promise<void> => await clock.sleep(milliseconds(ms));
+  return { db, store, mark, marks, timed, silence, freeze, wait, late };
 };
 const create = async (store: SqliteTaskStore): Promise<string> =>
   await store
@@ -221,6 +223,35 @@ describe('a thread that stands still for a while and then answers', () => {
     expect(read.got).toBe(BOARD_UNAVAILABLE_MESSAGE);
     expect(read.ms).toBeGreaterThan(SILENT_WRITE_MS - 3_000);
     expect(read.ms).toBeLessThan(SILENT_WRITE_MS + 3_000);
+  });
+});
+
+describe('a save while many reads wait, and after a long quiet', () => {
+  test('forty reads that wait for a thread that stands still 7 s do not fill its places: the save that comes meanwhile is made', async () => {
+    const world = rig();
+    await world.marks();
+    world.freeze(7_000);
+    const reads = Array.from(
+      { length: 40 },
+      async () => await world.db.read('SELECT name FROM retention_marks LIMIT 5', []),
+    );
+    await world.wait(4_000);
+    const saved = await world.db.mutate(world.mark('meanwhile'));
+    expect(saved.ok).toBe(true);
+    expect((await Promise.all(reads)).every(each => each.ok)).toBe(true);
+    expect(await world.marks()).toEqual(['meanwhile']);
+  });
+
+  test('a read that ran out for good, then a long quiet, then a thread that stands still 7 s: the save is made, the old silence is not counted', async () => {
+    const world = rig();
+    await world.marks();
+    world.freeze(20_000);
+    const gone = await world.db.read('SELECT name FROM retention_marks LIMIT 5', []);
+    expect(!gone.ok && gone.error.kind).toBe('timeout');
+    await world.wait(60_000);
+    world.freeze(7_000);
+    const saved = await world.db.mutate(world.mark('after-a-while'));
+    expect(saved.ok).toBe(true);
   });
 });
 

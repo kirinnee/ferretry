@@ -210,6 +210,29 @@ describe('comments on a design', () => {
     );
   });
 
+  it('do not say that nothing was saved for a settle or a send: the machine may have done part of it first', async () => {
+    const says = [
+      { by: 'owner' as const, words: 'Earlier.', at: AT, sent: true },
+      { by: 'ferret' as const, words: 'Now before sunrise.', at: AT, sent: true, version: 2 },
+    ];
+    const settling = world([comment(1, { says, state: 'answered' })]);
+    await show(settling);
+    settling.refuse = true;
+    await press(must(button('Fine', thread(1)), 'Fine'));
+    const settled = find('[data-comments-said]').textContent ?? '';
+    expect(settled).not.toContain('Nothing was saved');
+    expect(settled).toContain('not sure whether this was done');
+    await view?.unmount();
+    view = null;
+    const sending = world([comment(1, { says: [{ by: 'owner', words: 'x', at: AT, sent: false }], state: 'draft' })]);
+    await show(sending);
+    sending.refuse = true;
+    await press(must(button('Send 1 comment'), 'send'));
+    const sent = find('[data-comments-said]').textContent ?? '';
+    expect(sent).not.toContain('Nothing was saved');
+    expect(sent).toContain('not sure whether this was done');
+  });
+
   it('say that it is not sure when a save got no answer, and never that nothing was saved', async () => {
     const w = world([]);
     w.refuse = 'unsure';
