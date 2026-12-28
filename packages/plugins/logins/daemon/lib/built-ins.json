@@ -4764,7 +4764,7 @@
       "id": "baseten",
       "origin": "built-in",
       "label": "Baseten",
-      "summary": "Claude Code and OpenCode on open models with one Baseten key.",
+      "summary": "Open models with one Baseten key.",
       "docs": "https://docs.baseten.co/reference/inference-api/messages",
       "verified": "2026-12-26",
       "unverified": [
@@ -4952,7 +4952,7 @@
       "id": "fireworks",
       "origin": "built-in",
       "label": "Fireworks",
-      "summary": "Claude Code, Codex and OpenCode on open models with one Fireworks key. A Fire Pass key does not work in Codex.",
+      "summary": "Open models with one Fireworks key. A Fire Pass key does not work; it takes a platform key.",
       "docs": "https://docs.fireworks.ai/tools-sdks/anthropic-compatibility",
       "verified": "2026-12-26",
       "unverified": [
@@ -5069,7 +5069,7 @@
       "id": "friendli",
       "origin": "built-in",
       "label": "Friendli",
-      "summary": "Claude Code and Codex on GLM models with one Friendli key. The Messages and Responses routes are in beta.",
+      "summary": "GLM models with one Friendli key. The Messages and Responses routes are in beta.",
       "docs": "https://friendli.ai/docs/examples/agents/claude-code",
       "verified": "2026-12-26",
       "unverified": [
@@ -5169,7 +5169,7 @@
       "id": "novita",
       "origin": "built-in",
       "label": "Novita",
-      "summary": "Claude Code and OpenCode on open models with one Novita key.",
+      "summary": "Open models with one Novita key.",
       "docs": "https://docs.novita.ai/guides/claude-code",
       "verified": "2026-12-26",
       "unverified": [
@@ -5255,7 +5255,7 @@
       "id": "synthetic",
       "origin": "built-in",
       "label": "Synthetic",
-      "summary": "Claude Code and OpenCode on open models with one Synthetic key. A monthly subscription with weekly credits.",
+      "summary": "Open models with one Synthetic key. A monthly subscription with weekly credits.",
       "docs": "https://dev.synthetic.new/docs/guides/claude-code",
       "verified": "2026-12-26",
       "unverified": [

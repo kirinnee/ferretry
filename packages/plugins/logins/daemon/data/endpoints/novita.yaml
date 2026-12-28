@@ -1,6 +1,6 @@
 # Novita AI for Claude Code (its Anthropic-compatible endpoint) and, on the same key, OpenCode.
 label: Novita
-summary: Claude Code and OpenCode on open models with one Novita key.
+summary: Open models with one Novita key.
 docs: https://docs.novita.ai/guides/claude-code
 verified: '2026-12-26'
 catalog: novita

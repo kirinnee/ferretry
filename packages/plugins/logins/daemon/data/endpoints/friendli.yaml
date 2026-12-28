@@ -1,6 +1,6 @@
 # Friendli (FriendliAI Model APIs) for Claude Code (its Anthropic Messages endpoint) and Codex (its Responses endpoint): one key, both CLIs.
 label: Friendli
-summary: Claude Code and Codex on GLM models with one Friendli key. The Messages and Responses routes are in beta.
+summary: GLM models with one Friendli key. The Messages and Responses routes are in beta.
 docs: https://friendli.ai/docs/examples/agents/claude-code
 verified: '2026-12-26'
 catalog: friendli

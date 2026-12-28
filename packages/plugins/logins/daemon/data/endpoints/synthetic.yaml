@@ -1,6 +1,6 @@
 # Synthetic (synthetic.new) for Claude Code (its Anthropic Messages endpoint) and, on the same key, OpenCode. A subscription.
 label: Synthetic
-summary: Claude Code and OpenCode on open models with one Synthetic key. A monthly subscription with weekly credits.
+summary: Open models with one Synthetic key. A monthly subscription with weekly credits.
 docs: https://dev.synthetic.new/docs/guides/claude-code
 verified: '2026-12-26'
 catalog: synthetic
