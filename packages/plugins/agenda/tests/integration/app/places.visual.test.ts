@@ -700,7 +700,7 @@ check(
 );
 
 // A ferret's own item with a page draws the coloured segments: 8 px between two of them, the name on a line over its words at every width
-// (no name column since the smaller cards, 2026-12-27), and the answers still in the FIRST SCREEN.
+// (no name column since the smaller cards), and the answers still in the FIRST SCREEN.
 for (const [width, big] of [
   [390, false],
   [344, false],

@@ -63,6 +63,7 @@ import {
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
+import { answerTone } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -860,6 +861,7 @@ export function AskPage({
             label: answer.label,
             detail: details.get(answer.label),
             recommended: answer.label === recommended.label,
+            tone: answerTone({ raiser: subject.raiser, raiseKey: shown?.raiseKey }, answer.label),
             onPress: () => press(answer),
           }));
   const need = shown === undefined ? undefined : needOf(shown);
@@ -1329,7 +1331,7 @@ export function AskPage({
         };
 
   /**
-   * The need is drawn in TWO places (owner, 27 Dec 3:52 PM: "never embed the forms in the top cards ... the top cards should be short"): its CARD (the ask in words,
+   * The need is drawn in TWO places: its CARD (the ask in words,
    * one short line with "3 questions below" where a form follows) stands with the top cards, and its ANSWERS (the form, the options, the buttons) stand under the last
    * card, in the whole width. `both` is the one frame of a notice or a Got it, which has nothing to separate.
    */
@@ -1742,6 +1744,7 @@ export function AskPage({
                 key={tab.name}
                 label={tab.name}
                 part="tab"
+                program={program}
                 shut
                 text={tab.body}
               />

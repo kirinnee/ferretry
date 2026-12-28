@@ -1,7 +1,7 @@
 import { NOT_NEEDED } from '../../../contract/v2/index.ts';
 
 /**
- * "WHAT I NEED FROM YOU" THAT ONLY SAYS THE TITLE AGAIN (owner, 27 Dec 2026, 3:52 PM: "what i need from you doesn't make sense at all"). A ferret that writes the title, or a few
+ * "WHAT I NEED FROM YOU" THAT ONLY SAYS THE TITLE AGAIN. A ferret that writes the title, or a few
  * of its words, as the ask has asked nothing: the card would repeat the head of the page. The item goes back to the ferret ONCE with one sentence; the same item sent again
  * goes through WITHOUT that part (`not-needed`), so a wrong judgement costs one try and never a lost item. A plain program, no model: equal words, one a start of the other,
  * or at least three quarters of the words the same.

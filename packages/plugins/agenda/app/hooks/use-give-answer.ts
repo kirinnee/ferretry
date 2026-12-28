@@ -74,9 +74,21 @@ interface GiveAnswerOptions {
   readonly readAgain: () => void;
   readonly deck?: AskDeckSeam | undefined;
   readonly words?: AnswerWords | undefined;
+  /** `false` while something stands over this screen: a refusal then waits for a screen the owner sees. */
+  readonly inSight?: boolean | undefined;
 }
 
-export function useGiveAnswer({ runtime, id, subject, roundEtag, leaving, readAgain, deck, words }: GiveAnswerOptions) {
+export function useGiveAnswer({
+  runtime,
+  id,
+  subject,
+  roundEtag,
+  leaving,
+  readAgain,
+  deck,
+  words,
+  inSight = true,
+}: GiveAnswerOptions) {
   const daemon = runtime.connection.daemonId;
   const { answers } = runtime;
   const wordsKey = answerWordsKey(daemon, id);
@@ -191,13 +203,13 @@ export function useGiveAnswer({ runtime, id, subject, roundEtag, leaving, readAg
   // where the owner reads it, his words and picks are in it again, and from then on he has seen it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per refusal
   useEffect(() => {
-    if (refusal === undefined || giving.current) return;
+    if (refusal === undefined || giving.current || !inSight) return;
     setPressed(null);
     setPhase({ kind: 'refused', message: refusal.message });
     words?.back();
     answers.seen(daemon, id);
     readAgain();
-  }, [refusal?.id]);
+  }, [refusal?.id, inSight]);
 
   /** An ordinary answer (Done, Yes, an option, Not needed, words), by the act its kind of ask takes. */
   const act = async (

@@ -621,7 +621,7 @@
 
 /* ---- THE CARDS (ui/segments.tsx, natalie's drawing, Kirin Dec 26 10:06 PM: "colored card with the field of the card"): every part of an item is a named card with its
    OWN GROUND in its colour role, a border all round (corner 14 px) and NO stripe at the left; the same in every item, old form or new, and on the topic page (topic-page.css
-   uses the same numbers). The name (the sign and the words, in the role mixed 70 % into the text colour) stands on ONE quiet line over its words at every width (since 27 Dec 3:52 PM no column of 248 px: Kirin found the cards too big and the names too wide). "What I need from you" is the strongest: a 2 px border and larger words.
+   uses the same numbers). The name (the sign and the words, in the role mixed 70 % into the text colour) stands on ONE quiet line over its words at every width (no column of 248 px any more: the cards were too big and the names too wide). "What I need from you" is the strongest: a 2 px border and larger words.
    DARK: the role 14 % in the surface (need 17 %, choices 8 %). LIGHT, where the same percents look muddy: 9 % (need: the warning 8 % in --warn-bg; choices: --warn-bg 45 % in the surface). ---- */
 .fy-ask-parts,
 [data-ask-why] {
@@ -682,7 +682,7 @@
 .fy-ask-part[data-seg='after'] {
   --seg: var(--seg-after);
 }
-/* Inside a card (Kirin, 27 Dec 3:52 PM: "smaller ... instead of occupying a whole column by themselves"): 8 px over, 9 under, 12 at the sides, the name as ONE quiet
+/* Inside a card: 8 px over, 9 under, 12 at the sides, the name as ONE quiet
    line ABOVE its words at every width, the words the whole width. */
 .fy-ask-part__box {
   padding: 8px 12px 9px;
@@ -749,7 +749,9 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.fy-ask-need__facts :is(pre, code) {
+/* A tab of a program's question holds what was too long for the card: a line that ran out to the side would be a part nobody saw. */
+.fy-ask-need__facts :is(pre, code),
+.fy-ask-part[data-ask-part='tab'][data-program] :is(pre, code) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

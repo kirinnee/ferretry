@@ -100,7 +100,7 @@ describe('the cards of an agenda item', () => {
               expect(facts.labels, 'a program asks: never "What you wanted"').not.toContain('What you wanted');
             }
             if (kind.startsWith('item-')) {
-              // Kirin, 27 Dec 3:52 PM: no ask, no card; never a form or a button inside a top card; the first answer on the first screen.
+              // No ask, no card; never a form or a button inside a top card; the first answer on the first screen.
               const found = await page.evaluate(() => {
                 const first = document.querySelector<HTMLElement>(
                   '.fy-ask-answers input, .fy-ask-answers textarea, .fy-ask-answers [data-answer], .fy-ask-answers button',

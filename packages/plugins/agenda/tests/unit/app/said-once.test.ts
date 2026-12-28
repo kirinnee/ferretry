@@ -48,7 +48,7 @@ describe('saidOnce (the parts of an open ask)', () => {
     });
   });
 
-  describe('WHAT I NEED FROM YOU is drawn only with an ask that is not the title again (owner, 27 Dec 2026)', () => {
+  describe('WHAT I NEED FROM YOU is drawn only with an ask that is not the title again', () => {
     it('need said as the title says it: there is no ask, so no card', () => {
       expect(saidOnce(TITLE, { need: `${TITLE}.`, about: 'The old disk is nearly full.' }).need).toBeUndefined();
     });
