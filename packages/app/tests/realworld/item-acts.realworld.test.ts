@@ -12,9 +12,9 @@
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, Locator, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
-import { LEAD_FERRET } from './bad-network/seed.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(600_000);
@@ -76,6 +76,15 @@ const shot = async (page: Page, name: string): Promise<void> => {
   });
 };
 
+/** The yes is off until the end of the text was in sight, and says so. */
+const readToTheEnd = async (page: Page, yes: Locator, name: string): Promise<void> => {
+  await page.locator('[data-act-end]').waitFor({ state: 'attached', timeout: 90_000 });
+  expect([await yes.isDisabled(), (await yes.innerText()).trim()]).toEqual([true, 'Read to the end first']);
+  await shot(page, `${name}-top`);
+  await page.locator('[data-act-end]').scrollIntoViewIfNeeded();
+  await yes.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+};
+
 const spec = (what: string): string =>
   [
     ['Goal', `${what}, and nobody waits.`],
@@ -99,7 +108,7 @@ const waiting = async (title: string): Promise<string> => {
   const made = (await call('POST', '/v1/board/tasks', {
     kind: 'feature',
     title,
-    assignee: LEAD_FERRET,
+    assignee: TALK_FERRET,
     ask: { text: `${title}, please`, source: 'owner' },
   })) as { task?: { id: string }; card?: { id: string } };
   const id = (made.task ?? made.card)?.id ?? '';
@@ -127,11 +136,11 @@ const waiting = async (title: string): Promise<string> => {
   });
   const read = JSON.stringify(await call('GET', `/v1/board/tasks/${id}`));
   if (!read.includes('"stage":"spec"'))
-    await call('POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec' }, LEAD_FERRET);
+    await call('POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec' }, TALK_FERRET);
   return id;
 };
 const writeSpec = async (id: string, what: string) =>
-  await call('PUT', `/v1/board/tasks/${id}/spec`, { markdown: spec(what) }, LEAD_FERRET);
+  await call('PUT', `/v1/board/tasks/${id}/spec`, { markdown: spec(what) }, TALK_FERRET);
 
 interface Hung {
   readonly id: string;
@@ -153,7 +162,7 @@ const waits = async (): Promise<readonly string[]> =>
   ((await call('GET', '/v1/agenda/asks?in=me')) as { rows: readonly { title: string }[] }).rows.map(row => row.title);
 
 const itemUrl = (id: string): string =>
-  `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
+  `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${TALK_FERRET}/${id}`;
 
 let topic = '';
 const itemOf = (title: string, tasks: readonly string[], now: string) => ({
@@ -180,7 +189,7 @@ const show = async (title: string, tasks: readonly string[]): Promise<string> =>
           'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
         ),
       },
-      LEAD_FERRET,
+      TALK_FERRET,
     )) as { id: string }
   ).id;
 
@@ -192,7 +201,7 @@ beforeAll(async () => {
       'POST',
       '/v1/topics',
       { topic: { title: 'Shop page', premise: 'The shop page opens in two seconds.', context: '', tabs: [] } },
-      LEAD_FERRET,
+      TALK_FERRET,
     )) as { id: string }
   ).id;
   await paired(390);
@@ -237,7 +246,7 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
     await page.locator(`[data-act-row="${id}"] button`).click();
     const yes = page.locator(`[data-act="${id}"] [data-act-yes]`);
     await page.locator(`[data-act-note="${id}"]`).waitFor({ timeout: 90_000 });
-    await yes.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    await readToTheEnd(page, yes, `3-spec-${at + 1}`);
     expect(await page.locator(`[data-act-note="${id}"]`).innerText()).toContain('a grey box stands there first');
     const box = await yes.boundingBox();
     expect((box?.y ?? 9_999) + (box?.height ?? 0), 'the yes is in sight').toBeLessThanOrEqual(844);
@@ -275,9 +284,19 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
     expect(await page.locator('[data-answer="act:yes"]').count()).toBe(0);
     await shot(page, '6-one');
     await read.click();
-    await page.locator('[data-answer="act:yes"]').and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    await readToTheEnd(page, page.locator('[data-answer="act:yes"]'), '7-one');
     await shot(page, '7-one-read');
+    if (page === phone) {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await shot(page, '7-one-dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
   }
+  // The mark in the tab leads to the task itself, beside the chat.
+  await desk.locator('[data-open-task]').filter({ visible: true }).first().click();
+  await sleep(3_000);
+  await shot(desk, '7-task-beside');
+  await desk.goto(itemUrl(item));
   // Words to the item: it rests at once on every window, and a yes is refused by the machine too.
   const read = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
   await call('POST', `/v1/agendas/${item}/answer`, {
@@ -297,9 +316,10 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
     `/v1/agendas/${item}`,
     {
       etag: answered.etag,
+      stillTrue: ['overview'],
       item: itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'),
     },
-    LEAD_FERRET,
+    TALK_FERRET,
   );
   // The spec is written anew under the finger: the old yes is gone, the new one asks to be read.
   await writeSpec(id, 'Empty the cache at night');
@@ -308,8 +328,7 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
     .waitFor({ state: 'detached', timeout: 60_000 })
     .catch(() => undefined);
   await until('version 2 waits', async () => (await actsOn(item)).some(act => act.state !== 'ended'));
-  await shot(phone, '9-new-version');
-  await phone.locator('[data-answer="act:yes"]').and(phone.locator(':enabled')).waitFor({ timeout: 90_000 });
+  await readToTheEnd(phone, phone.locator('[data-answer="act:yes"]'), '9-new-version');
   await phone.locator('[data-answer="act:yes"]').click();
   await phone.locator('[data-act-ended="yes"]').waitFor({ timeout: 60_000 });
   await shot(phone, '10-done');
@@ -325,6 +344,6 @@ test('the item goes, the question stays', async () => {
   await writeSpec(id, 'Count the visits');
   await until('one act', async () => (await actsOn(item)).length === 1);
   expect((await waits()).filter(title => title.includes('Count the visits'))).toEqual([]);
-  await call('POST', `/v1/ferrets/${LEAD_FERRET}/agenda`, { action: 'dismiss', id: item }, LEAD_FERRET);
+  await call('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: item }, TALK_FERRET);
   await until('it stands alone', async () => (await waits()).includes('Approve the spec: Count the visits'));
 });

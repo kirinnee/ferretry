@@ -17,16 +17,18 @@ let rig: AsksRig;
 let topics: TopicsService;
 let clock = Date.parse('2026-12-28T20:00:00.000Z');
 const now = (): Instant => new Date(clock).toISOString() as Instant;
-beforeEach(async () => {
-  clock = Date.parse('2026-12-28T20:00:00.000Z');
-  rig = await asksRig({ now });
-  topics = new TopicsService({
+const topicsOf = (): TopicsService =>
+  new TopicsService({
     store: rig.store(),
     asks: rig.service(),
     clock: { now },
     publish: { changed: payload => rig.service().changed(payload) },
     activity: () => 'unavailable',
   });
+beforeEach(async () => {
+  clock = Date.parse('2026-12-28T20:00:00.000Z');
+  rig = await asksRig({ now });
+  topics = topicsOf();
 });
 afterEach(async () => await rig.dispose());
 const meta = (by?: string) => ({ requestId: crypto.randomUUID(), ...(by === undefined ? {} : { by }) });
@@ -385,6 +387,7 @@ describe('the person writes to the item instead of pressing', () => {
     expect(await rig.service().sweepActs()).toBe(0);
     // A restart in the middle counts on: the day is counted from the stored moment of the answer.
     await rig.restart();
+    topics = topicsOf();
     clock += 2_000;
     expect(await rig.service().sweepActs()).toBe(1);
     expect(await inbox()).toEqual([question]);

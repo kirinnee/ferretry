@@ -2,7 +2,7 @@
  * THE BUTTONS OF AN ITEM'S ACTS (`lib/item-acts.ts`). ONE act: its button is the bottom button of the item. SEVERAL: each stands at the foot of its own tab, and the
  * tab "To do" lists them and ticks itself. A button does only what stood on the screen: before that it is the way there ("Read the spec").
  */
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useCallback, useEffect } from 'react';
 import type { SpecSeen } from '../../../../contract/slots.ts';
 import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
@@ -112,9 +112,42 @@ export function ActNote({
   );
 }
 
+/** The words of a button that waits for the end of the text. */
+const TO_THE_END = 'Read to the end first';
+
+/** The end of the document of an act: its yes waits until this came into sight. It stands right under the last line, over the foot of the tab. */
+export function ActTextEnd({
+  act,
+  acts,
+}: {
+  readonly act: ItemAct;
+  readonly acts: Pick<ActsOnPage, 'onEnd' | 'stateOf'>;
+}) {
+  const { onEnd } = acts;
+  const waits = act.state === 'open' && acts.stateOf(act).stands === 'end';
+  const watch = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node === null) return undefined;
+      const sheet = node.closest('.fy-ask-sheet');
+      const foot = sheet?.querySelector<HTMLElement>('.fy-item__foot')?.offsetHeight ?? 0;
+      // The foot of the tab stays over the last lines while they scroll: under it nothing is in sight.
+      const sight = new IntersectionObserver(
+        seen => {
+          if (seen.some(each => each.isIntersecting)) onEnd(act);
+        },
+        { root: sheet, rootMargin: `0px 0px -${String(Math.max(0, foot - 8))}px 0px` },
+      );
+      sight.observe(node);
+      return () => sight.disconnect();
+    },
+    [act, onEnd],
+  );
+  return waits ? <div aria-hidden="true" className="fy-act__end" data-act-end={act.thing} ref={watch} /> : null;
+}
+
 /** The foot of the tab of one act, where an item has several. */
 export function ActFoot({ act, acts }: { readonly act: ItemAct; readonly acts: ActsOnPage }) {
-  const { pressing, ready } = acts.stateOf(act);
+  const { pressing, ready, stands } = acts.stateOf(act);
   return (
     <div className="fy-item__foot fy-act" data-act={act.thing} data-act-state={act.state}>
       <ActLine act={act} acts={acts} />
@@ -128,7 +161,7 @@ export function ActFoot({ act, acts }: { readonly act: ItemAct; readonly acts: A
             type="button"
             variant="primary"
           >
-            {`Approve this ${actNoun(act)}`}
+            {stands === 'end' ? TO_THE_END : `Approve this ${actNoun(act)}`}
           </Button>
           <Button
             busy={pressing === 'not-now'}
@@ -220,10 +253,10 @@ export function bottomAct(
     line,
     pressed: pressing === undefined ? null : pressing === 'not-now' ? 'act:no' : 'act:yes',
     choices: [
-      stands === 'press' || stands === 'no'
+      stands === 'press' || stands === 'no' || stands === 'end'
         ? {
             key: 'act:yes',
-            label: `Approve the ${actNoun(act)}`,
+            label: stands === 'end' ? TO_THE_END : `Approve the ${actNoun(act)}`,
             held: !ready,
             onPress: () => acts.press(act, 'approve'),
           }

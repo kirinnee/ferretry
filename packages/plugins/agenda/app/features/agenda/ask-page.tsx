@@ -1875,7 +1875,7 @@ export function AskPage({
                 >
                   <AgendaRoundRest
                     about={whyCards}
-                    whereWhole={planOn !== undefined && open}
+                    whereWhole={(planOn !== undefined && open) || actsWait(acts)}
                     answers={
                       <>
                         {itemAskOf('need')}

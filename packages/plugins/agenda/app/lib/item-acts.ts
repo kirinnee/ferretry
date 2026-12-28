@@ -70,6 +70,15 @@ export const actsWait = (acts: ItemActs): boolean => acts.each.some(act => act.s
 export const actName = (act: Pick<ItemAct, 'title' | 'thing'>): string =>
   act.title.replace(/^Approve the (?:spec|design): /u, '').trim() || act.thing;
 
+/** The same for a tab, cut at a word: the row of tabs is short. */
+export const actTabName = (act: Pick<ItemAct, 'title' | 'thing'>): string => {
+  const name = actName(act);
+  if (name.length <= TAB_LETTERS) return name;
+  const cut = name.slice(0, TAB_LETTERS);
+  return `${cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut}…`;
+};
+const TAB_LETTERS = 24;
+
 export const actNoun = (act: Pick<ItemAct, 'kind'>): string => (act.kind === 'design' ? 'design' : 'spec');
 
 /** What an act that is over says in a list, in the app's words; a ferret's words stand nowhere here. */

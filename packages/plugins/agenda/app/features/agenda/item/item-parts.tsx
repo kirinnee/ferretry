@@ -128,6 +128,8 @@ export interface ItemPartsProps {
   readonly task?: string | undefined;
   /** Said over a spec or a design that waits for the yes and is only read here: which item asks for it. */
   readonly renderAsked?: ((plan: PlanAsk, asks: string | undefined) => ReactNode) | undefined;
+  /** What the tab of a task's document is called where the item knows its name; absent, or without an answer: "Spec of F12". */
+  readonly workName?: ((tab: Extract<ItemTab, { kind: 'work' }>) => string | undefined) | undefined;
   /** What stands under a spec or a design that is shown here: the button of the act on it (`item-acts.tsx`). */
   readonly renderAct?:
     | ((tab: { readonly work: string; readonly task: string }, seen: SpecSeen | null) => ReactNode)
@@ -416,6 +418,7 @@ export function ItemParts({
   task,
   renderAsked,
   renderAct,
+  workName,
   todoLeft = 0,
   plan,
   onActions,
@@ -506,9 +509,10 @@ export function ItemParts({
   );
   // A ferret may call a tab of its own "Spec": then the real one says whose it is.
   const nameOf = (each: ItemTab): string =>
-    each.kind === 'work' && each.name !== undefined && taken.includes(each.name.toLowerCase())
+    (each.kind === 'work' ? workName?.(each) : undefined) ??
+    (each.kind === 'work' && each.name !== undefined && taken.includes(each.name.toLowerCase())
       ? `${each.name} of ${each.task}`
-      : titleOf(each, topicTabTitle);
+      : titleOf(each, topicTabTitle));
   const allTopicTabs = tabs.flatMap(each =>
     each.kind === 'topic' ? [{ id: each.id, title: titleOf(each, topicTabTitle) }] : [],
   );

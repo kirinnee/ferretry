@@ -17,12 +17,13 @@ export type ActPress = 'approve' | 'not-now' | 'show';
 
 /** What the page knows of one act beside what the machine says. */
 export interface ActState {
-  readonly stands: ReturnType<typeof actStands>;
+  /** `end`: this very version stands here whole, and its last line was not in sight yet. */
+  readonly stands: ReturnType<typeof actStands> | 'end';
   /** What is on its way for it. */
   readonly pressing: ActPress | undefined;
   /** Why the last press came to nothing, or that nobody knows. */
   readonly refused: string | undefined;
-  /** The yes may be pressed now: this version stood here whole, with what the program says to look at before it. */
+  /** The yes may be pressed now: this version stood here whole and to its end, with what the program says to look at before it. */
   readonly ready: boolean;
 }
 
@@ -32,6 +33,8 @@ export interface ActsOnPage extends ItemActs {
   readonly onSeen: (act: ItemAct, seen: SpecSeen | null) => void;
   /** Told that what to look at before the yes stands over the document. */
   readonly onNote: (act: ItemAct) => void;
+  /** Told that the last line of the document of an act came into sight. */
+  readonly onEnd: (act: ItemAct) => void;
   readonly press: (act: ItemAct, what: ActPress) => void;
   /** Something is on its way: every button of the item is off. */
   readonly busy: boolean;
@@ -50,16 +53,17 @@ const keyOf = (act: ItemAct): string => `${act.id}.v${String(act.asked)}`;
 
 export function useItemActs(
   runtime: AgendaRuntime,
-  read: AgendaRound | undefined,
+  item: AgendaRound | undefined,
   /** Reads the item again. */
   again: () => void,
   still: number = STILL_MS,
 ): ActsOnPage {
-  const acts = useMemo(() => itemActsOf(read), [read]);
+  const acts = useMemo(() => itemActsOf(item), [item]);
   const [seen, setSeen] = useState<Readonly<Record<string, SpecSeen | null>>>({});
   const [pressing, setPressing] = useState<{ readonly key: string; readonly what: ActPress } | undefined>();
   const [refused, setRefused] = useState<Readonly<Record<string, string>>>({});
   const [noted, setNoted] = useState<ReadonlySet<string>>(new Set());
+  const [read, setRead] = useState<ReadonlySet<string>>(new Set());
   const giving = useRef(false);
   const live = useRef(true);
   useEffect(() => {
@@ -69,9 +73,13 @@ export function useItemActs(
     };
   }, []);
 
+  const standsOf = (act: ItemAct): ActState['stands'] => {
+    const stands = actStands(act, seen[keyOf(act)]);
+    return stands === 'press' && !read.has(keyOf(act)) ? 'end' : stands;
+  };
   /** The acts whose whole text stood here, since a moment ago. */
   const armed = acts.each
-    .filter(act => act.state === 'open' && noted.has(keyOf(act)) && actStands(act, seen[keyOf(act)]) === 'press')
+    .filter(act => act.state === 'open' && noted.has(keyOf(act)) && standsOf(act) === 'press')
     .map(keyOf)
     .join(' ');
   const [ripe, setRipe] = useState('');
@@ -100,6 +108,11 @@ export function useItemActs(
   const onNote = useCallback((act: ItemAct) => {
     const key = keyOf(act);
     setNoted(held => (held.has(key) ? held : new Set([...held, key])));
+  }, []);
+
+  const onEnd = useCallback((act: ItemAct) => {
+    const key = keyOf(act);
+    setRead(held => (held.has(key) ? held : new Set([...held, key])));
   }, []);
 
   const { client } = runtime;
@@ -138,11 +151,12 @@ export function useItemActs(
     ...acts,
     onSeen,
     onNote,
+    onEnd,
     press,
     busy: pressing !== undefined,
     stateOf: act => {
       const key = keyOf(act);
-      const stands = actStands(act, seen[key]);
+      const stands = standsOf(act);
       return {
         stands,
         pressing: pressing?.key === key ? pressing.what : undefined,

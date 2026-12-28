@@ -2,7 +2,7 @@
  * THE BUTTON OF AN ACT ON AN ITEM'S PAGE: one act at the bottom, several each in its own tab with a list that ticks itself. The press goes to the question itself
  * under the version that was read, waits for the machine, and is never kept to be sent later.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   ensureDom,
   interact,
@@ -26,6 +26,38 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   globalThis.localStorage.clear();
+});
+
+/** The page reads its item over a few turns, one of them of the clock. */
+const settle = async (): Promise<void> => {
+  await spin();
+  await interact(async () => await new Promise(resolve => setTimeout(resolve, 5)));
+  await spin();
+};
+
+/** The end of a text comes into sight when a test says so; `far` holds it below the edge. */
+const Real = globalThis.IntersectionObserver;
+const watched = new Set<() => void>();
+let far = false;
+beforeEach(() => {
+  far = false;
+  globalThis.IntersectionObserver = class {
+    private readonly tell: () => void;
+    constructor(hear: (seen: readonly { readonly isIntersecting: boolean }[]) => void) {
+      this.tell = () => hear([{ isIntersecting: !far }]);
+    }
+    observe(): void {
+      watched.add(this.tell);
+      queueMicrotask(this.tell);
+    }
+    disconnect(): void {
+      watched.delete(this.tell);
+    }
+  } as unknown as typeof IntersectionObserver;
+});
+afterEach(() => {
+  watched.clear();
+  globalThis.IntersectionObserver = Real;
 });
 
 const act = (thing: string, over: Record<string, unknown> = {}) => ({
@@ -169,7 +201,7 @@ const open = async (
     </ShellContext.Provider>,
   );
   mounted = view;
-  await spin();
+  await settle();
   const root = view.container;
   const find = (what: string) => root.querySelector<HTMLButtonElement>(what);
   return {
@@ -179,7 +211,7 @@ const open = async (
     /** The half second in which a button that has just become the yes stays off. */
     ripen: async () => {
       await interact(async () => await new Promise(resolve => setTimeout(resolve, 560)));
-      await spin();
+      await settle();
     },
     tab: async (name: string) => {
       const found = [...root.querySelectorAll<HTMLElement>('[data-item-tab]')].find(each =>
@@ -187,7 +219,7 @@ const open = async (
       );
       if (found === undefined) throw new Error(`no tab ${name}`);
       await interact(() => found.click());
-      await spin();
+      await settle();
     },
     refuseWith: (error: Error | undefined) => {
       refuse = error;
@@ -196,7 +228,7 @@ const open = async (
     becomes: async (acts: readonly unknown[]) => {
       world.daemon.agendas.A9 = item(acts);
       await interact(() => world.changed());
-      await spin();
+      await settle();
     },
   };
 };
@@ -207,7 +239,7 @@ describe('one act: the bottom button', () => {
     expect(page.find('[data-answer="act:yes"]')).toBeNull();
     expect(page.root.textContent).not.toContain('Got it');
     await click(page.root, '[data-answer="act:read"]');
-    await spin();
+    await settle();
     // What the program says to look at first stands over the document.
     expect(page.find('[data-act-note="F1"]')?.textContent).toContain('a grey box stands there');
     expect(page.find('[data-act-note="F1"]')?.textContent).toContain('Work starts.');
@@ -220,7 +252,7 @@ describe('one act: the bottom button', () => {
       yes?.click();
       yes?.click();
     });
-    await spin();
+    await settle();
     expect(page.pressed).toEqual([
       { id: 'A10', route: 'answer', body: { etag: 'A10.v3', reply: { type: 'choice', choice: 'approve' } } },
     ]);
@@ -228,10 +260,24 @@ describe('one act: the bottom button', () => {
     expect(page.find('[data-dock-act]')?.textContent).toContain('✓ Approved');
     expect(page.find('[data-answer="act:yes"]')).toBeNull();
   });
+  it('the yes waits for the end of the text, and says so', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')]);
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const yes = () => page.find('[data-answer="act:yes"]');
+    expect([yes()?.textContent, yes()?.disabled]).toEqual(['Read to the end first', true]);
+    far = false;
+    await interact(() => {
+      for (const tell of [...watched]) tell();
+    });
+    await page.ripen();
+    expect([yes()?.textContent, yes()?.disabled]).toEqual(['Approve the spec', false]);
+  });
   it('the yes stays off while what to look at first could not be read', async () => {
     const page = await open(['F1'], [act('F1')], { note: 'fails' });
     await click(page.root, '[data-answer="act:read"]');
-    await spin();
+    await settle();
     await page.ripen();
     expect(page.find('[data-act-note-failed]')).not.toBeNull();
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
@@ -239,7 +285,7 @@ describe('one act: the bottom button', () => {
   it('says no at once, without the spec', async () => {
     const page = await open(['F1'], [act('F1')]);
     await click(page.root, '[data-answer="act:no"]');
-    await spin();
+    await settle();
     expect(page.pressed.map(each => (each.body as { reply: { choice: string } }).reply.choice)).toEqual(['not-now']);
   });
   it('a refusal, and an answer nobody knows, are said beside the button; nothing is sent again by itself', async () => {
@@ -252,7 +298,7 @@ describe('one act: the bottom button', () => {
     ] as const) {
       page.refuseWith(error);
       await click(page.root, '[data-answer="act:no"]');
-      await spin();
+      await settle();
       expect(line()).toContain(words);
     }
     expect(page.pressed).toHaveLength(3);
@@ -276,7 +322,7 @@ describe('one act: the bottom button', () => {
     expect(page.find('[data-act-rests="F1"]')?.textContent).toContain('Your ferret reads it first');
     expect(page.find('[data-answer="act:yes"]')).toBeNull();
     await click(page.root, '[data-act-show]');
-    await spin();
+    await settle();
     expect(page.pressed).toEqual([{ id: 'A10', route: 'show', body: {} }]);
   });
 });
@@ -290,7 +336,7 @@ describe('several acts: each in its own tab', () => {
     expect(page.find('[data-dock-act]')).toBeNull();
     expect(page.find('[data-acts-to-list]')?.textContent).toContain('To do: 1 to read and approve');
     await click(page.root, '[data-acts-to-list]');
-    await spin();
+    await settle();
     const rows = [...page.root.querySelectorAll('[data-act-row]')];
     expect(rows.map(each => [each.getAttribute('data-act-row'), each.hasAttribute('data-done')])).toEqual([
       ['F1', true],
@@ -303,19 +349,19 @@ describe('several acts: each in its own tab', () => {
     await click(page.root, '[data-act-row="F2"] button');
     await page.ripen();
     await click(page.root, '[data-act="F2"] [data-act-yes]');
-    await spin();
+    await settle();
     expect(page.pressed.map(each => each.id)).toEqual(['A20']);
-    await page.tab('Spec of F1');
+    await page.tab('The work of F1');
     expect(page.find('[data-act="F1"]')?.textContent).toBe('✓ Approved');
   });
   it('No, and the button that rests, stand in the tab too', async () => {
     const page = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })]);
-    await page.tab('Spec of F1');
+    await page.tab('The work of F1');
     await click(page.root, '[data-act="F1"] [data-act-no]');
-    await spin();
-    await page.tab('Spec of F2');
+    await settle();
+    await page.tab('The work of F2');
     await click(page.root, '[data-act="F2"] [data-act-show]');
-    await spin();
+    await settle();
     expect(page.pressed.map(each => [each.id, each.route])).toEqual([
       ['A10', 'answer'],
       ['A20', 'show'],
@@ -334,7 +380,7 @@ it('a question that rests and stands alone has no Approve: its page says why and
   expect(page.find('[data-answer="red"]')).toBeNull();
   expect(page.find('[data-act-rests]')?.textContent).toContain('Your ferret reads it first');
   await click(page.root, '[data-act-show]');
-  await spin();
+  await settle();
   expect(page.pressed).toEqual([{ id: 'A9', route: 'show', body: {} }]);
 });
 

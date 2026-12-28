@@ -17,9 +17,9 @@ import { itemPageOf, partShown, taskOfItem, tickItem, topicOf } from '../../../l
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
-import { itemActTab, type ItemAct } from '../../../lib/item-acts.ts';
+import { actTabName, itemActTab, type ItemAct } from '../../../lib/item-acts.ts';
 import { AskedElsewhere } from './asked-elsewhere.tsx';
-import { ActFoot, ActNote, ActSeen, ActsTodo, actsLeft } from './item-acts.tsx';
+import { ActFoot, ActNote, ActSeen, ActTextEnd, ActsTodo, actsLeft } from './item-acts.tsx';
 import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps, TODO_TAB } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -201,9 +201,14 @@ function Parts({
         return (
           <>
             <ActSeen act={act} acts={acts} seen={seen} />
+            <ActTextEnd act={act} acts={acts} />
             {acts.several ? <ActFoot act={act} acts={acts} /> : null}
           </>
         );
+      }}
+      workName={tab => {
+        const act = acts?.each.find(each => each.kind === tab.work && each.thing === tab.task);
+        return act === undefined ? undefined : actTabName(act);
       }}
       renderAsked={(asked, asks) => {
         const act = acts?.each.find(each => each.id === asks);

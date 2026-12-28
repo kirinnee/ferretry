@@ -1,7 +1,15 @@
 /** Which things a person approves on an item, and what of it the page may offer: from what the machine says, never from a ferret's words. */
 import { describe, expect, it } from 'bun:test';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
-import { actEnd, actName, actStands, actsWait, itemActsOf, itemActTab } from '../../../../app/lib/item-acts.ts';
+import {
+  actEnd,
+  actName,
+  actStands,
+  actTabName,
+  actsWait,
+  itemActsOf,
+  itemActTab,
+} from '../../../../app/lib/item-acts.ts';
 
 const act = (thing: string, over: Record<string, unknown> = {}) => ({
   id: `A${thing.slice(1)}0`,
@@ -80,6 +88,14 @@ describe('the acts of an item', () => {
       ['Approved', 'Not now', 'Change it: smaller', 'Not asked any more'],
     );
     expect(actEnd(act('F1') as never)).toBeUndefined();
+  });
+  it('a tab has the name, cut at a word', () => {
+    const named = (name: string) => actTabName({ title: `Approve the spec: ${name}`, thing: 'F1' });
+    expect([named('Load the map later'), named('Show a grey box while the map loads'), named('x'.repeat(40))]).toEqual([
+      'Load the map later',
+      'Show a grey box while…',
+      `${'x'.repeat(24)}…`,
+    ]);
   });
   it('the yes needs this very version, whole, and its owner must take it', () => {
     const one = act('F1') as never;
