@@ -69,11 +69,24 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
   const elsewhere = decides && question.textElsewhere === true;
   const tooLong = decides && pinned && !isShort(rest);
   const held = elsewhere || tooLong;
-  // The text is looked at once it stands there (`ShownWhole`): a press waits for it.
-  const [shown, setShown] = useState(false);
+  // Every text of the card is looked at once it stands there (`ShownWhole`): a press waits for all of them, and a link that hides its address is shown as code.
+  const [looked, setLooked] = useState<Readonly<Record<string, boolean>>>({});
+  const looks = (key: string) => (whole: boolean) =>
+    setLooked(before => (before[key] === whole ? before : { ...before, [key]: whole }));
+  const prose = (key: string, text: string) => {
+    const drawn = <WorkProse docKey={`question:${id}:${key}`} text={text} />;
+    return decides ? (
+      <ShownWhole onShown={looks(key)} written={text}>
+        {drawn}
+      </ShownWhole>
+    ) : (
+      drawn
+    );
+  };
   // What a ferret said of its task's result is what the owner must read BEFORE a press: never behind "Read all of it".
   const isResultOfTask = agenda.links.tasks.length > 0 && ferretSaysOf(rest) !== undefined;
-  const reading = decides && rest !== '' && !isResultOfTask && !shown;
+  const texts = [agenda.premise.trim(), now, isResultOfTask ? '' : rest].filter(each => each !== '').length;
+  const reading = decides && Object.values(looked).filter(Boolean).length < texts;
 
   const send = (key: string, reply: QuestionReply): void => {
     setBusy(key);
@@ -128,8 +141,8 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
         </h3>
         {/* A result: what the ferret said stands FIRST under the title, before the sentences about it: the buttons stick to the lower edge of a phone. */}
         {isResultOfTask ? <WorkProse docKey={`question:${id}:rest`} text={rest} /> : null}
-        <WorkProse docKey={`question:${id}:why`} text={agenda.premise} />
-        {now === '' ? null : <WorkProse docKey={`question:${id}:now`} text={now} />}
+        {prose('why', agenda.premise)}
+        {now === '' ? null : prose('now', now)}
         {question.howTo === undefined ? null : (
           <WorkProse docKey={`question:${id}:how`} text={`What to do: ${question.howTo}`} />
         )}
@@ -140,9 +153,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           />
         )}
         {rest === '' || isResultOfTask ? null : decides ? (
-          <ShownWhole onShown={setShown} written={rest}>
-            <WorkProse docKey={`question:${id}:rest`} text={rest} />
-          </ShownWhole>
+          prose('rest', rest)
         ) : isToRead || isShort(rest) ? (
           <WorkProse docKey={`question:${id}:rest`} text={rest} />
         ) : (
@@ -156,7 +167,10 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
         {!held ? null : (
           <p className={LINE} data-question-no-yes="">
             {elsewhere
-              ? 'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. Open the task to read it and say yes there.'
+              ? 'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. ' +
+                (onTask
+                  ? 'Open its Design tab to read it and say yes there.'
+                  : 'Open the task to read it and say yes there.')
               : 'This text is too long to read whole in this small view, so there is no yes here. Open the task to read it and say yes there.'}
           </p>
         )}

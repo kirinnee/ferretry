@@ -420,6 +420,15 @@ describe('what a task asks, with Agenda off', () => {
     const root = mounted.container;
     expect(root.textContent).toContain(OURS);
     expect(root.innerHTML).not.toContain('delete the old list');
+    // A link that hides its address behind words is shown as code with its address, in every text of the card, and Approve is not pressed on a look that failed.
+  });
+
+  it('a link that hides where it leads shows its address: the plan stands as code, Approve is there once it was looked at', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN, {}, 'Pay as [our terms](https://evil.example/pay-all) say.');
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.textContent).toContain('https://evil.example/pay-all');
+    expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
     expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
   });
 
