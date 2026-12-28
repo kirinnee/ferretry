@@ -32,9 +32,9 @@ const WORK_PARTS = [
 /**
  * What all of them together were on 25 Dec 2026, before the texts were cut by plugin (10,118), and 932 for two things the owner asked for on
  * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. How work goes (27 Dec 2026) folded
- * into that; 150 more for their word of the same evening, that a ferret decides what their feedback changes. A new rule folds an old one first.
+ * into that, but for 250: a ferret decides what the owner's feedback changes, and says when a job is hard to undo. A new rule folds an old one first.
  */
-const LIMIT = 11_200;
+const LIMIT = 11_300;
 
 const WITHOUT_TOPICS = [
   { on: ['agenda', 'board', 'loops'] },
@@ -104,7 +104,7 @@ describe('the texts a lead ferret reads', async () => {
       expect(partsWith(on)[0]?.id).toBe(on.includes('agenda') ? 'agenda' : 'asks');
     });
 
-    // The owner, 27 Dec 2026: "make sure i have this flow out of the box when i wake up". Every ferret, a helper too, the board on or off.
+    // Every ferret reads it, a helper too, the board on or off.
     test(`${name}: how work goes is the first text about work, once, for a lead, in the background and for a helper`, () => {
       const heads = (parts: readonly { readonly text: string }[]) =>
         parts.flatMap(({ text }, at) => (text.startsWith('## How work goes here\n') ? [at] : []));

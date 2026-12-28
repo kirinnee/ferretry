@@ -31,7 +31,6 @@ describe('the Board instruction', () => {
       expect(BOARD_RULE).toContain(word);
   });
 
-  // The owner, 27 Dec 2026, about the text every ferret gets at its start: "make sure i have this flow out of the box when i wake up".
   test('opens with how work goes: triage first, what is unknown is a Discovery, then Make, Act or Watch; a yes from small on', () => {
     const [head, , first] = BOARD_RULE.split('\n');
     expect(head).toBe('## How work goes here');
@@ -51,8 +50,11 @@ describe('the Board instruction', () => {
   test('gives the command of every step of the flow, and none of the words that went', () => {
     for (const word of [
       '`fy task triage F12 --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<wish, 2-5 words>"`',
+      // The program knows it only from the ferret; without these words such a job is tiny and gets no yes.
+      'Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.',
+      'goes on without, never one of the four. Work nobody asked for: ask first.',
       '`fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`',
-      '`fy task unknown F12 "<question>"`; the work waits.',
+      '`fy task unknown F12 "<question>"`; it waits.',
       '`fy task design F12 --from <folder>`',
       'No answer, nothing next: ask the owner (wider, another way, park, drop).',
     ])
@@ -91,9 +93,8 @@ describe('the Board instruction', () => {
     for (const word of [
       '`fy task new --approval <item>`',
       'add no second one',
-      // The owner, 27 Dec 2026: spec, plans, designs and discovery results "RIGHT as tabs" of the item.
       "It shows the task's discovery, design, spec and plans in tabs by itself: copy none in.",
-      // The same evening: "any feedback will be handed to the ferret, the ferret decides when to update topics, work, spec, and agenda".
+      // What the owner says on an item changes nothing by itself: it reaches the ferret, which decides what it means.
       'The owner speaks to you through the item. You decide what changes: item, spec or task. Keep all true; the item says in one line what changed.',
       'raise no choice, write the spec',
       'A job ends on one item, yours: the result',
