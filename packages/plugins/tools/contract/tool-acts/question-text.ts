@@ -18,7 +18,12 @@ export interface QuestionFacts {
   readonly cluster?: string | undefined;
   /** Something that looked like a secret was hidden in the command or a file shown here. */
   readonly masked?: boolean;
-  readonly files: readonly { readonly name: string; readonly bound: boolean; readonly text?: string }[];
+  readonly files: readonly {
+    readonly name: string;
+    readonly bound: boolean;
+    readonly secret?: boolean;
+    readonly text?: string;
+  }[];
   readonly longer: readonly LongerChoice[] | undefined;
 }
 
@@ -62,8 +67,16 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
   for (const file of facts.files.slice(0, FILE_LINES)) {
     if (!file.bound || file.text === undefined) {
       fileLines.push(
-        `- ${code(clip(file.name, 60))}: its content is not shown (a folder, an address, or too large). This yes is for once only.`,
+        `- ${code(clip(file.name, 60))}: ${file.secret === true ? 'it holds a Secret, so its content is not shown' : 'its content is not shown (a folder, an address, or too large)'}. This yes is for once only.`,
       );
+      continue;
+    }
+    if (file.secret === true) {
+      fileLines.push(
+        `- ${code(clip(file.name, 60))}: it holds a Secret: only its names are shown, every value and note is hidden. A yes counts for the whole real file.`,
+      );
+      if (tabs.length <= FILE_TABS)
+        tabs.push({ name: clip(`What is shown of ${file.name}`, 40), body: block(file.text) });
       continue;
     }
     const all = file.text.split('\n');

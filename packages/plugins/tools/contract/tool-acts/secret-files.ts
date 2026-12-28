@@ -1,138 +1,94 @@
+import { readConfigText } from '@ferretry/std/yaml';
+
 /**
  * A FILE A COMMAND NAMES, AS IT IS SHOWN ON THE AGENDA. The agenda is stored, searched, shown on every device and read by other ferrets, so a
- * Kubernetes Secret in a file never stands there with its values: each value under `data` and `stringData` becomes "(hidden, N characters)",
- * the names stay. The yes is still bound to the whole real text (the caller hashes that, not this). What cannot be taken apart for sure
- * (a Secret inside a List, flow style, a document that does not parse) is not shown at all, and its yes is for once only. The Vault's mask
- * is applied on top by the caller: it knows only what is in the Vault.
+ * Kubernetes Secret in a file is shown by what is KNOWN to be harmless and nothing else: apiVersion, kind, type, the name and namespace, and
+ * the NAMES under data and stringData each with its count of characters. Every value, every note (also the copy of the whole Secret that
+ * `kubectl get -o yaml` leaves in an annotation) and every comment stays out, and the line says how much is hidden. What cannot be taken
+ * apart for sure (a document that does not read, a Secret inside a List, a kind that names a Secret in any other spelling) is not shown at
+ * all, and its yes is for once only. The yes is bound to the whole real text (the caller hashes that, not this). The Vault's mask is applied
+ * on top by the caller: it knows only what is in the Vault. A ConfigMap with a password in it is shown as it is: that is a declared limit.
  */
 
 export type ShownFile = { readonly text: string; readonly changed: boolean } | { readonly hidden: true };
 
-/** `kind: Secret`, `kind: SecretList`, `"kind": "Secret"`, in any spelling of the case. */
-const KIND_SECRET = /["']?\bkind\b["']?\s*:\s*["']?[A-Za-z]*secret[A-Za-z]*["']?/iu;
-const TOP_KIND_SECRET = /^kind\s*:\s*["']?Secret["']?\s*(#.*)?$/u;
-const HIDDEN = (value: string): string => `(hidden, ${[...value].length} characters)`;
+const SECRET_WORD = /secret/iu;
+const SHORT = 100;
+const hiddenWords = (value: unknown): string => `(hidden, ${[...String(value)].length} characters)`;
+const plain = (value: unknown): string => {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
+  const cut = [...text.replace(/[\r\n]+/gu, ' ')].slice(0, SHORT).join('');
+  return /^[A-Za-z0-9._/:@+-]+$/u.test(cut) ? cut : JSON.stringify(cut);
+};
 
-const SENSITIVE_KEYS = new Set(['data', 'stringData']);
+type Verdict =
+  | { readonly kind: 'plain' }
+  | { readonly kind: 'secret'; readonly shown: string }
+  | { readonly kind: 'hidden' };
 
-function hideInJson(value: unknown): { value: unknown; ok: boolean } {
-  if (Array.isArray(value)) {
-    let ok = true;
-    const out = value.map(item => {
-      const inner = hideInJson(item);
-      ok = ok && inner.ok;
-      return inner.value;
-    });
-    return { value: out, ok };
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** What a parsed Secret shows: only what is known to be harmless. */
+function secretSummary(secret: Record<string, unknown>, sourceLines: number): string {
+  const metadata = isRecord(secret.metadata) ? secret.metadata : {};
+  const out: string[] = [];
+  const put = (key: string, value: unknown): void => {
+    if (typeof value === 'string' && value !== '') out.push(`${key}: ${plain(value)}`);
+  };
+  put('apiVersion', secret.apiVersion);
+  out.push('kind: Secret');
+  put('type', secret.type);
+  out.push('metadata:');
+  put('  name', metadata.name);
+  put('  namespace', metadata.namespace);
+  for (const key of ['data', 'stringData'] as const) {
+    const names = secret[key];
+    if (!isRecord(names)) continue;
+    out.push(`${key}:`);
+    for (const [name, value] of Object.entries(names)) out.push(`  ${plain(name)}: ${hiddenWords(value)}`);
   }
-  if (value === null || typeof value !== 'object') return { value, ok: true };
-  const record = value as Record<string, unknown>;
-  const kind = typeof record.kind === 'string' ? record.kind : undefined;
-  if (kind !== undefined && /secret/iu.test(kind)) {
-    // A Secret itself: only a plain `Secret` is taken apart; any other kind that names one (SecretList) is not.
-    if (kind !== 'Secret') return { value: undefined, ok: false };
-    const out: Record<string, unknown> = {};
-    for (const [key, inner] of Object.entries(record)) {
-      if (SENSITIVE_KEYS.has(key) && inner !== null && typeof inner === 'object' && !Array.isArray(inner))
-        out[key] = Object.fromEntries(Object.entries(inner).map(([name, each]) => [name, HIDDEN(String(each))]));
-      else if (SENSITIVE_KEYS.has(key) && inner !== undefined && inner !== null) return { value: undefined, ok: false };
-      else out[key] = inner;
-    }
-    return { value: out, ok: true };
-  }
-  let ok = true;
-  const out: Record<string, unknown> = {};
-  for (const [key, inner] of Object.entries(record)) {
-    const next = hideInJson(inner);
-    ok = ok && next.ok;
-    out[key] = next.value;
-  }
-  return { value: out, ok };
+  out.push(`# The rest is hidden: ${sourceLines} lines of this document are not shown.`);
+  return out.join('\n');
 }
 
-function hideInYamlDocument(lines: readonly string[]): { lines: string[]; ok: boolean } {
-  const top = lines.some(line => TOP_KIND_SECRET.test(line));
-  const nested = lines.some(line => /^\s+(-\s+)?["']?kind["']?\s*:/iu.test(line) && KIND_SECRET.test(line));
-  const any = lines.some(line => KIND_SECRET.test(line));
-  // A kind that names a Secret anywhere but at the top of a plain Secret document: not taken apart.
-  if (nested || (any && !top)) return { lines: [], ok: false };
-  if (!top) return { lines: [...lines], ok: true };
-  const out: string[] = [];
-  let at = 0;
-  while (at < lines.length) {
-    const line = lines[at] as string;
-    const head = /^(data|stringData)\s*:\s*(.*)$/u.exec(line);
-    if (head === null) {
-      out.push(line);
-      at += 1;
-      continue;
-    }
-    // Flow style or a value on the key's own line: not taken apart.
-    if ((head[2] ?? '').replace(/#.*$/u, '').trim() !== '') return { lines: [], ok: false };
-    out.push(line);
-    at += 1;
-    let indent: string | undefined;
-    while (at < lines.length) {
-      const inner = lines[at] as string;
-      if (inner.trim() === '' || inner.trim().startsWith('#')) {
-        out.push(inner);
-        at += 1;
-        continue;
-      }
-      const lead = /^(\s+)\S/u.exec(inner)?.[1];
-      if (lead === undefined) break;
-      indent ??= lead;
-      if (lead.length > indent.length) {
-        // A continuation of a block scalar or a nested value: its words are values too.
-        out.push(`${lead}${HIDDEN(inner.trim())}`);
-        at += 1;
-        continue;
-      }
-      const entry = /^(\s+)([^\s#][^:]*?)\s*:\s*(.*)$/u.exec(inner);
-      if (entry === null) return { lines: [], ok: false };
-      const value = (entry[3] ?? '').replace(/\s+#.*$/u, '').trim();
-      if (value.startsWith('{') || value.startsWith('[')) return { lines: [], ok: false };
-      const block = /^[|>][+-]?[0-9]?$/u.test(value);
-      out.push(`${entry[1]}${entry[2]}: ${block ? value : HIDDEN(value.replace(/^["']|["']$/gu, ''))}`);
-      at += 1;
-    }
+/** One parsed document: a plain text, a Secret that is shown by its summary, or one that cannot be taken apart. */
+function judge(value: unknown, sourceLines: number): Verdict {
+  if (Array.isArray(value)) {
+    for (const item of value) if (judge(item, sourceLines).kind !== 'plain') return { kind: 'hidden' };
+    return { kind: 'plain' };
   }
-  return { lines: out, ok: true };
+  if (!isRecord(value)) return { kind: 'plain' };
+  const { kind } = value;
+  if (kind !== undefined && SECRET_WORD.test(typeof kind === 'string' ? kind : JSON.stringify(kind))) {
+    // Only a plain `Secret` is taken apart; any other spelling of a kind that names one (SecretList, a tag, a list) is not.
+    return kind === 'Secret' ? { kind: 'secret', shown: secretSummary(value, sourceLines) } : { kind: 'hidden' };
+  }
+  // A List (or anything else) that holds a Secret deeper down: not taken apart.
+  for (const inner of Object.values(value)) if (judge(inner, sourceLines).kind !== 'plain') return { kind: 'hidden' };
+  return { kind: 'plain' };
 }
 
 /** The text as it may be shown, or that it may not be shown at all. */
 export function shownFile(text: string): ShownFile {
-  if (!KIND_SECRET.test(text) && !/\bsecret\b/iu.test(text)) return { text, changed: false };
-  const trimmed = text.trimStart();
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return { hidden: true };
-    }
-    const result = hideInJson(parsed);
-    if (!result.ok) return { hidden: true };
-    const out = JSON.stringify(result.value, null, 2);
-    return { text: out, changed: out !== JSON.stringify(parsed, null, 2) };
-  }
-  if (!KIND_SECRET.test(text)) return { text, changed: false };
+  if (!SECRET_WORD.test(text)) return { text, changed: false };
+  // Each document apart: a line that is `---` alone ends one, in YAML and so here.
+  const parts = text.split(/^(---[ \t]*(?:#.*)?)$/mu);
   const out: string[] = [];
-  let doc: string[] = [];
-  const flush = (): boolean => {
-    const result = hideInYamlDocument(doc);
-    if (!result.ok) return false;
-    out.push(...result.lines);
-    doc = [];
-    return true;
-  };
-  for (const line of text.split('\n')) {
-    if (/^---(\s|$)/u.test(line)) {
-      if (!flush()) return { hidden: true };
-      out.push(line);
-    } else doc.push(line);
+  let changed = false;
+  for (const part of parts) {
+    if (/^---[ \t]*(?:#.*)?$/u.test(part) || !SECRET_WORD.test(part)) {
+      out.push(part);
+      continue;
+    }
+    const read = readConfigText(part);
+    if (!read.ok) return { hidden: true };
+    const verdict = judge(read.read.value, part.split('\n').length);
+    if (verdict.kind === 'hidden') return { hidden: true };
+    if (verdict.kind === 'secret') {
+      out.push(`\n${verdict.shown}\n`);
+      changed = true;
+    } else out.push(part);
   }
-  if (!flush()) return { hidden: true };
-  const shown = out.join('\n');
-  return { text: shown, changed: shown !== text };
+  return { text: out.join(''), changed };
 }

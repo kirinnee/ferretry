@@ -9,6 +9,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { longerChoices, longerOf, TOOL_NO, TOOL_ONCE } from '../../../contract/tool-acts/choices.ts';
 import { raiseOf } from '../../../contract/tool-acts/question-text.ts';
+import { shownArgs } from '../../../contract/tool-acts/secret-args.ts';
 import { shownFile } from '../../../contract/tool-acts/secret-files.ts';
 import type { ToolAnswer, ToolQuestion } from './check.ts';
 import { hashOf, type ToolAskBook } from './ask-book.ts';
@@ -77,14 +78,19 @@ export class ToolAsk {
     // What is stored on the agenda is masked first: a secret that stands in the command or in a file is never written there.
     let shown: { args: readonly string[]; files: ToolQuestion['files']; masked: boolean };
     try {
-      const args = await Promise.all(run.args.map(arg => this.deps.mask(arg)));
+      // What looks like a password in the command is hidden first (the Vault's mask knows only what lies in the Vault).
+      const cut = shownArgs(run.args);
+      const args = await Promise.all(cut.args.map(arg => this.deps.mask(arg)));
       // A Secret in a file is shown with its values hidden (or not at all); the yes is bound to the real text, hashed above.
       const cleaned = question.files.map(file => {
         if (!file.bound || file.text === undefined) return { file, changed: false };
         const result = shownFile(file.text);
         return 'hidden' in result
-          ? { file: { name: file.name, bound: false }, changed: true }
-          : { file: { ...file, text: result.text }, changed: result.changed };
+          ? { file: { name: file.name, bound: false, secret: true }, changed: true }
+          : {
+              file: { ...file, text: result.text, ...(result.changed ? { secret: true } : {}) },
+              changed: result.changed,
+            };
       });
       const files = await Promise.all(
         cleaned.map(async ({ file }) =>
@@ -92,7 +98,8 @@ export class ToolAsk {
         ),
       );
       const masked =
-        args.some((arg, at) => arg !== run.args[at]) ||
+        cut.changed ||
+        args.some((arg, at) => arg !== cut.args[at]) ||
         cleaned.some(({ changed }) => changed) ||
         files.some((file, at) => file.text !== cleaned[at]?.file.text);
       shown = { args, files, masked };

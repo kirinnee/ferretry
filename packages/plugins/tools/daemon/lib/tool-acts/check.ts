@@ -24,6 +24,8 @@ export interface CheckedRun {
 export interface FileFact {
   readonly name: string;
   readonly bound: boolean;
+  /** Not shown because it holds a Secret (its yes is bound to its real text all the same). */
+  readonly secret?: boolean;
   readonly text?: string;
   readonly size?: number;
 }

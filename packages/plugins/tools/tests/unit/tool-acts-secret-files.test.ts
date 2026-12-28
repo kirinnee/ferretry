@@ -1,61 +1,115 @@
 import { describe, expect, test } from 'bun:test';
+import { shownArgs } from '../../contract/tool-acts/secret-args.ts';
 import { shownFile } from '../../contract/tool-acts/secret-files.ts';
 
-const shown = (text: string) => shownFile(text);
+const MADE_UP = 'abcxyz';
+const text = (text: string): string => {
+  const result = shownFile(text);
+  if ('hidden' in result) throw new Error('hidden');
+  return result.text;
+};
 
 describe('a file shown on the agenda', () => {
-  test('a file without a Secret is shown as it is', () => {
-    const text = 'apiVersion: v1\nkind: ConfigMap\ndata:\n  colour: green\n';
-    expect(shown(text)).toEqual({ text, changed: false });
-    expect(shown('kind: Pod\nmetadata:\n  name: secretive\n')).toEqual({
-      text: 'kind: Pod\nmetadata:\n  name: secretive\n',
+  test('a file without a Secret is shown as it is; a ConfigMap with a password in it too (a declared limit)', () => {
+    const plain = 'apiVersion: v1\nkind: ConfigMap\ndata:\n  colour: green\n';
+    expect(shownFile(plain)).toEqual({ text: plain, changed: false });
+    const pod = 'kind: Pod\nmetadata:\n  name: secretive\n';
+    expect(shownFile(pod)).toEqual({ text: pod, changed: false });
+    const map = 'kind: ConfigMap\ndata:\n  password: hunter2\n';
+    expect(shownFile(map).changed).toBe(false);
+  });
+
+  test('a Secret shows only what is known to be harmless: its names with their sizes, and says how much is hidden', () => {
+    const shown = text(
+      `apiVersion: v1\nkind: Secret\ntype: Opaque\nmetadata:\n  name: pump\n  namespace: garden\n  annotations:\n    kubectl.kubernetes.io/last-applied-configuration: '{"data":{"token":"${MADE_UP}"}}'\n# was ${MADE_UP}\ndata:\n  token: c2VjcmV0\nstringData:\n  plain: ${MADE_UP}\n`,
+    );
+    expect(shown).not.toContain(MADE_UP);
+    expect(shown).not.toContain('last-applied');
+    expect(shown).toContain('kind: Secret');
+    expect(shown).toContain('name: pump');
+    expect(shown).toContain('token: (hidden, 8 characters)');
+    expect(shown).toContain('plain: (hidden, 6 characters)');
+    expect(shown).toContain('The rest is hidden');
+  });
+
+  test('a quoted key, a comment under data, the kind on the next line and a block scalar leak nothing', () => {
+    for (const source of [
+      `kind: Secret\n"data":\n  token: ${MADE_UP}\n`,
+      `kind: Secret\n'stringData':\n  token: ${MADE_UP}\n`,
+      `kind: Secret\ndata:\n  # was ${MADE_UP}\n  token: aaa\n`,
+      `kind: >-\n  Secret\ndata:\n  token: ${MADE_UP}\n`,
+      `kind: Secret\nstringData:\n  key: |\n    ${MADE_UP}\n    ${MADE_UP}\n`,
+    ]) {
+      const result = shownFile(source);
+      expect(JSON.stringify(result)).not.toContain(MADE_UP);
+    }
+  });
+
+  test('several documents: the Secret is cut down, the rest stays as written', () => {
+    const shown = text(
+      `kind: ConfigMap\ndata:\n  a: b\n---\nkind: Secret\ndata:\n  token: ${MADE_UP}\n---\nkind: Pod\n`,
+    );
+    expect(shown).toContain('kind: ConfigMap\ndata:\n  a: b\n');
+    expect(shown).toContain('kind: Pod');
+    expect(shown).not.toContain(MADE_UP);
+  });
+
+  test('a List with a Secret, a SecretList, a tag, another spelling of the kind and a text that does not read are not shown at all', () => {
+    for (const source of [
+      `kind: List\nitems:\n  - kind: Secret\n    data:\n      a: ${MADE_UP}\n`,
+      'kind: SecretList\nitems: []\n',
+      `kind: !!str Secret\ndata:\n  a: ${MADE_UP}\n`,
+      `{"kind":"List","items":[{"kind":"SecretList"}]}`,
+      `{not json, kind: Secret ${MADE_UP}`,
+      `kind: secret\ndata:\n  a: ${MADE_UP}\n`,
+    ])
+      expect(shownFile(source)).toEqual({ hidden: true });
+  });
+
+  test('JSON: a Secret at the top and inside a List', () => {
+    const top = text(`{"kind":"Secret","metadata":{"name":"p"},"data":{"a":"${MADE_UP}"}}`);
+    expect(top).not.toContain(MADE_UP);
+    expect(top).toContain('a: (hidden, 6 characters)');
+    expect(shownFile(`{"kind":"List","items":[{"kind":"Secret","stringData":{"a":"${MADE_UP}"}}]}`)).toEqual({
+      hidden: true,
+    });
+  });
+});
+
+describe('a command shown on the agenda', () => {
+  const shown = (...args: string[]) => shownArgs(args);
+
+  test('the value of a literal, a password, a token and an env pair is hidden, the names stay', () => {
+    expect(shown('create', 'secret', 'generic', 'x', `--from-literal=password=${MADE_UP}`)).toEqual({
+      args: ['create', 'secret', 'generic', 'x', '--from-literal=password=(hidden, 6 characters)'],
+      changed: true,
+    });
+    expect(
+      shown('create', 'secret', 'docker-registry', 'x', `--docker-password=${MADE_UP}`).args.join(' '),
+    ).not.toContain(MADE_UP);
+    expect(shown('x', '--token', MADE_UP).args).toEqual(['x', '--token', '(hidden, 6 characters)']);
+    expect(shown('run', 'p', `--env=PASSWORD=${MADE_UP}`).args.join(' ')).not.toContain(MADE_UP);
+    expect(shown('run', 'p', '--env', `PASSWORD=${MADE_UP}`).args.join(' ')).not.toContain(MADE_UP);
+    expect(shown('set', 'env', 'deploy/x', `PASSWORD=${MADE_UP}`).args.join(' ')).not.toContain(MADE_UP);
+  });
+
+  test('a patch is hidden when the command names a secret, and left alone when it does not', () => {
+    const secret = shown('patch', 'secret', 'a', '-p', `{"stringData":{"k":"${MADE_UP}"}}`);
+    expect(secret.args.join(' ')).not.toContain(MADE_UP);
+    expect(shown('patch', 'secret', 'a', `--patch={"stringData":{"k":"${MADE_UP}"}}`).args.join(' ')).not.toContain(
+      MADE_UP,
+    );
+    expect(shown('patch', 'secret', 'a', `-p{"x":"${MADE_UP}"}`).args.join(' ')).not.toContain(MADE_UP);
+    expect(shown('patch', 'deploy', 'a', '-p', '{"spec":{"replicas":2}}')).toEqual({
+      args: ['patch', 'deploy', 'a', '-p', '{"spec":{"replicas":2}}'],
       changed: false,
     });
   });
 
-  test('a Secret keeps its names and hides every value under data and stringData', () => {
-    const result = shown(
-      'apiVersion: v1\nkind: Secret\nmetadata:\n  name: pump\ndata:\n  token: c2VjcmV0\n  other: "abc"\nstringData:\n  plain: hunter2\n',
-    );
-    expect(result).toEqual({
-      changed: true,
-      text: 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: pump\ndata:\n  token: (hidden, 8 characters)\n  other: (hidden, 3 characters)\nstringData:\n  plain: (hidden, 7 characters)\n',
+  test('a command with nothing of the kind is as it was', () => {
+    expect(shown('scale', 'deploy/pump', '--replicas=2')).toEqual({
+      args: ['scale', 'deploy/pump', '--replicas=2'],
+      changed: false,
     });
-  });
-
-  test('several documents: the Secret is hidden, the rest stays', () => {
-    const result = shown(
-      'kind: ConfigMap\ndata:\n  a: b\n---\nkind: Secret\ndata:\n  token: c2VjcmV0\n---\nkind: Pod\n',
-    );
-    expect('text' in result && result.text).toBe(
-      'kind: ConfigMap\ndata:\n  a: b\n---\nkind: Secret\ndata:\n  token: (hidden, 8 characters)\n---\nkind: Pod\n',
-    );
-  });
-
-  test('a block scalar value is hidden whole', () => {
-    const result = shown('kind: Secret\nstringData:\n  key: |\n    line one\n    line two\n');
-    expect('text' in result && result.text).toBe(
-      'kind: Secret\nstringData:\n  key: |\n    (hidden, 8 characters)\n    (hidden, 8 characters)\n',
-    );
-  });
-
-  test('a List with a Secret in it, flow style and a SecretList are not shown at all', () => {
-    expect(shown('kind: List\nitems:\n  - kind: Secret\n    data:\n      a: Yg==\n')).toEqual({ hidden: true });
-    expect(shown('kind: Secret\ndata: {a: Yg==}\n')).toEqual({ hidden: true });
-    expect(shown('kind: SecretList\nitems: []\n')).toEqual({ hidden: true });
-    expect(shown('{"kind":"List","items":[{"kind":"SecretList"}]}')).toEqual({ hidden: true });
-    expect(shown('{not json, kind: Secret')).toEqual({ hidden: true });
-  });
-
-  test('JSON: a Secret is hidden at the top and inside a List', () => {
-    const top = shown('{"kind":"Secret","metadata":{"name":"p"},"data":{"a":"Yg=="}}');
-    expect('text' in top && JSON.parse(top.text)).toEqual({
-      kind: 'Secret',
-      metadata: { name: 'p' },
-      data: { a: '(hidden, 4 characters)' },
-    });
-    const list = shown('{"kind":"List","items":[{"kind":"Secret","stringData":{"a":"xyz"}},{"kind":"Pod"}]}');
-    expect('text' in list && JSON.parse(list.text).items[0].stringData.a).toBe('(hidden, 3 characters)');
-    expect('text' in list && JSON.parse(list.text).items[1]).toEqual({ kind: 'Pod' });
   });
 });
