@@ -108,7 +108,7 @@ describe('the agenda number, one press', () => {
     expect(window.location.pathname, 'the item stays open: nothing else moves').toBe(where);
     expect(root.querySelector('[data-agenda-drawer]'), 'no list springs open').toBeNull();
     expect(root.querySelector('[data-agenda-line]')?.getAttribute('aria-label'), 'only the number changes').toContain(
-      '2 need you',
+      '2 wait for you',
     );
   });
 });
