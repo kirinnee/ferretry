@@ -18,6 +18,9 @@ kinds:
 | `archiveAfter` | How long after a thing ended it leaves memory (it stays on disk and readable). `1h`–`365d`, or `off`.                                                               |
 | `deleteAfter`  | How long after it ended an ARCHIVED thing is deleted from disk (counted from when it ended, not from when it was archived). Default `off`: nothing is ever deleted. |
 
+**`deleteAfter` deletes no ferret yet**: `fy purge` does. The setting never worked for ferrets, so it starts only with a warning to the
+owner first (a piece of its own); the question its edit asks says so.
+
 A kind with no entry keeps its default; a kind nobody offers is ignored. `deleteAfter` must be longer than `archiveAfter`.
 An edit that turns `deleteAfter` on or shortens it **loosens** (it destroys data), so it is held for the owner; an
 `archiveAfter` edit hides and never destroys, so it is never held. A broken file keeps its last good version in effect.

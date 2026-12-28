@@ -99,6 +99,13 @@ export const RETENTION_DEFAULTS: Readonly<Record<string, { archiveAfter: Retenti
 /** What a deleted ferret leaves behind, said wherever a person deletes one: a harness keeps its own record of the talk. */
 export const FERRET_TALK_STAYS = "What was said stays on this computer in the agent's own files.";
 
+/**
+ * Kinds that `deleteAfter` does not delete yet; `fy purge` does. For ferrets the setting never worked, so what is due may have piled up
+ * for a long time: it starts only with a warning to the owner and time to switch it off.
+ */
+const BY_HAND_ONLY: ReadonlySet<string> = new Set(['ferret']);
+const NOT_BY_ITSELF = 'This does not run yet: for now a ferret is deleted only by hand.';
+
 /** A kind nobody listed in {@link RETENTION_DEFAULTS} is never touched until the owner names it. */
 const UNLISTED = { archiveAfter: 'off', deleteAfter: 'off' } as const;
 
@@ -112,11 +119,11 @@ export function ruleOf(
   return { archiveAfter: own?.archiveAfter ?? base.archiveAfter, deleteAfter: own?.deleteAfter ?? base.deleteAfter };
 }
 
-/** The rule as durations, for the runner. */
+/** The rule as durations, for the runner. A kind that is deleted only by hand has no `deleteAfter` here, whatever the file says. */
 export function retentionRule(file: Pick<RetentionYaml, 'kinds'> | undefined, kind: string): RetentionRule {
   const rule = ruleOf(file, kind);
   const archiveAfter = ageDuration(rule.archiveAfter);
-  const deleteAfter = ageDuration(rule.deleteAfter);
+  const deleteAfter = BY_HAND_ONLY.has(kind) ? undefined : ageDuration(rule.deleteAfter);
   return {
     ...(archiveAfter === undefined ? {} : { archiveAfter }),
     ...(deleteAfter === undefined ? {} : { deleteAfter }),
@@ -136,12 +143,17 @@ export function retentionLoosens(
     const was = ageDuration(ruleOf(before, kind).deleteAfter);
     const now = ageDuration(ruleOf(after, kind).deleteAfter);
     if (now === undefined) return [];
-    const stays = kind === 'ferret' ? `. ${FERRET_TALK_STAYS}` : '';
+    if (BY_HAND_ONLY.has(kind))
+      return was === undefined || (now as number) < (was as number)
+        ? [
+            `sets when archived ${kind} items are deleted: ${ruleOf(after, kind).deleteAfter} after they ended. ${NOT_BY_ITSELF} ${FERRET_TALK_STAYS}`,
+          ]
+        : [];
     if (was === undefined)
-      return [`starts deleting archived ${kind} items ${ruleOf(after, kind).deleteAfter} after they ended${stays}`];
+      return [`starts deleting archived ${kind} items ${ruleOf(after, kind).deleteAfter} after they ended`];
     return (now as number) < (was as number)
       ? [
-          `deletes archived ${kind} items sooner (${ruleOf(before, kind).deleteAfter} -> ${ruleOf(after, kind).deleteAfter})${stays}`,
+          `deletes archived ${kind} items sooner (${ruleOf(before, kind).deleteAfter} -> ${ruleOf(after, kind).deleteAfter})`,
         ]
       : [];
   });
