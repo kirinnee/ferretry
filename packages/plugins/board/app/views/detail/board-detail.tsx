@@ -140,7 +140,9 @@ export function BoardDetail(props: BoardDetailProps) {
   const known = useMemo(() => props.siblings.map(sibling => sibling.task), [props.siblings]);
   const ref = parseTaskRef(taskId);
   const label = ref.ok ? formatTaskRef(ref.value) : taskId;
-  const quoted = useQuoteSource(ref.ok ? { daemon: machine.connection.daemonId, token: label } : undefined);
+  // The SHELL's id for this machine: the message box is registered under it, the board's own "this" names no machine there.
+  const daemon = useViewPlace()?.daemon;
+  const quoted = useQuoteSource(ref.ok && daemon !== undefined ? { daemon, token: label } : undefined);
   return (
     <div className="fy-board-detail__scrim" data-mode={inline ? 'inline' : phone ? 'page' : 'drawer'}>
       {inline ? null : <div aria-hidden="true" className="fy-board-detail__backdrop" onClick={onClose} />}

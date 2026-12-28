@@ -451,12 +451,16 @@ function validCodeReference(reference: CodeReference): boolean {
   );
 }
 
+const FILE_PATH = new RegExp(`^${FILE_PATH_BODY}$`, 'u');
+
 function validPullReference(reference: PullReference): boolean {
   if (!PULL_REPO.test(reference.repo) || /\/\.{1,2}$/u.test(reference.repo)) return false;
   if (!Number.isSafeInteger(reference.number) || reference.number < 1 || reference.number > 999_999_999) return false;
   const { path, line, endLine, old } = reference;
   if (path === undefined) return line === undefined && endLine === undefined && old === undefined;
   if (old !== undefined && line === undefined) return false;
+  // A name with a space or a bracket would be read back as another file.
+  if (!FILE_PATH.test(path)) return false;
   return validCodeReference({
     path,
     ...(line === undefined ? {} : { line }),

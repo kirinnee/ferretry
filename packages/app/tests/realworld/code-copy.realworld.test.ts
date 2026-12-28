@@ -4,6 +4,8 @@
  * Set FY_CODE_SHOTS_DIR to keep pictures. Made-up words only.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
@@ -11,6 +13,14 @@ const scene = visualScene({
   entry: new URL('../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
   shots: 'CODE',
 });
+
+/** Durian's own sheet, which only the Vite build makes: with it the block looks as it does in the app. It goes FIRST, as there. */
+const durianCss = async (): Promise<string> => {
+  const plugin = createRequire(new URL('../../../plugins/conversation/package.json', import.meta.url));
+  const root = dirname(plugin.resolve('durian-hypermedia/package.json'));
+  const { buildCss } = (await import(join(root, 'scripts/build-css.ts'))) as { buildCss: () => string };
+  return buildCss();
+};
 
 const CODE =
   'export const expired = (savedAt: number, now: number): boolean =>\n  now - savedAt > EIGHT_HOURS_IN_MILLISECONDS; // both in ms';
@@ -31,6 +41,14 @@ describe('Copy on a block of code', () => {
               await run.goto(`${place.path}theme=watercolour-${scheme}&style=paint&palette=watercolour&mode=${scheme}`);
               const button = page.locator('.code-block > .fy-code-copy');
               await button.waitFor({ state: 'attached', timeout: 60_000 });
+              await page.evaluate(
+                css => {
+                  const sheet = document.createElement('style');
+                  sheet.textContent = css;
+                  document.head.prepend(sheet);
+                },
+                await durianCss(),
+              );
               await button.scrollIntoViewIfNeeded();
               await settled(page, { within: 30_000 });
               const shows = () => button.evaluate(node => Number(getComputedStyle(node).opacity));

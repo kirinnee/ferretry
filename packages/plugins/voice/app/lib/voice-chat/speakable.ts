@@ -349,6 +349,8 @@ const spokenReference = (reference: Reference): string => {
       return `skill ${reference.name}`;
     case 'file':
       return basename(reference.path);
+    case 'pull':
+      return `pull request ${String(reference.number)}${reference.path === undefined ? '' : `, ${basename(reference.path)}`}`;
   }
 };
 
