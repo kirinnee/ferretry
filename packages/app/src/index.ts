@@ -257,7 +257,9 @@ export { usePanelIntent } from './shell/panel-intent.ts';
 export {
   announcePanelReveal,
   type PanelRevealEvent,
+  showTaskHere,
   showTopicHere,
+  taskBesideAddress,
   topicAddress,
   usePanelRevealMark,
 } from './shell/panel-reveal.ts';
