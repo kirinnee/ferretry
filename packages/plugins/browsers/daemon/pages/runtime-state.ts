@@ -32,6 +32,8 @@ export interface Viewer {
    * another layout than the page has now is not dropped (that would leave the button down): it is sent here, never somewhere else.
    */
   heldPointer?: { readonly x: number; readonly y: number } | undefined;
+  /** The time between pictures this screen wishes its page's cast to keep, once its stream said (`pictureMode`); carried to the next page it moves to. */
+  castMs?: number | undefined;
 }
 
 /** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */
