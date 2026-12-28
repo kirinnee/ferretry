@@ -34,11 +34,28 @@
   --lines: 3;
   padding: 8px 12px 9px;
 }
+.kt-seg-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 2px;
+}
+.kt-seg-card__note {
+  overflow-x: clip;
+  min-width: 0;
+  flex: 1 1 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .kt-seg-card__label {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
-  margin: 0 0 2px;
+  margin: 0;
   color: color-mix(in srgb, var(--seg) 70%, var(--fg));
   font-family: var(--font-ui);
   font-size: 12px;
@@ -65,15 +82,13 @@
 .kt-seg-card .kt-seg-card__words :is(p, ul, ol, blockquote):last-child {
   margin-block-end: 0;
 }
+/* A short card counts lines, so its paragraphs and list rows stand without air between them: the cut falls between two lines, not through one. */
+.kt-seg-card .kt-seg-card__fold:not([data-open]) :is(p, ul, ol, li, blockquote) {
+  margin-block: 0;
+}
 .kt-seg-card__fold:not([data-open]) {
   max-height: calc(var(--lines) * 1.45em);
   overflow: hidden;
-}
-.kt-seg-card__fold[data-long] {
-  /* theme-literal-ok: an alpha mask — only the opacity of #000 matters, never its hue */
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 0.9em), transparent 100%);
-  /* theme-literal-ok: an alpha mask — only the opacity of #000 matters, never its hue */
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 0.9em), transparent 100%);
 }
 .kt-seg-card__more {
   min-height: 28px;
@@ -84,11 +99,30 @@
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+  text-align: start;
   cursor: pointer;
 }
+/* A finger gets its 44 px as a clear area over the small button, so the card stays as short as it is for a mouse. */
 @media (pointer: coarse) {
-  .kt-seg-card__more {
-    min-height: 44px;
+  :root .kt-seg-card__note button {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  .kt-seg-card__note button::after {
+    position: absolute;
+    inset: -14px -8px;
+    content: '';
+  }
+  :root .kt-seg-card__more {
+    position: relative;
+    min-width: 0;
+    min-height: 28px;
+  }
+  .kt-seg-card__more::after {
+    position: absolute;
+    inset: -8px -12px;
+    content: '';
   }
 }
 @container (min-width: 640px) {

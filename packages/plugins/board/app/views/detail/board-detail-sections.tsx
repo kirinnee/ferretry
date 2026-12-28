@@ -140,42 +140,52 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
   );
 }
 
-type Prose = (text: string) => ReactNode;
-
-export function AskSection({
+/** Who asked, when, and the chat it was said in: one quiet line. */
+export function AskOrigin({
   task,
   names,
   now,
   onOpenSession,
-  renderProse = taskProse,
 }: {
   readonly task: TaskView;
   readonly names: FerretNames;
   readonly now: number;
   readonly onOpenSession: (sessionId: string) => void;
-  readonly renderProse?: ProseRenderer;
 }) {
   const origin = askOrigin(task, names, ageLabel(task.createdAt, now));
   return (
+    <span data-kind="ask-origin">
+      from {origin.who}
+      {origin.via === null ? null : ` via ${origin.via}`}
+      {origin.age === null ? null : ` · ${origin.age}`}
+      {origin.sessionId === null ? null : (
+        <>
+          {' · '}
+          <button
+            className="fy-board-detail__link"
+            onClick={() => onOpenSession(origin.sessionId as string)}
+            type="button"
+          >
+            {origin.chat}
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
+export function AskSection({
+  task,
+  names,
+  renderProse = taskProse,
+}: {
+  readonly task: TaskView;
+  readonly names: FerretNames;
+  readonly renderProse?: ProseRenderer;
+}) {
+  return (
     <>
       <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text))}</blockquote>
-      <p className="fy-board-detail__quiet" data-kind="ask-origin">
-        from {origin.who}
-        {origin.via === null ? null : ` via ${origin.via}`}
-        {origin.age === null ? null : ` · ${origin.age}`}
-        {origin.sessionId === null ? null : (
-          <>
-            {' · '}
-            <button
-              className="fy-board-detail__link"
-              onClick={() => onOpenSession(origin.sessionId as string)}
-              type="button"
-            >
-              {origin.chat}
-            </button>
-          </>
-        )}
-      </p>
       {task.clarifications.length === 0 ? null : (
         <ul className="fy-board-detail__list" data-kind="clarifications">
           {task.clarifications.map(clarification => (

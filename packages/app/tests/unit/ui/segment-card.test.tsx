@@ -34,6 +34,19 @@ const show = async (short?: boolean): Promise<HTMLElement> => {
 };
 
 describe('a small named card', () => {
+  it('has a quiet word beside its label only when one is given, outside the name a screen reader says', async () => {
+    expect((await show()).querySelector('.kt-seg-card__note')).toBeNull();
+    await view?.unmount();
+    view = await mount(
+      <SegmentCard label="Ask" note={<span>from you</span>} segment="wanted">
+        <p>Tea needs hot water.</p>
+      </SegmentCard>,
+    );
+    const root = view.container as HTMLElement;
+    expect(root.querySelector('.kt-seg-card__note')?.textContent).toBe('from you');
+    expect(root.querySelector('h3')?.textContent).toBe('Ask');
+  });
+
   it('is a section named by its label, in the colour role of its segment, with the sign hidden from a screen reader', async () => {
     const root = await show();
     const card = root.querySelector('section');

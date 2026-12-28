@@ -12,6 +12,8 @@ export interface SegmentCardProps {
   /** Whose colour and sign it wears. */
   readonly segment: SegmentId;
   readonly label: string;
+  /** A quiet word beside the label, always whole on its one line: who said it, when. */
+  readonly note?: ReactNode;
   /** Only its first lines, the rest behind "More"; absent: all of its words. */
   readonly short?: boolean;
   readonly children: ReactNode;
@@ -61,15 +63,18 @@ function Folded({ label, children }: { readonly label: string; readonly children
   );
 }
 
-export function SegmentCard({ segment, label, short = false, children }: SegmentCardProps): ReactNode {
+export function SegmentCard({ segment, label, note, short = false, children }: SegmentCardProps): ReactNode {
   const name = useId();
   return (
     <section aria-labelledby={name} className="kt-seg-card" data-seg={segment}>
       <div className="kt-seg-card__box">
-        <h3 className="kt-seg-card__label" id={name}>
-          <SegmentSign segment={segmentById(segment)} />
-          {label}
-        </h3>
+        <div className="kt-seg-card__head">
+          <h3 className="kt-seg-card__label" id={name}>
+            <SegmentSign segment={segmentById(segment)} />
+            {label}
+          </h3>
+          {note === undefined ? null : <div className="kt-seg-card__note">{note}</div>}
+        </div>
         <div className="kt-seg-card__words">{short ? <Folded label={label}>{children}</Folded> : children}</div>
       </div>
     </section>
