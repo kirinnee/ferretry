@@ -88,13 +88,14 @@ describe('a changed picture', () => {
     expect(given.toSorted()).toEqual(['blob:made-up/1', 'blob:made-up/2']);
   });
 
-  test('stands new first where there is no room, and one side alone where the file has only one', async () => {
+  test('stands Before first also where there is no room, and one side alone where the file has only one', async () => {
     view = await mount(
       <PictureSides after="a.svg" before="a.svg" read={sides({ old: boat, new: boat }).read} split={false} />,
     );
     expect(
       [...view.container.querySelectorAll('[data-picture-side]')].map(each => each.getAttribute('data-picture-side')),
-    ).toEqual(['new', 'old']);
+    ).toEqual(['old', 'new']);
+    expect(view.container.querySelector('[data-picture-diff]')?.getAttribute('data-picture-diff')).toBe('stacked');
     await view.unmount();
     const { read, asked } = sides({ new: boat });
     view = await mount(<PictureSides after="a.svg" before={undefined} read={read} split />);

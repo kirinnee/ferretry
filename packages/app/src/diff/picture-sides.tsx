@@ -152,7 +152,7 @@ function Side({
 }
 
 /**
- * A changed PICTURE, before and after beside each other (one under the other where there is no room, the new one first), read only when it comes
+ * A changed PICTURE, before and after beside each other (one under the other where there is no room), read only when it comes
  * near the screen. `before` and `after` are the names it had on each side; one it has none on is left out.
  */
 export function PictureSides({
@@ -175,14 +175,14 @@ export function PictureSides({
   const one = (side: PictureSide, path: string | undefined) =>
     path === undefined ? null : <Side foot={foot} key={side} near={near} path={path} read={read} side={side} />;
   const beside = split && before !== undefined && after !== undefined;
-  const [old, now] = [one('old', before), one('new', after)];
   return (
     <div
       className={beside ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}
       data-picture-diff={beside ? 'split' : 'stacked'}
       ref={box}
     >
-      {beside ? [old, now] : [now, old]}
+      {one('old', before)}
+      {one('new', after)}
     </div>
   );
 }
