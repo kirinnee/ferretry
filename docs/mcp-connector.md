@@ -447,9 +447,9 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
   and links), **Replies** (what the owner said in the rounds before), **Context**, **Where we are now**, then each section of a long form and
   **every tab**. A tab that shows a page of the topic or of a task says where that page stands. The `need` is the question in `list_attention`
   too, which reads each item it lists the same way, a few at a time; one that cannot be read keeps its line and says so. A line gives the
-  options' labels alone, so where what is written about one says money, something deleted or public (`saysHeavy` in Asks, the rule the app's
-  chat goes by) it ends with "Read it whole first: an answer has a consequence." and names no version. The
-  whole read gives a **mark** behind the options (made of the version and of the options' words as they were read out, never kept);
+  options' labels alone, so where what it does not say (an option's detail, what happens after the answer, a question that is cut there) says
+  money, something deleted or public (`saysHeavy` in Asks, the rule the app's chat goes by) it ends with "Read it whole first: an answer has a consequence." and names no version. The
+  whole read gives a **mark** behind all of that (made of the version and of those words as they were read out, never kept);
   `answer_attention` refuses such an item without the mark of the item as it is now, names neither, and sends nothing. A snooze needs none.
 - **Output** (Markdown-ish text, an item's own Markdown kept exactly as written, so a table stays a table): a heading
   `^A12 — Title — from Lizzette`, the list of sections, then each section under `## Name`. For an item from before:
@@ -559,7 +559,7 @@ Hides one open agenda item until a time and lists it again afterwards — the da
   step), anything else in the owner's words. A form is filled in in the app. **What is answered only in the app stays so**: over the MCP
   server an item takes a reply, a snooze included, only where a ferret asks for itself. A Request, a question whose yes gives a right, a held
   setting and whatever a part of the program asks are refused with "Answer this one in the Ferretry app.", by the daemon, and by the tool
-  before it sends anything (one rule, `answeredInChat` in Asks' `right-questions.ts`). A typed confirmation is never sent. The answer to a choice says back what was picked and what is written about it.
+  before it sends anything (one rule, `answeredInChat` in Asks' `right-questions.ts`). A typed confirmation is never sent. The answer to a choice says back what was picked and what it means, or what happens now.
 - **An answer is for the question that was read out.** `list_attention` and `get_attention` mark a question a ferret has
   revised ("revised: say version N"), and `answer_attention` takes that `version`: an answer that names none, or an older one,
   for a revised question is refused with the question as it is now, and nothing is sent. A spoken choice never matches a

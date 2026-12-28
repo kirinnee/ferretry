@@ -49,7 +49,7 @@ const posted = async (path: string, body: object): Promise<string> => {
   return (JSON.parse(sent.text) as { id: string }).id;
 };
 /** A choice it asks for itself. */
-const raised = async (low: object = {}): Promise<string> => {
+const raised = async (low: object = {}, after = 'I build it so.'): Promise<string> => {
   const title = NAMES[made++] ?? '';
   return await posted('/v1/agendas', {
     item: {
@@ -64,7 +64,7 @@ const raised = async (low: object = {}): Promise<string> => {
       options: [{ label: 'Low', ...low }, { label: 'High' }],
       recommended: 'Low',
       why: 'It is the calm one.',
-      after: 'I build it so.',
+      after,
     },
   });
 };
@@ -182,23 +182,30 @@ describe('over the MCP server', () => {
     expect(await read(second)).toMatchObject({ state: 'answered', closedAs: 'answered' });
   }, 60_000);
 
-  test('an answer with a consequence is not given from the list: its whole read gives the mark it needs', async () => {
-    const id = await raised({ detail: 'Deletes the old plan for good.' });
-    const line = (await mcp.call('list_attention')).text.split('\n').find(each => each.startsWith(`^${id} — `)) ?? '';
-    expect(line).toEndWith('Read it whole first: an answer has a consequence.');
-    const before = await read(id);
-    for (const guess of [{}, { version: 1 }, { mark: `${id}.v1` }])
-      expect(await mcp.call('answer_attention', { item: id, answer: 'Low', ...guess })).toEqual({
-        text: 'Read it whole first: an answer has a consequence.',
-        isError: true,
-      });
-    expect(await read(id)).toEqual(before);
-    const whole = (await mcp.call('get_attention', { item: id })).text;
-    expect(whole).toContain('- Low — Deletes the old plan for good.');
-    const mark = /Give this mark with it: ([0-9a-f]{12})$/mu.exec(whole)?.[1];
-    const taken = await mcp.call('answer_attention', { item: id, answer: 'Low', mark });
-    expect(taken.isError, taken.text).toBe(false);
-    expect(taken.text).toEndWith(': Low — Deletes the old plan for good.');
-    expect(await read(id)).toMatchObject({ state: 'answered', closedAs: 'answered' });
-  }, 60_000);
+  test.each([
+    ['its detail', { detail: 'Deletes the old plan for good.' }, undefined, 'Deletes the old plan for good.'],
+    ['what happens after', {}, 'On a yes I delete the old plan for good.', 'On a yes I delete the old plan for good.'],
+  ] as const)(
+    'a consequence in %s is not answered from the list: its whole read gives the mark it needs',
+    async (_name, low, after, said) => {
+      const id = await raised(low, after);
+      const line = (await mcp.call('list_attention')).text.split('\n').find(each => each.startsWith(`^${id} — `)) ?? '';
+      expect(line).toEndWith('Read it whole first: an answer has a consequence.');
+      const before = await read(id);
+      for (const guess of [{}, { version: 1 }, { mark: `${id}.v1` }])
+        expect(await mcp.call('answer_attention', { item: id, answer: 'Low', ...guess })).toEqual({
+          text: 'Read it whole first: an answer has a consequence.',
+          isError: true,
+        });
+      expect(await read(id)).toEqual(before);
+      const whole = (await mcp.call('get_attention', { item: id })).text;
+      expect(whole).toContain(said);
+      const mark = /Give this mark with it: ([0-9a-f]{12})$/mu.exec(whole)?.[1];
+      const taken = await mcp.call('answer_attention', { item: id, answer: 'Low', mark });
+      expect(taken.isError, taken.text).toBe(false);
+      expect(taken.text).toEndWith(`: Low — ${said}`);
+      expect(await read(id)).toMatchObject({ state: 'answered', closedAs: 'answered' });
+    },
+    60_000,
+  );
 });

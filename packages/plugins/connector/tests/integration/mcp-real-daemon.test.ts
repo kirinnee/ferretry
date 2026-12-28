@@ -142,7 +142,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       need: 'Read the notes once.',
       tabs: 'not-needed',
       steps: [{ id: 'read', text: 'Read the notes' }],
-      after: 'I send the release out.',
+      after: 'I send them to the team.',
     });
     expect(note.code, note.err).toBe(0);
 

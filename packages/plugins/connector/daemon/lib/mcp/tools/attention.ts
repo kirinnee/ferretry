@@ -513,12 +513,14 @@ async function answerWhole(
       throw await changedWhole(env, target, byId, await env.gateway.wholeAgenda(item.id));
     throw error instanceof ToolFailure ? error.aimedAt(sessionId) : error;
   }
-  // What was picked is said with what it means: whoever answered from the list heard its label alone.
+  // What was picked is said with what it means, or else with what happens now: whoever answered from the list heard its label alone.
   const picked = shaped.picked === undefined ? undefined : read.options[shaped.picked];
   const said =
-    picked === undefined
-      ? '.'
-      : `: ${oneLine(picked.label)}${picked.detail === undefined ? '' : ` — ${oneLine(picked.detail)}`}`;
+    picked !== undefined
+      ? `: ${oneLine(picked.label)} — ${oneLine(picked.detail ?? read.after)}`
+      : read.heavy
+        ? `: ${oneLine(read.after)}`
+        : '.';
   return { text: `Answered ${item.id} from ${askerOf(item, byId)}${said}`, sessionId };
 }
 

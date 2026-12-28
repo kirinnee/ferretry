@@ -24,6 +24,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers } from '../../lib/ask-answer.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
+import { itemPageOf } from '../../lib/item-page.ts';
 import { plainAnswers } from '../../lib/plain-answers.ts';
 import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
 import { roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
@@ -163,7 +164,12 @@ function Answers({
     (away && !sending) ||
     (agenda && (ready === undefined || !roundIsOpen(ready))) ||
     !answeredInChat(shown) ||
-    saysHeavy(choices.map(choice => choice.detail)) ||
+    // Everything written about an answer that is not said here: what it means, the question itself, and what happens after it.
+    saysHeavy([
+      ...choices.map(choice => choice.detail),
+      ready === undefined ? undefined : itemPageOf(ready)?.need,
+      ready?.agenda.rounds.at(-1)?.after,
+    ]) ||
     !plainAnswers({
       subject: shown,
       type: shown.type,

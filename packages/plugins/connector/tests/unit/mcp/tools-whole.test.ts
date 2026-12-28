@@ -180,6 +180,7 @@ describe('answering an item of the new form', () => {
     should(posts(r)[0]?.call.requestId).match(/^req-\d+$/u);
   });
 
+  const TIDY = { ...REGION, recommended: 'Leave it' };
   const tidy = (detail: string, etag = 'A12.v1') =>
     wholeItem(
       { ...REGION, options: [{ label: 'Tidy up', detail }, { label: 'Leave it' }], recommended: 'Leave it' },
@@ -213,7 +214,8 @@ describe('answering an item of the new form', () => {
       const { text } = await ask(r, 'get_attention', { item: 'A12' });
       const mark = markIn(text);
       should(mark).not.equal('');
-      should(text.indexOf(`- Tidy up — ${GONE}`)).be.within(1, text.indexOf(mark));
+      for (const before of [`- Tidy up — ${GONE}`, 'After the answer: I set the relay up there.'])
+        should(text.indexOf(before)).be.within(1, text.indexOf(mark));
       should(await ask(r, 'answer_attention', { item: 'A12', answer: 'Tidy up', mark })).eql({
         text: `Answered A12 from Lizzette: Tidy up — ${GONE}`,
         isError: false,
@@ -224,7 +226,11 @@ describe('answering an item of the new form', () => {
 
   it('…and a mark of older words is refused: another version, or another detail', async () => {
     const mark = markIn((await ask(world(tidy(GONE)), 'get_attention', { item: 'A12' })).text);
-    for (const now of [tidy(GONE, 'A12.v2'), tidy('Deletes every branch.')]) {
+    for (const now of [
+      tidy(GONE, 'A12.v2'),
+      tidy('Deletes every branch.'),
+      wholeItem({ ...TIDY, options: [{ label: 'Tidy up', detail: GONE }, { label: 'Leave it' }], after: 'I do more.' }),
+    ]) {
       const r = taking(now);
       should(await ask(r, 'answer_attention', { item: 'A12', answer: 'Tidy up', mark })).eql({
         text: FIRST,
@@ -232,6 +238,51 @@ describe('answering an item of the new form', () => {
       });
       should(sent(r)).eql([]);
     }
+  });
+
+  const AFTER = 'On a yes I delete the old branch for good.';
+  const LONG = `${'Shall I tidy the shelf of the old lamps? '.repeat(6)}The old ones are thrown out and deleted.`;
+  it.each([
+    [
+      'options with no detail, and what happens after says it',
+      { ...REGION, options: [{ label: 'Yes' }, { label: 'No' }], recommended: 'No', after: AFTER },
+      'yes',
+      { type: 'choice', choice: 'yes' },
+      `Yes — ${AFTER}`,
+    ],
+    [
+      'a note whose reading sets it off',
+      { after: 'Then I publish the page.' },
+      'got it',
+      { type: 'got-it' },
+      'Then I publish the page.',
+    ],
+    [
+      'a question that says it behind the cut of the list',
+      { ...REGION, need: LONG },
+      'eu-west',
+      { type: 'choice', choice: 'eu-west' },
+      'eu-west — Near the owner.',
+    ],
+  ] as const)('…%s: refused from the list, taken after the whole read', async (_name, item, answer, reply, said) => {
+    const r = taking(wholeItem(item));
+    should((await ask(r, 'list_attention', {})).text).endWith(FIRST);
+    should(await ask(r, 'answer_attention', { item: 'A12', answer })).eql({ text: FIRST, isError: true });
+    should(sent(r)).eql([]);
+    const { text } = await ask(r, 'get_attention', { item: 'A12' });
+    const mark = markIn(text);
+    should(text.indexOf('After the answer: ')).be.within(1, text.indexOf(mark));
+    should(await ask(r, 'answer_attention', { item: 'A12', answer, mark })).eql({
+      text: `Answered A12 from Lizzette: ${said}`,
+      isError: false,
+    });
+    should(sent(r)).eql([['/v1/agendas/A12/answer', { etag: 'A12.v1', reply }]]);
+  });
+
+  it('…a question the list says whole needs no whole read, whatever it asks', async () => {
+    const r = taking(wholeItem({ ...REGION, need: 'Shall I delete the old branch?' }));
+    should((await ask(r, 'list_attention', {})).text).containEql('Shall I delete the old branch?');
+    should((await ask(r, 'answer_attention', { item: 'A12', answer: 'eu-west' })).isError).be.false();
   });
 
   it('…only what is answered here gives a mark, and a snooze needs none: it gives nothing', async () => {
@@ -249,7 +300,9 @@ describe('answering an item of the new form', () => {
       (await ask(taking(tidy(detail)), 'answer_attention', { item: 'A12', answer })).text;
     should(await reply('tidy up', 'Sorts the shelf.')).equal('Answered A12 from Lizzette: Tidy up — Sorts the shelf.');
     should(await reply('tidy up', `Sorts ${SECRET}`)).equal('Answered A12 from Lizzette: Tidy up — Sorts [redacted]');
-    should(await reply('leave it', 'Sorts the shelf.')).equal('Answered A12 from Lizzette: Leave it');
+    should(await reply('leave it', 'Sorts the shelf.')).equal(
+      'Answered A12 from Lizzette: Leave it — I set the relay up there.',
+    );
   });
 
   it('words that are none of the options are no answer to a choice', async () => {

@@ -6,7 +6,7 @@ const HEAVY: readonly RegExp[] = [
 ];
 
 /**
- * Whether what is written about an answer says that it costs money, deletes something or goes public: a chat, and a list that
+ * Whether what is written about an answer (what it means, what happens after it) says that it costs money, deletes something or goes public: a chat, and a list that
  * is read out, give only the label, so such a question is read in its item first. ONE RULE for the ferret's own chat in the app and for an app that
  * reaches this computer over the MCP server. IT READS WORDS, so it can only hold an answer back, never offer one, and a consequence in other words
  * is missed; what gives a right is never left to it (`answeredInChat`).

@@ -104,6 +104,9 @@ export type WholeAgenda = z.infer<typeof WholeAgendaSchema>;
 export const versionOf = (whole: Pick<WholeAgenda, 'etag'>): number =>
   Number(whole.etag.slice(whole.etag.indexOf('.v') + 2));
 
+/** Where the list cuts a question. */
+const QUESTION_CUT = 240;
+
 export const READ_FIRST = 'Read it whole first: an answer has a consequence.';
 
 declare const masked: unique symbol;
@@ -149,8 +152,8 @@ export interface MaskedWhole {
   readonly after: Masked;
   readonly options: readonly MaskedOption[];
   /**
-   * What is written about one of its options says that it costs money, deletes something or goes public. The list gives the labels alone, so such
-   * an item is answered only by the {@link markOf} its whole read gives, never from the list.
+   * What is written about an answer and not said in the list (what an option means, what happens after, a question that is cut there) says that it
+   * costs money, deletes something or goes public. Such an item is answered only by the {@link markOf} its whole read gives, never from the list.
    */
   readonly heavy: boolean;
   readonly recommended?: Masked;
@@ -241,7 +244,11 @@ export async function maskWhole(whole: WholeAgenda, clean: Clean): Promise<Maske
     ...(where === undefined ? {} : { where }),
     after: await mask((agenda.rounds.at(-1) as (typeof agenda.rounds)[number]).after),
     options: await all(picked?.options, optionOf),
-    heavy: saysHeavy((picked?.options ?? []).map(option => option.detail)),
+    heavy: saysHeavy([
+      ...(picked?.options ?? []).map(option => option.detail),
+      (agenda.rounds.at(-1) as (typeof agenda.rounds)[number]).after,
+      ...[page?.need ?? agenda.premise].filter(question => oneLine(question).length > QUESTION_CUT),
+    ]),
     ...(recommended === undefined ? {} : { recommended }),
     ...(why === undefined ? {} : { why }),
     // A to-do's and a long form's fields say their steps and sections again.
@@ -274,13 +281,20 @@ export async function maskWhole(whole: WholeAgenda, clean: Clean): Promise<Maske
 }
 
 /**
- * What shows that the item was READ WHOLE before it is answered: made of its version and of what each option says, as it was read out (masked, so
- * it tells nothing of a secret). Nothing is kept: the answer reads the item again and makes it again, so it goes stale with the words, and
+ * What shows that the item was READ WHOLE before it is answered: made of its version, of what each option says and of what happens after, as it was
+ * read out (masked, so it tells nothing of a secret). Nothing is kept: the answer reads the item again and makes it again, so it goes stale with the words, and
  * unlike a version it cannot be guessed.
  */
-export const markOf = (item: Pick<MaskedWhole, 'id' | 'version' | 'options'>): string =>
+export const markOf = (item: Pick<MaskedWhole, 'id' | 'version' | 'options' | 'after'>): string =>
   createHash('sha256')
-    .update(JSON.stringify([item.id, item.version, item.options.map(option => [option.label, option.detail ?? ''])]))
+    .update(
+      JSON.stringify([
+        item.id,
+        item.version,
+        item.options.map(option => [option.label, option.detail ?? '']),
+        item.after,
+      ]),
+    )
     .digest('hex')
     .slice(0, 12);
 
@@ -327,10 +341,6 @@ function overviewOf(item: MaskedWhole, who: WholeContext): string {
     ...(item.recommended === undefined
       ? []
       : field('Recommended', `${item.recommended}${item.why === undefined ? '' : ` — ${item.why}`}`)),
-    // Behind the options, so whoever has it was given them.
-    ...(item.heavy && item.answeredInChat
-      ? [`An answer has a consequence. Give this mark with it: ${markOf(item)}`]
-      : []),
     ...item.fields.map(entry => `Form field ${fieldLine(entry)}`),
     ...(item.steps.length === 0 ? [] : ['Steps:']),
     ...item.steps.flatMap((step, index) => [
@@ -338,6 +348,10 @@ function overviewOf(item: MaskedWhole, who: WholeContext): string {
       ...under(step.detail),
     ]),
     ...field('After the answer', item.after),
+    // Behind all that an answer means, so whoever has it was given that.
+    ...(item.heavy && item.answeredInChat
+      ? [`An answer has a consequence. Give this mark with it: ${markOf(item)}`]
+      : []),
     ...(item.tasks.length === 0 ? [] : [`Tasks: ${item.tasks.map(task => `&${task}`).join(', ')}`]),
     ...(item.artifacts.length === 0 ? [] : ['Links:']),
     ...item.artifacts.map(each => `- ${each.title}: ${each.ref}`),
@@ -390,7 +404,7 @@ export function wholeLine(item: MaskedWhole): string {
   return [
     clip(oneLine(item.title), 80),
     ' — ',
-    clip(oneLine(questionOf(item) ?? item.title), 240),
+    clip(oneLine(questionOf(item) ?? item.title), QUESTION_CUT),
     options.length === 0 ? '' : ` Options: ${options.join(', ')}${advice}.`,
     item.heavy ? ` ${READ_FIRST}` : '',
     item.answeredInChat ? '' : ' Only the Ferretry app can answer this one.',
