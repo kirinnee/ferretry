@@ -11,6 +11,7 @@
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { LOGIN_NAME, LoginFileSchema, type LoginChange, type LoginFile } from '../../../contract/index.ts';
 import { credentialIssues, credentialOf, type Credential } from '../shared/credential.ts';
+import { isCredentialSafeUrl } from '../shared/environment.ts';
 import {
   credentialEnvironments,
   credentialHarnesses,
@@ -26,7 +27,22 @@ import { OPENCODE_NAME, OPENCODE_TOOL } from '../shared/opencode-half.ts';
 import { type HarnessKind, harnessKey, harnessKind } from '../shared/harness.ts';
 import { harnessName, harnessWords } from '../../../contract/harness-words.ts';
 import { storedEnvironmentIssue } from '../../../contract/secret-shape.ts';
-import { halfOfHarness, restingHalfSentence } from '../../../contract/resting-halves.ts';
+import {
+  HALF_TOOL,
+  halfGiven,
+  halfOfHarness,
+  restingHalfSentence,
+  restingHalves,
+} from '../../../contract/resting-halves.ts';
+import { makerName } from '../../../contract/maker-hosts.ts';
+import {
+  halfPlace,
+  halfSendsSentence,
+  halfSetUp,
+  makersAddressSentence,
+  mayNameNewKey,
+} from '../../../contract/half-setup.ts';
+import { presetHalfAddress } from '../presets/half-address.ts';
 import { credentialFromPreset, halvesLeftOut, presetLoginRefusal } from '../presets/login.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 
@@ -412,6 +428,64 @@ function changeEnvironment(
   };
 }
 
+/**
+ * Set up one tool that rests, its address and key in ONE write. The result is judged by the rule that made it rest: the maker's own
+ * address with the same key, or a key that already goes elsewhere, would only rest again and is refused with the same sentence.
+ */
+function setUpHalf(
+  file: LoginFile,
+  change: Extract<LoginChange, { kind: 'login.half' }>,
+  facts: LoginChangeFacts,
+): LoginEdit {
+  const credential = credentialOf(file);
+  const { half, choice } = change;
+  const tool = HALF_TOOL[half];
+  const resting = credential.store === 'environment' ? restingHalves(credential) : [];
+  if (!resting.includes(half))
+    refuse(`${tool} gets its key from login ${change.id} already; there is nothing to set up`);
+  if ('address' in choice) {
+    const address = choice.address.trim();
+    if (!isCredentialSafeUrl(address) || /[${}]/u.test(address))
+      refuse('Type the whole address, beginning with https:// (plain http only on this machine).');
+    assertNoRawSecrets({ [`${tool}'s address`]: address }, `login ${change.id}`);
+  }
+  if ('secret' in choice && choice.fresh === true && !mayNameNewKey(credential, half, choice.secret))
+    refuse(`${choice.secret} is no name for the new key of ${tool}; open the login again and choose once more`);
+  const made = halfSetUp(
+    credential,
+    half,
+    choice,
+    presetHalfAddress(facts.presets.find(preset => preset.id === credential.preset)),
+  );
+  if (typeof made === 'string') return refuse(made);
+  const next = { ...credential, [half]: made } as Credential;
+  const after = restingHalves(next);
+  if (after.includes(half))
+    refuse(
+      'address' in choice ? makersAddressSentence(makerName(credential.preset)) : restingHalfSentence(credential, half),
+    );
+  const lost = after.find(other => !resting.includes(other));
+  if (lost !== undefined)
+    refuse(
+      `Then ${HALF_TOOL[lost]} would get no key, because it shares this one. Give ${tool} a key of its own instead.`,
+    );
+  checked(change.id, { ...lowered(credential), [half]: made });
+  const users = facts.usedBy(change.id);
+  return {
+    writes: [{ id: change.id, patch: { [half]: made } }],
+    summary: `Set up ${tool} on login ${change.id}`,
+    consequences: [
+      halfSendsSentence(
+        tool,
+        listed(halfGiven(next, half).keys),
+        halfPlace(next, half, () => undefined),
+      ),
+      ...(users.length === 0 ? [] : [`${listed(users)}: running ferrets keep the old key until they are restarted.`]),
+    ],
+    orphanedSecrets: [],
+  };
+}
+
 /** Derive the edit one change stands for from the logins in effect. Signing out is not an edit: see the service. */
 export function deriveLoginChange(
   files: ReadonlyMap<string, LoginFile>,
@@ -424,6 +498,8 @@ export function deriveLoginChange(
   switch (change.kind) {
     case 'login.env':
       return changeEnvironment(file, change, facts);
+    case 'login.half':
+      return setUpHalf(file, change, facts);
     case 'login.label': {
       if (change.label !== null) assertLabelFree(files, change.id, credentialOf(file).harness, change.label);
       return {

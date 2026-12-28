@@ -6,6 +6,7 @@ import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FeedPort } from '@ferretry/plugin-feed/contract';
+import { OWN_SECRET_NAMES } from './contract/half-setup.ts';
 import { PRESET_ENV_NAMES } from './contract/preset-env-names.ts';
 import {
   ENDPOINTS_CONFIG,
@@ -135,7 +136,10 @@ export default definePlugin({
     // `script` owns the private pty `claude setup-token` needs (it prints nothing without a terminal; measured).
     spawn: ['claude', 'codex', 'ollama', 'lsof', 'ss', 'ps', 'script'],
     // The one secret name this plugin files: a Claude 1-year token, `CLAUDE_TOKEN_<ID>`.
-    mintedSecrets: ['CLAUDE_TOKEN_[A-Z0-9_]+'],
+    mintedSecrets: [OWN_SECRET_NAMES],
+    // A new key a person pastes while setting up one tool of a login: added under a name nobody holds, never replaced or read, and taken
+    // back when the login is not written (`daemon/lib/changes/service.ts`).
+    createSecrets: true,
     // `fy login add --from-env` reads these shell variables and no others: the names the presets declare.
     cliEnvReads: PRESET_ENV_NAMES,
     secrets: [],

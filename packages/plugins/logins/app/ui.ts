@@ -13,6 +13,7 @@ export {
   cn,
   InlineCode,
   SecretInput,
+  SelectBox,
   SecretTextarea,
   useSecretField,
   useSecretTextarea,

@@ -91,6 +91,14 @@ export interface LoginChangeServiceDeps {
   readonly etag: (id: string) => Promise<string>;
   readonly presets: () => Promise<readonly ProviderPreset[]>;
   readonly machineName: () => string;
+  /**
+   * The store for a new key that comes with a change: create-only (`exists` wrote nothing), and taking back exactly what this
+   * plugin put there. Throws when the store cannot take it.
+   */
+  readonly newKeys: {
+    readonly store: (name: string, value: string) => Promise<'stored' | 'exists'>;
+    readonly takeBack: (name: string) => Promise<boolean>;
+  };
   /** The runtimes on a login, by name (`logins.used-by`). Throws when that cannot be known: a removal then fails closed. */
   readonly usedBy: (id: string) => Promise<readonly string[]>;
   /** The runtimes on the login as a change would leave them (`LoginUsers.after`); `undefined` when nothing can say. */
@@ -241,8 +249,8 @@ export class LoginChangeService {
     this.#held.discard(id);
   }
 
-  /** `by`: the paired device whose request this is, when it is one's. */
-  async apply(id: string, door: LoginChangeDoor = 'route', by?: string): Promise<LoginChangeOutcome> {
+  /** `by`: the paired device whose request this is, when it is one's. `key`: the new key the change names, when it names one. */
+  async apply(id: string, door: LoginChangeDoor = 'route', by?: string, key?: string): Promise<LoginChangeOutcome> {
     const held = this.#holdOf(() => this.#held.consume(id));
     try {
       // A change that waits on runtimes moving off the login is valid only through the port, right after that move.
@@ -258,7 +266,9 @@ export class LoginChangeService {
           'the logins on this machine changed after this change was previewed; review it again',
         );
       }
-      return await this.#run(held.payload.run, by);
+      const { run } = held.payload;
+      const name = newKeyOf(held.payload.change);
+      return name === undefined ? await this.#run(run, by) : await this.#withNewKey(name, key, run, by);
     } catch (error) {
       // An apply that never reached the host leaves the change reviewable.
       if (error instanceof LoginChangeError && error.code !== 'login_change_failed') this.#held.restore(held);
@@ -290,7 +300,7 @@ export class LoginChangeService {
     const users =
       change.kind === 'login.remove'
         ? await this.#usersOf(change.id, movedFirst)
-        : change.kind === 'login.env'
+        : change.kind === 'login.env' || change.kind === 'login.half'
           ? await this.#usersOf(change.id, []).catch(() => [])
           : [];
     // What the list shows beyond the files' runtimes is derived from the login and goes with it (best effort: a preview only).
@@ -302,7 +312,10 @@ export class LoginChangeService {
         : [];
     const edit = deriveLoginChange(files, change, {
       machineName: this.deps.machineName(),
-      presets: change.kind === 'login.add' || change.kind === 'login.env' ? await this.deps.presets() : [],
+      presets:
+        change.kind === 'login.add' || change.kind === 'login.env' || change.kind === 'login.half'
+          ? await this.deps.presets()
+          : [],
       usedBy: () => users,
       derived: () => derived,
     });
@@ -311,7 +324,8 @@ export class LoginChangeService {
       change.kind === 'login.label' ||
       change.kind === 'login.disable' ||
       change.kind === 'login.enable' ||
-      change.kind === 'login.env'
+      change.kind === 'login.env' ||
+      change.kind === 'login.half'
         ? await this.#runtimesAfter(change, users)
         : [];
     return {
@@ -352,8 +366,71 @@ export class LoginChangeService {
   async #runtimesAfter(change: LoginChange, users: readonly string[]): Promise<readonly LoginRuntimePreview[]> {
     const after = await this.deps.runtimesAfter?.(change).catch(() => undefined);
     if (after !== undefined) return after;
-    const names = change.kind === 'login.env' ? users : await this.#usersOf(change.id, []).catch(() => []);
+    const names =
+      change.kind === 'login.env' || change.kind === 'login.half'
+        ? users
+        : await this.#usersOf(change.id, []).catch(() => []);
     return names.map(name => ({ name }));
+  }
+
+  /**
+   * ONE ACT for a change that names a new key: the key first, under a name nobody holds, then the login. A login that was surely not
+   * written takes this very key away again, and nothing else ever does. Where that is not sure the key stays, and so it does for a
+   * change that waits for the owner: a key too many does no harm, a login without its key does.
+   */
+  async #withNewKey(
+    name: string,
+    key: string | undefined,
+    run: Held['payload']['run'],
+    by: string | undefined,
+  ): Promise<LoginChangeOutcome> {
+    if (key === undefined)
+      throw new LoginChangeError('login_change_refused', `send the new key ${name} with this change`);
+    const stored = await this.deps.newKeys.store(name, key).catch(error => {
+      const why = error instanceof Error && error.message !== '' ? error.message : 'it gave no reason';
+      throw new LoginChangeError(
+        'login_change_refused',
+        `The key could not be stored, so nothing was changed: ${why.replaceAll(key, '…')}`,
+      );
+    });
+    if (stored === 'exists')
+      throw new LoginChangeError(
+        'login_change_refused',
+        `${name} is in the secret store already and was left as it is. Nothing was changed; save again under another name.`,
+      );
+    try {
+      const outcome = await this.#run(run, by);
+      return outcome.outcome === 'held'
+        ? {
+            ...outcome,
+            sentences: [
+              ...outcome.sentences,
+              `The new key is stored as ${name} and waits with this change. If you say No to it, the key stays saved and is not used.`,
+            ],
+          }
+        : outcome;
+    } catch (error) {
+      const notWritten = error instanceof LoginChangeError || (await this.#standsUntouched(run));
+      if (notWritten && (await this.deps.newKeys.takeBack(name).catch(() => false))) throw error;
+      const why = error instanceof Error ? error.message : String(error);
+      throw new LoginChangeError(
+        'login_change_failed',
+        notWritten
+          ? `${why}. The new key is still in the secret store as ${name}, and nothing uses it.`
+          : `${why}. It is not sure that the login was saved, so the new key stays in the secret store as ${name}. Look at the login again.`,
+      );
+    }
+  }
+
+  /** Whether every file the change writes is still the one it was judged on. Not known counts as no. */
+  async #standsUntouched(run: Held['payload']['run']): Promise<boolean> {
+    if (run.kind !== 'edit') return false;
+    try {
+      for (const write of run.edit.writes) if ((await this.deps.etag(write.id)) !== write.ifMatch) return false;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async #run(run: Held['payload']['run'], by: string | undefined): Promise<LoginChangeOutcome> {
@@ -429,6 +506,12 @@ export class LoginChangeService {
   }
 }
 
+/** The name of the new key a change brings; `undefined` for every other change. */
+export const newKeyOf = (change: LoginChange): string | undefined =>
+  change.kind === 'login.half' && 'secret' in change.choice && change.choice.fresh === true
+    ? change.choice.secret
+    : undefined;
+
 function changeKind(change: Exclude<LoginChange, { kind: 'login.signout' }>) {
   switch (change.kind) {
     case 'login.add':
@@ -441,6 +524,7 @@ function changeKind(change: Exclude<LoginChange, { kind: 'login.signout' }>) {
       return 'disabled' as const;
     case 'login.label':
     case 'login.env':
+    case 'login.half':
     case 'login.auto-move':
       return 'edited' as const;
   }

@@ -18,13 +18,20 @@ import {
   NonEmptyStringSchema,
   NonNegativeIntegerSchema,
 } from '@ferretry/std';
+import { HalfChoiceSchema, RestingHalfSchema } from './half-setup.ts';
+import { AddressedHalfSchema } from './resting-halves.ts';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
 import { copilotEnvIssues } from './copilot-provider.ts';
 import { opencodeEnvIssues } from './opencode-provider.ts';
 import { LoginRenewalSchema } from './renewal-wire.ts';
 import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
-import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
+import {
+  malformedSecretReference,
+  secretReference,
+  secretReferencesIn,
+  SecretValueSchema,
+} from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { HarnessKeyOnWireSchema } from './harness-words.ts';
 import { RegisteredToolSchema } from './registered-tool.ts';
@@ -352,6 +359,8 @@ export const LoginEnvironmentSchema = z.strictObject({
   quotaSource: ProviderQuotaSourceSchema,
   /** One sentence for each tool that gets no key from it (`resting-halves.ts`). Absent when every tool does. */
   resting: z.array(NonEmptyStringSchema).min(1).readonly().optional(),
+  /** The same tools, in the same order, with what a press can set up. A computer that cannot do it says none, and the sentences stand alone. */
+  restingParts: z.array(RestingHalfSchema).min(1).readonly().optional(),
   /** Every secret it names that the store does not hold: "needs: GLM_API_KEY". */
   missingSecrets: z.array(NonEmptyStringSchema).readonly(),
   test: LoginTestActSchema,
@@ -361,9 +370,12 @@ export type LoginEnvironment = z.infer<typeof LoginEnvironmentSchema>;
 /**
  * `POST /v1/logins/:loginId/test`. `allowInference` is the person's consent to a one-token
  * inference, for a provider with no free authenticated read; without it such a Test is refused with
- * `consent_required` and nothing is sent.
+ * `consent_required` and nothing is sent. `half` asks for ONE tool's part alone: its key, at its address, and no other.
  */
-export const LoginTestRequestSchema = z.strictObject({ allowInference: z.boolean().optional() });
+export const LoginTestRequestSchema = z.strictObject({
+  allowInference: z.boolean().optional(),
+  half: AddressedHalfSchema.optional(),
+});
 export type LoginTestRequest = z.infer<typeof LoginTestRequestSchema>;
 
 /** What one Test proved, as a closed set a screen can branch on. */
@@ -782,6 +794,13 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
       .optional(),
     cloudCredential: NonEmptyStringSchema.max(512).nullable().optional(),
   }),
+  /** Set up one tool that rests (`half-setup.ts`): the same key at an address of its own, or a key of its own at the maker. */
+  z.strictObject({
+    kind: z.literal('login.half'),
+    id: NonEmptyStringSchema,
+    half: AddressedHalfSchema,
+    choice: HalfChoiceSchema,
+  }),
   z.strictObject({ kind: z.literal('login.label'), id: NonEmptyStringSchema, label: ChangeLabelSchema.nullable() }),
   z.strictObject({ kind: z.literal('login.remove'), id: NonEmptyStringSchema }),
   z.strictObject({ kind: z.literal('login.signout'), id: NonEmptyStringSchema }),
@@ -795,6 +814,12 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
   AutoMoveChangeSchema,
 ]);
 export type LoginChange = z.infer<typeof LoginChangeSchema>;
+
+/**
+ * `POST /v1/logins/changes/:changeId/apply` for a change that brings a new key (`login.half` with `fresh`): the key itself, on its way into
+ * the secret store. It is in no staged change, no answer and no record. Every other apply sends an empty body, which is not read.
+ */
+export const LoginChangeKeySchema = z.strictObject({ key: SecretValueSchema });
 
 /**
  * One runtime on a login as it would be once a change landed: whether it can launch and, when it cannot, the sentence
