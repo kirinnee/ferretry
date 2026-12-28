@@ -75,7 +75,7 @@ export class TinyDoneService {
     if ((await this.ports.watched()).includes(id)) return false;
     // Only after a turn since this start: the question starts a ferret that ended, and a restart of the daemon must not wake every one with an old task.
     const asks = async (atDone: boolean): Promise<boolean> =>
-      this.ended.has(ferret) && (await this.ports.outgrown(id, atDone));
+      (await this.ports.outgrown(id, atDone));
     // Asked after the turn that made it large, before he has to press anything about it.
     if (await asks(false)) return true;
     const alone = (await this.ports.heldBy(ferret)).every(held => held === id);
