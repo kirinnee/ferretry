@@ -98,12 +98,16 @@ describe('what a yes that lasts lets through', () => {
     await w.gh(COMMENT);
     expect(labels(w)).toEqual(['Allow once', 'For 1 hour', 'For today', 'No']);
     const input = w.raised.at(-1);
+    // The number stands beside what it belongs to, in the order it is sent.
+    expect(input?.why).toContain('gh issue comment\n  -R acme/app 12\n  --body');
     // Under the button itself, so that nobody has to open anything to know how far it goes.
     expect(input?.options?.[1]?.description).toBe(
-      'Also what comes later in Pull requests, issues and CI in acme/app. Never approving, another base, deleting a branch. Everybody can read what it writes at once, before you do.',
+      'Also what comes later in Pull requests, issues and CI in acme/app. Never approving, asking for changes, another base, deleting a branch or running again. Everybody can read what it writes at once, before you do.',
     );
     const more = input?.tabs?.[0]?.body;
-    expect(more).toContain('later in “Pull requests, issues and CI” in `acme/app`, without asking. Approving, asking');
+    expect(more).toContain(
+      'later in “Pull requests, issues and CI” in `acme/app`, without asking. Never approving, asking',
+    );
     expect(more).toContain('- **For today** ends at the next midnight of this computer.');
     checkNoticeWords(input as never);
     const own = everyday();

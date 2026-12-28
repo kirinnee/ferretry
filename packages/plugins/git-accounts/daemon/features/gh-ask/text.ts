@@ -41,7 +41,7 @@ export const short = (text: string, max = 120): string =>
 
 const PLAIN = /^[A-Za-z0-9._/:@=+-]+$/u;
 
-/** The command, one flag to a line; a value of several lines gets a block of its own below, under its flag's name. */
+/** The command, one flag to a line, in the order it is sent; a value of several lines gets a block of its own below, under its flag's name. */
 export function commandText(argv: readonly string[], valued: (flag: string) => boolean): string {
   const lines: string[] = [];
   const long: string[] = [];
@@ -60,6 +60,8 @@ export function commandText(argv: readonly string[], valued: (flag: string) => b
       lines.push(`  ${flag}=${show(arg.slice(flag.length + 1), flag)}`);
     } else if (arg.startsWith('-') && valued(arg) && at + 1 < argv.length)
       lines.push(`  ${arg} ${show(argv[++at] as string, arg)}`);
+    // A bare number (of an issue, a run) needs no line of its own: the buttons then stand higher on a phone.
+    else if (/^[0-9]{1,12}$/u.test(arg)) lines.push(`${lines.pop()} ${arg}`);
     else lines.push(`  ${show(arg, 'The name')}`);
   }
   return [block(lines.join('\n')), ...long].join('\n\n');
