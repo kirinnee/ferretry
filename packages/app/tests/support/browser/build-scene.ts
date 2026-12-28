@@ -121,7 +121,7 @@ const durianDiffSource: Bun.BunPlugin = {
     build.onResolve({ filter: /^\.\.\/react\/index$/u }, args =>
       args.importer === resolve(root(), 'src/diff/view.tsx')
         ? {
-            path: resolve(workspace, 'packages/plugins/conversation/app/hypermedia/durian-diff-shims/no-parts.ts'),
+            path: resolve(workspace, 'packages/app/scripts/durian-diff-shims/no-parts.ts'),
           }
         : undefined,
     );
