@@ -207,6 +207,11 @@ describe('useSharedComposerItems', () => {
     ).toEqual(['picture-1-shed.png', 'picture-2-gate.png']);
     expect(both.items().attachmentIds.length).toBe(2);
     expect(both.items().attachmentNames).toContain('picture-2-gate.png');
+    // A fact once settled: the first picture is taken out and the other stays number 2 (the words may already say so), in the chip and in the send.
+    both.world.setItems?.([photo('gate', 'picture-2-gate.png')]);
+    await settle();
+    expect(both.items().entries.map(each => each.file.name)).toEqual(['picture-2-gate.png']);
+    expect(both.items().attachmentNames).toEqual(['picture-2-gate.png']);
   });
 
   test('the same picture added again is ONE chip: the new one is dropped and the number the first already has is reported; one added when another device already put it in the draft too', async () => {

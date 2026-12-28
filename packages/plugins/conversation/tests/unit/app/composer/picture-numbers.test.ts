@@ -6,8 +6,7 @@ import {
   numberFiles,
   numberOfName,
   plainName,
-  settleNumbers,
-  withMarksMoved,
+  nextFreeNumber,
   withoutMarksOf,
 } from '../../../../app/composer/picture-numbers.ts';
 
@@ -97,16 +96,11 @@ describe('the number of a picture or file in a message box', () => {
     ]);
   });
 
-  test('two files of one number (two devices at once) are settled by the order: the first keeps it, a later one takes the next free number', () => {
-    expect(settleNumbers(['picture-1-shed.jpg', 'picture-1-gate.jpg', 'file-2-notes.txt', 'plain.png'])).toEqual({
-      names: ['picture-1-shed.jpg', 'picture-3-gate.jpg', 'file-2-notes.txt', 'plain.png'],
-      moved: [{ index: 1, kind: 'Picture', from: 1, to: 3 }],
-    });
-    // The same input settles the same way on every device.
-    expect(settleNumbers(['picture-1-a.png', 'picture-1-b.png']).names).toEqual(['picture-1-a.png', 'picture-2-b.png']);
-    expect(withMarksMoved('see [Picture 1] and [File 1] and [Picture 2]', 'Picture', 1, 3)).toBe(
-      'see [Picture 3] and [File 1] and [Picture 2]',
-    );
+  test('the next free number is above the highest of ALL names and not one in use', () => {
+    // Numbers 1, 1, 2: the second 1 is moved to 3 (above the highest), the file with 2 is not touched.
+    expect(nextFreeNumber(2, new Set([1, 2]))).toBe(3);
+    expect(nextFreeNumber(0, new Set())).toBe(1);
+    expect(nextFreeNumber(1, new Set([1, 2, 3]))).toBe(4);
   });
 
   test('the marks of the ONE number taken out turn into plain words, every other mark stays', () => {
