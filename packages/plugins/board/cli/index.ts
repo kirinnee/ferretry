@@ -17,6 +17,8 @@ import { ProjectController } from './lib/project-board.ts';
 import { ClientProjectHistoryGateway, ProjectHistoryCommand } from './lib/project-history.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
+import { NodeDesignDisk } from './adapters/design-disk.ts';
+import { ClientDesignGateway, DesignController } from './lib/design-commands.ts';
 import { ClientSpecGateway, SpecController } from './lib/spec-commands.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
 
@@ -62,6 +64,12 @@ export default implementCli(manifest, {
     const projects = new ProjectController(new ClientProjectGateway(client), output);
     const history = new ProjectHistoryCommand(new ClientProjectHistoryGateway(client), output, BINARY);
     const own = ownFerretOf(extras);
+    const design = new DesignController({
+      gateway: new ClientDesignGateway(client),
+      output,
+      disk: new NodeDesignDisk(),
+      binary: BINARY,
+    });
     const board = new BoardController({
       gateway,
       output,
@@ -70,6 +78,7 @@ export default implementCli(manifest, {
       ownFerret: own,
       environment: extras.env !== undefined,
       related: new RelatedCheck(gateway, output, own),
+      designLine: async id => await design.line(id),
     });
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const { pluginOff } = extras;
@@ -244,6 +253,17 @@ export default implementCli(manifest, {
             // `--open-work all`: the shell cannot know the flag takes a value, so `all` may arrive as its value or as a second word.
             openWork: on(invocation, 'openWork') || text(invocation, 'openWork') !== undefined,
             all: text(invocation, 'openWork') === 'all' || rest(invocation).includes('all'),
+          });
+        }),
+        'task design': verb(async invocation => {
+          await design.design(first(invocation), {
+            from: text(invocation, 'from'),
+            draft: on(invocation, 'draft'),
+            check: text(invocation, 'check'),
+            get: text(invocation, 'get'),
+            version: text(invocation, 'version'),
+            withdraw: text(invocation, 'withdraw'),
+            json: json(invocation),
           });
         }),
         'task approve': verb(async invocation => {

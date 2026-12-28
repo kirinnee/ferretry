@@ -5,6 +5,7 @@ import {
   type TaskResponse,
   formatTaskRef,
   taskWire,
+  type TaskId,
 } from '../../contract/index.ts';
 import { mergeProgress, parseProgressFile, type ProgressParts } from './board-progress.ts';
 import { explainingRefusals } from './board-refusal.ts';
@@ -125,6 +126,8 @@ export interface BoardControllerDependencies {
   readonly environment?: boolean;
   /** Asks the daemon whether a new task duplicates one; absent, creates are never checked. */
   readonly related?: RelatedCheck | undefined;
+  /** The line `fy task show` says about a task's design; `undefined` for a task that has none. */
+  readonly designLine?: (id: TaskId) => Promise<string | undefined>;
 }
 
 /**
@@ -213,7 +216,8 @@ export class BoardController {
           );
     if (options.json === true) return this.deps.output.success(asJson({ task: task, children }));
     const names = ferretNames(await this.directory());
-    this.deps.output.success(renderTask(task, children, names));
+    const design = await this.deps.designLine?.(task.id);
+    this.deps.output.success(`${renderTask(task, children, names)}${design === undefined ? '' : `\n${design}`}`);
   }
 
   // ─── writing ─────────────────────────────────────────────────────────────────────────────────

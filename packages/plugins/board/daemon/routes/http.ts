@@ -21,10 +21,14 @@ const BOARD_ERROR_STATUS: Readonly<Record<BoardErrorCode, number>> = {
 };
 
 /** The first route-level fact: a body that is not the schema is a 400 naming what is wrong. */
-export async function parseBody<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
+export async function parseBody<T>(
+  call: Pick<CallContext, 'request'>,
+  schema: ZodType<T>,
+  maxBytes?: number,
+): Promise<T> {
   let raw: unknown;
   try {
-    const text = await call.request.text();
+    const text = await call.request.text(maxBytes);
     raw = text === '' ? {} : JSON.parse(text);
   } catch {
     throw new ApiError(400, 'the request body is not JSON', 'invalid');
