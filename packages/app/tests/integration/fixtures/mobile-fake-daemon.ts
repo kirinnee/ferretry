@@ -652,7 +652,8 @@ const ASK_ROWS = Array.from({ length: ASKS_ONLY > 0 ? ASKS_ONLY : COUNTS_THREE ?
  * (permission, merge, push, spec, closed, notice). Every word is made up. No `?cards`: the item is the plain question above.
  */
 const CARD_KIND = new URLSearchParams(globalThis.location?.search ?? '').get('cards') ?? '';
-const isSpecKind = (kind: string): boolean => ['spec', 'closed', 'said', 'stored-long'].includes(kind);
+const isSpecKind = (kind: string): boolean =>
+  ['spec', 'closed', 'said', 'stored-long', 'spec-open-warning'].includes(kind);
 /** Made-up words of an item stored before the 80-word rule: long on purpose, ending in a word the picture test looks for. */
 const STORED_LONG = (n: number, last: string): string =>
   Array.from(
@@ -661,6 +662,16 @@ const STORED_LONG = (n: number, last: string): string =>
   ).join(' ') +
   ' ' +
   last;
+/** A long spec as a written tab; made-up garden words. */
+const LONG_SPEC = Array.from(
+  { length: 40 },
+  (_, i) =>
+    '### Step ' +
+    String(i + 1) +
+    '\n\nThe gardener moves bench ' +
+    String(i + 1) +
+    ' of the Fern meadow to the lantern shed and writes it in the book.',
+).join('\n\n');
 const CARD_ASK = {
   id: 'A1',
   ref: '^A1',
@@ -715,9 +726,11 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
         ? STORED_LONG(14, 'ENDOFCONTEXT')
         : 'The badge reads as an error today, so people skip it.',
     whereWeAre:
-      CARD_KIND === 'stored-long'
-        ? STORED_LONG(8, 'ENDOFWHERE')
-        : 'Task F1 waits at spec version 1: nothing starts until you say yes.',
+      CARD_KIND === 'spec-open-warning'
+        ? 'Task F1 waits at spec version 1: nothing starts until you say yes.\n\n**Before you say yes:** Approve starts the work on three branches at once and cannot be taken back.'
+        : CARD_KIND === 'stored-long'
+          ? STORED_LONG(8, 'ENDOFWHERE')
+          : 'Task F1 waits at spec version 1: nothing starts until you say yes.',
     links: { tasks: ['F1'], artifacts: [] },
     rounds: [
       ...(CARD_KIND === 'said' ? SAID_EARLIER : []),
@@ -731,6 +744,16 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
     ],
   },
   action: CARD_SPEC_ACTION,
+  ...(CARD_KIND === 'spec-open-warning'
+    ? {
+        page: {
+          type: 'choice',
+          need: 'Approve the spec or send it back.',
+          leftOut: [],
+          tabs: [{ id: 'spec', title: 'Spec', body: LONG_SPEC }],
+        },
+      }
+    : {}),
 });
 /**
  * `?cards=item-got-it|item-choice|item-form|item-long`: an item a FERRET wrote with a type (it carries a `page`), as the item page draws it: the four kinds of the small cards.
