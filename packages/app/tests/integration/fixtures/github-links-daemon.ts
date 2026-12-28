@@ -68,6 +68,19 @@ const PULL_PAGE = {
       '- a stop when it rains',
       '',
       `Closes ${LINKS.issue}. The failed run is [this one](${LINKS.job}).`,
+      '',
+      '| Bed | Hour | Litres |',
+      '| --- | ---: | ---: |',
+      '| Roses | 6:00 | 12 |',
+      '| Beans | 7:30 | 9 |',
+      '',
+      '```ts',
+      'const next = beds.find(bed => bed.hour > now) ?? beds[0];',
+      '```',
+      '',
+      'Read [the pump’s book](https://example.com/pump-book), and ask :zoe or see &F12.',
+      '',
+      '![the plan of the beds](https://example.com/beds.png)',
     ].join('\n'),
     requestedReviewers: ['bob-fake'],
     commits: 3,
@@ -218,7 +231,8 @@ const ISSUE_PAGE = {
     createdAt: at(-2000),
     updatedAt: at(-900),
     url: LINKS.issue,
-    body: 'A small pool each morning.',
+    state: 'open',
+    body: 'A small pool each morning.\n\n1. open the tap\n2. wait a minute\n3. look at the second bed',
   },
   comments: [
     {
@@ -255,6 +269,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
   [`${REPO_AT}/runs/1002`]: RUN,
   [`${REPO_AT}/jobs/5/log`]: LOG,
   [`${REPO_AT}/issues/12`]: ISSUE_PAGE,
+  [`${REPO_AT}/12/poster`]: { id: 'github-1', login: 'dora-fake' },
 };
 
 /** What the machine's own list says of the project: a link in the pull request's own words is looked up here. */
@@ -284,5 +299,7 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
       });
     return under;
   }
+  if (request.method === 'POST' && request.path === `${REPO_AT}/issues/12/comment`)
+    return json({ kind: 'posted', id: '10', url: `${LINKS.issue}#issuecomment-10`, replayed: false }, 201);
   return base(request);
 };
