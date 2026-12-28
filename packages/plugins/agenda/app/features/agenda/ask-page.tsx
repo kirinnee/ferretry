@@ -851,6 +851,8 @@ export function AskPage({
     return end === undefined ? description : [`Until ${viewerClock(end)}.`, description].filter(Boolean).join(' ');
   };
   const details = new Map((shown?.options ?? []).map(option => [option.label, detailOf(option)]));
+  /** A question whose yes can last: its two short answers, the plain yes and the no, share one line, so that all are seen at once on a phone. */
+  const lasting = answers.some(answer => answerEnd(right, answer.label, now) !== undefined);
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
   /** Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. */
   const wordsAnswer = open && readyRound !== undefined && takesWords(subject.raisedBy, readyRound);
@@ -901,6 +903,7 @@ export function AskPage({
             detail: details.get(answer.label),
             recommended: answer.label === recommended.label,
             tone: answerTone(right, answer.label),
+            half: lasting && details.get(answer.label) === undefined,
             onPress: () => press(answer),
           }));
   const need = shown === undefined ? undefined : needOf(shown);

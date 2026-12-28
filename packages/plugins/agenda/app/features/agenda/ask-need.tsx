@@ -20,6 +20,8 @@ export interface AskChoice {
   readonly held?: boolean;
   /** `danger`: this press cannot be taken back; `calm`: the harmless answer beside it. */
   readonly tone?: 'danger' | 'calm' | undefined;
+  /** In a list: shares its line with the short answer next to it. */
+  readonly half?: boolean;
   readonly onPress: () => void;
 }
 
@@ -241,6 +243,7 @@ export function AskNeed({
                 busy={pressed === choice.key}
                 className="fy-ask-choice"
                 data-answer={choice.key}
+                data-half={listed && choice.half === true ? '' : undefined}
                 data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
                 data-recommended={choice.recommended === true ? '' : undefined}
                 data-warn-confirm={confirm?.key === choice.key ? '' : undefined}

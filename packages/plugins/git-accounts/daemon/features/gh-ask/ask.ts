@@ -513,7 +513,8 @@ export class GhAsk {
       title: clipAtWord(`${who} wants to ${plan.deed}`, TITLE_CHARS),
       why: inside ? whole : `${facts}\n- **The command is long. It stands whole under “${TAB}”.**`,
       tabs: [...(inside ? [] : [{ name: TAB, body: text }]), { name: MORE, body: more }],
-      options: ['Allow once', ...long, 'No'].map(label => {
+      // The no stands beside the plain yes, before the long ones: it is seen without a scroll whatever stands above it.
+      options: ['Allow once', 'No', ...long].map(label => {
         const description = leave === undefined ? undefined : this.#opens(label, leave, repo);
         return description === undefined ? { label } : { label, description };
       }),
