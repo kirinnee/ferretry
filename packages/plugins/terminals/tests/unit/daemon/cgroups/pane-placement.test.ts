@@ -418,10 +418,10 @@ describe('programs that stayed outside although their pane went back', () => {
 
   it('are said in plain words', () => {
     should(outsideSentence('maleigha', 1)).equal(
-      '1 program of maleigha runs outside its memory limit. Restart that ferret.',
+      '1 program of maleigha runs outside its memory limit. Restart that ferret; if it runs on by itself, it stays named here.',
     );
     should(outsideSentence('maleigha', 2)).equal(
-      '2 programs of maleigha run outside their memory limit. Restart that ferret.',
+      '2 programs of maleigha run outside their memory limit. Restart that ferret; those that run on by themselves stay named here.',
     );
   });
 });

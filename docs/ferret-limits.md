@@ -589,6 +589,8 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 - **A guard against accidents, not a lock.** A ferret's programs run as the same user, and that user owns every group below their own manager: a
   program may write its group's limit and the slice's above it (measured on systemd 255, with and without `Delegate=yes`). A lock would need another
   user or root.
+- **The warning about programs outside a limit lives in the daemon's memory.** After a restart of the daemon it is gone, though such a program may still
+  run. A restart of the ferret ends those that hang on its pane; one that detached itself (`setsid`) goes on until it ends.
 - **With limits switched off, nothing keeps the daemon quick.** While the memory is full it may not answer until some is free: every program that
   asks for memory, the daemon too, first searches the whole computer for a free page. Memory reserved for the daemon (`MemoryMin=`) did not shorten
   that, not even set by root up to `user.slice` (one run each on Intel and ARM, 2026-12-28).

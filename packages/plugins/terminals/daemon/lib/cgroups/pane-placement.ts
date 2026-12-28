@@ -351,7 +351,7 @@ export class StrayPanes {
     return [...this.#by.entries()].map(([ferret, reason]) => ({ ferret, reason }));
   }
 
-  /** Programs that stayed outside although their pane went back. A later start does not end them, so only their own end clears them. */
+  /** Programs that stayed outside although their pane went back. A restart ends those that hang on the pane, not one that detached itself (`setsid`): only their own end clears them. */
   noteOutside(ferret: string, programs: readonly NamedProcess[]): void {
     this.#outside.set(ferret, [...(this.#outside.get(ferret) ?? []), ...programs]);
   }
@@ -408,8 +408,8 @@ export function strayPaneFinding(
 /** What Ferret limits and `fy daemon status` say of programs that run outside their ferret's limit. */
 export function outsideSentence(name: string, programs: number): string {
   return programs === 1
-    ? `1 program of ${name} runs outside its memory limit. Restart that ferret.`
-    : `${String(programs)} programs of ${name} run outside their memory limit. Restart that ferret.`;
+    ? `1 program of ${name} runs outside its memory limit. Restart that ferret; if it runs on by itself, it stays named here.`
+    : `${String(programs)} programs of ${name} run outside their memory limit. Restart that ferret; those that run on by themselves stay named here.`;
 }
 
 /** The words that go with a stray pane: the daemon log carries them once; the doctor names the ferret. */
