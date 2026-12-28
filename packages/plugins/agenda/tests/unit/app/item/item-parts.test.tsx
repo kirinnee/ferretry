@@ -132,7 +132,7 @@ const Both = (props: BothProps) => (
 );
 /** The round's parts to look up, as the page draws them for an item titled "The garden". */
 const Rest = ({ round }: { readonly round: AgendaRound }) => (
-  <AgendaRoundRest daemon="d" id="A9" round={round} words={saidOnce('The garden', roundWords(round, undefined))} />
+  <AgendaRoundRest id="A9" round={round} words={saidOnce('The garden', roundWords(round, undefined))} />
 );
 const draw = async (
   read: AgendaRound,
@@ -338,55 +338,37 @@ describe('parts left out', () => {
   });
 });
 
-describe('the segments an item with a page draws', () => {
+describe('"Now" of an item from before', () => {
   const withPage = (page: Record<string, unknown>) => {
     const read = roundOf(page, { type: 'got-it' });
     (read.agenda as { whereWeAre: string }).whereWeAre = 'Two chores are left.';
+    (read.agenda as { context: string }).context = 'The plain copy of the whole page.';
     return read;
   };
-  it('draws Context, then Where we are, from the new optional parts; one that is not written is not drawn', async () => {
-    mounted = await mountShell(
-      <Rest round={withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.' })} />,
-    );
-    const order = [...mounted.container.querySelectorAll('[data-seg]')].map(each => each.getAttribute('data-seg'));
-    expect(order).toEqual(['around', 'where']);
-    expect(mounted.container.querySelector('[data-ask-part="around"]')?.textContent).toContain(
-      'The shed is next door.',
-    );
-  });
 
-  it('draws Context once for a page with around, never the item\u2019s own context beside it, and no Context part for a page without around', async () => {
-    const both = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
-    (both.agenda as { context: string }).context = 'The plain copy of the whole page.';
-    mounted = await mountShell(<Rest round={both} />);
-    const names = [...mounted.container.querySelectorAll('.fy-ask-part__label')].map(each => each.textContent);
-    expect(names.filter(each => each === 'Context')).toHaveLength(1);
-    expect(mounted.container.textContent).toContain('Beside the shed.');
-    expect(mounted.container.textContent).not.toContain('The plain copy');
-    await mounted.unmount();
-    const none = withPage({ type: 'got-it', leftOut: [], tabs: [] });
-    (none.agenda as { context: string }).context = 'The plain copy of the whole page.';
-    mounted = await mountShell(<Rest round={none} />);
-    expect(mounted.container.querySelector('[data-seg="around"]')).toBeNull();
+  it('is one text with every word it had, in one order, under no name of a part; the plain copy is not among them', async () => {
+    const old = { type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.', basis: 'A note.' };
+    mounted = await mountShell(<Rest round={withPage(old)} />);
+    const now = mounted.container.querySelector('[data-ask-part="now"]');
+    const text = now?.textContent ?? '';
+    const places = ['The shed is next door.', 'Two chores are left.', 'Based on: A note.'].map(each =>
+      text.indexOf(each),
+    );
+    expect(places.every((place, at) => place > (places[at - 1] ?? -1))).toBe(true);
+    expect(mounted.container.querySelectorAll('[data-seg], .fy-ask-part__label')).toHaveLength(0);
     expect(mounted.container.textContent).not.toContain('The plain copy');
   });
 
-  it('draws the around words as a card, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
+  it('stands whole in a Request as well', async () => {
     const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
     (asked as { request?: unknown }).request = { yes: ['go'] };
     mounted = await mountShell(<Rest round={asked} />);
-    expect(mounted.container.textContent).toContain('Beside the shed.');
-    expect(mounted.container.querySelector('[data-seg="around"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-ask-part="now"]')?.textContent).toContain('Beside the shed.');
   });
 
-  it('reads basis, around and idea from the page, and none of them from an item without them', () => {
-    const words = roundWords(
-      withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),
-      undefined,
-    );
-    expect([words.basis, words.around, words.idea]).toEqual(['A note.', 'Beside.', true]);
-    const old = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [] }), undefined);
-    expect([old.basis, old.around, old.idea]).toEqual([undefined, undefined, undefined]);
+  it('keeps what is needed apart from what is told, so it stands once, over the answers', () => {
+    const words = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [], need: 'Look at the shed.' }), undefined);
+    expect([words.where, words.need]).toEqual(['Two chores are left.', 'Look at the shed.']);
   });
 });
 

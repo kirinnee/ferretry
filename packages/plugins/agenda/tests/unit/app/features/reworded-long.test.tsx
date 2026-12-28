@@ -272,8 +272,9 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     const openRoot = await open(withAfter('open'));
     expect(openRoot.textContent).toContain('What I need from you');
     const then = openRoot.querySelector('[data-agenda-after]') as HTMLElement;
-    expect(then.textContent).toBe('The ferret starts on the gate.');
-    expect(then.closest('[data-item-pane]')?.getAttribute('data-item-pane')).toBe('item:more');
+    // One small line under the answers of the first tab ("After your answer: …"): there is no tab "More" any more.
+    expect(then.textContent).toBe('After your answer: The ferret starts on the gate.');
+    expect(then.closest('[data-item-pane]')?.getAttribute('data-item-pane')).toBe('item:now');
     await mounted?.unmount();
     const closedRoot = await open(withAfter('answered'), 'answered');
     expect(closedRoot.textContent).toContain('What I needed from you');
