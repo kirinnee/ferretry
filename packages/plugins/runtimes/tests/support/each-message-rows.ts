@@ -1,0 +1,212 @@
+/**
+ * THE ROWS of "each message arrives once, and a deleted ferret is gone", on the REAL daemon with a REAL terminal, for one harness:
+ * `sit/each-message-once*.sit.test.ts` run them for Claude Code's stand-in and for the pinned Codex. What arrived is counted in what the
+ * MODEL was shown, not in what the daemon believes it sent.
+ */
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { FreshDaemon } from './fresh-daemon.ts';
+import { eventually, OverWorld, type Reply, ScriptedModel } from './over-world.ts';
+import type { ScriptedHarness } from './scripted-harness.ts';
+
+const DAY_MS = 86_400_000;
+
+/** A model that only counts: how often each word is in the conversation it was shown, over every run of the harness. */
+class CountingModel extends ScriptedModel {
+  readonly #runs: string[][] = [];
+  /** How long an answer takes: a message sent meanwhile meets a busy pane. */
+  thinkMs = 200;
+
+  /** `forgets`: whether this harness, started again, shows the model only what came after (the stand-in), not the whole talk (Codex). */
+  constructor(private readonly forgets: boolean) {
+    super();
+  }
+
+  override async answer(messages: readonly string[], _called: boolean): Promise<Reply> {
+    const shown: string[] = [];
+    for (const message of messages) {
+      // A long message goes by a file its pointer names; what the ferret reads there is what arrived.
+      const file = /(\/[^\s"\\]+\.md)/u.exec(message)?.[1];
+      const read = file === undefined ? undefined : await readFile(file, 'utf8').catch(() => undefined);
+      shown.push(read ?? message);
+    }
+    const newest = this.#runs.at(-1)?.length ?? 0;
+    if (shown.length >= newest) this.#runs[Math.max(0, this.#runs.length - 1)] = shown;
+    else if (this.forgets) this.#runs.push(shown);
+    await Bun.sleep(this.thinkMs);
+    return { say: 'noted' };
+  }
+
+  times(word: string): number {
+    return this.#runs.flat().filter(text => text.includes(word)).length;
+  }
+}
+
+/** Moves a stopped ferret's end ten days back, with no daemon running: old enough to be archived and deleted. */
+async function age(daemon: FreshDaemon, id: string): Promise<void> {
+  const base = path.join(daemon.home, 'state/ferrets');
+  const today = new Date().toISOString().slice(0, 10);
+  const then = new Date(Date.now() - 10 * DAY_MS).toISOString().slice(0, 10);
+  for (const name of ['ferret.json', 'state.json', 'config.json']) {
+    const file = path.join(base, id, name);
+    const text = await readFile(file, 'utf8').catch(() => undefined);
+    if (text !== undefined) await writeFile(file, text.replaceAll(today, then));
+  }
+  for (const name of (await readdir(base)).filter(file => file.endsWith('.sqlite'))) {
+    const db = new Database(path.join(base, name));
+    const tables = db.query("select name from sqlite_master where type = 'table'").all() as { name: string }[];
+    for (const table of tables) {
+      const columns = (db.query(`pragma table_info("${table.name}")`).all() as { name: string }[]).map(c => c.name);
+      for (const column of columns.filter(word => word.includes('ended')))
+        db.run(
+          `update "${table.name}" set "${column}" = "${column}" - ${String(10 * DAY_MS)} where "${column}" is not null`,
+        );
+    }
+    db.close();
+  }
+}
+
+/** `forgets`: see {@link CountingModel}. */
+export function eachMessageRows({
+  name,
+  skip,
+  forgets,
+  script,
+}: {
+  readonly name: 'claude-code' | 'codex';
+  readonly skip: boolean;
+  readonly forgets: boolean;
+  readonly script: (model: ScriptedModel) => ScriptedHarness;
+}): void {
+  describe.skipIf(skip)(`messages to a ${name} ferret in a terminal (SIT)`, () => {
+    const model = new CountingModel(forgets);
+    let harness: ScriptedHarness;
+    let world: OverWorld;
+    let ferret = '';
+    let sent = 0;
+
+    const send = async (word: string): Promise<void> => {
+      const sendId = `${name}-${word}`;
+      const answer = await world.daemon.call(
+        'POST',
+        `/v1/ferrets/${ferret}/send`,
+        { message: `Note ${word}.`, sendId },
+        sendId,
+      );
+      expect([200, 202], `${word}: ${answer.text}`).toContain(answer.status);
+      sent += 1;
+    };
+    const why = (): string => world.daemon.logs().slice(-3_000);
+    const arrived = async (words: readonly string[]): Promise<void> => {
+      await eventually(
+        `all of ${words.join(' ')}`,
+        () => words.every(word => model.times(`Note ${word}.`) > 0),
+        () => `${words.map(word => `${word}: ${String(model.times(`Note ${word}.`))}`).join(', ')}\n${why()}`,
+      );
+    };
+    const idle = async (): Promise<void> =>
+      await eventually(
+        'the ferret is idle',
+        async () => (await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).json?.state === 'idle',
+        why,
+      );
+
+    /** The messages of these rows the daemon has not proved to have arrived. A proved one is never typed again, an open one can be. */
+    let open: readonly unknown[] = [];
+    const unproved = async (): Promise<number> => {
+      const rows = (await world.daemon.call('GET', `/v1/ferrets/${ferret}/sends?limit=100`)).json.sends as {
+        sendId: string;
+        fate: string;
+      }[];
+      const mine = rows.filter(row => row.sendId.startsWith(`${name}-`));
+      expect(mine).toHaveLength(sent);
+      open = mine.filter(row => row.fate !== 'delivered');
+      return open.length;
+    };
+    const proved = async (): Promise<void> =>
+      await eventually(
+        'every message is proved',
+        async () => (await unproved()) === 0,
+        () => `${JSON.stringify(open)}\n${why()}`,
+      );
+
+    beforeAll(async () => {
+      harness = script(model);
+      world = await OverWorld.start(name, model, { ...harness.options, backgroundDelaySeconds: 0 });
+      ferret = await world.ferret('LEAD', 'hello');
+      await eventually('the first turn', () => model.times('LEAD-GO') > 0, why);
+      await idle();
+    });
+    afterAll(async () => {
+      await world?.daemon.stop();
+      await harness?.stop();
+    });
+
+    it('ten in a row, two at once, over a busy turn and a restart of the daemon: each arrives once', async () => {
+      const words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+      for (const word of words.slice(0, 3)) {
+        await send(word);
+        await arrived([word]);
+        await idle();
+      }
+      await Promise.all([send('four'), send('five')]);
+      await arrived(['four', 'five']);
+      await idle();
+      model.thinkMs = 6_000;
+      await send('six');
+      await Bun.sleep(1_500);
+      await send('seven');
+      await world.daemon.restart();
+      await arrived(['six', 'seven']);
+      model.thinkMs = 200;
+      await idle();
+      for (const word of words.slice(7)) await send(word);
+      await arrived(words);
+      await idle();
+      await proved();
+      expect(words.map(word => [word, model.times(`Note ${word}.`)])).toEqual(words.map(word => [word, 1]));
+    });
+
+    it('a stopped ferret is started again by the message, which arrives once', async () => {
+      expect((await world.daemon.call('POST', `/v1/ferrets/${ferret}/stop`, {})).status).toBeLessThan(300);
+      await eventually(
+        'stopped',
+        async () => (await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).json?.state === 'stopped',
+        why,
+      );
+      await send('after-the-stop');
+      await arrived(['after-the-stop']);
+      await idle();
+      await proved();
+      expect(model.times('Note after-the-stop.')).toBe(1);
+    });
+
+    it('an archived ferret is deleted by `fy purge`, which says what stays; a live one is untouched', async () => {
+      const kept = await world.ferret('LEAD-2', 'stay');
+      await world.daemon.call('POST', `/v1/ferrets/${ferret}/stop`, {});
+      await eventually(
+        'stopped',
+        async () => (await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).json?.state === 'stopped',
+        why,
+      );
+      await world.daemon.restart(async () => await age(world.daemon, ferret));
+      await eventually(
+        'it is archived',
+        async () => (await world.daemon.call('GET', '/v1/retention/due?kind=ferret')).text.includes(ferret),
+        why,
+        240_000,
+      );
+      const dry = await world.fy('purge', '--kind', 'ferret').done(30_000);
+      expect(dry.out).toContain("What was said stays on this computer in the agent's own files.");
+      const purged = await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
+      expect(purged.out, purged.err).toContain('Deleted 1 ferret item.');
+      expect(purged.out).toContain("What was said stays on this computer in the agent's own files.");
+      expect([404, 410]).toContain((await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).status);
+      expect((await world.daemon.call('GET', `/v1/ferrets/${kept}`)).status).toBe(200);
+      const log = await readFile(path.join(world.daemon.home, 'logs/fyd.log'), 'utf8');
+      expect(log.split('\n').filter(line => /attempt (ledger|file)/u.test(line))).toEqual([]);
+    });
+  });
+}
