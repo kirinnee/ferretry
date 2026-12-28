@@ -1,5 +1,10 @@
 import type { HarnessRuntimeModels } from '@ferretry/core-ferrets/contract';
-import { type LoginsApi, type ModelCatalogSourcesView, opencodeNativeEnv } from '@ferretry/plugin-logins/contract';
+import {
+  type LoginsApi,
+  type ModelCatalogSourcesView,
+  opencodeAddressChanged,
+  opencodeNativeEnv,
+} from '@ferretry/plugin-logins/contract';
 
 /** Catalog ids and models.dev's native provider ids are separate public identifiers. */
 const PROVIDER_OF_CATALOG: Readonly<Record<string, string>> = {
@@ -159,7 +164,8 @@ export async function opencodeModels(
   // The key OpenCode is given: its own half, or the one its preset maps from a key the login already holds. A login that gives
   // it none lists no model it could not run, with or without discovery (so no catalog fallback offers a model it cannot launch).
   const native = opencodeNativeEnv(template);
-  if (presetProvider !== undefined && native === undefined) return { choices: [] };
+  if (opencodeAddressChanged(template) || (presetProvider !== undefined && native === undefined))
+    return { choices: [] };
   const given = native ?? template.env ?? {};
   if (sources.discovery === undefined) {
     const named =

@@ -12,6 +12,8 @@
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { keyReferenceIssue } from './copilot-provider.ts';
+import { holdsAddress, plainValuesOf } from './maker-address.ts';
+import { atMakerHost, hasMaker, makerName } from './maker-hosts.ts';
 
 /** The half's key in a login file and in a sentence. */
 export const OPENCODE_HALF_KEY = 'opencode';
@@ -52,78 +54,32 @@ export function opencodeEnvIssues(env: Readonly<Record<string, string>>): readon
 interface NativeKeyRow {
   readonly variable: string;
   readonly from: readonly string[];
-  /** How a sentence names the maker. */
-  readonly maker: string;
-  /**
-   * The origin(s) of the maker's OWN address, the one OpenCode talks to (its half carries no address, so it always uses the maker's
-   * default). OpenCode is offered for a login at that address.
-   */
-  readonly hosts: readonly string[];
 }
 const PRESET_NATIVE_KEY: Readonly<Record<string, NativeKeyRow>> = {
-  'zai-glm': {
-    variable: 'ZHIPU_API_KEY',
-    from: ['ANTHROPIC_AUTH_TOKEN', 'ZAI_API_KEY'],
-    maker: 'Z.ai',
-    hosts: ['api.z.ai'],
-  },
+  'zai-glm': { variable: 'ZHIPU_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN', 'ZAI_API_KEY'] },
   'qwen-coding-plan': {
     variable: 'ALIBABA_CODING_PLAN_API_KEY',
     from: ['ALIBABA_CODING_PLAN_API_KEY', 'DASHSCOPE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
-    maker: 'Alibaba Cloud',
-    hosts: ['coding-intl.dashscope.aliyuncs.com'],
   },
   // The makers whose own OpenCode half spends the SAME secret as their Claude half: each needs its row, or a login at another address
   // would hand the other address's key to the maker (OpenCode always talks to the maker's own address). A test reads ALL presets.
   baseten: {
     variable: 'BASETEN_API_KEY',
     from: ['ANTHROPIC_AUTH_TOKEN', 'BASETEN_API_KEY'],
-    maker: 'Baseten',
-    hosts: ['inference.baseten.co'],
   },
   fireworks: {
     variable: 'FIREWORKS_API_KEY',
     from: ['ANTHROPIC_AUTH_TOKEN', 'FIREWORKS_API_KEY'],
-    maker: 'Fireworks',
-    hosts: ['api.fireworks.ai'],
   },
   novita: {
     variable: 'NOVITA_API_KEY',
     from: ['ANTHROPIC_AUTH_TOKEN', 'NOVITA_API_KEY'],
-    maker: 'Novita',
-    hosts: ['api.novita.ai'],
   },
   synthetic: {
     variable: 'SYNTHETIC_API_KEY',
     from: ['ANTHROPIC_AUTH_TOKEN', 'SYNTHETIC_API_KEY'],
-    maker: 'Synthetic',
-    hosts: ['api.synthetic.new'],
   },
 };
-
-/**
- * The whole origin of an address (scheme, host and port, a default port left out), or `undefined` when it is not one (a reference, an
- * empty value, text). The WHOLE host, never a part of the text: `api.deepseek.com.example` is another host.
- */
-const originOf = (address: string): string | undefined => {
-  try {
-    const url = new URL(address);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin.toLowerCase() : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-/**
- * Whether an address a login holds is at `own` (the preset's own address). An empty or absent value is the preset's own; a value that is
- * not an address (a `${secret:…}` reference, text) is NOT, because nobody can say where it points.
- */
-export function atOwnAddress(given: string | undefined, own: string | undefined): boolean {
-  if (given === undefined || given.length === 0) return true;
-  const origin = originOf(given);
-  const ownOrigin = own === undefined ? undefined : originOf(own);
-  return origin !== undefined && ownOrigin !== undefined && origin === ownOrigin;
-}
 
 /** The fields of a login this module reads (a login file, or the template Runtimes and OpenCode read). */
 export interface OpencodeLoginShape {
@@ -143,25 +99,24 @@ export interface OpencodeLoginShape {
 }
 
 /**
- * Whether a login made from a preset in the table stands at its preset's OWN address: EVERY plain address the login holds — each
- * `*_BASE_URL` variable of its env, Claude, Codex and Copilot halves, and the base address of its Codex provider (inside the Codex half
- * and at the top of a login made for Codex alone) — is absent, empty, or the same whole origin as one of the maker's own. Each address is
- * asked by itself: an empty one never hides another. A login of a preset outside the table makes no such claim (`true`). Pure.
+ * Whether a login made from a maker in the table stands at its maker's OWN address: EVERY plain address the login holds — each address
+ * variable of its env, Claude, Codex and Copilot halves, and the base address of its Codex provider (inside the Codex half and at the top
+ * of a login made for Codex alone) — is absent, empty, or at one of the maker's own hosts over https. Each address is asked by itself: an
+ * empty one never hides another. A `{NAME}` in it is filled from the login's own plain variables first; one that cannot be read is another
+ * address. A login of a preset outside the table makes no such claim (`true`). Pure.
  */
 export function standsAtPresetAddress(login: OpencodeLoginShape): boolean {
-  const row = login.preset === undefined ? undefined : PRESET_NATIVE_KEY[login.preset];
-  if (row === undefined) return true;
-  const addresses = [login.env, login.claude?.env, login.codex?.env, login.copilot?.env].flatMap(env =>
-    Object.entries(env ?? {})
-      .filter(([name]) => name.endsWith('_BASE_URL'))
-      .map(([, value]) => value),
+  if (!hasMaker(login.preset)) return true;
+  const rows = [login.env, login.claude?.env, login.codex?.env, login.copilot?.env].flatMap(env =>
+    Object.entries(env ?? {}).map(([name, value]) => ({ name, kind: 'plain' as const, value })),
   );
-  addresses.push(
-    ...[login.codex?.codexProvider?.baseUrl, login.codexProvider?.baseUrl].filter(found => found !== undefined),
-  );
-  return addresses.every(
-    address => address.length === 0 || row.hosts.some(host => atOwnAddress(address, `https://${host}`)),
-  );
+  const plain = plainValuesOf(rows);
+  const addresses = [
+    ...rows.filter(variable => holdsAddress(variable.name)).map(variable => variable.value),
+    login.codex?.codexProvider?.baseUrl ?? '',
+    login.codexProvider?.baseUrl ?? '',
+  ];
+  return addresses.every(address => address.length === 0 || atMakerHost(login.preset, address, plain));
 }
 
 /** Every secret NAME the login sends to its own address(es): the references of its env, Claude, Codex and Copilot halves. */
@@ -188,11 +143,11 @@ const halfIsAChoice = (login: OpencodeLoginShape): boolean => {
 
 /**
  * THE ONE ANSWER to "what does this login give OpenCode?" — asked by the launch, the model list and the key rule, so they never differ.
- * Three answers besides "not mapped": a KEY (the login's own `opencode:` half — written by hand, the person's choice, address or no
- * address — or, for a login made before that half, the one key its preset maps), NO KEY (a mapped preset, nothing to take over), and
- * OTHER ADDRESS (a mapped preset, no half of its own, and the login stands at another address than its preset's: OpenCode's half carries
- * no address, it always talks to the maker's own). The address rule holds for EVERY key the table takes over, also one held under the
- * provider's own variable name.
+ * The answers: a KEY (the login's own `opencode:` half — written by hand, the person's choice, address or no address — or, for a
+ * login made before that half, the one key its preset maps), NO KEY (a mapped preset, nothing to take over), OTHER ADDRESS (no half
+ * of its own choice, and the login stands at another address than its maker's: OpenCode always talks to the maker's own), and UNMAPPED
+ * (any other login: it hands OpenCode the shared variables it always did). The address rule holds for EVERY maker in the table and
+ * every key, also one held under the provider's own variable name.
  */
 export type OpencodeKeyAnswer =
   | { readonly kind: 'key'; readonly env: Readonly<Record<string, string>> }
@@ -203,11 +158,11 @@ export type OpencodeKeyAnswer =
 export function opencodeKeyAnswer(login: OpencodeLoginShape): OpencodeKeyAnswer {
   const mapped = login.preset === undefined ? undefined : PRESET_NATIVE_KEY[login.preset];
   if (login.opencode !== undefined)
-    return mapped !== undefined && !standsAtPresetAddress(login) && !halfIsAChoice(login)
+    return !standsAtPresetAddress(login) && !halfIsAChoice(login)
       ? { kind: 'other-address' }
       : { kind: 'key', env: login.opencode.env ?? {} };
-  if (mapped === undefined) return { kind: 'unmapped' };
   if (!standsAtPresetAddress(login)) return { kind: 'other-address' };
+  if (mapped === undefined) return { kind: 'unmapped' };
   // The explicit native reference comes FIRST (a login that already holds `ZHIPU_API_KEY` spends that one), then each sibling in order.
   for (const name of new Set([mapped.variable, ...mapped.from])) {
     const value = login.claude?.env?.[name] ?? login.env?.[name] ?? login.codex?.env?.[name];
@@ -217,13 +172,17 @@ export function opencodeKeyAnswer(login: OpencodeLoginShape): OpencodeKeyAnswer 
   return { kind: 'no-key' };
 }
 
-/** Whether a mapped login stands at another address than its preset's, and its opencode half (if any) is not a key of its own choice. */
+/** Whether a login stands at another address than its preset's, and its opencode half (if any) is not a key of its own choice. */
 export const opencodeAddressChanged = (login: OpencodeLoginShape): boolean =>
   opencodeKeyAnswer(login).kind === 'other-address';
 
 /** The one sentence a launch says for such a login. */
 export const opencodeAddressSentence = (login: OpencodeLoginShape): string =>
-  `OpenCode uses ${PRESET_NATIVE_KEY[login.preset ?? '']?.maker ?? 'the maker'}'s own address, this login uses another one. To use OpenCode anyway, give its part a key of its own.`;
+  `OpenCode uses ${makerName(login.preset)}'s own address, this login uses another one. To use OpenCode anyway, give its part a key of its own.`;
+
+/** The same for a tool that talks to one maker alone and takes no key of its own (Deepseek's dsh). */
+export const keyToolAddressSentence = (login: OpencodeLoginShape, tool: string): string =>
+  `${tool} uses ${makerName(login.preset)}'s own address, this login uses another one. To use ${tool}, add a login at ${makerName(login.preset)}'s own address.`;
 
 /**
  * Whether a login made for a preset that spends ONE provider key on several tools gives OpenCode none: no `opencode:` half and no
