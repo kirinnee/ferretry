@@ -146,13 +146,13 @@ describe('SecuritySettingsBlock reading', () => {
     expect(text(block)).toContain('Allowed: 7 to 90 days.');
     expect(text(block)).toContain('Allowed: 1 hour to 7 days.');
     expect(text(block)).toContain('30 days');
-    expect(text(block)).toContain('A change confirmation lasts');
+    expect(text(block)).toContain('One passkey covers the next');
     should(marked(block, 'data-security-value', 'stepUpOnActions')[0]?.children).eql(['On']);
     should(marked(block, 'data-security-damaged')).be.empty();
     run(() => block.unmount());
   });
 
-  it('says its one switch in the owner’s words, and hides the change window while it asks for nothing', async () => {
+  it('says its one switch in the owner’s words, and always shows the one passkey time and what always asks', async () => {
     // Arrange / Act
     const block = await mountBlock(machine(view(), () => new Error('unused')));
 
@@ -161,13 +161,15 @@ describe('SecuritySettingsBlock reading', () => {
     should(marked(block, 'data-security-switch', 'unlockOnOpen')).be.empty();
     expect(text(block)).not.toContain('Unlock with a passkey on opening');
     expect(text(block)).toContain('An unlock lasts');
-    expect(text(block)).toContain('Ask again for each change');
+    expect(text(block)).toContain('Ask for a passkey on changes too');
     expect(text(block)).toContain(
-      'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked. Answers and approvals on the agenda do not ask again yet. Sign-in approvals do.',
+      'Ask for a passkey for changes, terminals and other sensitive acts too, even while unlocked: at most once in the time above.',
     );
     should(marked(block, 'data-security-value', 'stepUpOnActions')[0]?.children).eql(['Off']);
-    should(marked(block, 'data-security-setting', 'stepUpWindowMinutes')).be.empty();
-    expect(text(block)).not.toContain('A change confirmation lasts');
+    // The time is the whole feature now (owner order, point 170): it is always drawn, with what always asks under it.
+    should(marked(block, 'data-security-setting', 'stepUpWindowMinutes')).have.length(1);
+    should(marked(block, 'data-security-always-ask')).have.length(1);
+    expect(text(block)).toContain('a standing sign-in rule');
     run(() => block.unmount());
   });
 
@@ -252,21 +254,21 @@ describe('SecuritySettingsBlock narrowing', () => {
     run(() => block.unmount());
   });
 
-  it('turns asking again on, which tightens, and then offers the change window', async () => {
+  it('turns asking again on, which tightens, and keeps the one passkey time drawn', async () => {
     // Arrange
     const ledger: Ledger = { patches: [] };
     const block = await mountBlock(
       machine(view(), patch => ({ view: view({}, { ...patch }), devicesExpiring: 0 }), ledger),
     );
     should(switchIn(marked(block, 'data-security-switch', 'stepUpOnActions')[0])?.props.disabled).equal(false);
-    should(marked(block, 'data-security-setting', 'stepUpWindowMinutes')).be.empty();
+    should(marked(block, 'data-security-setting', 'stepUpWindowMinutes')).have.length(1);
 
     // Act
     await press(block, 'data-security-switch', 'stepUpOnActions');
 
     // Assert
     should(ledger.patches).eql([{ stepUpOnActions: true }]);
-    expect(text(block)).toContain('Ask again for each change: now on.');
+    expect(text(block)).toContain('Ask for a passkey on changes too: now on.');
     should(marked(block, 'data-security-setting', 'stepUpWindowMinutes')).have.length(1);
     run(() => block.unmount());
   });

@@ -528,6 +528,7 @@ describe('the passkey step-up wire', () => {
       'step_up_rotation_required',
       'step_up_not_at_machine',
       'step_up_unknown_device',
+      'step_up_no_minute',
     ]);
     should(stepUp.STEP_UP_REQUIRED_CODE).equal('grant_step_up_required');
   });
