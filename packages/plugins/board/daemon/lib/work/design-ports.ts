@@ -1,0 +1,151 @@
+/** WHAT THE DESIGN SERVICE NEEDS OF THE WORLD: where designs are kept, the owner's agenda, and the parts of the Board it does not own. */
+import type {
+  DesignComment,
+  DesignRead,
+  DesignApprover,
+  DesignPage,
+  DesignPart,
+  DesignPictureType,
+  DesignState,
+  Task,
+  TaskId,
+} from '../../../contract/index.ts';
+import type { StoredDesign } from '../../../contract/designs-db.ts';
+import type { BoardCaller } from '../board/authority.ts';
+
+/** One version as every look at a task reads it: without its pages. */
+export interface DesignRow {
+  readonly version: number;
+  readonly state: DesignState;
+  /** Who had to say yes to it; `null` for a draft. */
+  readonly approver: DesignApprover | null;
+  /** When it was handed over, or answered. */
+  readonly at: string;
+}
+
+export interface DesignRecord extends DesignRow {
+  readonly body: StoredDesign;
+}
+
+/** A part as the daemon holds it for one task: what a version that names it must agree with. */
+export interface HeldPart {
+  readonly sha: string;
+  readonly bytes: number;
+  readonly kind: DesignPart['kind'];
+  readonly type?: DesignPictureType;
+}
+
+/** A later state of a version. `words`: what the owner wrote, or why it was taken back. */
+export interface DesignChange {
+  readonly version: number;
+  readonly from: DesignState;
+  readonly to: DesignState;
+  readonly words?: string;
+}
+
+/** Who asks for a write, so that the same request sent twice is one write. */
+export interface DesignRequest {
+  readonly caller: string;
+  readonly id: string;
+  readonly asked: unknown;
+}
+
+export interface CommentChange {
+  readonly number: number;
+  readonly comment?: DesignComment | undefined;
+}
+
+/** Every method throws `BoardUnavailableError` when the designs cannot be read: never an empty answer in its place. */
+export interface DesignStore {
+  /** Every version of a task, the newest first. */
+  rows(task: TaskId): Promise<readonly DesignRow[]>;
+  record(task: TaskId, version: number): Promise<DesignRecord | undefined>;
+  /** The version an earlier write of this same request made; `undefined` when there was none. */
+  madeBy(request: DesignRequest): Promise<number | undefined>;
+  /**
+   * Writes a new version, moves the ones it replaces and marks its parts as named, all in one step. A replaced version that is no longer in its
+   * `from` state writes nothing. The same request again answers the version it made the first time.
+   */
+  add(task: TaskId, made: DesignRecord, replaced: readonly DesignChange[], request: DesignRequest): Promise<number>;
+  /** Moves versions from one state to another in one step; `false` when one of them is not in its `from` state: nothing was written then. */
+  change(task: TaskId, changes: readonly DesignChange[], at: string): Promise<boolean>;
+  /** Which of these parts the task has; the rest has to be sent. */
+  held(task: TaskId, shas: readonly string[]): Promise<readonly HeldPart[]>;
+  /** Keeps the bytes of a part, then notes that the task has it. */
+  keep(task: TaskId, part: HeldPart, bytes: Uint8Array, at: string): Promise<void>;
+  /** A part's bytes, only when a version of this task names it; checked against its sha. */
+  part(task: TaskId, sha: string): Promise<{ readonly part: HeldPart; readonly bytes: Uint8Array } | undefined>;
+  /** The bytes of a part the task has, a version naming it or not yet; checked against its sha. For the Board's own reading. */
+  bytes(task: TaskId, sha: string): Promise<Uint8Array>;
+  /** What the owner read last of each page. */
+  reads(task: TaskId): Promise<readonly DesignRead[]>;
+  noteRead(task: TaskId, read: DesignRead): Promise<void>;
+  /** Every comment on the design of a task, by its number. */
+  comments(task: TaskId): Promise<readonly DesignComment[]>;
+  /** Puts these comments in one step; `comment` absent takes its row away. `request`: the write a repeated request is known by. */
+  putComments(task: TaskId, changes: readonly CommentChange[], at: string, request?: DesignRequest): Promise<void>;
+  /** Clears what was sent before `before` and named by no version. */
+  clearLoose(before: string): Promise<void>;
+}
+
+/** Whether, and why, the owner is asked about a design: the Board's own rules (`whoApproves`), over all of its pages. */
+export interface DesignJudgement {
+  readonly approver: DesignApprover;
+  readonly reasons: readonly { readonly code: string; readonly text: string }[];
+}
+
+export interface DesignApprovals {
+  /** `text` gives a page's words: they are read one after the other, never all at once. */
+  judge(
+    task: Task,
+    pages: readonly DesignPage[],
+    text: (page: DesignPage) => Promise<string>,
+    newDecisions: boolean,
+  ): Promise<DesignJudgement>;
+  /** The topic the owner's item is raised on, the project's standing one when the task has none; `undefined`: topics are off. */
+  topicFor(task: Task, caller: BoardCaller): Promise<{ readonly topic: Task['work']['topic'] } | 'none'>;
+}
+
+/** What the owner's item about one version says. Every word of it is read from THAT version. */
+export interface DesignItem {
+  readonly task: Pick<Task, 'id' | 'title'> & { readonly work: Pick<Task['work'], 'kind' | 'triage'> };
+  readonly topic: Task['work']['topic'];
+  readonly version: number;
+  readonly body: StoredDesign;
+  /** The words of its first page. */
+  readonly first: string;
+  /** The approved version it would take the place of. */
+  readonly inForce?: number;
+}
+
+export type DesignClose = 'approved' | 'changes-asked' | 'not-now' | 'withdrawn' | 'superseded';
+
+export interface DesignAsks {
+  raise(item: DesignItem): Promise<void>;
+  /** The open item about one version. */
+  open(task: TaskId, version: number): Promise<string | undefined>;
+  /** Ends the item about a version, or says how the one the owner answered came out. */
+  close(task: TaskId, version: number, reason: DesignClose): Promise<void>;
+  /** Takes the open item back, so that no yes can be given to it any more. `busy`: the owner is answering it. */
+  takeBack(task: TaskId, version: number, note: string): Promise<'taken' | 'busy' | 'none'>;
+}
+
+/** What the owner decided about a design, for the line its ferret is told. */
+export interface DesignTold {
+  readonly verb: 'approve' | 'change' | 'park' | 'comments';
+  readonly task: Task;
+  readonly version: number;
+  readonly words?: string;
+  /** What the owner wrote on its pages and sends with this. */
+  readonly comments?: readonly DesignComment[];
+  /** How many comments were sent before and have no answer yet. */
+  readonly open?: number;
+  /** Why the task did not go on by itself after the yes. */
+  readonly holds?: string;
+  /** The task is past its spec: it did not move, and the spec is looked at again. */
+  readonly later?: true;
+  readonly requestId?: string;
+}
+
+/** `waits`: its ferret does not run and is told when it does. `noted`: nobody could be told, the task's story says so. */
+export type DesignHeard = 'told' | 'waits' | 'noted';
