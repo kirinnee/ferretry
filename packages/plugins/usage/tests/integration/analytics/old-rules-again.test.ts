@@ -168,6 +168,25 @@ describe('rows counted by the old rules', () => {
     expect(after.map(row => row.raw)).toEqual(before.map(row => row.raw));
     expect(after.every(row => row.usageRefusal === null && row.raw.tokens !== null && row.raw.tokens > 0)).toBe(true);
     expect(gone.service.read().status.notCountedAgain).toBe(2);
+    // They were tried: nothing waits, so no page says that the numbers will still change.
+    const { rows, status, now } = gone.service.read();
+    const scope = queryAnalyticsRecords(rows, '{}', { index: status, now, timeZone: 'UTC' }).scope;
+    expect(scope).toMatchObject({ countedOldWay: 2, oldWayKept: 2 });
+  });
+
+  it('of an archived ferret that cannot be read back are tried once and then keep their count, they do not wait for ever', async () => {
+    const database = await seeded();
+    const unread = world(database, {
+      listed: [],
+      archived: ['old-1', 'old-2'],
+      archiveUnread: true,
+      spend: () => RIGHT,
+    });
+    const kept = (): (boolean | undefined)[] => unread.service.read().rows.map(row => row.keepsOldPrice);
+    expect(kept()).toEqual([undefined, undefined]);
+    await unread.service.ingest();
+    expect(kept()).toEqual([true, true]);
+    expect(unread.store.rows()).toHaveLength(2);
   });
 
   it('of an archived ferret are counted again through the archive read, and the ferret is not listed', async () => {

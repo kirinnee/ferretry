@@ -360,6 +360,7 @@ export function queryAnalyticsRecords(
       indexed: options.running === undefined ? options.index.sessions : records.length,
       matched: matched.length,
       countedOldWay: matched.filter(record => record.countedOldWay === true).length,
+      oldWayKept: matched.filter(record => record.countedOldWay === true && record.keepsOldPrice === true).length,
       atLeast: matched.filter(record => record.atLeast === true).length,
       keepsOldPrice: matched.filter(record => record.keepsOldPrice === true).length,
       ...(window === undefined

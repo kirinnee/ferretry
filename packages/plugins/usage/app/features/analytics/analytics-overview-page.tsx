@@ -553,7 +553,7 @@ function OverviewSections({
   const cool = useDataView() === 'cool';
   const buckets = bucketing === 'day' ? overview.days : overviewWeeks(overview.days, overview.rows);
   const points = overviewChartPoints(buckets, metric, bucketing);
-  const recount = notCountedAgainLine(overview.notCountedAgain);
+  const recount = notCountedAgainLine(overview.oldCounts);
   return (
     <FoldPage page={INSIGHTS_FOLD_PAGE}>
       <Figures overview={overview} />

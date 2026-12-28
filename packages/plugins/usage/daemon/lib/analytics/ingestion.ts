@@ -448,7 +448,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         .rows()
         .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
         // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
-        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
+        .map(row =>
+          this.keptOld.has(row.id) || (row.countedOldWay === true && this.archivedMisses.has(row.id))
+            ? { ...row, keepsOldPrice: true }
+            : row,
+        )
         .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true } : row)),
       status: {
         schemaVersion: status.schemaVersion,
@@ -582,7 +586,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         ? new Set<string>()
         : new Set(unlisted.filter(id => !(answer ?? []).includes(id)));
     const forgotten = going.filter(id => !kept.has(id));
-    for (const id of kept) live.add(id);
+    for (const id of kept) {
+      live.add(id);
+      // Its record cannot be read now, so an old count cannot be made anew: it is kept, it does not wait.
+      if (countedTheOldWay(stored.get(id))) this.keptOld.add(id);
+    }
     this.admitted = live;
     if (forgotten.length > 0) this.parts.store.forget(forgotten);
     for (const id of forgotten) {

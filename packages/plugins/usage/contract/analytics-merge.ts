@@ -214,6 +214,7 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
     indexed: left.indexed + right.indexed,
     matched: left.matched + right.matched,
     ...merged('countedOldWay', left.countedOldWay, right.countedOldWay),
+    ...merged('oldWayKept', left.oldWayKept, right.oldWayKept),
     ...merged('atLeast', left.atLeast, right.atLeast),
     ...merged('keepsOldPrice', left.keepsOldPrice, right.keepsOldPrice),
     ...(window === undefined ? {} : { window }),

@@ -169,7 +169,7 @@ describe('figures that are not final', () => {
 
   it('counts the sessions to be counted again and the costs that are a floor, by either mark', () => {
     const totals = overviewTotals([old, floor, row({ id: 'long', costFloor: 'long_prompt' }), row({ id: 'exact' })]);
-    expect(totals).toMatchObject({ sessions: 4, notCountedAgain: 1, costFloors: 2 });
+    expect(totals).toMatchObject({ sessions: 4, oldCounts: { waiting: 1, kept: 0 }, costFloors: 2 });
     // A floor with no price adds nothing to the cost, so it is no floor in it.
     expect(overviewTotals([row({ id: 'none', atLeast: true, equivalentApiCostUsdMicros: null })]).costFloors).toBe(0);
   });
@@ -179,26 +179,29 @@ describe('figures that are not final', () => {
       OVERVIEW_METRICS.map(metric => figureSign(overviewTotals(rows), metric));
     expect(signs([old, floor])).toEqual(['~', '~', '~', '']);
     expect(signs([floor])).toEqual(['≥ ', '', '', '']);
+    expect(signs([row({ id: 'gone', countedOldWay: true, keepsOldPrice: true })])).toEqual(['~', '~', '~', '']);
     expect(signs([row({ id: 'exact' })])).toEqual(['', '', '', '']);
   });
 
   it('counts those a busy day could not list from the daemon’s own count of the day, and no day outside the period', () => {
     const window = ['2026-10-13', '2026-10-14'];
-    const listed = [row({ id: 'old', day: '2026-10-13', countedOldWay: true })];
-    const partial = (day: string, notCountedAgain?: number) => ({
+    const listed = [
+      row({ id: 'old', day: '2026-10-13', countedOldWay: true }),
+      row({ id: 'gone', day: '2026-10-13', countedOldWay: true, keepsOldPrice: true }),
+    ];
+    const partial = (day: string, oldCounts?: { waiting: number; kept: number }) => ({
       day,
       daemonId: 'daemon-a',
       sessions: 120,
       unpriced: 0,
-      ...(notCountedAgain === undefined ? {} : { notCountedAgain }),
+      ...(oldCounts === undefined ? {} : { oldCounts }),
     });
-    expect(analyticsOverview(window, listed).notCountedAgain).toBe(1);
-    expect(analyticsOverview(window, listed, [partial('2026-10-13', 40)]).notCountedAgain).toBe(40);
-    expect(analyticsOverview(window, listed, [partial('2026-10-14', 7)]).notCountedAgain).toBe(8);
+    const of = (...days: ReturnType<typeof partial>[]) => analyticsOverview(window, listed, days).oldCounts;
+    expect(of()).toEqual({ waiting: 1, kept: 1 });
+    expect(of(partial('2026-10-13', { waiting: 40, kept: 3 }))).toEqual({ waiting: 40, kept: 3 });
+    expect(of(partial('2026-10-14', { waiting: 7, kept: 2 }))).toEqual({ waiting: 8, kept: 3 });
     // A daemon that does not say, and a day that is not in the period, add nothing.
-    expect(analyticsOverview(window, listed, [partial('2026-10-13'), partial('2026-09-01', 9)]).notCountedAgain).toBe(
-      1,
-    );
+    expect(of(partial('2026-10-13'), partial('2026-09-01', { waiting: 9, kept: 9 }))).toEqual({ waiting: 1, kept: 1 });
   });
 });
 

@@ -111,13 +111,33 @@ export const costFloorReason = (row: {
   readonly atLeast?: boolean | undefined;
 }): string | undefined => row.costFloor ?? (row.atLeast === true ? COUNTED_AT_LEAST : undefined);
 
+/** The sessions of an answer counted by the older rules: those still to be counted again, and those that cannot be. */
+export interface OldCounts {
+  readonly waiting: number;
+  readonly kept: number;
+}
+
+/** Reads both from an answer's `scope` (a daemon that does not say has none). */
+export const oldCountsOf = (scope: {
+  readonly countedOldWay?: number | undefined;
+  readonly oldWayKept?: number | undefined;
+}): OldCounts => {
+  const kept = scope.oldWayKept ?? 0;
+  return { waiting: Math.max(0, (scope.countedOldWay ?? 0) - kept), kept };
+};
+
 /**
- * The line beside a total that still holds sessions counted by the older rules (`scope.countedOldWay`): how many, and that the
- * numbers move until they are counted again. `null` at 0, so the line goes away by itself.
+ * The ONE line beside a total that holds sessions counted by the older rules: how many wait and that the numbers move until then;
+ * once none waits, how many keep the older count for good. `null` when there is neither, so the line goes away by itself.
  */
-export function notCountedAgainLine(count: number): string | null {
-  if (count <= 0) return null;
-  return `${String(count)} ${count === 1 ? 'session is' : 'sessions are'} not counted again yet, so these numbers will still change.`;
+export function notCountedAgainLine({ waiting, kept }: OldCounts): string | null {
+  if (waiting > 0)
+    return `${String(waiting)} ${waiting === 1 ? 'session is' : 'sessions are'} not counted again yet, so these numbers will still change.`;
+  if (kept > 0)
+    return kept === 1
+      ? '1 session keeps an older count: its conversation cannot be read any more.'
+      : `${String(kept)} sessions keep an older count: their conversations cannot be read any more.`;
+  return null;
 }
 
 /**

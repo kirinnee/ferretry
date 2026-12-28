@@ -90,6 +90,9 @@ describe('spentWeek (the words)', () => {
     const waiting = (countedOldWay: number) => ({ ...answer, scope: { ...answer.scope, countedOldWay } });
     expect(spentWeek([waiting(2)], DAYS).weekWords).toBe('~$1.50 in 7 days, still being counted');
     expect(spentWeek([waiting(0)], DAYS).weekWords).toBe('$1.50 in 7 days');
+    // Two that can never be counted again: nothing is being counted any more, and the sum is still not exact.
+    const kept = { ...answer, scope: { ...answer.scope, countedOldWay: 2, oldWayKept: 2 } };
+    expect(spentWeek([kept], DAYS).weekWords).toBe('~$1.50 in 7 days');
   });
 
   it('has no figure when today has sessions and none could be priced, and says a partial day is "at least"', () => {

@@ -7,6 +7,7 @@ import {
   listPriceWorth,
   noListPriceGap,
   notCountedAgainLine,
+  oldCountsOf,
 } from '../../../contract/index.ts';
 
 describe('a cost that is "at least"', () => {
@@ -19,11 +20,27 @@ describe('a cost that is "at least"', () => {
   });
 });
 
-describe('the line about sessions not counted again yet', () => {
-  test('names how many and that the numbers move, and is gone at 0', () => {
-    expect(notCountedAgainLine(12)).toBe('12 sessions are not counted again yet, so these numbers will still change.');
-    expect(notCountedAgainLine(1)).toBe('1 session is not counted again yet, so these numbers will still change.');
-    expect(notCountedAgainLine(0)).toBeNull();
+describe('the line about sessions with an older count', () => {
+  test('names how many wait and that the numbers move, then those that keep it for good, and is gone when there is neither', () => {
+    expect(notCountedAgainLine({ waiting: 12, kept: 3 })).toBe(
+      '12 sessions are not counted again yet, so these numbers will still change.',
+    );
+    expect(notCountedAgainLine({ waiting: 1, kept: 0 })).toBe(
+      '1 session is not counted again yet, so these numbers will still change.',
+    );
+    expect(notCountedAgainLine({ waiting: 0, kept: 10 })).toBe(
+      '10 sessions keep an older count: their conversations cannot be read any more.',
+    );
+    expect(notCountedAgainLine({ waiting: 0, kept: 1 })).toBe(
+      '1 session keeps an older count: its conversation cannot be read any more.',
+    );
+    expect(notCountedAgainLine({ waiting: 0, kept: 0 })).toBeNull();
+  });
+
+  test('splits an answer into the two, and a daemon that does not say has none', () => {
+    expect(oldCountsOf({ countedOldWay: 12, oldWayKept: 10 })).toEqual({ waiting: 2, kept: 10 });
+    expect(oldCountsOf({ countedOldWay: 12 })).toEqual({ waiting: 12, kept: 0 });
+    expect(oldCountsOf({})).toEqual({ waiting: 0, kept: 0 });
   });
 });
 

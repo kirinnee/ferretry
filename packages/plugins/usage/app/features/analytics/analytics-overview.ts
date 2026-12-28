@@ -18,7 +18,7 @@
  *   so two machines can never merge two sessions, and every session links back to its own machine.
  */
 
-import { type AnalyticsRawSession, costFloorReason } from '../../../contract/index.ts';
+import { type AnalyticsRawSession, costFloorReason, type OldCounts } from '../../../contract/index.ts';
 import { analyticsAxisTicks } from '@ferretry/app/ui';
 
 /** The windows a reader can pick, in days ending today (UTC). */
@@ -92,8 +92,8 @@ export interface AnalyticsPartialDay {
   readonly sessions: number;
   /** How many of them it could not price. */
   readonly unpriced: number;
-  /** How many of them are not counted again yet by the rules of this build. */
-  readonly notCountedAgain?: number;
+  /** How many of them hold an older count: waiting to be counted again, and kept for good. */
+  readonly oldCounts?: OldCounts;
 }
 
 /** The machine a row came from: its pairing id, and the name the app shows for it. */
@@ -139,8 +139,8 @@ export interface OverviewRow {
   readonly turns: number | null;
   readonly activeMs: number | null;
   readonly wallMs: number | null;
-  /** Its figures are the older rules' and it is not counted again yet: they may be too high. */
-  readonly notCountedAgain?: true;
+  /** Its figures are the older rules' (they may be too high): it waits to be counted again, or it keeps them for good. */
+  readonly oldCount?: 'waiting' | 'kept';
   /** Its cost is "at least" this much. */
   readonly costIsFloor?: true;
 }
@@ -188,7 +188,7 @@ export const overviewRow = (row: AnalyticsRawSession, machine: OverviewMachine):
   turns: row.turns,
   activeMs: row.activeDurationMs,
   wallMs: row.durationMs,
-  ...(row.countedOldWay === true ? { notCountedAgain: true } : {}),
+  ...(row.countedOldWay === true ? { oldCount: row.keepsOldPrice === true ? 'kept' : 'waiting' } : {}),
   ...(costFloorReason(row) !== undefined && row.equivalentApiCostUsdMicros !== null ? { costIsFloor: true } : {}),
 });
 
@@ -207,8 +207,8 @@ export interface OverviewTotals {
   readonly activeTurns: number;
   readonly wallMs: number;
   readonly wallUnknown: number;
-  /** Sessions whose figures in these sums are the older rules', to be counted again. */
-  readonly notCountedAgain: number;
+  /** Sessions whose figures in these sums are the older rules'. */
+  readonly oldCounts: OldCounts;
   /** Sessions whose cost in the sum is "at least" that much. */
   readonly costFloors: number;
 }
@@ -241,10 +241,10 @@ export const overviewTotals = (rows: readonly OverviewRow[]): OverviewTotals => 
   let activeTurns = 0;
   let wallMs = 0;
   let wallUnknown = 0;
-  let notCountedAgain = 0;
+  const oldCounts = { waiting: 0, kept: 0 };
   let costFloors = 0;
   for (const row of rows) {
-    if (row.notCountedAgain === true) notCountedAgain += 1;
+    if (row.oldCount !== undefined) oldCounts[row.oldCount] += 1;
     if (row.costIsFloor === true) costFloors += 1;
     if (row.costMicros === null) unpriced += 1;
     else costMicros += row.costMicros;
@@ -279,17 +279,17 @@ export const overviewTotals = (rows: readonly OverviewRow[]): OverviewTotals => 
     activeTurns,
     wallMs,
     wallUnknown,
-    notCountedAgain,
+    oldCounts,
     costFloors,
   };
 };
 
 /**
- * The sign before a figure that is not final: "~" while a session in it is still to be counted again (the old number may be too
- * high, so "at least" would be untrue), else "≥ " for a cost that is only a floor. Active time was never counted another way.
+ * The sign before a figure that is not exact: "~" while a session in it holds an older count (it may be too high, so "at least"
+ * would be untrue), else "≥ " for a cost that is only a floor. Active time was never counted another way.
  */
 export const figureSign = (totals: OverviewTotals, metric: OverviewMetric): '' | '~' | '≥ ' => {
-  if (metric !== 'active' && totals.notCountedAgain > 0) return '~';
+  if (metric !== 'active' && totals.oldCounts.waiting + totals.oldCounts.kept > 0) return '~';
   return metric === 'cost' && totals.costFloors > 0 ? '≥ ' : '';
 };
 
@@ -349,8 +349,8 @@ export interface AnalyticsOverview {
   readonly totals: OverviewTotals;
   /** Days some machine listed in part. */
   readonly partialDays: number;
-  /** Sessions of the period, listed or not, that are not counted again yet. */
-  readonly notCountedAgain: number;
+  /** Sessions of the period, listed or not, that hold an older count. */
+  readonly oldCounts: OldCounts;
   readonly rows: readonly OverviewRow[];
   readonly topSessions: readonly OverviewTopSession[];
 }
@@ -394,16 +394,17 @@ export const analyticsOverview = (
 
   const totals = overviewTotals(inWindow);
   // A busy day lists only part of its sessions: the daemon's own count of that day says how many more wait.
-  const unlisted = partial.reduce((sum, entry) => {
-    const listed = (byDay.get(entry.day) ?? []).filter(
-      row => row.notCountedAgain === true && (entry.daemonId === undefined || row.daemonId === entry.daemonId),
-    ).length;
-    return window.has(entry.day) ? sum + Math.max(0, (entry.notCountedAgain ?? 0) - listed) : sum;
-  }, 0);
+  const oldOf = (kind: keyof OldCounts): number =>
+    partial.reduce((sum, entry) => {
+      const listed = (byDay.get(entry.day) ?? []).filter(
+        row => row.oldCount === kind && (entry.daemonId === undefined || row.daemonId === entry.daemonId),
+      ).length;
+      return window.has(entry.day) ? sum + Math.max(0, (entry.oldCounts?.[kind] ?? 0) - listed) : sum;
+    }, totals.oldCounts[kind]);
 
   return {
     days: buckets,
-    notCountedAgain: totals.notCountedAgain + unlisted,
+    oldCounts: { waiting: oldOf('waiting'), kept: oldOf('kept') },
     totals,
     partialDays: buckets.filter(bucket => bucket.partial).length,
     rows: inWindow,

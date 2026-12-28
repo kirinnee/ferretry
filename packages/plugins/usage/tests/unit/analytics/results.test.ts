@@ -78,6 +78,7 @@ describe('queryAnalyticsRecords', () => {
       indexed: 3,
       matched: 3,
       countedOldWay: 0,
+      oldWayKept: 0,
       atLeast: 0,
       keepsOldPrice: 0,
     });
@@ -230,6 +231,7 @@ describe('queryAnalyticsRecords v2', () => {
       indexed: index.sessions,
       matched: 2,
       countedOldWay: 0,
+      oldWayKept: 0,
       atLeast: 0,
       keepsOldPrice: 0,
       window: { from: '2026-10-13T00:00:00.000Z', to: now },

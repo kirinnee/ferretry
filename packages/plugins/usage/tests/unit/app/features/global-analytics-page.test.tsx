@@ -408,7 +408,7 @@ describe('overviewChartPoints', () => {
       activeTurns: 0,
       wallMs: 0,
       wallUnknown: 0,
-      notCountedAgain: 0,
+      oldCounts: { waiting: 0, kept: 0 },
       costFloors: 0,
     };
     const points = overviewChartPoints(

@@ -515,14 +515,17 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   `r2f:` instead of `r2:` (the same free-text signature: no column, no table, no version moves; a build before it reads `r2f:` as a
   signature it does not know and reads the session again).
 - `results[].atLeast: true` (raw rows): this row's figures are a floor. Absent on an exact row.
+- `scope.oldWayKept`: how many of `scope.countedOldWay` were read again and could not be counted (their conversation is gone, or cannot
+  be read now). They keep the older count, so they do not wait any more. Zero when none; absent from an older daemon.
 - `scope.atLeast`: how many of the **matched** sessions are such rows. In a group they are counted in `costFloors` as
   `counted_at_least`, beside the price's own reasons, so a client prints one "≥" and one sentence for both (`costFloorReason`). Zero when none; absent from a daemon older than the field. Summed across machines when every machine reports it.
 - **Open:** other readers of a finished row (the Board's `spentToday`, the quota spend and the pack medians) take a floor row's dollars as
   exact; they are better than nothing but do not say "at least" yet.
 - **Open:** archived ferrets are not priced again after a price edit (the old price stays, as before this change).
-- **On the page.** While `scope.countedOldWay` is above zero, Insights says in one quiet line how many sessions are not counted again yet
+- **On the page.** While sessions wait to be counted again (`countedOldWay` less `oldWayKept`), Insights says in one quiet line how many sessions are not counted again yet
   and puts "~" before the sums that hold them (an old number may be too high, so "≥" would be untrue); Home's week says "still being
-  counted"; `fy insights` prints the same line. The line and the "~" are gone once the last one is counted.
+  counted"; `fy insights` prints the same line. The line and the "~" are gone once the last one is counted. Where some can never be
+  counted again, the same line then says how many keep an older count, and the "~" stays while the period holds them.
 - **A price that leaves the list.** A row keeps the dollars it was counted at when a model of it has no price any more, or when the two
   price lists state different prices for it (`results[].keepsOldPrice`, `scope.keepsOldPrice`); a price that is corrected replaces it.
 - A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,
