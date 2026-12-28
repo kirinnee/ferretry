@@ -4,13 +4,13 @@
  * something smaller, and it takes back no yes: a task with one is not here.
  *
  * AND ONE QUESTION, ONCE, before it counts as done: the Board counts what was really changed. Over the line, or in a file whose name speaks of the sign-in, money, going
- * live or stored data, its ferret is asked whether it is still the change it triaged. Done said again goes through: nothing is refused for its size, and the story keeps
- * the numbers. It is a net with holes: a name need not say what a file does, and nothing here sees that something is deleted.
+ * live or stored data, or with a whole file deleted, its ferret is asked whether it is still the change it triaged. Done said again goes through: nothing is refused for its size, and the story keeps
+ * the numbers. It is a net with holes: a name need not say what a file does, and nothing here sees that a program deletes something kept.
  *
  * Pure and total: no store, no clock. The service is `outgrown-service.ts`.
  */
 import { formatTaskRef, MAX_TASK_NOTE_LENGTH, type Task, type TriageRecord } from '../../../contract/index.ts';
-import { isTestPath, pathTouches, type Touched } from './never-small.ts';
+import { isTestPath, type NeverTiny, pathTouches, type Touched } from './never-small.ts';
 import { type ChangedFile, named, plural, type RealChange } from './real-change.ts';
 
 /**
@@ -58,10 +58,18 @@ const counts = (path: string): boolean => !isTestPath(path) && !LOCK_FILE.test(p
 export interface Size {
   readonly files: readonly ChangedFile[];
   readonly lines: number;
-  readonly touches?: { readonly what: Touched; readonly paths: readonly string[] };
+  readonly touches?: { readonly what: Touches; readonly paths: readonly string[] };
 }
+type Touches = Touched | NeverTiny;
 
-const TOUCHED_FIRST: readonly Touched[] = ['the sign-in', 'money', 'going live', 'how data is stored'];
+/** What it is asked about when it touches more than one. */
+const TOUCHED_FIRST: readonly Touches[] = [
+  'the sign-in',
+  'money',
+  'deleting something',
+  'going live',
+  'how data is stored',
+];
 
 /** The size of a change, committed or not; `undefined`: git could not count it, which is never "nothing changed". */
 export const sizeOf = (change: RealChange): Size | undefined => {
@@ -70,7 +78,10 @@ export const sizeOf = (change: RealChange): Size | undefined => {
   for (const file of [...change.files, ...(change.loose ?? [])])
     if (counts(file.path)) byPath.set(file.path, (byPath.get(file.path) ?? 0) + file.lines);
   const files = [...byPath].map(([path, lines]) => ({ path, lines }));
-  const touched = files.map(({ path }) => ({ path, what: pathTouches(path) }));
+  const touched: readonly { readonly path: string; readonly what: Touches | undefined }[] = [
+    ...files.map(({ path }) => ({ path, what: pathTouches(path) })),
+    ...(change.gone ?? []).filter(counts).map(path => ({ path, what: 'deleting something' as const })),
+  ];
   const what = TOUCHED_FIRST.find(each => touched.some(file => file.what === each));
   return {
     files,
@@ -87,10 +98,12 @@ export const isOutgrown = ({ files, lines, touches }: Size): boolean =>
 
 const inNumbers = ({ files, lines }: Size): string => `${plural(files.length, 'file')} and ${plural(lines, 'line')}`;
 
+const TOUCHES_IT = (what: Touches): string =>
+  what === 'deleting something' ? 'it deletes whole files' : `it touches ${what}`;
 const ASKED = 'asked its ferret whether it is still tiny: ';
 const UNCOUNTED = 'whether it is still tiny was not asked, for its change was not counted: ';
 export const askedNote = (size: Size): string =>
-  `${ASKED}${inNumbers(size)} without tests (${named(size.files.map(file => file.path))})${size.touches === undefined ? '' : `; it touches ${size.touches.what}`}`.slice(
+  `${ASKED}${inNumbers(size)} without tests (${named(size.files.map(file => file.path))})${size.touches === undefined ? '' : `; ${TOUCHES_IT(size.touches.what)}`}`.slice(
     0,
     MAX_TASK_NOTE_LENGTH,
   );
@@ -109,10 +122,11 @@ export const wasLookedAt = (task: Pick<Task, 'history'>): boolean =>
 export const sizedByOwner = (task: Pick<Task, 'history'>): boolean =>
   task.history.findLast(event => event.type === 'triaged')?.actor.kind === 'owner';
 
-/** What a change there would mean, for the sharper question: three of the owner's four. How data is stored is as small as its ferret says. */
-const MEANS: Readonly<Partial<Record<Touched, string>>> = {
+/** What a change there would mean, for the sharper question: the owner's four. How data is stored is as small as its ferret says. */
+const MEANS: Readonly<Partial<Record<Touches, string>>> = {
   'the sign-in': 'Does it change who gets in?',
   money: 'Does it change what somebody pays or gets?',
+  'deleting something': 'Does it take away something that somebody keeps or still uses?',
   'going live': 'Does it change what goes live, or how?',
 };
 
@@ -124,8 +138,8 @@ export const stillTinyWords = (task: Pick<Task, 'id' | 'work'>, size: Size, loop
   const again = `\`fy task triage ${task.id} --kind ${task.work.kind} --size small --risk ${means === undefined ? 'low' : 'medium'}${loop}\``;
   const done = `\`fy task stage ${task.id} done --reason "still the change I triaged"\``;
   return [
-    `You called ${formatTaskRef(task)} tiny. It is now ${inNumbers(size)}, tests not counted (${named(size.files.map(file => file.path))}).`,
-    ...(touches === undefined ? [] : [`It touches ${touches.what} (${named(touches.paths)}).`]),
+    `You called ${formatTaskRef(task)} tiny. Since then git counts ${inNumbers(size)} in your folder, without tests, edits of others there too (${named(size.files.map(file => file.path))}).`,
+    ...(touches === undefined ? [] : [`${TOUCHES_IT(touches.what).replace('it', 'It')} (${named(touches.paths)}).`]),
     ...(means === undefined
       ? [
           'Is it still the change you triaged? Then say done again:',

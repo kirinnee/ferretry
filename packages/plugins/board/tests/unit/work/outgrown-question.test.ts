@@ -100,15 +100,29 @@ describe('the words of the question', () => {
 
   it('should say the numbers, ask, and hold both commands', () => {
     expect(words(changed({}, { 'src/list.ts': 9, 'src/server.ts': 12 }))).toBe(
-      'You called &F1 tiny. It is now 2 files and 21 lines, tests not counted (src/list.ts, src/server.ts). Is it still the change you triaged? Then say done again: `fy task stage F1 done --reason "still the change I triaged"`. Larger, or done another way than you meant? Triage it again and it gets its plan: `fy task triage F1 --kind make --size small --risk low`. What you changed stays. You are asked this once.',
+      'You called &F1 tiny. Since then git counts 2 files and 21 lines in your folder, without tests, edits of others there too (src/list.ts, src/server.ts). Is it still the change you triaged? Then say done again: `fy task stage F1 done --reason "still the change I triaged"`. Larger, or done another way than you meant? Triage it again and it gets its plan: `fy task triage F1 --kind make --size small --risk low`. What you changed stays. You are asked this once.',
     );
   });
   it('should ask the sharper question about the sign-in, money and going live', () => {
     expect(words(changed({ 'src/auth/login.ts': 1 }), true)).toBe(
-      'You called &F1 tiny. It is now 1 file and 1 line, tests not counted (src/auth/login.ts). It touches the sign-in (src/auth/login.ts). Does it change who gets in? If not, say done again: `fy task stage F1 done --reason "still the change I triaged"`. If it does, or it is larger than you meant: triage it again and it gets its plan: `fy task triage F1 --kind make --size small --risk medium --loop <yes|no> --loop-why "<one line>"`. What you changed stays. You are asked this once.',
+      'You called &F1 tiny. Since then git counts 1 file and 1 line in your folder, without tests, edits of others there too (src/auth/login.ts). It touches the sign-in (src/auth/login.ts). Does it change who gets in? If not, say done again: `fy task stage F1 done --reason "still the change I triaged"`. If it does, or it is larger than you meant: triage it again and it gets its plan: `fy task triage F1 --kind make --size small --risk medium --loop <yes|no> --loop-why "<one line>"`. What you changed stays. You are asked this once.',
     );
     expect(words(changed({ 'src/refund.ts': 1 }))).toContain('Does it change what somebody pays or gets?');
     expect(words(changed({ 'infra/main.tf': 1 }))).toContain('Does it change what goes live, or how?');
+  });
+  it('should ask about a whole file that is deleted, whatever its size, and not about a test or a made one', () => {
+    const deleted = (path: string): RealChange => ({
+      ...(changed({}, { [path]: 4 }) as Extract<RealChange, { kind: 'read' }>),
+      gone: [path],
+    });
+    expect(asked(deleted('src/old.ts'))).toBe(true);
+    expect([asked(deleted('src/old.test.ts')), asked(deleted('dist/old.js'))]).toEqual([false, false]);
+    expect(words(deleted('src/old.ts'))).toContain(
+      'It deletes whole files (src/old.ts). Does it take away something that somebody keeps or still uses? If not, say done again:',
+    );
+    expect(askedNote(sizeOf(deleted('src/old.ts')) as NonNullable<ReturnType<typeof sizeOf>>)).toEndWith(
+      '(src/old.ts); it deletes whole files',
+    );
   });
   it('should ask the ordinary one about stored data, and name it', () => {
     const said = words(changed({ 'src/store/rows.ts': 1 }), true, { kind: 'act' });
@@ -146,7 +160,7 @@ describe('the question, once', () => {
     const question = await service.question(F1, true);
 
     expect(question?.task.owner).toBe('lead');
-    expect(question?.words).toContain('It is now 2 files and 21 lines');
+    expect(question?.words).toContain('git counts 2 files and 21 lines');
     expect(world.notes).toEqual([
       'asked its ferret whether it is still tiny: 2 files and 21 lines without tests (src/list.ts, src/server.ts)',
     ]);

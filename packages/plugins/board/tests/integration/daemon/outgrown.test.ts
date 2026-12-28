@@ -42,8 +42,13 @@ const world = async (loose: Loose | 'no git') => {
   const triaged = await post('triage', { triage: triage({ size: 'tiny' }) });
   if (triaged.status !== 200) throw new Error(triaged.body);
   await base.host.clock.advance(1_000);
+  const sweeps = async () => {
+    await base.host.clock.advance(31_000);
+    await base.jobs.get('board-sweep')?.run(new AbortController().signal);
+    await base.host.settle();
+  };
   return {
-    ...{ id, post, task, folder },
+    ...{ id, post, task, folder, sweeps, ferrets },
     stage: async () => (await task()).work.stage,
     story: async () =>
       (await task()).history.flatMap(event =>
@@ -65,9 +70,7 @@ const world = async (loose: Loose | 'no git') => {
         endedAt: base.host.clock.now(),
       });
       ferrets.setState(NOVA, 'idle');
-      await base.host.clock.advance(31_000);
-      await base.jobs.get('board-sweep')?.run(new AbortController().signal);
-      await base.host.settle();
+      await sweeps();
     },
   };
 };
@@ -89,7 +92,7 @@ describe('a tiny task before it counts as done', () => {
     expect(await w.stage()).toBe('work');
     expect(await w.asked()).toHaveLength(1);
     expect((await w.asked())[0]).toContain(
-      'It is now 2 files and 21 lines, tests not counted (src/list.ts, src/server.ts).',
+      'Since then git counts 2 files and 21 lines in your folder, without tests, edits of others there too (src/list.ts, src/server.ts).',
     );
     expect(await w.story()).toEqual([
       'asked its ferret whether it is still tiny: 2 files and 21 lines without tests (src/list.ts, src/server.ts)',
@@ -128,6 +131,18 @@ describe('a tiny task before it counts as done', () => {
     await w.quiet();
     expect(await w.asked()).toHaveLength(1);
     expect(await w.stage()).toBe('work');
+  });
+
+  test('a start of the daemon asks nobody about old tasks and wakes nobody; the next turn does, once', async () => {
+    const w = await world(WORKERS);
+    w.ferrets.setState(NOVA, 'idle');
+    await w.sweeps();
+    await w.sweeps();
+    expect(await w.asked()).toEqual([]);
+    expect(await w.story()).toEqual([]);
+    await w.quiet();
+    await w.sweeps();
+    expect(await w.asked()).toHaveLength(1);
   });
 
   test('a folder nobody can count: no question, done goes through, and the story says that it was not counted', async () => {
