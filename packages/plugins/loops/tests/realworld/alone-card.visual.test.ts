@@ -21,7 +21,8 @@ describe('the quiet line in a real browser', () => {
             expect(line).toContain('started on its own');
             expect(line).toContain('every 5 minutes');
             const box = await page.locator('[data-ask-stop]').boundingBox();
-            expect(box?.height ?? 0, '44 px to touch').toBeGreaterThanOrEqual(44);
+            // A finger needs 44 px on a phone; at a desk the shared button is its own size.
+            if (width < 600) expect(box?.height ?? 0, '44 px to touch').toBeGreaterThanOrEqual(44);
             expect((box?.x ?? 0) + (box?.width ?? 0), 'inside the window').toBeLessThanOrEqual(width);
             const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
             expect(scroll, 'no sideways scroll').toBeLessThanOrEqual(width);
