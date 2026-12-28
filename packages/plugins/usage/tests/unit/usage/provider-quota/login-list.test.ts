@@ -49,6 +49,7 @@ describe('providerQuotaLogins', () => {
       presetSecretName: 'zai_key',
       codexBaseUrl: 'https://codex.example/v1',
       builtIn: true,
+      makerHosts: [],
       unverified: false,
       agent: 'zai-1',
     });
@@ -87,6 +88,7 @@ describe('providerQuotaLogins', () => {
       source: 'none',
       variables: {},
       builtIn: false,
+      makerHosts: [],
       unverified: false,
       agent: 'e2',
     });

@@ -18,6 +18,7 @@
 import type { CredentialPlacement, OutboundHttpRequest, SecretName } from '@ferretry/core-vault/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
 import type { ProviderQuotaSource } from '../../../../contract/index.ts';
+import { loginAddressesOf, standsAtMakerAddress } from '@ferretry/plugin-logins/contract';
 import {
   type ProviderQuotaParse,
   parseDeepseekBalance,
@@ -75,6 +76,8 @@ export interface ProviderQuotaLogin {
   readonly codexBaseUrl?: string;
   /** Whether the preset ships with Ferretry, so its pairing of quota source and key is vouched for. */
   readonly builtIn: boolean;
+  /** The hosts the maker is at, read from its preset (its detection hosts and its written addresses): a login at one of these asks the maker. */
+  readonly makerHosts: readonly string[];
   /** Whether the preset says its quota facts are not from the provider's own docs. */
   readonly unverified: boolean;
   /** The ferret-visible name a usage-feed row carries for it. */
@@ -252,7 +255,13 @@ export function planProviderQuota(login: ProviderQuotaLogin): ProviderQuotaPlan 
   const host = new URL(url).host.toLowerCase();
   const own = ownHosts(login);
   const related = own.has(host) || [...own].some(candidate => parentDomain(candidate) === parentDomain(host));
-  if (!related && !login.builtIn) {
+  // A built-in maker's pairing of quota source and key holds only while the login stands at the maker's own address (every address
+  // it holds, in every half): a login with an address of its own is asked at that address, never at the maker.
+  const atMaker = standsAtMakerAddress(
+    new Set(login.makerHosts),
+    loginAddressesOf([login.variables], [login.codexBaseUrl]),
+  );
+  if (!related && !(login.builtIn && atMaker)) {
     return {
       reason: `Reading this quota would send the key to ${host}, which is not where this login sends it, so it is not read.`,
     };

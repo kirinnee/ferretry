@@ -2,6 +2,7 @@ import type { SecretName } from '@ferretry/core-vault/contract';
 import type { LoginView, ProviderPresetCatalog, ProviderQuotaSource } from '../../../contract/index.ts';
 import { isCredentialSafeUrl } from '../shared/environment.ts';
 import { loginHosts } from '../provider-probe/plan.ts';
+import { loginAddressesOf, makerHostsOf, standsAtMakerAddress } from '../../../contract/maker-address.ts';
 
 /**
  * The secret a login's key is held under, read from THAT LOGIN'S OWN record and never from a caller: the one secret the
@@ -41,8 +42,17 @@ export function spendHostsOf(login: LoginView | undefined, presets: ProviderPres
   if (codexBase !== undefined && !codexBase.includes('$') && isCredentialSafeUrl(codexBase)) {
     hosts.add(new URL(codexBase).host.toLowerCase());
   }
-  const builtIn = presets.presets.find(candidate => candidate.id === environment.preset?.id)?.origin === 'built-in';
-  if (builtIn) for (const host of BUILT_IN_QUOTA_HOSTS[environment.quotaSource] ?? []) hosts.add(host);
+  const preset = presets.presets.find(candidate => candidate.id === environment.preset?.id);
+  // The maker's own quota host only while the login stands at the maker's own address: one with an address of its own is asked there.
+  const atMaker = standsAtMakerAddress(
+    makerHostsOf(
+      preset?.detect?.hosts ?? [],
+      (preset?.variables ?? []).map(variable => variable.value),
+    ),
+    loginAddressesOf([plain], [codexBase]),
+  );
+  if (preset?.origin === 'built-in' && atMaker)
+    for (const host of BUILT_IN_QUOTA_HOSTS[environment.quotaSource] ?? []) hosts.add(host);
   return hosts;
 }
 

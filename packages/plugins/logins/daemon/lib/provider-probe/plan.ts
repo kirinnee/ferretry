@@ -5,9 +5,11 @@
  * exactly one request, or a sentence saying why there is none — and it is the only place that decides
  * WHERE a key may be sent:
  *
- * - **A key goes only where the login already sends it, or where a built-in preset says.** The host
- *   of the request must be the host of one of the login's own `https://` values (its base URL), or a
- *   host the built-in preset wrote literally. A preset file of this machine's own cannot name a new
+ * - **A key goes only where the login already sends it, or where a built-in preset says — and a login that
+ *   has an address of its own is asked ONLY at that address.** The host of the request must be the host of
+ *   one of the login's own `https://` values (its base URL), or a host the built-in preset wrote literally
+ *   while the login stands at the maker's own address (`standsAtMakerAddress`: every address the login holds,
+ *   in every half, is the maker's). A login at another address never has its key sent to the maker. A preset file of this machine's own cannot name a new
  *   host for a key: it is configuration an agent may be able to edit, and the Test must never be the
  *   way a key reaches somewhere the CLI would not send it.
  * - **A placeholder in the host is a host name, nothing more.** `https://{RESOURCE}.services.ai.azure.com`
@@ -24,6 +26,7 @@ import { credentialVariables } from '../shared/halves.ts';
 import { isCredentialSafeUrl, templatePlaceholders } from '../shared/environment.ts';
 import type { PresetTest, ProviderPreset } from '../presets/schema.ts';
 import { isLoopbackHost } from '../shared/address.ts';
+import { loginAddressesOf, makerHostsOf, standsAtMakerAddress } from '../../../contract/maker-address.ts';
 import { SECRET_REFERENCE_SOURCE, type SecretName } from '@ferretry/core-vault/contract';
 import type { CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 
@@ -139,6 +142,42 @@ function sameSecretElsewhere(
   return name === undefined ? undefined : Object.values(env).find(value => value === `\${secret:${name}}`);
 }
 
+/** The hosts a preset is at, read from the preset itself: its detection hosts and every address it writes out in full. */
+export function presetMakerHosts(preset: ProviderPreset): ReadonlySet<string> {
+  const variables = [
+    preset.env,
+    ...Object.values(preset.halves).map(half => half?.env),
+    preset.copilot?.env,
+    preset.opencode?.env,
+  ];
+  const written = [
+    ...variables.flatMap(env => Object.values(env ?? {}).map(variable => variable.value)),
+    preset.codexProvider?.baseUrl,
+    ...Object.values(preset.halves).map(half => half?.codexProvider?.baseUrl),
+    preset.test.kind === 'none' || preset.test.kind === 'local' ? undefined : preset.test.url,
+  ];
+  return makerHostsOf(preset.detect.hosts, written);
+}
+
+/** Every address a login holds: each `*_BASE_URL` of any half, and the base address of any Codex provider. */
+export function credentialAddresses(credential: Credential): readonly string[] {
+  const halves = [
+    credential.env,
+    credential.claude?.env,
+    credential.codex?.env,
+    credential.copilot?.env,
+    credential.opencode?.env,
+  ];
+  return loginAddressesOf(
+    halves.filter(env => env !== undefined),
+    [
+      credential.codexProvider?.baseUrl,
+      credential.claude?.codexProvider?.baseUrl,
+      credential.codex?.codexProvider?.baseUrl,
+    ],
+  );
+}
+
 /** The one request a Test of this login sends, or why it sends none. */
 export function planProviderProbe(
   preset: ProviderPreset,
@@ -177,7 +216,15 @@ export function planProviderProbe(
   const url = resolveUrl(test.url, env);
   if (isRefusal(url)) return url;
   const host = new URL(url.url).host.toLowerCase();
-  const allowed = loginHosts(env).has(host) || (url.hostFromPreset && preset.origin === 'built-in');
+  const addresses = credentialAddresses(credential);
+  const atMaker = standsAtMakerAddress(presetMakerHosts(preset), addresses);
+  const allowed = loginHosts(env).has(host) || (url.hostFromPreset && preset.origin === 'built-in' && atMaker);
+  if (!allowed && url.hostFromPreset && preset.origin === 'built-in' && !atMaker) {
+    return refusal(
+      'not_testable',
+      `This login sends its key to its own address, not to ${preset.label}'s, so Ferretry does not Test it at ${preset.label}.`,
+    );
+  }
   if (!allowed) {
     return refusal(
       'refused',
