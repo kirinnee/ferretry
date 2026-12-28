@@ -1004,6 +1004,17 @@ describe('the design on the page of its task', () => {
     expect(tabsOf(document).open).toBe('history');
   });
 
+  it('opens on any tab its address names, and on its own choice for one it has not got', async () => {
+    const at = { task: specTask() as TaskView };
+    expect((await page(world(null, []), { ...at, search: '?tab=history' })).open).toBe('history');
+    await openTab(document, 'spec');
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(tabsOf(document).open).toBe('spec');
+    await view?.unmount();
+    expect((await page(world(null, []), { ...at, search: '?tab=plans' })).open).toBe('spec');
+  });
+
   it('beside a chat reads no address and writes none', async () => {
     const w = world(design(1, { a: 'first words', b: 'second words' }), ['first words', 'second words']);
     const { open } = await page(w, { task: specTask() as TaskView, tab: true, search: '?tab=design&page=b' });

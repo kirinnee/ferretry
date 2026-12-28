@@ -6,6 +6,7 @@ import {
   AgendaReplyInputSchema,
   ItemCreateSchema,
   ItemReplaceSchema,
+  nullsAsWords,
   type ItemPage,
   NOT_NEEDED,
   itemOfRead,
@@ -185,7 +186,7 @@ export class AgendaDocController {
     if (gaps.length > 0)
       throw new Error(`write ${gaps.map(([key]) => key).join(', ')} first: "${FILL_IN.trim()}" still stands there`);
     const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
-    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
+    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, nullsAsWords(body), file));
     // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
     if (json) return this.io.success(JSON.stringify(made, null, 2));
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
@@ -199,7 +200,7 @@ export class AgendaDocController {
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
       ItemReplaceSchema,
-      { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) },
+      nullsAsWords({ etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) }),
       file,
     );
     const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id }).catch((error: unknown) => {

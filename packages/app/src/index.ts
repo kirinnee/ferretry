@@ -262,6 +262,7 @@ export {
   showTaskHere,
   showTopicHere,
   taskBesideAddress,
+  taskPageAddress,
   topicAddress,
   usePanelRevealMark,
 } from './shell/panel-reveal.ts';

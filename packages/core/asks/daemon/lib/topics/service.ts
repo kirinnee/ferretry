@@ -129,6 +129,11 @@ export class TopicsService {
     return reads.previousAgendaRead(this.#ctx, ...args);
   }
 
+  /** What its ferret wrote and what the owner replied, in order (History). */
+  talk(...args: Rest<typeof readTalk>) {
+    return readTalk(this.#ctx, ...args);
+  }
+
   readAgenda(...args: Rest<typeof reads.readAgenda>) {
     return reads.readAgenda(this.#ctx, ...args);
   }

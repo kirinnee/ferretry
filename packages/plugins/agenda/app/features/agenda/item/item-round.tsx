@@ -27,10 +27,10 @@ export interface ItemRoundProps {
   readonly read: AgendaRound;
   /** Reads the round again. */
   readonly onRefresh: () => void;
-  /** The first tab, "Overview"; `todo`, `more`, `overPlan`, `go` and `onOpen` as `ItemPartsProps` says. */
+  /** The first tab, "Now"; `todo`, `ferret`, `overPlan`, `go` and `onOpen` as `ItemPartsProps` says. */
   readonly children?: ReactNode;
   readonly todo?: ItemPartsProps['todo'];
-  readonly more?: ItemPartsProps['more'];
+  readonly ferret?: ItemPartsProps['ferret'];
   readonly overPlan?: ItemPartsProps['overPlan'];
   readonly go?: ItemPartsProps['go'];
   readonly onOpen?: ItemPartsProps['onOpen'];
@@ -153,7 +153,7 @@ function Parts({
   onRefresh,
   children,
   todo,
-  more,
+  ferret,
   overPlan,
   go,
   onOpen,
@@ -176,7 +176,7 @@ function Parts({
     <ItemParts
       daemon={runtime.connection.daemonId}
       go={go}
-      more={more}
+      ferret={ferret}
       onActions={onActions}
       onOpen={onOpen}
       overPlan={overPlan}

@@ -1,6 +1,7 @@
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import type { AsksRetentionStore } from '../../lib/retention/ports.ts';
 import { unwrap } from '../../lib/store/ports.ts';
+import { keepWords } from '../../lib/topics/keep-words.ts';
 import type { AsksStore } from './asks-store.ts';
 
 /**
@@ -11,7 +12,7 @@ import type { AsksStore } from './asks-store.ts';
 export const DUE_ARCHIVE_SQL = `SELECT id, closed_at AS at, version FROM asks WHERE state = ? AND closed_at <= ? ORDER BY closed_at, id LIMIT ?`;
 
 /** One archive: the state guard (only a closed ask moves), then every version but the last goes. */
-const ARCHIVE_STATEMENTS = (id: number, version: number) =>
+const ARCHIVE_STATEMENTS = (id: number, version: number, kind: string) =>
   [
     {
       // The version the job listed it at: an ask that moved on since (an agenda whose thread went on and was answered again) changes nothing.
@@ -19,10 +20,15 @@ const ARCHIVE_STATEMENTS = (id: number, version: number) =>
       params: [id, version],
       expectChanges: 1,
     },
-    {
-      sql: 'DELETE FROM ask_versions WHERE ask_id = ? AND v < (SELECT MAX(v) FROM ask_versions WHERE ask_id = ?)',
-      params: [id, id],
-    },
+    // An agenda keeps what was said on it (History), every other ask its last words alone.
+    ...(kind === 'agenda'
+      ? keepWords(id, 1)
+      : [
+          {
+            sql: 'DELETE FROM ask_versions WHERE ask_id = ? AND v < (SELECT MAX(v) FROM ask_versions WHERE ask_id = ?)',
+            params: [id, id],
+          },
+        ]),
   ] as const;
 
 const numberOf = (id: string): number | undefined =>
@@ -68,7 +74,7 @@ export class AsksRetentionDb implements AsksRetentionStore {
         digest: requestDigest('archive'),
         result: '{}',
       },
-      statements: [...ARCHIVE_STATEMENTS(id, input.version ?? row.version)],
+      statements: [...ARCHIVE_STATEMENTS(id, input.version ?? row.version, row.kind)],
       changes: [{ entity: 'ask', id: `A${id}`, tombstone: false }],
     });
     // The guard missed: somebody archived it first, it moved on since the job listed it, or it is open after all. Read again to say which.

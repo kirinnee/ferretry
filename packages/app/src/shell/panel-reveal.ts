@@ -99,6 +99,9 @@ export interface PanelRevealEvent {
 /** What a workspace is asked: an announcement, or a task, a pull request, a CI run or an issue pressed anywhere beside it (whichever ferret's chat is on screen takes that one). */
 type PanelAsk = PanelRevealEvent | PressedAsk;
 type PressedAsk = Omit<PanelRevealEvent, 'ferret' | 'action'> & { readonly action: (typeof PRESSED)[number] };
+/** What a `show-topic` and a `show-task` ask for: the thing, and the page of it when one is named (`A12/plan`, `F12/spec`; an id holds no slash). */
+const onPage = (id: string, page: string | undefined): string => (page === undefined ? id : `${id}/${page}`);
+
 /** The things a person presses anywhere beside a chat, each a tab of its own there and a page of its own where no chat is on screen. */
 const PRESSED = ['show-task', 'show-pull'] as const;
 const isPressed = (event: PanelAsk): event is PressedAsk => PRESSED.some(action => action === event.action);
@@ -135,7 +138,7 @@ export const showTopicHere = (at: {
     daemon: at.daemon,
     ferret: at.ferret,
     panel: panelKey(STANDING_PANEL),
-    page: topicTarget(at.topic, at.page),
+    page: onPage(at.topic, at.page),
     action: 'show-topic',
   });
 
@@ -145,10 +148,14 @@ const TASKS_PANEL = { plugin: 'board', id: 'cards-of-ferret' } as const;
 /**
  * The person pressed a task: it opens as a tab of the side column beside the chat on screen, whichever ferret's chat that is, and the chat (or
  * the item laid over it) stays. `false` where there is no such column: a phone, a page that is no chat, Board switched off. The caller then goes
- * to {@link taskPageAddress}.
+ * to {@link taskPageAddress}. `tab`: the tab of the task it opens on (`spec`); absent, or not there: the task's own choice.
  */
-export const showTaskHere = (at: { readonly daemon: string; readonly task: string }): boolean =>
-  offered({ daemon: at.daemon, panel: panelKey(TASKS_PANEL), page: at.task, action: 'show-task' });
+export const showTaskHere = (at: {
+  readonly daemon: string;
+  readonly task: string;
+  readonly tab?: string | undefined;
+}): boolean =>
+  offered({ daemon: at.daemon, panel: panelKey(TASKS_PANEL), page: onPage(at.task, at.tab), action: 'show-task' });
 
 /** The panel a pull request, a CI run and an issue open in, each as a tab of its own: the project beside the chat (PRs & CI's). */
 const PROJECT_PANEL = { plugin: 'pulls', id: 'project-side' } as const;
@@ -158,26 +165,30 @@ export const showPullHere = (at: { readonly daemon: string; readonly target: str
   offered({ daemon: at.daemon, panel: panelKey(PROJECT_PANEL), page: at.target, action: 'show-pull' });
 
 /** A task's page of its own. */
-const taskPageAddress = (daemon: string, task: string): string =>
-  `${daemonHomeHref(daemon)}/task/${encodeURIComponent(task)}`;
+export const taskPageAddress = (daemon: string, task: string, tab?: string): string =>
+  `${daemonHomeHref(daemon)}/task/${encodeURIComponent(task)}${tabQuery('?', tab)}`;
 
 /** Where a task is, for a wide page that is not a chat (the Board): the chat of its ferret with the task open beside it. */
 export const taskBesideAddress = (at: {
   readonly daemon: string;
   readonly ferret: string;
   readonly task: string;
+  /** The tab of the task it opens on (`spec`); absent: the task's own choice. */
+  readonly tab?: string | undefined;
 }): string =>
-  `${daemonHomeHref(at.daemon)}/ferrets/${encodeURIComponent(at.ferret)}/chat?task=${encodeURIComponent(at.task)}`;
+  `${daemonHomeHref(at.daemon)}/ferrets/${encodeURIComponent(at.ferret)}/chat?task=${encodeURIComponent(at.task)}${tabQuery('&', at.tab)}`;
 
-/** What an address asks for beside a ferret's chat: `?task=F12`. */
-const taskOfAddress = (search: string): string | undefined => {
-  const task = new URLSearchParams(search).get('task') ?? '';
-  return /^[BFIC][0-9]{1,9}$/u.test(task) ? task : undefined;
+const tabQuery = (sign: '&' | '?', tab: string | undefined): string =>
+  tab === undefined ? '' : `${sign}tab=${encodeURIComponent(tab)}`;
+
+/** What an address asks for beside a ferret's chat: `?task=F12`, with `&tab=spec` that tab of it. */
+const taskOfAddress = (search: string): { readonly task: string; readonly tab?: string } | undefined => {
+  const asked = new URLSearchParams(search);
+  const task = asked.get('task') ?? '';
+  const tab = asked.get('tab') ?? '';
+  if (!/^[BFIC][0-9]{1,9}$/u.test(task)) return undefined;
+  return /^[a-z][a-z0-9-]{0,39}$/u.test(tab) ? { task, tab } : { task };
 };
-
-/** What a `show-topic` asks for: the topic, and its page when one is named (`A12/plan`; an id holds no slash). */
-const topicTarget = (topic: string, page: string | undefined): string =>
-  page === undefined ? topic : `${topic}/${page}`;
 
 /** What an address asks for beside a ferret's chat: `?topic=A12`, with `&page=plan` that page of it. */
 const topicOfAddress = (search: string): { readonly topic: string; readonly page?: string } | undefined => {
@@ -230,8 +241,14 @@ export interface PanelRevealOptions {
 }
 
 /** What {@link PanelRevealOptions.onShow} does with its request: a request about ONE thing shows that thing's own tab, not the panel's list. */
-export const ownTabOf = (panel: PanelRef, request: Pick<PanelIntent, 'action' | 'target'>): string | undefined =>
-  request.target === undefined || isStandingPanel(panel) ? undefined : `${panelKey(panel)}:${request.target}`;
+export const ownTabOf = (
+  panel: PanelRef,
+  { action, target }: Pick<PanelIntent, 'action' | 'target'>,
+): string | undefined =>
+  target === undefined || isStandingPanel(panel)
+    ? undefined
+    : // The spec of a task is a tab INSIDE the task's own (`F12/spec`): the task has one tab here, whatever of it was asked for.
+      `${panelKey(panel)}:${action === 'show-task' ? target.split('/')[0] : target}`;
 
 /** Takes the announcements for this workspace's ferret and acts on them. */
 export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown, onShow }: PanelRevealOptions): void {
@@ -274,7 +291,7 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
   useEffect(() => {
     const asked = topicOfAddress(globalThis.location?.search ?? '');
     if (!enabled || asked === undefined) return;
-    const target = topicTarget(asked.topic, asked.page);
+    const target = onPage(asked.topic, asked.page);
     const visit = `${entry}\n${subject}\n${target}`;
     if (topicShownFor === visit) return;
     const panel = panels.find(isStandingPanel);
@@ -287,13 +304,14 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
   // An address that names a task opens it beside this chat, once for each visit; where it cannot stand beside a chat it is the task's own page.
   const boardOff = usePluginOff(daemon, TASKS_PANEL.plugin);
   useEffect(() => {
-    const task = taskOfAddress(globalThis.location?.search ?? '');
-    if (!enabled || task === undefined) return;
+    const asked = taskOfAddress(globalThis.location?.search ?? '');
+    if (!enabled || asked === undefined) return;
+    const { task, tab } = asked;
     const visit = `${entry}\n${subject}\n${task}`;
     if (taskShownFor === visit) return;
     const panel = panels.find(candidate => panelKey(candidate) === panelKey(TASKS_PANEL));
-    if (phone || boardOff) go.current?.(taskPageAddress(daemon, task), { replace: true });
-    else if (panel !== undefined) act.current(panel, { action: 'show-task', target: task });
+    if (phone || boardOff) go.current?.(taskPageAddress(daemon, task, tab), { replace: true });
+    else if (panel !== undefined) act.current(panel, { action: 'show-task', target: onPage(task, tab) });
     else return;
     taskShownFor = visit;
   }, [enabled, entry, daemon, subject, panels, phone, boardOff]);
