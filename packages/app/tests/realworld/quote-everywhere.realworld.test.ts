@@ -14,7 +14,7 @@ const scene = visualScene({
 });
 
 const BOX = '.fy-composer-input-layer :is(textarea, .fy-live-editor)';
-const BUTTON = '[data-quote-button] button';
+const BUTTON = '[data-quote-button]';
 
 /** The place of the words `text` on the screen, scrolled into view first. */
 const placeOf = async (page: Page, text: string) => {

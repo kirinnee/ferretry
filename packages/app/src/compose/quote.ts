@@ -59,7 +59,7 @@ export interface QuoteFrom {
 }
 
 /** The most characters one quote carries; a longer one is cut and says so. */
-export const MAX_QUOTE_CHARS = 20_000;
+export const MAX_QUOTE_CHARS = 8_000;
 
 /**
  * The marked text without the characters nobody sees: control characters (but the line break and the tab), and the format
@@ -77,7 +77,8 @@ export const cleanQuotedText = (text: string): string =>
  * OUTSIDE the quoted lines, so it is the person pointing at the thing and links like every other reference. '' for no words.
  */
 export const sourcedQuote = (selection: string, from: QuoteFrom = {}): string => {
-  const clean = cleanQuotedText(selection)
+  // A select-all of a huge page is not read whole.
+  const clean = cleanQuotedText(selection.slice(0, 4 * MAX_QUOTE_CHARS))
     .replace(/^(?:[^\S\n]*\n)+/u, '')
     .trimEnd();
   const cut = clean.length > MAX_QUOTE_CHARS;

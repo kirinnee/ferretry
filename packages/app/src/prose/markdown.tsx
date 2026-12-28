@@ -538,7 +538,8 @@ export const Markdown = memo(function Markdown({
         onTopicOpen?.(target.id, opener);
         break;
       case 'loop':
-        // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
+      case 'pull':
+        // No opener until the Loops screens (L4), and Pulls, lend one: a proved one is not yet a click target.
         break;
       case 'project':
         onProjectOpen?.(target.handle, opener);
@@ -568,6 +569,7 @@ export const Markdown = memo(function Markdown({
       case 'topic':
         return onTopicOpen !== undefined;
       case 'loop':
+      case 'pull':
         return false;
       case 'project':
         return onProjectOpen !== undefined;

@@ -3,7 +3,7 @@
  *
  * References are authored as plain sigil tokens:
  *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `#topic`  `~loop`  `+project`  `%surface:key`
- *   `/skill` or `$skill`
+ *   `/skill` or `$skill`  `%pull:owner/repo#7[:file[:line[-end]]]`
  *
  * `^A3` is the attention sigil; `!A3` and `?A3` are no reference (plain words).
  * `#T12` names a topic. Topics are numbered with the asks, so its id is `A12`; `^A12` is an item's sign and names no topic.
@@ -163,6 +163,22 @@ export interface ResolvedProjectReference extends ProjectReference {
   readonly archived: boolean;
 }
 
+/**
+ * A GitHub pull request, by its repository and number (`%pull:octo/demo#7`), and optionally a file in it and lines of that file.
+ * The pull request is the world's, not this session's, so no daemon travels with it.
+ */
+export interface PullReference {
+  readonly kind: 'pull';
+  /** `owner/name` on github.com, as written. */
+  readonly repo: string;
+  readonly number: number;
+  readonly path?: string;
+  readonly line?: number;
+  readonly endLine?: number;
+  /** The lines are of the OLD side of the change (GitHub's `L`): absent, the new one. */
+  readonly old?: true;
+}
+
 interface SkillReference {
   readonly kind: 'skill';
   /** Canonical lowercase skill name, without either sigil. */
@@ -178,6 +194,7 @@ export type Reference =
   | LoopReference
   | ProjectReference
   | SurfaceReference
+  | PullReference
   | SkillReference;
 
 /** An agent reference that a live fleet has proved, daemon and session both. */
@@ -211,6 +228,7 @@ export type ResolvedReference =
   | LoopReference
   | ResolvedProjectReference
   | ResolvedSurfaceReference
+  | PullReference
   | SkillReference;
 
 export interface ReferenceMatch {
@@ -222,7 +240,8 @@ export interface ReferenceMatch {
 }
 
 const INTEGER = /^[1-9][0-9]*$/u;
-const FILE_TOKEN = /^@(?!@)([/.\p{L}\p{N}_+@#-]*[\p{L}\p{N}_+@#-])(?::([1-9][0-9]*)(?:-([1-9][0-9]*))?)?$/u;
+const FILE_PATH_BODY = '[/.\\p{L}\\p{N}_+@#-]*[\\p{L}\\p{N}_+@#-]';
+const FILE_TOKEN = new RegExp(`^@(?!@)(${FILE_PATH_BODY})(?::([1-9][0-9]*)(?:-([1-9][0-9]*))?)?$`, 'u');
 /**
  * The BODY of each sigil token, written once.
  *
@@ -277,6 +296,17 @@ const ATTACHMENT_NAME_BODY = '[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])?
 const ATTACHMENT_KEY_BODY = `${ATTACHMENT_ID_BODY}/${ATTACHMENT_NAME_BODY}`;
 const ATTACHMENT_KEY = new RegExp(`^${ATTACHMENT_KEY_BODY}$`, 'u');
 const ATTACHMENT_TOKEN = new RegExp(`^%(attachment):(${ATTACHMENT_KEY_BODY})$`, 'iu');
+/**
+ * A pull request is `owner/name#number`, GitHub's own way to write one, behind `%pull:`. A file of it and its lines follow as an
+ * `@file` writes them; `L` before the lines says they are the old side's, which is GitHub's own letter for it.
+ */
+const PULL_REPO_BODY = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}';
+const PULL_REPO = new RegExp(`^${PULL_REPO_BODY}$`, 'u');
+const PULL_BODY = `%pull:${PULL_REPO_BODY}#[1-9][0-9]{0,8}`;
+const PULL_TOKEN = new RegExp(
+  `^%pull:(${PULL_REPO_BODY})#([1-9][0-9]{0,8})(?::(${FILE_PATH_BODY})(?::(L)?([1-9][0-9]*)(?:-([1-9][0-9]*))?)?)?$`,
+  'u',
+);
 // LOWERCASE ONLY, unlike an agent callsign. A skill name is a directory name,
 // not a daemon-normalised identity, and `$HOME`/`$PATH` are far more common in
 // prose and in code than a capitalised skill invocation is. Reading `$HOME` as
@@ -312,8 +342,11 @@ const CANDIDATE_ALTERNATIVES = [
   `\\${PROJECT_SIGIL}${PROJECT_HANDLE_BODY}${BOUNDARY_AFTER}`,
   `%(?:terminal|browser):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
   `%attachment:${ATTACHMENT_KEY_BODY}${BOUNDARY_AFTER}`,
+  // With its file first: `%pull:octo/demo#7: see` is the pull request and a colon of the sentence.
+  `${PULL_BODY}:${FILE_PATH_BODY}(?::L?[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
+  `${PULL_BODY}${BOUNDARY_AFTER}`,
   `[/$]${SKILL_NAME_BODY}${BOUNDARY_AFTER}`,
-  `@(?!@)[/.\\p{L}\\p{N}_+@#-]*[\\p{L}\\p{N}_+@#-](?::[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
+  `@(?!@)${FILE_PATH_BODY}(?::[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
 ];
 const REFERENCE_CANDIDATE = new RegExp(`${BOUNDARY_BEFORE}(${CANDIDATE_ALTERNATIVES.join('|')})`, 'giu');
 const LEFT_BOUNDARY = new RegExp(`^[${BOUNDARY_BEFORE_CHARS}]$`, 'u');
@@ -418,6 +451,46 @@ function validCodeReference(reference: CodeReference): boolean {
   );
 }
 
+function validPullReference(reference: PullReference): boolean {
+  if (!PULL_REPO.test(reference.repo) || /\/\.{1,2}$/u.test(reference.repo)) return false;
+  if (!Number.isSafeInteger(reference.number) || reference.number < 1 || reference.number > 999_999_999) return false;
+  const { path, line, endLine, old } = reference;
+  if (path === undefined) return line === undefined && endLine === undefined && old === undefined;
+  if (old !== undefined && line === undefined) return false;
+  return validCodeReference({
+    path,
+    ...(line === undefined ? {} : { line }),
+    ...(endLine === undefined ? {} : { endLine }),
+  });
+}
+
+/** A pull request from its written or carried parts; `null` for one the grammar cannot write down. */
+function pullOf(parts: {
+  readonly repo: string | undefined;
+  readonly number: string | undefined;
+  readonly path?: string | undefined;
+  readonly line?: string | undefined;
+  readonly end?: string | undefined;
+  readonly old: boolean;
+}): PullReference | null {
+  const number = positiveInteger(parts.number);
+  const line = positiveInteger(parts.line);
+  const endLine = positiveInteger(parts.end);
+  if (parts.repo === undefined || number === undefined) return null;
+  if ((parts.line !== undefined && line === undefined) || (parts.end !== undefined && endLine === undefined))
+    return null;
+  const reference: PullReference = {
+    kind: 'pull',
+    repo: parts.repo,
+    number,
+    ...(parts.path === undefined ? {} : { path: parts.path }),
+    ...(line === undefined ? {} : { line }),
+    ...(endLine === undefined ? {} : { endLine }),
+    ...(parts.old ? { old: true as const } : {}),
+  };
+  return validPullReference(reference) ? reference : null;
+}
+
 /** Parse one complete canonical token. No pre-Ferretry sigils or implicit paths. */
 export function parseReferenceToken(raw: string): Reference | null {
   const agent = raw.match(AGENT_TOKEN);
@@ -449,6 +522,10 @@ export function parseReferenceToken(raw: string): Reference | null {
 
   const attachment = raw.match(ATTACHMENT_TOKEN);
   if (attachment?.[1] && attachment[2]) return { kind: 'surface', surface: 'attachment', key: attachment[2] };
+
+  const pull = raw.match(PULL_TOKEN);
+  if (pull !== null)
+    return pullOf({ repo: pull[1], number: pull[2], path: pull[3], old: pull[4] === 'L', line: pull[5], end: pull[6] });
 
   const skill = raw.match(SKILL_TOKEN);
   if (skill?.[1]) return { kind: 'skill', name: skill[1] };
@@ -513,6 +590,8 @@ export interface ProjectProof {
   readonly archived: boolean;
 }
 export type ProjectReferenceResolver = (handle: ProjectHandle) => ProjectProof | null | undefined;
+/** Answers whether this pull request is one the reader can open here. Absent, nothing proves a `%pull:` token and it stays prose. */
+export type PullReferenceResolver = (reference: PullReference) => boolean;
 /** Answers whether this session's own skills catalog carries that name. */
 export type SkillReferenceResolver = (name: string) => boolean;
 
@@ -555,6 +634,7 @@ export interface ReferenceResolvers {
   readonly loop?: LoopReferenceResolver;
   readonly project?: ProjectReferenceResolver;
   readonly surface?: SurfaceReferenceResolver;
+  readonly pull?: PullReferenceResolver;
   readonly skill?: SkillReferenceResolver;
 }
 
@@ -606,6 +686,13 @@ export function formatReference(reference: Reference | ResolvedReference): strin
     case 'surface':
       if (!validSurfaceReference(reference)) throw new TypeError('invalid surface reference');
       return `%${reference.surface}:${reference.key}`;
+    case 'pull': {
+      if (!validPullReference(reference)) throw new TypeError('invalid pull request reference');
+      const { path, line, endLine, old } = reference;
+      const lines =
+        line === undefined ? '' : `:${old === true ? 'L' : ''}${line}${endLine === undefined ? '' : `-${endLine}`}`;
+      return `%pull:${reference.repo}#${reference.number}${path === undefined ? '' : `:${path}${lines}`}`;
+    }
     case 'skill':
       // `/name` over `$name`: it is the form the shipped harness invokes and the
       // one the composer's `/` trigger inserts. `$name` remains a valid AUTHORED
@@ -714,6 +801,8 @@ export function resolveReference(reference: Reference, resolvers: ReferenceResol
         return validSurfaceReference(reference) && resolvers.surface
           ? resolvedSurface(reference, resolvers.surface(reference))
           : null;
+      case 'pull':
+        return validPullReference(reference) && resolvers.pull?.(reference) ? reference : null;
       case 'skill':
         return resolvers.skill?.(reference.name) ? reference : null;
     }
@@ -783,6 +872,15 @@ export function referenceHref(reference: ResolvedReference): string {
       query.set('session', reference.sessionId);
       query.set('surface', reference.surface);
       query.set('key', reference.key);
+      break;
+    case 'pull':
+      if (!validPullReference(reference)) throw new TypeError('invalid resolved pull request reference');
+      query.set('repo', reference.repo);
+      query.set('number', String(reference.number));
+      if (reference.path !== undefined) query.set('path', reference.path);
+      if (reference.line !== undefined) query.set('line', String(reference.line));
+      if (reference.endLine !== undefined) query.set('end', String(reference.endLine));
+      if (reference.old === true) query.set('side', 'old');
       break;
     case 'skill':
       if (!SKILL_NAME.test(reference.name)) throw new TypeError('invalid resolved skill reference');
@@ -858,6 +956,20 @@ export function parseReferenceHref(href: string | undefined): ResolvedReference 
     const asked: SurfaceReference = { kind: 'surface', surface, key };
     return resolvedSurface(asked, { state: 'open', daemonId: daemon as DaemonId, sessionId, surface, key });
   }
+  if (kind === 'pull') {
+    const optional = ['path', 'line', 'end', 'side'].filter(key => query.has(key));
+    if (!exactKeys(query, ['kind', 'repo', 'number', ...optional])) return null;
+    const side = one(query, 'side');
+    if (side !== undefined && side !== 'old') return null;
+    return pullOf({
+      repo: one(query, 'repo'),
+      number: one(query, 'number'),
+      path: one(query, 'path'),
+      line: one(query, 'line'),
+      end: one(query, 'end'),
+      old: side === 'old',
+    });
+  }
   if (kind === 'skill') {
     if (!exactKeys(query, ['kind', 'name'])) return null;
     const name = one(query, 'name');
@@ -887,6 +999,9 @@ export function referenceIdentity(reference: ResolvedReference): string {
       // Identity is (daemon, session, kind, key) — the same four facts the
       // envelope carries, and nothing that a rename can move.
       return `surface:${reference.daemonId}:${reference.sessionId}:${reference.surface}:${reference.key}`;
+    case 'pull':
+      // The token says all of it: repository, number, file, side and lines.
+      return `pull:${formatReference(reference)}`;
     case 'skill':
       return `skill:${reference.name}`;
   }
@@ -936,6 +1051,8 @@ export function revalidateReference(
         // terminal with that id.
         return current?.daemonId === reference.daemonId && current.sessionId === reference.sessionId ? current : null;
       }
+      case 'pull':
+        return validPullReference(reference) && resolvers.pull?.(reference) ? reference : null;
       case 'skill':
         return resolvers.skill?.(reference.name) ? reference : null;
     }
@@ -970,6 +1087,8 @@ export function referenceTitle(reference: ResolvedReference): string {
       // A proved file has its own name: a screen reader reads that, never a long id.
       if (reference.label !== undefined) return `Open ${reference.label}`;
       return `Open this session's ${reference.surface} ${reference.key}`;
+    case 'pull':
+      return `Open pull request ${reference.repo}#${reference.number}${reference.path === undefined ? '' : ` at ${reference.path}`}`;
     case 'skill':
       return `Open the /${reference.name} skill`;
   }

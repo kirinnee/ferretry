@@ -13,15 +13,12 @@
  */
 
 import { MessageSquareQuote } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { quoteBoxInFront, type QuoteFrom, quoteSelectionIntoComposer, sourcedQuote } from '../compose/quote.ts';
 import { browserClipboardWriter, type ClipboardWriter } from '../ui/copy-button.tsx';
-import { coarsePointer } from '../ui/lib/coarse-pointer.ts';
-import { hasTopLayer, showInTopLayer } from '../ui/lib/top-layer.ts';
 import { pageLines } from '../ui/page-line-store.ts';
 import { Button } from '../ui/primitives.tsx';
-import { type Box, placeQuoteButton, wordsInView } from './quote-placement.ts';
+import { AtMarkedWords } from './at-marked-words.tsx';
 
 /** What a surface shows, for a quote from it. */
 export interface QuoteSourceOf extends QuoteFrom {
@@ -83,17 +80,7 @@ interface Marked {
   readonly text: string;
   readonly source: QuoteSourceOf;
   readonly range: Range;
-  /** What scrolls the words, so the button goes away with them. */
-  readonly scroller: Element | null;
 }
-
-const scrollerOf = (range: Range): Element | null => {
-  for (let element = elementOf(range.commonAncestorContainer); element !== null; element = element.parentElement) {
-    if (element.scrollHeight <= element.clientHeight) continue;
-    if (/auto|scroll/u.test(getComputedStyle(element).overflowY)) return element;
-  }
-  return null;
-};
 
 const readMarked = (): Marked | undefined => {
   const selection = window.getSelection();
@@ -104,18 +91,7 @@ const readMarked = (): Marked | undefined => {
   if (source === undefined) return undefined;
   const text = selection.toString();
   if (sourcedQuote(text) === '') return undefined;
-  return { text, source, range: range.cloneRange(), scroller: scrollerOf(range) };
-};
-
-const viewNow = (): Box => {
-  const seen = window.visualViewport;
-  if (seen == null) return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-  return {
-    left: seen.offsetLeft,
-    top: seen.offsetTop,
-    right: seen.offsetLeft + seen.width,
-    bottom: seen.offsetTop + seen.height,
-  };
+  return { text, source, range: range.cloneRange() };
 };
 
 /** Whether the reader can see that the words arrived: the box has the focus and nothing lies over it. */
@@ -178,45 +154,6 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
     };
   }, []);
 
-  // Listened to only while words are marked: a page that scrolls with nothing marked pays nothing.
-  useLayoutEffect(() => {
-    if (marked === undefined) return undefined;
-    const node = layer.current;
-    showInTopLayer(node);
-    let waiting: number | undefined;
-    const place = (): void => {
-      waiting = undefined;
-      if (node === null) return;
-      const lines = marked.range.getClientRects();
-      const first = lines[0];
-      const last = lines[lines.length - 1];
-      const area = marked.scroller?.getBoundingClientRect() ?? viewNow();
-      const seen = first !== undefined && last !== undefined && wordsInView(first, last, area);
-      node.style.visibility = seen ? 'visible' : 'hidden';
-      if (!seen) return;
-      const size = node.getBoundingClientRect();
-      const at = placeQuoteButton({ first, last, size, view: viewNow(), touch: coarsePointer() });
-      node.style.left = `${String(at.left)}px`;
-      node.style.top = `${String(at.top)}px`;
-    };
-    const soon = (): void => {
-      waiting ??= requestAnimationFrame(place);
-    };
-    place();
-    const seen = window.visualViewport;
-    document.addEventListener('scroll', soon, { capture: true, passive: true });
-    window.addEventListener('resize', soon);
-    seen?.addEventListener('resize', soon);
-    seen?.addEventListener('scroll', soon);
-    return () => {
-      if (waiting !== undefined) cancelAnimationFrame(waiting);
-      document.removeEventListener('scroll', soon, { capture: true });
-      window.removeEventListener('resize', soon);
-      seen?.removeEventListener('resize', soon);
-      seen?.removeEventListener('scroll', soon);
-    };
-  }, [marked]);
-
   if (marked === undefined) return null;
   const { source, text } = marked;
   const box = quoteBoxInFront(source.daemon);
@@ -246,15 +183,11 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
     );
   };
 
-  return createPortal(
-    <div
-      className="fixed z-[var(--z-popover)] m-0 border-0 bg-transparent p-0 font-ui [inset:auto]"
-      data-quote-button={box === null ? 'copy' : 'box'}
-      ref={layer}
-      {...(hasTopLayer() ? { popover: 'manual' as const } : {})}
-    >
+  return (
+    <AtMarkedWords layer={layer} range={marked.range}>
       <Button
         className="select-none shadow-popover"
+        data-quote-button={box === null ? 'copy' : 'box'}
         icon={<MessageSquareQuote aria-hidden="true" size={14} />}
         onClick={press}
         // The press must not take the marks away from the words it is about.
@@ -270,7 +203,6 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
       >
         {box === null ? 'Copy quote' : 'Quote'}
       </Button>
-    </div>,
-    document.body,
+    </AtMarkedWords>
   );
 }

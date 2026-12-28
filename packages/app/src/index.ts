@@ -637,6 +637,7 @@ export {
   quotableTranscriptSelectionText,
   useQuoteMenu,
 } from './shared/quote-menu.tsx';
+export { AtMarkedWords } from './shared/at-marked-words.tsx';
 export { QuoteSource, type QuoteSourceOf, useQuoteSource } from './shared/quote-selection.tsx';
 export {
   type ChatScroll,

@@ -10,7 +10,7 @@ import { interact, mount, must, pressKey } from '../../support/dom.ts';
 
 const SCOPE = { daemonId: 'd1', ferretId: 'zoe' };
 const frame = () => new Promise<void>(done => setTimeout(done, 40));
-const button = () => document.querySelector<HTMLButtonElement>('[data-quote-button] button');
+const button = () => document.querySelector<HTMLButtonElement>('[data-quote-button]');
 
 const mark = (from: Node, start: number, to: Node, end: number) =>
   interact(async () => {
