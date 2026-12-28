@@ -1,5 +1,5 @@
 /** The words `fy loop` prints: short lines, the answer first, and "waits for the owner" said plainly when it does. */
-import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
+import { SHOWN_COMMANDS } from '@ferretry/plugin-loops/contract';
 import {
   formatLoopRef,
   type LoopHaltAnswer,
@@ -7,7 +7,7 @@ import {
   type LoopSettingsAnswer,
   type LoopWriteAnswer,
   type RunRow,
-} from '../../contract/index.ts';
+} from '@ferretry/plugin-loops/contract';
 
 export const renderWrite = (answer: LoopWriteAnswer, what: string): string => {
   const ref = `${formatLoopRef(answer.id as never)} (${answer.slug})`;

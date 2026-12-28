@@ -23,6 +23,7 @@ import {
   type WatchStats,
   wakeLine,
 } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { Verdicts } from './filters.ts';
 import { KILL_GRACE_MS } from './probes.ts';
 
@@ -59,9 +60,14 @@ export interface Settled {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** The lead must know that silence does not mean it is over. */
-const ONCE = 'As long as the checks see just this, you hear of it once a day.';
+/** The lead must know that silence does not mean it is over, and how to hear of it at once after a cure. */
+const once = (task: string): string =>
+  `While the checks find only this, you hear of it once a day. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
 const SEEN = ' (already reported)';
+/** The Log line the lead has heard and cured (`fy watch heard`): it is like no finding, so the next one is new ({@link sameThing}). No longer than {@link SEEN}. */
+const HEARD = ' (heard)';
+/** The Log line of the last check, once its lead said "I cured it". */
+export const heardReason = (reason: string): string => `${reason.replace(SEEN, '').replace(HEARD, '')}${HEARD}`;
 const reasonOf = ({ reason }: Decision): string => `${reason.code}: ${reason.detail}`.slice(0, 300 - SEEN.length);
 
 /**
@@ -91,6 +97,7 @@ const sameThing = (
 };
 
 export interface SettleInput {
+  readonly task: string;
   readonly spec: WatchSpec;
   readonly stats: WatchStats;
   readonly brokenReported: boolean;
@@ -118,7 +125,11 @@ export const settle = (input: SettleInput): Settled => {
   const outcome = decision.outcome;
   const told = wakeLine(stats, observation, decision, input.format);
   const line =
-    outcome !== 'wake' || repeat ? undefined : decision.reason.code === 'rule-hit' ? `${told} ${ONCE}` : told;
+    outcome !== 'wake' || repeat
+      ? undefined
+      : decision.reason.code === 'rule-hit'
+        ? `${told} ${once(input.task)}`
+        : told;
   return {
     // D8: the tick passed is `dueTick`'s, so the grid never skips.
     stats: recordCheck(stats, observation, outcome, input.tick),

@@ -30,7 +30,7 @@ beforeAll(async () => {
     {
       preload: join(import.meta.dir, 'support/stand-in-road-preload.ts'),
       // A ferret merges only what the judge of Loops passed: without Loops nobody could.
-      workOn: 'work: on\nplugins:\n  loops: on\n',
+      workOn: 'work: on\nplugins:\n  rounds: on\n',
       background: true,
       programs: {
         // What a real ssh does for GitHub: runs the last word, git's own command, where the repositories are.

@@ -2,8 +2,9 @@
  * THE STOPPED-LOOP CARD (`ask:loops`, key `loops.held:<task>:g<generation>:<round>`): the rounds of a task stopped and the task
  * is held for the owner. The card reads the task LIVE from the Board and is current only while its `work.ownerHold.ask` is
  * the hold this item stands for. Three choices, each ONE call to the Board's `hold` route naming that hold: More rounds, New
- * spec, and Drop it (which asks for a second tap). The words he types travel with the choice and are never lost on a refusal.
+ * spec, and Drop it (which asks for a second tap). While loops are switched off nobody could run more rounds, so the card says that instead. The words he types travel with the choice and are never lost on a refusal.
  */
+import { daemonOfClient, usePluginOff } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { readTask, type WorkHoldChoice } from '@ferretry/plugin-board/contract';
@@ -144,6 +145,7 @@ function HeldBody({
   setWords,
   outcome,
   setOutcome,
+  loopsOff,
 }: {
   readonly client: Client;
   readonly card: HeldAsk;
@@ -155,6 +157,7 @@ function HeldBody({
   /** What the last press came to: kept in HeldCard so a failed re-read cannot change what is said about it. */
   readonly outcome: PressOutcome | null;
   readonly setOutcome: (outcome: PressOutcome | null) => void;
+  readonly loopsOff: boolean;
 }): ReactNode {
   const [sending, setSending] = useState<WorkHoldChoice | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -162,6 +165,7 @@ function HeldBody({
   const refusal = outcome?.kind === 'refused' ? outcome.why : null;
   const unknown = outcome?.kind === 'unknown';
   // The route's own rule: it acts only while the task is stalled or parked AND the hold is this item's.
+  const choices = HOLD_CHOICES.filter(({ choice }) => !(loopsOff && choice === 'more-rounds'));
   const waiting = read.stage === 'stalled' || read.stage === 'parked';
   const current = waiting && read.hold?.ask === card.hold;
 
@@ -259,9 +263,18 @@ function HeldBody({
         {read.hold?.words}
       </p>
       <p className="fy-ask-card__line">
-        {read.hold === undefined ? '' : `Since ${pacific(read.hold.since)} Pacific. `}Read the rounds with{' '}
-        <code>{SHOWN_COMMANDS.roundShow(card.task)}</code>.
+        {read.hold === undefined ? '' : `Since ${pacific(read.hold.since)} Pacific. `}
+        {loopsOff ? null : (
+          <>
+            Read the rounds with <code>{SHOWN_COMMANDS.roundShow(card.task)}</code>.
+          </>
+        )}
       </p>
+      {loopsOff ? (
+        <p className="fy-ask-card__line" data-loops-off="">
+          Loops are off, so no more rounds can run. Turn them on in Settings, Plugins.
+        </p>
+      ) : null}
       <label className="fy-ask-card__label" htmlFor={`held-words-${card.task}`}>
         Your words (optional)
       </label>
@@ -296,7 +309,7 @@ function HeldBody({
         </div>
       ) : (
         <div className="fy-ask-card__actions">
-          {HOLD_CHOICES.map(choice => (
+          {choices.map(choice => (
             <Button
               busy={sending === choice.choice}
               busyLabel="Sending…"
@@ -320,7 +333,7 @@ function HeldBody({
         </div>
       )}
       <ul className="fy-ask-card__list fy-ask-card__meanings">
-        {HOLD_CHOICES.map(choice => (
+        {choices.map(choice => (
           <li key={choice.choice}>
             <strong>{choice.label}</strong> {choice.means}
           </li>
@@ -343,6 +356,7 @@ function HeldBody({
 export function HeldCard({ client, card }: { readonly client: Client; readonly card: HeldAsk }): ReactNode {
   const { state, reload } = useLiveRead(() => readHeld(client, card.task), [client, card.task]);
   const [words, setWords] = useState('');
+  const loopsOff = usePluginOff(daemonOfClient(client), 'rounds');
   // The result of the last press lives here, above the read: a failed re-read must not rewrite what happened to the write.
   const [outcome, setOutcome] = useState<PressOutcome | null>(null);
   if (state.kind === 'reading')
@@ -357,6 +371,7 @@ export function HeldCard({ client, card }: { readonly client: Client; readonly c
     <HeldBody
       card={card}
       client={client}
+      loopsOff={loopsOff}
       outcome={outcome}
       read={state.value}
       reload={reload}

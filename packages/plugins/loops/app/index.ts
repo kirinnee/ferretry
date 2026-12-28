@@ -7,9 +7,8 @@ import { lazyComponent } from './lazy.ts';
 const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'surfaces'}.tsx`);
 
 /**
- * Loops' app half: the Watches tab of the Agenda's topic page (`agenda.topic-watches`) and the checks in its Log tab (`agenda.topic-checks`), Work E16,
- * and the rounds panel of the detail view (E17; its own polling observes round writes and quiet watch checks). The list, a loop, its runs and the
- * settings are still to come (L4), so it declares no screen.
+ * The app half: the Watches tab of the Agenda's topic page (`agenda.topic-watches`), the checks in its Log tab (`agenda.topic-checks`), Work
+ * E16, and the cards of this plugin's items. The rounds panels of a task's page are the `rounds` plugin's.
  */
 export default implementApp(manifest, {
   build: ({ client }) => {
@@ -39,14 +38,6 @@ export default implementApp(manifest, {
         'topic-checks': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['topic-checks'] as AppComponent<PanelProps>,
         ),
-        rounds: lazyComponent<PanelProps>(async () => {
-          const view = await import('./views/round-detail.tsx');
-          return view.createRoundsPanel(client);
-        }),
-        'ask-to-merged': lazyComponent<PanelProps>(async () => {
-          const view = await import('./features/ask-to-merged/view.tsx');
-          return view.createAskToMergedPanel(client);
-        }),
       },
     };
   },
