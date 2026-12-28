@@ -302,15 +302,19 @@ function LogBody({ log, jobName }: { readonly log: CiJobLog; readonly jobName: s
     () => (here === undefined || stand === null ? null : { line: here.line, ask: stand.ask }),
     [here, stand],
   );
-  const move = (by: 1 | -1): void => {
-    if (total === 0) return;
-    const next = at === undefined ? (by === 1 ? 0 : total - 1) : (at + by + total) % total;
-    setStand({ words, at: next, ask: (stand?.ask ?? 0) + 1 });
+  const move = (by: 1 | -1, asked = typed): void => {
+    // Enter pressed right behind the last letter: the search on screen is still the one before it, so this one is made for what the box holds.
+    const settled = asked === words;
+    const count = settled ? total : searchLog(steps, asked).found.length;
+    if (count === 0) return;
+    const from = settled ? at : undefined;
+    const next = from === undefined ? (by === 1 ? 0 : count - 1) : (from + by + count) % count;
+    setStand({ words: asked, at: next, ask: (stand?.ask ?? 0) + 1 });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    move(event.shiftKey ? -1 : 1);
+    move(event.shiftKey ? -1 : 1, event.currentTarget.value);
   };
   const whole = useMemo(() => allText(log.steps), [log.steps]);
   // The failed steps are open; with none, the last one that says anything.

@@ -3,8 +3,6 @@ import { type PendingComment, POST_CODES, type ReviewEvent } from '../../../cont
 /** What a post is, in the words of the wire (the request id and the second tap are added by the hook). */
 export type PostPayload =
   | { readonly kind: 'comment' }
-  /** A comment on an issue. */
-  | { readonly kind: 'issue' }
   | { readonly kind: 'reply'; readonly threadId: string }
   | {
       readonly kind: 'line';

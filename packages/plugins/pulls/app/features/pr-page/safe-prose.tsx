@@ -1,7 +1,6 @@
-import { AddressesShown, ProseView } from '@ferretry/app';
 import { Button, ExternalLink, TextLink } from '@ferretry/app/ui';
 import { type ReactNode, useMemo, useState } from 'react';
-import { VisibleRuns, writtenOut } from '../diff/visible-text.tsx';
+import { VisibleRuns } from '../diff/visible-text.tsx';
 import { type Block, type Inline, parseVisible, visibleText } from './prose-model.ts';
 
 /**
@@ -31,13 +30,26 @@ function drawInline(nodes: readonly Inline[], sourceUrl: string, key = ''): Reac
         return <em key={id}>{drawInline(node.children, sourceUrl, `${id}.`)}</em>;
       case 'strike':
         return <s key={id}>{drawInline(node.children, sourceUrl, `${id}.`)}</s>;
-      case 'link':
-        // The label is the author's; the address is the page's, and stands beside it (`AddressesShown`).
+      case 'link': {
+        // The label is the author's; the address is the page's. It is drawn beside the label, in the page, so a tap on a
+        // phone (no hover, no tooltip) shows where it goes before it goes there. A label that already is the address says it once.
+        const label = node.children.map(child => (child.kind === 'text' ? child.text : '')).join('');
         return (
-          <TextLink data-gh-link="" href={node.href} key={id} title={node.href}>
-            {drawInline(node.children, sourceUrl, `${id}.`)}
-          </TextLink>
+          <span key={id}>
+            <TextLink data-gh-link="" href={node.href} title={node.href}>
+              {drawInline(node.children, sourceUrl, `${id}.`)}
+            </TextLink>
+            {label === node.href ? null : (
+              <>
+                {' '}
+                <span className="break-all text-meta text-muted" data-gh-dest="">
+                  ({node.href})
+                </span>
+              </>
+            )}
+          </span>
         );
+      }
       default:
         // an image
         return (
@@ -90,7 +102,7 @@ function drawBlocks(blocks: readonly Block[], sourceUrl: string, key = ''): Reac
 }
 
 /** Characters drawn before a long text asks to be opened: a page of many long texts is not drawn whole. */
-export const COLLAPSED_CHARS = 4_000;
+export const COLLAPSED_CHARS = 1_000;
 
 /**
  * `text` cut to at most `limit` characters, never through the middle of a surrogate pair. The cut can land inside a
@@ -157,49 +169,15 @@ function collapsed(text: string): readonly Block[] {
   return putBlocks(parseVisible(`${body}${mark}`), mark, run);
 }
 
-/**
- * The text up to its last empty line within `limit` that stands in no fence, or `undefined` without one: a cut there goes through no link,
- * no table and no code.
- */
-export function cutAtGap(text: string, limit: number): string | undefined {
-  let at = 0;
-  let gap = 0;
-  let fence: string | undefined;
-  for (const line of text.slice(0, limit).split('\n')) {
-    const mark = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
-    if (fence === undefined) fence = mark;
-    else if (mark?.startsWith(fence) === true && line.trim() === mark) fence = undefined;
-    if (fence === undefined && line.trim() === '') gap = at;
-    at += line.length + 1;
-  }
-  return gap === 0 ? undefined : text.slice(0, gap);
-}
-
-/**
- * A stranger's text: read by the chat's own view (tables, code, parts) under the limits for strangers (`ProseProps.strangers`), and drawn by
- * the small inert reader above until that is there, where it may not draw, and for what it cannot read.
- */
 export function SafeProse({ text, sourceUrl }: { readonly text: string; readonly sourceUrl: string }) {
   const [open, setOpen] = useState(false);
   const visible = useMemo(() => visibleText(text), [text]);
   const long = visible.length > COLLAPSED_CHARS;
-  const cut = long && !open;
-  const strangers = useMemo(
-    () => ({ standIn: <>{drawBlocks(cut ? collapsed(visible) : parseVisible(visible), sourceUrl)}</> }),
-    [cut, sourceUrl, visible],
-  );
-  const read = useMemo(() => {
-    const part = cut ? cutAtGap(visible, COLLAPSED_CHARS) : visible;
-    return part === undefined ? undefined : writtenOut(part);
-  }, [cut, visible]);
+  const blocks = useMemo(() => (long && !open ? collapsed(visible) : parseVisible(visible)), [long, open, visible]);
   return (
     <div className="md fy-seg min-w-0 break-words" data-gh-text="">
-      {read === undefined ? (
-        <AddressesShown>{strangers.standIn}</AddressesShown>
-      ) : (
-        <ProseView demoteHeadings strangers={strangers} text={read} />
-      )}
-      {cut && (
+      {drawBlocks(blocks, sourceUrl)}
+      {long && !open && (
         <p className="m-0" data-gh-collapsed="">
           <Button onClick={() => setOpen(true)} size="sm" type="button">
             Show all {visible.length.toLocaleString('en-US')} characters

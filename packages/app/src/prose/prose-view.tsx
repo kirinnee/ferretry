@@ -1,13 +1,8 @@
 import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
-import { type ComponentType, type ReactNode, Suspense, useMemo, useSyncExternalStore } from 'react';
+import { type ComponentType, Suspense, useMemo, useSyncExternalStore } from 'react';
 import type { Standing } from '../client/inventory.ts';
 import { registeredProseProvider } from '../connect/provides.ts';
-import { AddressesShown } from '../links/own-pages.tsx';
-import {
-  type ReferenceSurface,
-  ReferenceSurfaceProvider,
-  useReferenceSurface,
-} from '../references/reference-surface.tsx';
+import { useReferenceSurface } from '../references/reference-surface.tsx';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { Markdown, type MarkdownProps } from './markdown.tsx';
@@ -43,17 +38,7 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * is read (a ferret changing the file does not flash it). Another key starts fresh. Absent: a message or a Work text, as before.
    */
   readonly fileKey?: string;
-  /**
-   * The text is of STRANGERS (a pull request, an issue): whatever stands around it, no reference in it is proved or opened, no block of it is
-   * lent a door that runs anything, no line of it is spoken, and a link says its address beside its words. `standIn` is how the surface draws
-   * the text by itself: it stands there while Conversation's view reads the text, where that view may not draw, and for a text it cannot
-   * read. It is required, because the shell's own Markdown is made for a ferret's words. A stable element, or the text is drawn again.
-   */
-  readonly strangers?: { readonly standIn: ReactNode };
 };
-
-/** Nothing proved, nothing openable, no fence lent. */
-const NOTHING_LENT: ReferenceSurface = {};
 
 /** One term of a task's glossary: the words, and what they mean. */
 export interface ProseTerm {
@@ -87,29 +72,20 @@ export function ProseView(props: ProseProps) {
       : runtime.standing(daemon, provider.plugin).state;
   const standing = useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
   const Provided = standing === 'allowed' ? provider?.prose : undefined;
-  const { strangers } = props;
-  const plain = strangers === undefined ? <PlainProse {...props} /> : strangers.standIn;
-  const drawn =
-    Provided === undefined ? (
-      plain
-    ) : (
-      // While Conversation's view loads the plain text stands in for it, and says so: a Work text holds its box at its last height until it is gone (`WorkProse`).
-      <Suspense
-        fallback={
-          <div {...{ [PENDING_PROSE_ATTRIBUTE]: '' }} style={{ display: 'contents' }}>
-            {plain}
-          </div>
-        }
-      >
-        <Provided {...props} />
-      </Suspense>
-    );
-  return strangers === undefined ? (
-    drawn
+  const plain = <PlainProse {...props} />;
+  return Provided === undefined ? (
+    plain
   ) : (
-    <ReferenceSurfaceProvider surface={NOTHING_LENT}>
-      <AddressesShown>{drawn}</AddressesShown>
-    </ReferenceSurfaceProvider>
+    // While Conversation's view loads the plain text stands in for it, and says so: a Work text holds its box at its last height until it is gone (`WorkProse`).
+    <Suspense
+      fallback={
+        <div {...{ [PENDING_PROSE_ATTRIBUTE]: '' }} style={{ display: 'contents' }}>
+          {plain}
+        </div>
+      }
+    >
+      <Provided {...props} />
+    </Suspense>
   );
 }
 

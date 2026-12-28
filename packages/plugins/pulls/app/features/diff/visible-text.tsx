@@ -40,13 +40,6 @@ function textParts(text: string): readonly TextPart[] {
   return parts;
 }
 
-/** `text` with each control character written out in place, for a reader that takes a text and not parts: the same marks, the same bound. */
-export function writtenOut(text: string): string {
-  return textParts(text)
-    .map(part => (part.kind === 'text' ? part.text : `⟨${part.label}⟩`))
-    .join('');
-}
-
 /** The marker drawn in place of a control character. Plain text inside: nothing here is markup. */
 function ControlChip({ label }: { readonly label: string }) {
   return (

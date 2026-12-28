@@ -66,8 +66,6 @@ const INLINES: readonly InlineDef[] = [
 export function ProvidedProse({ postProcessing, ...own }: ProseProps) {
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
-  // A stranger's `<voice>` is the text it is: nothing is cut out of it as a spoken line, and no plugin is handed it.
-  if (own.strangers !== undefined) return <HypermediaDocument {...own} />;
   return <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
 }
 
@@ -91,8 +89,6 @@ export interface HypermediaProseProps {
    * the author's cap says why it is plain, and a rewrite of the SAME key keeps its last drawing until the new one is read (never another key's).
    */
   readonly fileKey?: string;
-  /** The text is of strangers (see `ProseProps`): what stands for it until it is read, and when it cannot be. */
-  readonly strangers?: ProseProps['strangers'];
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -102,7 +98,6 @@ const HypermediaDocument = memo(function HypermediaDocument({
   terms,
   plugins,
   fileKey,
-  strangers,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -149,8 +144,6 @@ const HypermediaDocument = memo(function HypermediaDocument({
               variant={variantOf(shape)}
             />
           </DrawableFyRenderBodies>
-        ) : strangers !== undefined ? (
-          strangers.standIn
         ) : (
           // Until the document arrives, and for good when it cannot: the text as it is. The note is for a message that was NOT
           // read (too slow, failed, over a pre-parse limit, no worker); one over the author's cap is text without it, as before.

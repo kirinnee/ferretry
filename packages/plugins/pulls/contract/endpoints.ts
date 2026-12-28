@@ -140,14 +140,6 @@ export const PostEndpoints = endpoints({
     status: 201,
     names,
   }),
-  /** A comment on an issue: the same words, account and answer as one on a pull request. */
-  issueComment: endpoint('POST /v1/pulls/:project/:repo/issues/:number/comment', {
-    request: PostCommentRequestSchema,
-    ...POST,
-    response: PostAnswerSchema,
-    status: 201,
-    names,
-  }),
   reply: endpoint('POST /v1/pulls/:project/:repo/:number/reply', {
     request: PostReplyRequestSchema,
     ...POST,

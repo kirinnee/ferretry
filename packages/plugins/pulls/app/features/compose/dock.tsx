@@ -42,7 +42,6 @@ const STALE_LINES_SENTENCE =
  * (a quote, a diff range, a blank comment) to the parts that sit under it.
  */
 export function ComposeDock({
-  on = 'pull',
   client,
   address,
   pullUrl,
@@ -55,8 +54,6 @@ export function ComposeDock({
   onChanged,
   children,
 }: {
-  /** What the page is of. An issue takes a comment and nothing else: it has no lines and no review. */
-  readonly on?: 'pull' | 'issue';
   readonly client: PullsClient;
   readonly address: PullAddress;
   readonly pullUrl: string;
@@ -294,7 +291,7 @@ export function ComposeDock({
       draft === undefined
         ? undefined
         : draft.kind === 'comment'
-          ? { kind: on === 'issue' ? 'issue' : 'comment' }
+          ? { kind: 'comment' }
           : {
               kind: 'line',
               commitId: draft.commitId,
@@ -303,7 +300,7 @@ export function ComposeDock({
               line: draft.range.line,
               ...(draft.range.startLine < draft.range.line ? { startLine: draft.range.startLine } : {}),
             },
-    [draft, on],
+    [draft],
   );
 
   const chatNoteNode =
@@ -444,13 +441,7 @@ export function ComposeDock({
             onChange={text => setDraft(current => (current === undefined ? current : { ...current, text }))}
             onClose={() => setDraft(undefined)}
             payload={payload}
-            title={
-              draft.kind === 'line'
-                ? `Comment on ${whereText(draft.range)}`
-                : on === 'issue'
-                  ? 'Comment on this issue'
-                  : 'Comment on this pull request'
-            }
+            title={draft.kind === 'comment' ? 'Comment on this pull request' : `Comment on ${whereText(draft.range)}`}
             value={draft.text}
           />
         </div>

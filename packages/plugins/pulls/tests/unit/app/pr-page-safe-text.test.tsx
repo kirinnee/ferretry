@@ -7,8 +7,7 @@ import type { PullPage, ReviewThread } from '../../../contract/index.ts';
 import { CiTab } from '../../../app/features/pr-page/ci-tab.tsx';
 import { Conversation, ENTRY_STEP } from '../../../app/features/pr-page/conversation.tsx';
 import { PullHeader } from '../../../app/features/pr-page/header.tsx';
-import { writtenOut } from '../../../app/features/diff/visible-text.tsx';
-import { COLLAPSED_CHARS, cutAtGap, SafeProse } from '../../../app/features/pr-page/safe-prose.tsx';
+import { COLLAPSED_CHARS, SafeProse } from '../../../app/features/pr-page/safe-prose.tsx';
 import { ThreadCard } from '../../../app/features/threads/thread-card.tsx';
 
 /**
@@ -153,27 +152,11 @@ describe('hidden control characters in a PR body', () => {
   });
 });
 
-describe('what the chat’s own reader is given of a long text', () => {
-  it('ends at an empty line outside every fence, so no link, table or code is cut in two', () => {
-    expect(cutAtGap('one\n\ntwo\n\nthree and more', 14)).toBe('one\n\ntwo\n');
-    const code = 'one\n\n```\na\n\nb\n\nc\n```\nend';
-    expect(cutAtGap(code, code.length - 6)).toBe('one\n');
-    expect(cutAtGap(`one\n\n${'~'.repeat(4)}\n~~~\n\nb`, 100)).toBe('one\n');
-    expect(cutAtGap('no gap at all in here', 10)).toBeUndefined();
-  });
-
-  it('holds every hidden character as a mark, and at most a hundred marks', () => {
-    expect(writtenOut('a\u202Eb')).toBe('a⟨U+202E⟩b');
-    expect(NO_RAW.test(writtenOut(CONTROLS.repeat(20)))).toBe(false);
-    expect(writtenOut('\u200B'.repeat(150))).toEndWith('⟨50 more⟩');
-  });
-});
-
 describe('a link in a PR page says where it goes', () => {
   it('draws the real address in the page beside a label that says something else', async () => {
     const text = '[https://github.com/octo/demo](https://evil.example/steal?x=1) and <https://example.com/doc>';
     const mounted = await mount(<SafeProse sourceUrl={URL} text={text} />);
-    const dest = [...mounted.container.querySelectorAll('[data-link-address]')].map(node => node.textContent?.trim());
+    const dest = [...mounted.container.querySelectorAll('[data-gh-dest]')].map(node => node.textContent);
     // A label that already is the address says it once; one that is not shows the address it really opens.
     expect(dest).toEqual(['(https://evil.example/steal?x=1)']);
     await mounted.unmount();

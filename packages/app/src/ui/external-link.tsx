@@ -16,11 +16,11 @@
  */
 
 import type { AnchorHTMLAttributes, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { useLinkLabel } from '../links/link-label.ts';
-import { type OwnPage, useAddressesShown, useAddressesStay, useOwnPage, useOwnPagePress } from '../links/own-pages.tsx';
+import { type OwnPage, useAddressesStay, useOwnPage, useOwnPagePress } from '../links/own-pages.tsx';
 
 /** One click, as the handler reads it. */
 interface LinkClick {
@@ -116,31 +116,7 @@ export function ExternalLink(props: ExternalLinkProps) {
 export function TextLink(props: ExternalLinkProps) {
   const page = useOwnPage(props.download === undefined ? props.href : undefined);
   const [first] = useState(page !== undefined);
-  const shown = useAddressesShown();
-  if (page !== undefined) return <OwnPageAnchor {...props} first={first} page={page} />;
-  return shown ? <AddressedAnchor {...props} /> : <OutsideAnchor {...props} />;
-}
-
-/** A stranger's outside link, with its address beside words that are not the address already. */
-function AddressedAnchor(props: ExternalLinkProps) {
-  const { href = '' } = props;
-  const box = useRef<HTMLSpanElement>(null);
-  const [says, setSays] = useState(false);
-  // Read off the drawn link: its words may be any markup.
-  useLayoutEffect(() => setSays(box.current?.querySelector('a')?.textContent === href), [href]);
-  return (
-    <>
-      <span ref={box}>
-        <OutsideAnchor {...props} />
-      </span>
-      {says ? null : (
-        <span className="break-all text-meta text-muted" data-link-address="">
-          {' '}
-          ({href})
-        </span>
-      )}
-    </>
-  );
+  return page === undefined ? <OutsideAnchor {...props} /> : <OwnPageAnchor {...props} first={first} page={page} />;
 }
 
 function OwnPageAnchor({
