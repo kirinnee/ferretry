@@ -90,6 +90,33 @@ describe('links', () => {
     should(await rule('cat circle')).equal('goes');
   });
 
+  it('looks at what a command moves where it stands, and at what it brings by what was there', async () => {
+    should(await rule('mv link b && echo x > b/a.txt')).equal('unread');
+    should(await rule('mv src b && echo x > b/a.ts')).equal('goes');
+    should(await rule('mv link/x b && echo x > b/a.ts')).equal('write-outside');
+    should(await rule('cp -a circle/x b && cat b/a.ts')).equal('unread');
+    should(await rule('git pull && cat src/a.ts && rm -rf dist && bun test')).equal('goes');
+    should(await rule('git pull && cat src/new.ts')).equal('unread');
+    should(await rule('git pull && cat notes.txt')).equal('keys');
+  });
+
+  it('keeps the ferret’s folder what it was at the start, whatever stands by its name later', async () => {
+    const first = join(home, 'first');
+    mkdirSync(first);
+    const look = lookIn(first);
+    const says = async (command: string): Promise<AutoMeta['auto']> =>
+      await look({ name: 'bash', kind: 'execute', input: { command } });
+    should(await says(`mv ${first} ${join(home, 'scratch', 'x')}`)).eql({ asks: 'delete-many' });
+    should(await says(`ln -s ../other ${first}`)).eql({ goes: true, folders: [] });
+    // A person let it go, or a script did it.
+    rmSync(first, { recursive: true });
+    should(await says(`ln -s ${home} ${first}`)).eql({ asks: 'delete-many' });
+    symlinkSync(join(home, 'other'), first);
+    should(await says(`echo x > ${home}/other/a.txt`)).eql({ asks: 'write-outside' });
+    should(await says('echo x > a.txt')).eql({ asks: 'write-outside' });
+    should(await says('rm -rf src')).eql({ asks: 'delete-outside' });
+  });
+
   it('knows its folder by both names', async () => {
     const named = join(home, 'by-another-name');
     should(await rule(`echo x > ${work}/a.txt`, named)).equal('goes');
