@@ -59,7 +59,7 @@ test('the composed startup, held-delivery and archive jobs retain an ask by refe
     );
     await transport.answer(
       approval,
-      { effect: 'choose', choice: 'Keep going on its own' },
+      { effect: 'choose', choice: 'Keep going on its own', version: 1 },
       { requestId: 'composition-answer', by: 'device:phone' },
     );
     const answer = (await transport.answers({ ask: approval })).rows[0];

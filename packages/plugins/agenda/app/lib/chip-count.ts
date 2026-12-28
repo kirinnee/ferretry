@@ -53,3 +53,20 @@ export const chipCount = (groups: readonly AskGroup[], cut: boolean): ChipCount 
     tone: urgent > 0 ? 'urgent' : mine.length > 0 ? 'needs' : 'quiet',
   };
 };
+
+/**
+ * The BIG number on the agenda button: only what NEEDS the owner, the same group the list calls "Needs you", never a count
+ * of its own. Nothing waits: no badge. From 10 on it says "9+"; a list that was cut short says "n+" below that.
+ */
+export const needsBadge = (groups: readonly AskGroup[], cut: boolean): string | undefined => {
+  const waiting = groups.find(group => group.id === 'needs-you')?.rows.length ?? 0;
+  if (waiting === 0) return undefined;
+  if (waiting >= 10) return '9+';
+  return cut ? `${String(waiting)}+` : String(waiting);
+};
+
+/** The spoken words of a part of the button's name: what needs the owner "waits" / "wait for you" ("Agenda, 2 wait for you"). */
+export const spokenPart = (part: { readonly number: string; readonly text: string }, id: GroupId): string =>
+  id === 'needs-you'
+    ? part.text.replace(/ needs? you/u, part.number === '1' ? ' waits for you' : ' wait for you')
+    : part.text;

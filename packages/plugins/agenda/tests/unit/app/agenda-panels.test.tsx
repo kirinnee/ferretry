@@ -252,7 +252,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     await mounted?.unmount();
     const one = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
     // The topic does not count: ONE item needs the owner, so a press opens that item at once (no list).
-    expect(line(one.root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you, open it');
+    expect(line(one.root)?.getAttribute('aria-label')).toBe('Agenda, 1 waits for you, open it');
     await click(one.root, '[data-agenda-line]');
     expect(sheet(one.root), 'one item: no list').toBeNull();
     expect(window.location.pathname).toMatch(/\/agenda\/ferret-1\/A1$/u);
@@ -263,7 +263,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       row(1, { title: 'Pick a colour', from: 'ferret-1' }),
       row(2, { title: 'Pick a size', from: 'ferret-1' }),
     ]);
-    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 need you');
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 wait for you');
     await click(root, '[data-agenda-line]');
     expect(sheet(root)?.textContent).toContain('Pick a colour');
     expect(sheet(root)?.textContent).not.toContain('The garden');
@@ -274,7 +274,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       row(1, { title: 'The bus goes', from: 'ferret-1', gotIt: 'again', urgency: 3 }),
       row(2, { title: 'Pick a colour', from: 'ferret-1' }),
     ]);
-    expect(line(root)?.getAttribute('aria-label')).toContain('2 need you');
+    expect(line(root)?.getAttribute('aria-label')).toContain('2 wait for you');
     await click(root, '[data-agenda-line]');
     expect([...(sheet(root)?.querySelectorAll('[data-ask]') ?? [])].map(each => each.getAttribute('data-ask'))).toEqual(
       ['A2', 'A1'],
@@ -293,7 +293,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     const chip = line(root) as HTMLButtonElement;
     expect(chip.tagName).toBe('BUTTON');
     expect(chip.textContent).toBe('2');
-    expect(chip.getAttribute('aria-label')).toBe('Agenda, 2 need you, 1 with the ferret');
+    expect(chip.getAttribute('aria-label')).toBe('Agenda, 2 wait for you, 1 with the ferret');
     // The number stands in the composer's own place, not in a row of its own above the box.
     expect(chip.closest('[data-dock-place="agenda"]')).not.toBeNull();
     expect(root.querySelector('.fy-agenda-chip-row')).toBeNull();
@@ -328,7 +328,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(line(root)?.textContent).toBe('3');
     expect(line(root)?.querySelector('[data-new-answer]')).not.toBeNull();
     expect(line(root)?.getAttribute('aria-label')).toBe(
-      'Agenda, 3 need you, 1 urgent, 1 new answer, 2 with the ferret, 1 later, 1 to read',
+      'Agenda, 3 wait for you, 1 urgent, 1 new answer, 2 with the ferret, 1 later, 1 to read',
     );
     await click(root, '[data-agenda-line]');
     const drawn = [...(sheet(root)?.querySelectorAll('[data-asks-group]') ?? [])].map(group => [
@@ -617,11 +617,11 @@ describe('the agenda number in the row under the message box (T3)', () => {
       </Foot>,
     );
     expect(line(root)?.textContent).toBe('2');
-    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 need you, 1 urgent');
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 wait for you, 1 urgent');
     expect(line(root)?.getAttribute('data-tone')).toBe('urgent');
   });
 
-  it('says “1 needs you” for one', async () => {
+  it('says “1 waits for you” for one', async () => {
     const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[2] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
@@ -631,7 +631,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       </Foot>,
     );
     expect(line(root)?.textContent).toBe('1');
-    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 needs you/);
+    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 waits for you/);
   });
 
   it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {

@@ -63,6 +63,10 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/create/daemon/lib/spend-recovery.ts`]: {
     tests: [`${P}plugins/create/tests/unit/spend-recovery-archived.test.ts`],
   },
+  [`${P}plugins/git-accounts/daemon/features/gh-ask/ask.ts`]: {
+    tests: [`${P}plugins/git-accounts/tests/unit/gh-ask.test.ts`],
+    via: 'gh-ask-world',
+  },
   [`${P}plugins/git-accounts/daemon/features/merge-consent/resolver.ts`]: {
     tests: [`${P}plugins/git-accounts/tests/unit/merge-consent.test.ts`],
   },
@@ -193,6 +197,11 @@ export const COVERED: Readonly<Record<string, Covered>> = {
 };
 
 export const DELEGATES: Readonly<Record<string, Delegates>> = {
+  [`${P}plugins/git-accounts/daemon/features/owner-question/owner-question.ts`]: {
+    to: `${P}plugins/git-accounts/daemon/features/merge-consent/resolver.ts`,
+    reason:
+      'puts on the agenda the words its callers make: merge-consent/resolver.ts for a merge, gh-ask/ask.ts for a gh command at Ask me',
+  },
   [`${P}plugins/board/daemon/adapters/unreviewed-asks.ts`]: {
     to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
     reason: 'puts on the agenda the words unreviewed-wiring.ts makes',

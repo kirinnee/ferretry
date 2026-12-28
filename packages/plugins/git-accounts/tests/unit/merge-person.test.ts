@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { ownerStanding } from '@ferretry/core-gate/contract/testing';
-import { ghRunRoutes } from '../../daemon/features/gh-run/routes.ts';
+import { ghRoutes } from '../../daemon/features/gh-run/routes.ts';
 import type { GhCaller } from '../../daemon/features/gh-run/gh-runner.ts';
 import { projectSettingsLoosens } from '@ferretry/plugin-projects/contract';
 
@@ -10,12 +10,15 @@ describe('a person merging through fy gh holds the same configure authority and 
     const sent: GhCaller[] = [];
     const demands: unknown[] = [];
     let claims = 0;
-    const route = ghRunRoutes({
-      run: async caller => {
-        sent.push(caller);
-        return { exitCode: 0, stdout: '', stderr: '' };
+    const route = ghRoutes(
+      {
+        run: async caller => {
+          sent.push(caller);
+          return { exitCode: 0, stdout: '', stderr: '' };
+        },
       },
-    })['POST /v1/git-accounts/gh/run'];
+      {} as never,
+    )['POST /v1/git-accounts/gh/run'];
     const call = {
       ...ownerStanding(),
       request: { text: async () => JSON.stringify({ argv, cwd: '/work' }) },
