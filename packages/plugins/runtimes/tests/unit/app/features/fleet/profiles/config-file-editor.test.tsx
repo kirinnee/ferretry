@@ -42,6 +42,10 @@ interface Script {
   put?: unknown;
   confirm?: unknown;
   read?: unknown;
+  /** What the SECOND and later reads answer (the machine after somebody wrote the file). */
+  readLater?: unknown;
+  /** The second and later reads wait for this before they answer: a slow machine. */
+  holdLaterReads?: Promise<void>;
 }
 
 /** The kernel's three config routes, answered from `script`, with every call recorded. */
@@ -55,19 +59,23 @@ const configClient = (script: Script, calls: Call[], base?: RuntimesClient): Run
       return await base.call<Answer>(route, init);
     }
     calls.push({ route, query: init?.query, body: init?.body, params: undefined });
+    const later = route === GET && calls.filter(call => call.route === GET).length > 1;
+    if (later && script.holdLaterReads !== undefined) await script.holdLaterReads;
     const answer =
-      route === GET
-        ? (script.read ?? {
-            path: PATH,
-            absolutePath: `/home/fy/config/${PATH}`,
-            exists: true,
-            text: TEXT,
-            etag: 'e1',
-            issues: [],
-          })
-        : route === PUT
-          ? (script.put ?? { path: PATH, etag: 'e2', outcome: 'applied' })
-          : (script.confirm ?? { path: PATH, confirmed: true });
+      later && script.readLater !== undefined
+        ? script.readLater
+        : route === GET
+          ? (script.read ?? {
+              path: PATH,
+              absolutePath: `/home/fy/config/${PATH}`,
+              exists: true,
+              text: TEXT,
+              etag: 'e1',
+              issues: [],
+            })
+          : route === PUT
+            ? (script.put ?? { path: PATH, etag: 'e2', outcome: 'applied' })
+            : (script.confirm ?? { path: PATH, confirmed: true });
     if (answer instanceof Error) throw answer;
     return answer as Answer;
   },
@@ -193,6 +201,42 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     await settle();
     expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(`${TEXT}  - typed\n`);
     expect(text(root, '[data-config-save="kept"]')).toBe('The file changed; yours is still here.');
+  });
+
+  it('keeps what is typed while the machine is still answering the read that follows an answer', async () => {
+    let release: () => void = () => undefined;
+    const holdLaterReads = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { root } = await editor({ ...held, holdLaterReads });
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await type(root, '[data-config-editor-text]', `${TEXT}  - while reading\n`);
+    release();
+    await settle();
+    expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(
+      `${TEXT}  - while reading\n`,
+    );
+    expect(text(root, '[data-config-save="kept"]')).toBe('The file changed; yours is still here.');
+  });
+
+  it('keeps the old etag when a third hand changed the file too, so the next Save says it moved', async () => {
+    const other = {
+      path: PATH,
+      absolutePath: `/home/fy/config/${PATH}`,
+      exists: true,
+      text: '# somebody else\nlayers: []\n',
+      etag: 'e7',
+      issues: [],
+    };
+    const { calls, root } = await editor({ ...held, readLater: other });
+    await click(root, '[data-config-submit]');
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await type(root, '[data-config-editor-text]', `${TEXT}  - mine\n`);
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await settle();
+    await click(root, '[data-config-submit]');
+    expect(sent(calls, PUT)).toMatchObject({ etag: 'e2' });
   });
 
   it('keeps the line while the file still waits: a typed letter or a sheet opened again does not hide it', async () => {
