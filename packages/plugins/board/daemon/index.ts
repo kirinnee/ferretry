@@ -359,7 +359,7 @@ export default implementDaemon(manifest, {
       routes: {
         ...boardRoutes(acting),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(workSubsystem(world.work, world.spec, world.answers)),
         ...designRoutes(world.designs),
         ...designCommentRoutes(world.designComments),
         ...findRoutes({
@@ -412,6 +412,7 @@ export default implementDaemon(manifest, {
             await workModes
               .forget(ferret)
               .catch(error => kernel.log.warn(`board could not forget the work switch of ${ferret}: ${String(error)}`));
+          if (change === 'stopped') await world.ferretStopped(ferret);
           await world.ferretArchived(payload);
           kickPlanner();
         },

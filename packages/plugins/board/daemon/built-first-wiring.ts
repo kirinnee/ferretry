@@ -286,6 +286,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     ledger,
     /** His "Build it" that is the yes to a plan of this task already: `fy task spec` looks for it (`his-press.ts`). */
     hisPress,
+    /** What he wrote to the task's ferret since the task was made. */
+    laterWords: async (task: Task) => await ledger.writtenSince(effectiveAssignee(task), task.createdAt),
     /** What he wrote beside any "Build it" that may be about this task, to be careful with: on the items of who works on it and of who owns it. */
     beside: async (task: Task, since?: string): Promise<string | undefined> => {
       const who = [...new Set([task.assignee ?? task.owner, task.owner])];

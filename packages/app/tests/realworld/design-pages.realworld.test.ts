@@ -5,7 +5,10 @@
  * - from the press to the first page on screen, and until the last page can be searched: the two numbers are printed;
  * - the search finds the word that stands only on the last page;
  * - two windows press Approve on one version: one yes counts, the other window says how it stands;
- * - a page read to its end on the phone counts as read on the other window.
+ * - a page read to its end on the phone counts as read on the other window;
+ * - in its agenda item the answers stand once, at the foot of the pages, in sight while they are read.
+ * - an item shows by itself what its task has to read; the spec is approved in the item that asks for it, and only read in another one;
+ * - a comment on marked words goes to the ferret, is answered and written back to; two windows that write to one comment lose no words.
  *
  * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
  */
@@ -177,9 +180,31 @@ const shot = async (page: Page, name: string): Promise<void> => {
   await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
 };
 
+/** What the ferret says of a large task of low risk. */
+const triaged = (kind: 'find-out' | 'make') => ({
+  kind,
+  size: 'large',
+  clarity: {
+    answers: {
+      doneCheckable: true,
+      placeKnown: true,
+      approachKnown: kind === 'make',
+      inputsReachable: true,
+      noBlockingUnknowns: true,
+      easyToUndo: true,
+    },
+    goalUnclear: false,
+  },
+  assumptions: [],
+  discovery: null,
+  risk: { level: 'low', tags: [] },
+  emergency: false,
+});
+
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
-  world = await startWorld({ seed: 27, relay: true, board: false });
+  // With a runtime (`talk`): a machine just paired that nobody set up takes every opened page but a task's to its setup.
+  world = await startWorld({ seed: 27, relay: true, talk: true, board: false });
   const made = (await call('POST', '/v1/board/tasks', {
     kind: 'feature',
     title: 'Water the garden',
@@ -188,28 +213,8 @@ beforeAll(async () => {
   })) as { task?: { id: string }; card?: { id: string } };
   task = (made.task ?? made.card)?.id ?? '';
   expect(task).toMatch(/^[A-Z][0-9]+$/u);
-  await call('POST', `/v1/board/tasks/${task}/triage`, {
-    triage: {
-      kind: 'make',
-      size: 'large',
-      clarity: {
-        answers: {
-          doneCheckable: true,
-          placeKnown: true,
-          approachKnown: false,
-          inputsReachable: true,
-          noBlockingUnknowns: true,
-          easyToUndo: true,
-        },
-        goalUnclear: false,
-      },
-      assumptions: [],
-      discovery: ['survey'],
-      risk: { level: 'low', tags: [] },
-      emergency: false,
-    },
-  });
-  await call('POST', `/v1/board/tasks/${task}/stage`, { stage: 'discovery' });
+  // What nobody knows yet is a Discovery first: its design stands there, and it goes to work at once.
+  await call('POST', `/v1/board/tasks/${task}/triage`, { triage: triaged('find-out') });
   await send(
     texts,
     Array.from({ length: PICTURES - 1 }, () => picture()),
@@ -343,10 +348,175 @@ test('what was read on the phone is read on the computer', async () => {
   await shot(desk, 'list-1280');
 });
 
+/** The address of the item that asks for the yes. */
+const itemAddress = async (title = 'Approve the design: Water the garden'): Promise<string> => {
+  type Row = { id?: string; title?: string; state?: string };
+  const rowsIn = (value: unknown): readonly Row[] =>
+    typeof value !== 'object' || value === null ? [] : [value as Row, ...Object.values(value).flatMap(rowsIn)];
+  const item = async (): Promise<string | undefined> =>
+    rowsIn(await call('GET', '/v1/agenda/asks')).find(row => row.title === title && row.state === 'open')?.id;
+  for (let wait = 0; wait < 40 && (await item()) === undefined; wait += 1) await sleep(500);
+  const id = (await item()) ?? '';
+  expect(id).toMatch(/^A[0-9]+$/u);
+  return `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
+};
+
+test('in its item the answers stay in sight while the pages are read', async () => {
+  const itemUrl = await itemAddress();
+  for (const { page } of windows) {
+    const width = page.viewportSize()?.width ?? 0;
+    await page.goto(itemUrl);
+    const answers = page.locator('[data-ask-at-foot]');
+    await answers.waitFor({ timeout: 90_000 }).catch(async (error: unknown) => {
+      await shot(page, `no-item-${width}`);
+      throw error;
+    });
+    // What the task has to read stands in the item by itself; the design, which the yes is for, is open.
+    const tabs = page.locator('[data-item-tab]');
+    await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
+    expect((await tabs.allInnerTexts()).slice(0, 2)).toEqual(['Discovery', 'Design']);
+    expect(await tabs.nth(1).getAttribute('aria-selected')).toBe('true');
+    await tabs.nth(1).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    expect(await tabs.nth(1).isVisible(), 'the tabs are on the screen').toBe(true);
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await shot(page, `item-tabs-${width}-${colorScheme}`);
+    }
+    const approve = page.locator('[data-answer="approve"]');
+    expect(await approve.count(), 'Approve stands once').toBe(1);
+    await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    /** Nothing lies over it: what is at its middle is the button itself. */
+    const free = async (what: string): Promise<void> => {
+      const box = await approve.boundingBox();
+      expect((box?.y ?? 9_999) + (box?.height ?? 0), `Approve is in sight at ${width}, ${what}`).toBeLessThanOrEqual(
+        page.viewportSize()?.height ?? 0,
+      );
+      const over = await approve.evaluate(button => {
+        const { x, y, width: wide, height } = button.getBoundingClientRect();
+        const top = document.elementFromPoint(x + wide / 2, y + height / 2);
+        if (button.contains(top)) return 'nothing';
+        const names = (each: Element | null): string =>
+          each === null ? '' : `${each.outerHTML.slice(0, 160)} IN ${names(each.parentElement).slice(0, 400)}`;
+        return `${Math.round(x)},${Math.round(y)} ${Math.round(wide)}x${Math.round(height)}: ${names(top)}`;
+      });
+      if (over !== 'nothing') await shot(page, `covered-${width}`);
+      expect(over, `over Approve at ${width}, ${what}`).toBe('nothing');
+    };
+    if (width > 1000) {
+      const left = async (what: string): Promise<number> => (await page.locator(what).first().boundingBox())?.x ?? -1;
+      const [list, text] = [await left('.fy-work-doc__pages'), await left('.fy-work-doc__main')];
+      expect(list, 'the list of pages stands at the left of the text').toBeLessThan(text);
+    }
+    for (const line of [6, 18, 30]) {
+      await page
+        .locator('[data-doc-page="bed-1"]')
+        .getByText(`Line ${line} of bed 1: it is watered before sunrise.`)
+        .evaluate(each => each.scrollIntoView({ block: 'center' }));
+      await free(`line ${line}`);
+      if (line === 18) await shot(page, `item-${width}`);
+    }
+    // What a press asks for stands over the answers, and they stay in sight with it.
+    await page.locator('[data-answer="change"]').click();
+    await page.locator('[data-ask-at-foot] textarea').waitFor();
+    await free('with words to write');
+    await shot(page, `item-change-${width}`);
+  }
+});
+
+test('a comment stands at its words, is sent and answered, and a second window wipes nothing out', async () => {
+  const [phone, desk] = windows.map(each => each.page);
+  if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  type Kept = { state: string; quote?: string; says: { by: string; words: string; sent: boolean }[] };
+  const kept = async (): Promise<readonly Kept[]> =>
+    ((await call('GET', `/v1/board/tasks/${task}/design/comments`)) as { comments: Kept[] }).comments;
+  const at = `${taskUrl()}?tab=design&page=bed-2`;
+  await phone.goto(at);
+  // In the text itself: the comment beside it quotes the same words.
+  const line = phone.locator('[data-shown-whole]').getByText('Line 3 of bed 2: it is watered before sunrise.');
+  await line.waitFor({ timeout: 90_000 });
+  // The page and its picture stand there: nothing is drawn anew under the marks.
+  await phone.getByRole('button', { name: 'Approve version 1' }).and(phone.locator(':enabled')).waitFor();
+  await line.evaluate(each => window.getSelection()?.selectAllChildren(each));
+  await phone.locator('[data-comment-add]').click();
+  expect(await phone.locator('.fy-doc-comment__quote').first().innerText()).toBe(
+    'Line 3 of bed 2: it is watered before sunrise.',
+  );
+  const box = (page: Page) => page.locator('.fy-doc-comment__box textarea');
+  const done = (page: Page, name: string) => page.locator('.fy-doc-comment__box').getByRole('button', { name });
+  await box(phone).fill('Why before sunrise?');
+  await done(phone, 'Keep').click();
+  await phone.locator('[data-comment-mark="1"]').waitFor();
+  const middle = async (what: ReturnType<Page['locator']>): Promise<number> => {
+    const { y = 0, height = 0 } = (await what.boundingBox()) ?? {};
+    return y + height / 2;
+  };
+  expect(
+    Math.abs((await middle(phone.locator('[data-comment-mark="1"]'))) - (await middle(line))),
+    'it stands at the line',
+  ).toBeLessThan(24);
+  await shot(phone, 'comment-390');
+  await phone.locator('[data-comments-send]').click();
+  await phone.locator('[data-comments-send]').waitFor({ state: 'detached' });
+  expect(await kept()).toMatchObject([
+    {
+      state: 'open',
+      quote: 'Line 3 of bed 2: it is watered before sunrise.',
+      says: [{ by: 'owner', words: 'Why before sunrise?', sent: true }],
+    },
+  ]);
+  const answered = await world.adminCall(
+    'POST',
+    `/v1/board/tasks/${task}/design/comments/1/say`,
+    { words: 'Less water is lost to the sun.' },
+    LEAD_FERRET,
+  );
+  expect(answered.status, answered.text.slice(0, 200)).toBe(200);
+  expect((await kept())[0]?.says.map(each => each.by)).toEqual(['owner', 'ferret']);
+  // Both windows show the answer. The computer begins to write, and meanwhile the phone writes and keeps its words.
+  for (const page of [phone, desk]) {
+    await page.goto(at);
+    await page.locator('[data-comment-mark="1"]').click({ timeout: 90_000 });
+  }
+  const beside = desk.locator('.fy-doc-comments [data-comment="1"]');
+  await beside.getByText('Less water is lost to the sun.').waitFor();
+  await beside.getByRole('button', { name: 'Write back' }).click();
+  await box(desk).fill('Good.');
+  await phone.getByRole('dialog').getByRole('button', { name: 'Write back' }).click();
+  await box(phone).fill('And what of the evening, when the sun is gone?');
+  await done(phone, 'Write back').click();
+  await box(phone).waitFor({ state: 'detached' });
+  await done(desk, 'Write back').click();
+  await desk.locator('[data-comment-other]').waitFor();
+  expect(await box(desk).inputValue()).toBe('Good.');
+  expect(await beside.innerText()).toContain('And what of the evening, when the sun is gone?');
+  expect((await kept())[0]?.says.at(-1)?.words).toBe('And what of the evening, when the sun is gone?');
+  await shot(desk, 'comment-other-1280');
+  // Only now, with both texts in sight, a second press puts the one in the place of the other.
+  await done(desk, 'Keep').click();
+  await box(desk).waitFor({ state: 'detached' });
+  expect((await kept())[0]?.says.at(-1)).toMatchObject({ words: 'Good.', sent: false });
+  // The phone still shows its own words: it takes nothing away that it does not show, and shows what waits there now.
+  await phone.getByRole('dialog').getByRole('button', { name: 'Take away' }).click();
+  await phone.getByRole('dialog').getByText('Good.').waitFor();
+  expect((await kept())[0]?.says.at(-1)?.words).toBe('Good.');
+  await shot(phone, 'comment-kept-390');
+  // The same comments stand in the item, and one is written there: nobody has to leave it.
+  await phone.goto(await itemAddress());
+  await phone.locator('[data-ask-at-foot]').waitFor({ timeout: 90_000 });
+  await phone.locator('[data-comment-add]').click();
+  await box(phone).fill('Who carries the water?');
+  await done(phone, 'Keep').click();
+  await phone.locator('[data-comments-send]').click();
+  await phone.locator('[data-comments-send]').waitFor({ state: 'detached' });
+  expect((await kept()).at(-1)).toMatchObject({ says: [{ by: 'owner', words: 'Who carries the water?', sent: true }] });
+  expect(await phone.locator('[data-answer="approve"]').count(), 'Approve stands once').toBe(1);
+  await shot(phone, 'item-comment-390');
+});
+
 test('Approve in two windows at once: one yes counts, and both say that it is approved', async () => {
   const [phone, desk] = windows.map(each => each.page);
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
-  await phone.goto(`${taskUrl()}?tab=design`);
+  for (const page of [phone, desk]) await page.goto(`${taskUrl()}?tab=design`);
   const button = (page: Page) => page.getByRole('button', { name: 'Approve version 1' });
   const ready = (page: Page) => button(page).and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
   await Promise.all([ready(phone), ready(desk)]);
@@ -366,4 +536,127 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
     event.text?.includes('approved design version'),
   );
   expect(yes).toHaveLength(1);
+});
+
+/** A spec long enough to be scrolled, with every section a large task must have. */
+const SPEC = [
+  ['Goal', 'Every bed has its own hose.'],
+  ['Done when', '- G1: every bed is wet before sunrise'],
+  ['Fits with the open work', 'nothing fits: it stands alone'],
+  ['Approach', Array.from({ length: 30 }, (_, at) => `Bed ${at + 1} gets its own hose.`).join('\n\n')],
+  ['Decisions', '- as it was [rule]'],
+  ['Not doing', 'No pond.'],
+  ['Risk', 'A hose can leak.'],
+  ['Repos', 'garden'],
+  ['Built check', '- run: `bun test` (proves G1)'],
+  ['Proven check', 'none'],
+  ['Rollback', 'Roll up the hoses.'],
+  ['Plans', '- lay the hoses\n- set the clock'],
+]
+  .map(([name, words]) => `## ${name}\n\n${words}\n`)
+  .join('\n');
+
+test('an item shows what its task has to read: one item asks for the yes to the spec, every other only reads it', async () => {
+  const as = async (method: string, path: string, body: unknown): Promise<unknown> => {
+    const answer = await world.adminCall(method, path, body, LEAD_FERRET);
+    expect(answer.status, `${method} ${path}: ${answer.text.slice(0, 400)}`).toBeLessThan(300);
+    return JSON.parse(answer.text);
+  };
+  type Read = Record<'card' | 'task', { work: { next?: string[] } } | undefined>;
+  const work = async (id: string) => {
+    const read = (await call('GET', `/v1/board/tasks/${id}`)) as Read;
+    return (read.card ?? read.task)?.work;
+  };
+  // The Discovery ends with its answer and the task that comes out of it, which is written down and waits for a yes.
+  await as('POST', `/v1/board/tasks/${task}/answer`, {
+    answer: 'There is water for every bed, and before sunrise the least is lost.',
+    next: [{ kind: 'make', title: 'Lay the hoses', change: 'Every bed gets its own hose.' }],
+  });
+  const next = (await work(task))?.next?.[0] ?? '';
+  expect(next).toMatch(/^[A-Z][0-9]+$/u);
+  await as('POST', `/v1/board/tasks/${next}/triage`, { triage: triaged('make') });
+  if (!JSON.stringify(await work(next)).includes('"stage":"spec"'))
+    await as('POST', `/v1/board/tasks/${next}/stage`, { stage: 'spec' });
+  await as('PUT', `/v1/board/tasks/${next}/spec`, { markdown: SPEC });
+  const asks = await itemAddress('Approve the spec: Lay the hoses');
+  const topic = (await as('POST', '/v1/topics', {
+    topic: { title: 'Hoses', premise: 'What the hoses look like.', context: '', tabs: [] },
+  })) as { id: string };
+  const made = (await as('POST', '/v1/agendas', {
+    agenda: {
+      title: 'Which colour for the hoses?',
+      topic: topic.id,
+      premise: 'The hoses can be green or red.',
+      context: '',
+      whereWeAre: 'Nothing is bought yet.',
+      rounds: [{ action: { type: 'got-it' }, after: 'I buy them.' }],
+      links: { tasks: [next], artifacts: [] },
+    },
+    urgency: 1,
+  })) as { id: string };
+  // What was found and designed in the Discovery stands in the items of the task that came from it.
+  const all = ['From discovery', 'Design', 'Spec', 'Plans'];
+  for (const { page } of windows) {
+    const width = page.viewportSize()?.width ?? 0;
+    const tabs = page.locator('[data-item-tab]');
+    const tab = (name: string) => tabs.filter({ hasText: name });
+    const pictures = async (name: string): Promise<void> => {
+      for (const colorScheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await shot(page, `${name}-${width}-${colorScheme}`);
+      }
+    };
+    await page.goto(asks);
+    await tab('Plans').waitFor({ timeout: 90_000 });
+    expect(await tabs.allInnerTexts()).toEqual(all);
+    expect(await tab('Spec').getAttribute('aria-selected')).toBe('true');
+    const approve = page.locator('[data-answer="approve"]');
+    await page.locator('[data-ask-at-foot]').waitFor();
+    await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    await tab('Spec').evaluate(each => each.scrollIntoView({ block: 'center' }));
+    await pictures('spec-asks');
+    // Deep in the text the answers are still in sight, once.
+    await page.getByText('Bed 15 gets its own hose.').evaluate(line => line.scrollIntoView({ block: 'center' }));
+    const box = await approve.boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0), `Approve is in sight at ${width}`).toBeLessThanOrEqual(
+      page.viewportSize()?.height ?? 0,
+    );
+    await pictures('spec-foot');
+    for (const [name, words] of [
+      ['From discovery', 'What it changes: Every bed gets its own hose.'],
+      ['From discovery', 'before sunrise the least is lost'],
+      ['Design', 'Line 1 of bed 1: it is watered before sunrise.'],
+      ['Plans', 'lay the hoses'],
+    ] as const) {
+      await tab(name).click();
+      await page.locator('[data-item-looked-up]').getByText(words).first().waitFor({ timeout: 60_000 });
+      expect(await approve.count(), `Approve stands once on ${name}`).toBe(1);
+      if (name === 'From discovery') await pictures('from-discovery');
+    }
+    // The ferret's own item about the same task: all of it is there to read, the yes is not.
+    await page.goto(asks.replace(/[^/]+$/u, made.id));
+    await tab('Plans').waitFor({ timeout: 90_000 });
+    expect(await tabs.allInnerTexts()).toEqual(all);
+    await tab('Spec').click();
+    await page.getByText('Bed 1 gets its own hose.').waitFor({ timeout: 60_000 });
+    expect(await approve.count()).toBe(0);
+    const line = page.locator('[data-asked-elsewhere]');
+    await line.waitFor({ timeout: 60_000 });
+    expect(await line.innerText()).toContain('waits for your yes in ^');
+    await line.evaluate(each => each.scrollIntoView({ block: 'center' }));
+    await pictures('spec-reads');
+    await page.locator('[data-open-asking]').click();
+    await approve.waitFor({ timeout: 90_000 });
+    expect(new URL(page.url()).pathname.split('/').at(-1)).toBe(asks.split('/').at(-1));
+  }
+  const [phone] = windows.map(each => each.page);
+  await phone?.locator('[data-answer="approve"]').and(phone.locator(':enabled')).click({ timeout: 90_000 });
+  /** Waits for the yes: the board no longer asks for one to this version. */
+  const state = async () =>
+    (await call('GET', `/v1/board/tasks/${next}/spec`)) as { state: string; stage: string; canApprove: boolean };
+  for (let wait = 0; wait < 40 && (await state()).canApprove; wait += 1) await sleep(500);
+  const after = await state();
+  say(`after the yes in the item: ${after.stage}, ${after.state}`);
+  expect(after.canApprove).toBe(false);
+  expect(after.stage === 'spec' ? after.state : 'approved').toBe('approved');
 });

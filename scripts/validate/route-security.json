@@ -7469,6 +7469,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/board/tasks/:taskId/answer",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/board/tasks/:taskId/design/approve",
       "minimum": "operator",
       "caller": "any",
@@ -7711,6 +7727,22 @@
     {
       "table": "route",
       "key": "POST /v1/board/tasks/:taskId/triage",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/tasks/:taskId/unknown",
       "minimum": "operator",
       "caller": "any",
       "capability": {
