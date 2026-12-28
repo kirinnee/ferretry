@@ -146,7 +146,7 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     const { calls, events, root } = await editor(held);
     await click(root, '[data-config-submit]');
     await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
-    expect(text(root, '[data-config-save="pending"]')).toContain('Waiting for your OK');
+    expect(text(root, '[data-held-decide]')).toContain('Waiting for your OK');
     expect(root.querySelector(`[data-config-confirm="${PATH}"]`)).toBeNull();
     await click(root, '[data-held-decide-button]');
     expect(requestOpens.take('rt-m')).toBe('A3');
@@ -160,7 +160,7 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
   });
 
   it('does not say In effect when the held edit was refused: the file is read again and the draft is what was in effect', async () => {
-    const { root } = await editor(held);
+    const { events, root } = await editor(held);
     await type(root, '[data-config-editor-text]', `${TEXT}  - mcp/notes\n`);
     await click(root, '[data-config-submit]');
     await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
@@ -168,6 +168,17 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     await settle();
     expect(root.querySelector('[data-config-save="applied"]')).toBeNull();
     expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(TEXT);
+    // Nothing was applied, so the page is not told it was.
+    expect(events.changed).toBe(1);
+  });
+
+  it('keeps the line while the file still waits: a typed letter or a sheet opened again does not hide it', async () => {
+    const { root } = await editor(held);
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    expect(text(root, '[data-held-decide]')).toContain('Waiting for your OK');
+    await type(root, '[data-config-editor-text]', `${TEXT}x`);
+    expect(text(root, '[data-held-decide]')).toContain('Waiting for your OK');
+    await interact(() => publishHeldFiles('rt-m', new Map()));
   });
 
   it('a change the machine will not put into effect here has no Decide, only its own words', async () => {

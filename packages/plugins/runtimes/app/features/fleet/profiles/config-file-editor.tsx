@@ -207,8 +207,11 @@ export function ConfigFileEditor({
         setLoad({ status: 'ready', file });
         setDraft(file.text);
         setEtag(file.etag);
-        setSave(file.text === draft ? { status: 'applied' } : { status: 'idle' });
-        onChanged('applied');
+        // Said only when what is in effect is the text that was saved; after a No it is the older one and nothing was applied.
+        if (file.text === draft) {
+          setSave({ status: 'applied' });
+          onChanged('applied');
+        } else setSave({ status: 'idle' });
       },
       () => undefined,
     );
@@ -318,11 +321,14 @@ export function ConfigFileEditor({
                     >
                       Saved — it waits: {save.pending.changes.join('; ')}
                     </span>
-                  ) : (
-                    <WaitsForYourOk daemon={daemonOfClient(client)} file={save.pending.path} onAnswered={answered} />
-                  )}
+                  ) : null}
                 </div>
               ) : null}
+              {/* Drawn for this file whatever the sheet says: typing a letter or opening the sheet again must not hide a file that still waits. */}
+              {save.status === 'pending' &&
+              save.pending.changes.some(change => change.includes(CANNOT_ALLOW_WORDS)) ? null : (
+                <WaitsForYourOk daemon={daemonOfClient(client)} file={path} onAnswered={answered} />
+              )}
             </>
           ) : null}
           <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
