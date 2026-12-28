@@ -194,20 +194,9 @@ export function TaskPage({
   };
   const tabs = TASK_TABS.filter(tab => there[tab.key]).map(tab => ({ key: tab.key, title: tab.title }));
   const keys = tabs.map(tab => tab.key);
-  // Task is there also when the board knows of nothing in it; the page then opens on a tab that has words.
-  const taskSays =
-    progress.length > 0 ||
-    (written(task.howToTest) && texts.result === null) ||
-    written(task.brief) ||
-    task.terms.length > 0;
-  const first = (): TaskTabKey =>
-    firstTab(
-      task.work.stage,
-      keys.filter(key => key !== 'task' || taskSays),
-    );
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
-  const [picked, setPicked] = useState<TaskTabKey>(first);
-  const current = keys.includes(picked) ? picked : first();
+  const [picked, setPicked] = useState<TaskTabKey>(() => firstTab(task.work.stage, keys));
+  const current = keys.includes(picked) ? picked : firstTab(task.work.stage, keys);
   const base = useId();
 
   const bodies: Readonly<Record<TaskTabKey, () => ReactNode>> = {
