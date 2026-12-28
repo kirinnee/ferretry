@@ -18,6 +18,7 @@ import type { DraftSent } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
 import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
 import { carrierDelivery, withReferences } from './seam.ts';
+import { plainName } from '../../contract/stored-file-names.ts';
 
 /** A file chosen for a message that has not been uploaded yet; it goes up as part of the drain, before the send. */
 export interface OutboxFile {
@@ -598,10 +599,10 @@ export class SendOutbox {
         return await this.#hold(
           current,
           isWaitingFailure(error)
-            ? { kind: 'waiting', reason: `${WAITING_REASON} — ${file.name} is not uploaded yet` }
+            ? { kind: 'waiting', reason: `${WAITING_REASON} — ${plainName(file.name)} is not uploaded yet` }
             : {
                 kind: 'refused',
-                reason: `${file.name} could not be uploaded: ${attachmentErrorMessage(error)}`,
+                reason: `${plainName(file.name)} could not be uploaded: ${attachmentErrorMessage(error)}`,
                 error,
               },
         );

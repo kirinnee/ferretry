@@ -9,6 +9,7 @@ import { useMemo, useRef } from 'react';
 import { attachmentToken } from './attachment-plus.tsx';
 import type { SharedComposerItems } from './composer-shared-items.ts';
 import type { PendingAttachment } from './pending-attachments.tsx';
+import { plainName } from '../../contract/stored-file-names.ts';
 
 /** A file another of the owner's devices attached: its chip's id is this and the file's own id (`composer-shared-items.ts`). */
 const SHARED = 'shared:';
@@ -32,7 +33,7 @@ export const extrasOf = (entries: readonly PendingAttachment[], location: Locati
   const unnamed = entries[tokens.indexOf(null)];
   if (unnamed !== undefined)
     return {
-      wait: `“${unnamed.file.name}” cannot go with an answer: give the file a plain name, or send it in the chat.`,
+      wait: `“${plainName(unnamed.file.name)}” cannot go with an answer: give the file a plain name, or send it in the chat.`,
     };
   return {
     words: [

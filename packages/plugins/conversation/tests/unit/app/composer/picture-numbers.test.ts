@@ -6,7 +6,7 @@ import {
   numberFiles,
   numberOfName,
   plainName,
-  withoutGoneMarks,
+  withoutMarksOf,
 } from '../../../../app/composer/picture-numbers.ts';
 
 const picture = (name: string) => new File(['x'], name, { type: 'image/png' });
@@ -27,6 +27,21 @@ describe('the number of a picture or file in a message box', () => {
       'picture-5-d.png',
     ]);
     expect(numberFiles([picture('a.png')], [])[0]?.type).toBe('image/png');
+  });
+
+  test('a carried number is kept only while it is free: a downloaded picture-1-shot.png added beside a held Picture 1 gets the next number', () => {
+    expect(numberFiles([picture('picture-1-shot.png')], ['picture-1-shot.png']).map(file => file.name)).toEqual([
+      'picture-2-shot.png',
+    ]);
+    // Inside one press: a numbered file first and a new one behind it never share a number.
+    expect(numberFiles([picture('picture-1-a.png'), picture('b.png')], []).map(file => file.name)).toEqual([
+      'picture-1-a.png',
+      'picture-2-b.png',
+    ]);
+    // Two carrying the same number in one press: the second moves on.
+    expect(
+      numberFiles([picture('picture-3-a.png'), picture('picture-3-b.png')], ['file-1-x.txt']).map(file => file.name),
+    ).toEqual(['picture-3-a.png', 'picture-4-b.png']);
   });
 
   test('a stored name says its number and kind, and the plain name is what a person knows it by', () => {
@@ -55,13 +70,11 @@ describe('the number of a picture or file in a message box', () => {
     ]);
   });
 
-  test('the marks of numbers no longer held turn into plain words, the others stay', () => {
-    const held = [{ kind: 'Picture', number: 2 }] as const;
-    expect(withoutGoneMarks('[Picture 1] and [Picture 2], [Picture 1] again', held)).toEqual({
-      text: 'Picture 1 (taken out) and [Picture 2], Picture 1 (taken out) again',
-      gone: ['Picture 1'],
-    });
-    expect(withoutGoneMarks('nothing here', held).gone).toEqual([]);
+  test('the marks of the ONE number taken out turn into plain words, every other mark stays', () => {
+    expect(withoutMarksOf('[Picture 1] and [Picture 2], [Picture 1] again, [File 1]', 'Picture', 1)).toBe(
+      'Picture 1 (taken out) and [Picture 2], Picture 1 (taken out) again, [File 1]',
+    );
+    expect(withoutMarksOf('nothing here', 'Picture', 1)).toBe('nothing here');
   });
 
   test('"#2" before a space or a stop becomes the mark of file 2 only when one has that number and the hash starts a word', () => {

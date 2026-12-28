@@ -16,6 +16,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { StoredFile } from '../../contract/index.ts';
 import { openFileViewer } from './file-viewer-store.ts';
 import { keyIsWholeId, listStoredFiles, onFilesChanged, storedFileOfKey } from './stored-files.ts';
+import { plainName } from '../../contract/stored-file-names.ts';
 
 export const attachmentProof = (
   client: PluginClient,
@@ -64,7 +65,7 @@ export const attachmentProof = (
       const state = listed.state(key, scope);
       if (state === undefined) return undefined;
       const file = fileOf(scope.ferret, key);
-      return { key, state, ...(file === undefined ? {} : { title: file.filename }) };
+      return { key, state, ...(file === undefined ? {} : { title: plainName(file.filename) }) };
     },
     open: (key, scope) => {
       const ferret = scope.ferret;

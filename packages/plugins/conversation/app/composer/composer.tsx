@@ -68,10 +68,11 @@ import {
   markFromHash,
   markOf,
   type NumberKind,
+  labelOf,
   numberFiles,
   numberOfName,
   plainName,
-  withoutGoneMarks,
+  withoutMarksOf,
 } from './picture-numbers.ts';
 import {
   canSubmitComposer,
@@ -1189,22 +1190,25 @@ export function Composer({
     draftChange.current?.(done.text);
     input?.focus();
   };
-  // A file taken out takes its number with it, and the other numbers stay: its marks in the words turn into plain words, and the box says so.
+  // A file taken out takes its number with it, and the other numbers stay: its marks in the words turn into plain words, and the box says
+  // so. Only HERE, where the person takes one out: never from a look at the list (it is empty for a moment when a chat is opened).
   const [takenOut, setTakenOut] = useState<readonly string[]>([]);
-  const numbersHeld = heldNumbers()
-    .map(held => markOf(held.kind, held.number))
-    .join('');
-  const numbersSeen = useRef(numbersHeld);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read when the numbers held change, by their text
-  useEffect(() => {
-    if (numbersSeen.current === numbersHeld) return;
-    numbersSeen.current = numbersHeld;
-    const gone = withoutGoneMarks(draftRef.current, heldNumbers());
-    if (gone.gone.length === 0) return;
-    setDraft(gone.text);
-    draftChange.current?.(gone.text);
-    setTakenOut(gone.gone);
-  }, [numbersHeld]);
+  const takeOut = (entry: PendingAttachment): void => {
+    sharedItems.remove(entry);
+    const held = numberOfName(entry.file.name);
+    if (held === undefined) return;
+    const stillHeld = sharedItems.entries.some(
+      other => other.localId !== entry.localId && numberOfName(other.file.name)?.number === held.number,
+    );
+    if (stillHeld) return;
+    const next = withoutMarksOf(draftRef.current, held.kind, held.number);
+    if (next === draftRef.current) return;
+    setDraft(next);
+    draftChange.current?.(next);
+    setTakenOut(current =>
+      current.includes(labelOf(held.kind, held.number)) ? current : [...current, labelOf(held.kind, held.number)],
+    );
+  };
   // The note belongs to the words it was about: an emptied box (a send) has none.
   useEffect(() => {
     if (draft === '' && takenOut.length > 0) setTakenOut([]);
@@ -1637,7 +1641,7 @@ export function Composer({
             const held = numberOfName(entry.file.name);
             if (held !== undefined) putMark(held.kind, held.number);
           }}
-          onRemove={sharedItems.remove}
+          onRemove={takeOut}
           onRetry={attachments.retry}
         />
       )}

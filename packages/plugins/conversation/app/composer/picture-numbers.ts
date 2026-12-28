@@ -13,22 +13,9 @@
  * Pure. The mark's shape is written once, here: the box draws it, reads it back, and the transcript reads the number off a stored name.
  */
 
-export type NumberKind = 'Picture' | 'File';
+import { type NumberKind, numberOfName, plainName } from '../../contract/stored-file-names.ts';
 
-/** `picture-2-shot.png` / `file-3-notes.pdf`: the kind, the number, then the name the file came with. */
-const NUMBERED_NAME = /^(picture|file)-([1-9]\d{0,2})-(.+)$/u;
-
-/** What a stored name says about its number: `undefined` for a file that was added before numbers, or by another way. */
-export function numberOfName(name: string): { readonly kind: NumberKind; readonly number: number } | undefined {
-  const found = NUMBERED_NAME.exec(name);
-  if (found === null) return undefined;
-  return { kind: found[1] === 'picture' ? 'Picture' : 'File', number: Number(found[2]) };
-}
-
-/** The name a person knows the file by: the number's prefix taken off. */
-export function plainName(name: string): string {
-  return NUMBERED_NAME.exec(name)?.[3] ?? name;
-}
+export { type NumberKind, numberOfName, plainName };
 
 /** `Picture 2` — the words that name a numbered file. */
 export const labelOf = (kind: NumberKind, number: number): string => `${kind} ${number}`;
@@ -36,21 +23,39 @@ export const labelOf = (kind: NumberKind, number: number): string => `${kind} ${
 /** `[Picture 2]` — what goes into the words. */
 export const markOf = (kind: NumberKind, number: number): string => `[${labelOf(kind, number)}]`;
 
+/** The longest name a stored file may have (the wire's own limit). */
+const NAME_LIMIT = 255;
+
+/** `prefix` + `name` within the limit: a name too long loses its MIDDLE and keeps its ending (the extension). */
+export function fitName(prefix: string, name: string): string {
+  if (prefix.length + name.length <= NAME_LIMIT) return prefix + name;
+  const tail = name.slice(-24);
+  return `${prefix}${name.slice(0, NAME_LIMIT - prefix.length - tail.length - 1)}~${tail}`;
+}
+
 /** The kind a file gets: a picture by its type, anything else a file. */
 export const kindOfFile = (file: Pick<File, 'type'>): NumberKind =>
   file.type.startsWith('image/') ? 'Picture' : 'File';
 
 /**
  * The files about to be added, each under the next number. `taken` are the names already in the box. A file that already carries a number
- * (put back by the box itself) keeps it.
+ * (one put back by the box itself, or a sent picture downloaded under its stored name) keeps it ONLY while that number is free: two files
+ * of one number would make a mark name both. Otherwise it gets the next number under its plain name.
  */
 export function numberFiles(files: readonly File[], taken: readonly string[]): readonly File[] {
-  let last = taken.reduce((most, name) => Math.max(most, numberOfName(name)?.number ?? 0), 0);
+  const used = new Set(taken.flatMap(name => numberOfName(name)?.number ?? []));
+  let last = Math.max(0, ...used);
   return files.map(file => {
-    if (numberOfName(file.name) !== undefined) return file;
+    const carried = numberOfName(file.name);
+    if (carried !== undefined && !used.has(carried.number)) {
+      used.add(carried.number);
+      last = Math.max(last, carried.number);
+      return file;
+    }
     last += 1;
+    used.add(last);
     const kind = kindOfFile(file);
-    return new File([file], `${kind.toLowerCase()}-${last}-${file.name}`, {
+    return new File([file], fitName(`${kind.toLowerCase()}-${last}-`, plainName(file.name)), {
       type: file.type,
       lastModified: file.lastModified,
     });
@@ -76,20 +81,14 @@ export function marksIn(text: string): readonly FoundMark[] {
   }));
 }
 
-/** The text with the marks of every number NOT in `present` turned into plain words, and which numbers that touched. */
-export function withoutGoneMarks(
-  text: string,
-  present: readonly { readonly kind: NumberKind; readonly number: number }[],
-): { readonly text: string; readonly gone: readonly string[] } {
-  const here = new Set(present.map(each => labelOf(each.kind, each.number)));
-  const gone: string[] = [];
-  const next = text.replace(MARK, (whole, kind: string, number: string) => {
-    const label = `${kind} ${number}`;
-    if (here.has(label)) return whole;
-    if (!gone.includes(label)) gone.push(label);
-    return `${label} (taken out)`;
-  });
-  return { text: next, gone };
+/**
+ * The text with the marks of ONE file's number turned into plain words (`Picture 2 (taken out)`). Called only where a file is really taken
+ * out, never from a look at the list of files: that list is empty for a moment when a chat is opened or a connection changes, and the
+ * words must not change then.
+ */
+export function withoutMarksOf(text: string, kind: NumberKind, number: number): string {
+  const label = labelOf(kind, number);
+  return text.replace(MARK, (whole, k: string, n: string) => (`${k} ${n}` === label ? `${label} (taken out)` : whole));
 }
 
 /**

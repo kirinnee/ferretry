@@ -233,6 +233,35 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     ).toEqual(['2', '3']);
   });
 
+  test('words with a mark of a file the box does not hold (the list is empty for a moment when a chat opens) are never changed; only taking a file out does', async () => {
+    const { root, field } = await open({ words: '[Picture 1] is cut' });
+    await interact(() => flush());
+    expect(field().value).toBe('[Picture 1] is cut');
+    expect(root.querySelector('[data-composer-taken-out]')).toBeNull();
+    // A file added later does not touch the words either, and taking out ANOTHER number leaves this mark alone.
+    await addFiles(root, [
+      new File(['p'], 'a.png', { type: 'image/png' }),
+      new File(['q'], 'b.png', { type: 'image/png' }),
+    ]);
+    expect(field().value).toBe('[Picture 1] is cut');
+    const remove = must(
+      root.querySelector<HTMLButtonElement>('button[aria-label^="Remove b.png"]'),
+      'the remove button of picture 2',
+    );
+    await interact(() => remove.click());
+    await interact(() => flush());
+    expect(field().value).toBe('[Picture 1] is cut');
+  });
+
+  test('a downloaded picture-1-shot.png added beside a held Picture 1 gets the next number, so a mark never names two files', async () => {
+    const { root } = await open({ words: '' });
+    await addFiles(root, [new File(['p'], 'shot.png', { type: 'image/png' })]);
+    await addFiles(root, [new File(['p'], 'picture-1-shot.png', { type: 'image/png' })]);
+    expect(
+      [...root.querySelectorAll<HTMLElement>('button[data-attachment-number]')].map(pill => pill.textContent),
+    ).toEqual(['1', '2']);
+  });
+
   test('Enter makes a new line and sends nothing; Ctrl+Enter and the button start', async () => {
     const { seen, field, root } = await open({ words: 'go' });
     await press(field(), {});
