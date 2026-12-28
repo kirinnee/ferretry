@@ -15,7 +15,7 @@ import { HostedSupervisor } from './supervisor.ts';
 const WORK_DOWN = 'a project shows only part of its files';
 
 export interface MountedWork {
-  /** The owner is serving: a call may start the process. Nothing is started here. */
+  /** The owner is serving: a call may start it now; nothing is started here. */
   allow(): void;
   /** Ends it, and no call starts it until {@link allow}. */
   stop(): Promise<void>;
