@@ -98,7 +98,8 @@ const open = async (
 ): Promise<{ tab: Page; close: () => Promise<void>; foreign: string[]; errors: string[] }> => {
   const viewport = VIEWPORTS.find(entry => entry.name === name) ?? VIEWPORTS[0];
   const context = await browser.newContext({
-    viewport: viewport.viewport,
+    // A page draws a block only near the screen: its phone is tall enough to hold every block of the page at once.
+    viewport: page ? { ...viewport.viewport, height: 2_400 } : viewport.viewport,
     colorScheme: scheme,
     deviceScaleFactor: viewport.deviceScaleFactor,
     hasTouch: name === 'phone',
@@ -120,12 +121,8 @@ const open = async (
     if (message.type() === 'error') errors.push(message.text());
   });
   await tab.goto(`${origin}/?theme=studio-${scheme}${page ? '&page=1' : ''}`);
-  // A page draws a block only near the screen: its test scrolls them in and waits for each itself.
-  if (page) await tab.waitForSelector('.dh-doc [data-fy-render-type]', { state: 'attached' });
-  else {
-    await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img');
-    await tab.waitForSelector('iframe[data-fy-render-frame="html"]');
-  }
+  await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img');
+  if (!page) await tab.waitForSelector('iframe[data-fy-render-frame="html"]');
   return { tab, close: async () => await context.close(), foreign, errors };
 };
 
@@ -215,10 +212,6 @@ describe('nothing at or after an unclosed opener draws while the message streams
         // ONE PAGE that asks to draw: the diagram, the chart and the svg are drawn; the four closed doors stay code.
         const draws = await open(name, scheme, true);
         try {
-          await draws.tab.evaluate(() => {
-            for (const box of document.querySelectorAll('.dh-doc [data-fy-render-type]'))
-              box.scrollIntoView({ block: 'center' });
-          });
           await draws.tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img', { timeout: 30_000 });
           await draws.tab.waitForSelector('.dh-doc [data-fy-render-type="mermaid"] img[src^="data:image/svg+xml"]', {
             timeout: 60_000,
