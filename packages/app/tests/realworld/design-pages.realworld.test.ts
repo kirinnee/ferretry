@@ -376,6 +376,12 @@ test('in its item the answers stay in sight while the pages are read', async () 
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
     expect((await tabs.allInnerTexts()).slice(0, 2)).toEqual(['Discovery', 'Design']);
     expect(await tabs.nth(1).getAttribute('aria-selected')).toBe('true');
+    await tabs.nth(1).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    expect(await tabs.nth(1).isVisible(), 'the tabs are on the screen').toBe(true);
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await shot(page, `item-tabs-${width}-${colorScheme}`);
+    }
     const approve = page.locator('[data-answer="approve"]');
     expect(await approve.count(), 'Approve stands once').toBe(1);
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
