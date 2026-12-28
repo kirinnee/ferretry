@@ -3,7 +3,7 @@
  * downloaded AS THE PERSON, the link `~/.local/share/ferretry/nix/now` switched by a new link and a rename, the fonts link and our own note.
  * Every act is a fixed text with the paths as ARGUMENTS; nothing of a request reaches here.
  */
-import type { FetchPort, PathsPort, SpawnPort, StatePort } from '@ferretry/kernel/contract';
+import { type FetchPort, ownDataHome, type PathsPort, type SpawnPort, type StatePort } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
 import { EMPTY_NIX_NOTE, ONBOARDING_NIX, type NixNote, type ToolWay } from '../../contract/index.ts';
 import type { NixProbe } from '../lib/nix-look.ts';
@@ -87,21 +87,12 @@ const archOf = (word: string | undefined): string =>
 export function nixGear(deps: NixGearDeps) {
   /**
    * Where the Nix profile and its `now` link live: `~/.local/share/ferretry`, OUTSIDE the Ferretry home. Programs are no data, and the home
-   * is the folder that is copied and swapped when a person goes back to an older build: a link inside it would die there. Given ONLY when this
-   * daemon's home is the default folder: the kernel is asked whether `~/.ferretry` is the state home
-   * (`stateHomeHolding` names the configured home for a path inside it). Anything else, or a throw: `undefined`, and the Nix way is not
-   * offered (a second Ferretry on a computer must never write into the folder of another). A kernel fact for a home elsewhere comes later.
+   * is the folder that is copied and swapped when a person goes back to an older build: a link inside it would die there. The kernel's one
+   * rule (`ownDataHome`): only a daemon whose home is the default folder has it; for any other the Nix way is not offered (a second Ferretry
+   * on a computer must never write into the folder of another). A kernel fact for a home elsewhere comes later.
    */
-  const dataHome = async (): Promise<string | undefined> => {
-    const standard = `${deps.home()}/.ferretry`;
-    try {
-      return (await deps.paths.stateHomeHolding(standard)) === standard
-        ? `${deps.home()}/.local/share/ferretry`
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  };
+  const dataHome = async (): Promise<string | undefined> =>
+    await ownDataHome({ home: deps.home, stateHomeHolding: async path => await deps.paths.stateHomeHolding(path) });
   const base = async (): Promise<string | undefined> => {
     const home = await dataHome();
     return home === undefined ? undefined : `${home}/nix`;
