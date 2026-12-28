@@ -142,6 +142,8 @@ export const WorkMoveResponseSchema = CardResponseSchema.extend({
   openWork: OpenWorkWireSchema.optional(),
   /** What the ferret that wrote does now, as one sentence with its command: said only when the answer alone would leave it to guess. */
   next: z.string().min(1).optional(),
+  /** It was at work as a tiny task and this triage says more: it stands at triage again, and what was changed stays. */
+  grew: z.literal(true).optional(),
 });
 export type WorkMoveResponse = z.infer<typeof WorkMoveResponseSchema>;
 

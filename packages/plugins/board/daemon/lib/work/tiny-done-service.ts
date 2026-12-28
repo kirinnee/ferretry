@@ -22,6 +22,8 @@ export interface TinyDonePorts {
   /** The tasks a watch runs on; `undefined`: nobody can say now. */
   readonly watched: () => Promise<readonly string[]>;
   readonly change: (task: Task) => Promise<RealChange>;
+  /** Whether its ferret was asked just now if it is still tiny (`outgrown.ts`), which is once; `atDone`: it would end now. */
+  readonly outgrown: (id: TaskId, atDone: boolean) => Promise<boolean>;
   /** Says on that item that the change is not committed and asks what to do; `false`: it says so already, or takes nothing more. */
   readonly sayNotCommitted: (item: OwnItem, ferret: string, key: string) => Promise<boolean>;
   /** Moves it to done as its ferret's own done does; an open pull request or dependency holds it there too. */
@@ -71,6 +73,8 @@ export class TinyDoneService {
     if (this.ports.now() - (this.ended.get(ferret) ?? 0) < QUIET_MS || (await this.ports.working(ferret))) return false;
     // Done would end what still runs on it (a watch), and he would never hear what it sees. Asked first and again on every tick; who cannot say throws, and it waits.
     if ((await this.ports.watched()).includes(id)) return false;
+    // Asked after the turn that made it large, before he has to press anything about it.
+    if (await this.ports.outgrown(id, false)) return true;
     const alone = (await this.ports.heldBy(ferret)).every(held => held === id);
     // What he read before the task went back is about the work of then.
     const own = (await this.ports.own(ferret, id)).filter(item => sinceStepBack(task, item.at));
@@ -86,6 +90,7 @@ export class TinyDoneService {
       (await this.ports.sayNotCommitted(told, ferret, `${id}:${String(this.ports.now())}`))
     )
       return true;
+    if (await this.ports.outgrown(id, true)) return true;
     await this.ports.finish(id);
     return true;
   }
