@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ChildHandle } from '@ferretry/kernel/contract';
+import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import manifest from '../../manifest.ts';
 import { fixture } from '../support/harness-world.ts';
 import { CODE, grantText, LINKS, MENU, menuText, REDRAW, titleText } from '../support/sign-in-world.ts';
@@ -31,6 +32,18 @@ const CONNECTOR = {
   credential: { kind: 'authenticated', tokenClass: 'connector', grant: 'g1' },
   actor: 'connector:g1',
 };
+
+/** A start of a Kiro ferret, as the daemon asks this plugin about it. */
+const ask = (login: string | undefined) =>
+  ({
+    ferret: sampleLaunchSpec().ferret,
+    name: 'Fern',
+    role: 'lead',
+    harness: 'kiro',
+    folder: '/work',
+    by: 'owner',
+    login,
+  }) as const;
 
 async function world(options: Parameters<typeof fixture>[0] = {}) {
   let print: (words: string) => void = () => undefined;
@@ -235,6 +248,69 @@ describe('the setting follows the sign-in', () => {
       'XDG_STATE_HOME',
     ]);
     expect(child?.options.sealed).toBe(true);
+  });
+});
+
+describe('after a sign-in', () => {
+  const LOOK = 'GET /v1/kiro/sign-in/look';
+  const signedIn = async (options: Parameters<typeof world>[0] = {}) => {
+    const w = await world(options);
+    await w.route(POST, device('phone'), { with: 'google' });
+    await w.settle();
+    w.say('signed-in');
+    w.exit(0);
+    await w.turns();
+    expect((await w.route('GET /v1/kiro/sign-in', device('phone'))).body).toEqual({
+      flow: { state: 'signed-in' },
+      spends: 'this-computer',
+    });
+    return w;
+  };
+  test('somebody signs out at a terminal later: a look says no, and the kept "signed in" is forgotten', async () => {
+    const w = await signedIn();
+    expect((await w.route(LOOK, device('phone'))).body).toMatchObject({ signedIn: 'yes' });
+    expect((await w.route('GET /v1/kiro/sign-in', device('phone'))).body).toMatchObject({
+      flow: { state: 'signed-in' },
+    });
+    w.say('signed-out');
+    expect((await w.route(LOOK, device('phone'))).body).toMatchObject({ signedIn: 'no' });
+    expect((await w.route('GET /v1/kiro/sign-in', device('phone'))).body).toEqual({
+      flow: { state: 'idle' },
+      spends: 'this-computer',
+    });
+  });
+  test('the setup’s next look needs no Kiro for some seconds, then Kiro is asked again', async () => {
+    const w = await signedIn();
+    const asks = () => w.calls.filter(call => call.args[0] === 'whoami').length;
+    const before = asks();
+    w.say('no-answer');
+    expect(await w.harness.runtime?.signedIn?.()).toBe('yes');
+    expect(asks()).toBe(before);
+    await w.clock.advance(10_000);
+    expect(await w.harness.runtime?.signedIn?.()).toBe('unknown');
+    expect(asks()).toBe(before + 1);
+  });
+  test('a look starts Kiro once: its version is not asked first', async () => {
+    const w = await world();
+    const before = w.calls.length;
+    expect(await w.harness.lookAtSignIn()).toBe('no');
+    expect(w.calls.slice(before).filter(call => call.args[0] === '--version')).toEqual([]);
+  });
+  test('says when a runtime spends a key, so the card can say those do not start; its own sign-in alone is not one', async () => {
+    const w = await world({ spending: ['kiro', 'my-key'] });
+    expect((await w.route(LOOK, HERE)).body).toMatchObject({ keyRuntimes: true });
+    const own = await world({ spending: ['kiro'] });
+    expect((await own.route(LOOK, HERE)).body).not.toHaveProperty('keyRuntimes');
+  });
+  test('a start while the code waits says that a sign-in is under way, not "not signed in"', async () => {
+    const w = await world();
+    await w.route(POST, HERE, { with: 'google' });
+    await w.settle();
+    for (const login of [undefined, 'my-key'])
+      expect(await w.probe.decide(ask(login))).toMatchObject({
+        allow: false,
+        reason: expect.stringContaining('A sign-in to Kiro is under way'),
+      });
   });
 });
 

@@ -69,6 +69,8 @@ export type KiroSignInView = z.infer<typeof KiroSignInViewSchema>;
 export const KiroSignInLookSchema = z.strictObject({
   signedIn: z.enum(['yes', 'no', 'unknown']),
   program: z.string().min(1).max(4096).optional(),
+  /** Kiro runtimes that spend a key exist: they do not start while Kiro ferrets use this computer's sign-in, and that is said before a press. */
+  keyRuntimes: z.literal(true).optional(),
 });
 export type KiroSignInLook = z.infer<typeof KiroSignInLookSchema>;
 

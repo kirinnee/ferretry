@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import { ensureKiroRuntime } from '../../app/features/kiro-runtime.ts';
+import { ensureOwnSignInRuntime, type RuntimeMaker } from '@ferretry/plugin-runtimes/contract';
 import { type KiroSignInApi, KiroSignInPanel } from '../../app/features/sign-in-panel.tsx';
 import { folderOf, terminalLine } from '../../app/features/sign-in-words.ts';
 import type { KiroSignInFlowView, KiroSignInLook, KiroSignInView } from '../../contract/index.ts';
@@ -14,6 +13,7 @@ afterEach(async () => {
   view = undefined;
 });
 
+const KIRO_TOOL = { key: 'kiro', label: 'Kiro' };
 const EXPIRES = '2026-12-28T18:10:00.000Z' as never;
 const PROGRAM = '/home/owner/.ferretry/state/kiro/downloads/kiro 3.11.1/kiro-cli';
 const LINK: KiroSignInFlowView = {
@@ -155,13 +155,47 @@ describe('Sign in to Kiro', () => {
     expect(text()).toContain('Signed in on this computer.');
   });
 
-  it('in use already when the page opens: said, and nobody is told anything new', async () => {
+  it('in use already when the page opens: said, the page above is told, and no runtime is made', async () => {
     const d = daemon({ spends: 'this-computer' }, { signedIn: 'yes', program: PROGRAM });
     let told = 0;
     await show(d.api, { onSignedIn: () => void told++ });
     expect(find('signed-in')).not.toBeNull();
-    expect(told).toBe(0);
+    expect(told).toBe(1);
     expect(d.calls).toEqual(['look']);
+  });
+
+  it('a phone threw the page away meanwhile: the new page finds it signed in and makes the runtime, once', async () => {
+    const d = daemon({ flow: { state: 'signed-in' }, spends: 'this-computer' }, { signedIn: 'yes', program: PROGRAM });
+    let told = 0;
+    await show(d.api, { onSignedIn: () => void told++ });
+    expect(text()).toContain('Start a ferret with kiro.');
+    expect(told).toBe(1);
+    await settle(30);
+    expect(d.calls).toEqual(['look', 'runtime']);
+  });
+
+  it('signed out at a terminal since: Kiro’s own no beats the kept end, and the three choices stand there', async () => {
+    for (const flow of [
+      { state: 'signed-in' as const },
+      { state: 'not-in-use' as const, why: 'after-the-end' as const },
+    ]) {
+      const d = daemon({ flow, spends: 'this-computer' });
+      await show(d.api);
+      expect(find('signed-in')).toBeNull();
+      expect(find('use')).toBeNull();
+      expect(view?.container.querySelectorAll('[data-kiro-way]')).toHaveLength(3);
+      expect(d.calls).toEqual(['look']);
+      await view?.unmount();
+    }
+  });
+
+  it('runtimes with a key exist: said before the press that they do not start meanwhile; else not a word', async () => {
+    const d = daemon({}, { signedIn: 'no', program: PROGRAM, keyRuntimes: true });
+    await show(d.api);
+    expect(text()).toContain('Your Kiro runtimes with a key do not start while this is on.');
+    await view?.unmount();
+    await show(daemon().api);
+    expect(text()).not.toContain('with a key do not start');
   });
 
   it('confirmed just as it was ended: said in full, with "Use this sign-in"', async () => {
@@ -278,11 +312,11 @@ describe('the runtime of this computer’s Kiro sign-in', () => {
       if (route === 'GET /v1/runtimes/profiles') return { profiles: profiles.map(name => ({ name })) };
       return route === 'POST /v1/runtimes/proposals' ? { id: 'p1' } : outcome;
     };
-    return { client: { call } as unknown as Pick<PluginClient, 'call'>, sent };
+    return { client: { call } as unknown as RuntimeMaker, sent };
   };
   it('is made once, on the plain profile, through the one path runtimes are made by', async () => {
     const c = client([], []);
-    expect(await ensureKiroRuntime(c.client)).toBe('kiro');
+    expect(await ensureOwnSignInRuntime(c.client, KIRO_TOOL)).toBe('kiro');
     expect(c.sent.find(item => item.route === 'POST /v1/runtimes/proposals')?.body).toMatchObject({
       change: {
         kind: 'runtime.put',
@@ -295,13 +329,13 @@ describe('the runtime of this computer’s Kiro sign-in', () => {
       },
     });
     const there = client([{ name: 'my-kiro', harness: 'kiro', credential: { id: 'kiro' } }], ['plain']);
-    expect(await ensureKiroRuntime(there.client)).toBe('my-kiro');
+    expect(await ensureOwnSignInRuntime(there.client, KIRO_TOOL)).toBe('my-kiro');
     expect(there.sent).toHaveLength(1);
   });
   it('leaves the runtime of a key login alone and takes the next name; a refusal is thrown', async () => {
     const c = client([{ name: 'kiro', harness: 'kiro', credential: { id: 'kiro-api-key' } }], ['plain']);
-    expect(await ensureKiroRuntime(c.client)).toBe('kiro-2');
+    expect(await ensureOwnSignInRuntime(c.client, KIRO_TOOL)).toBe('kiro-2');
     const no = client([], ['plain'], { outcome: 'held' });
-    await expect(ensureKiroRuntime(no.client)).rejects.toThrow('could not be made');
+    await expect(ensureOwnSignInRuntime(no.client, KIRO_TOOL)).rejects.toThrow('could not be made');
   });
 });

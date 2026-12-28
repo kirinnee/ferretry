@@ -58,9 +58,12 @@ any device, checks that the page shows the same short code, and the card says "S
   https, no name or port), built from the parsed address. Link and code go to the device that pressed; another device learns only that a
   sign-in is running. They are in no log, no error and no file.
 - **The setting.** The press turns `signIn: host` on inside one act, which asks a paired device for its passkey once. A cancel, ten
-  minutes, a stop, a crash or a restart takes it back (`sign-in-pressed.json` in this plugin's state says that one is under way).
+  minutes, a stop, a crash or a restart takes it back (`sign-in-pressed.json` in this plugin's state says that one is under way). While it is
+  on, runtimes that spend a key do not start: the card says so before the press, and the refusal names the way back.
 - **Who is signed in.** Asked of Kiro (`whoami`, exit code only) before a start, after EVERY end, when the card opens and on "Look again",
   never by a clock. Confirmed in the very second it was ended: the card says so and offers "Use this sign-in".
+  Its "no" beats a kept good end (somebody signed out at a terminal since).
+- **A runtime to start on** is made once after a sign-in, by the card or, when a phone threw the card away meanwhile, by the setup's page.
 - **Kiro's environment** is a fixed list: the sealed names of every child and Kiro's own folders and switches.
 - **Unproven:** a sign-in finished by a real person from the app; anything on macOS (its `script` takes other words, so the card gives the
   terminal line).

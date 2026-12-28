@@ -1,8 +1,8 @@
 import { createElement } from 'react';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { KiroSignInLookSchema, KiroSignInViewSchema } from '../contract/index.ts';
-import { ensureKiroRuntime } from './features/kiro-runtime.ts';
+import { KIRO, KiroSignInLookSchema, KiroSignInViewSchema } from '../contract/index.ts';
+import { ensureOwnSignInRuntime } from '@ferretry/plugin-runtimes/contract';
 import { type KiroSignInApi, KiroSignInPanel } from './features/sign-in-panel.tsx';
 
 export default implementApp(manifest, {
@@ -14,7 +14,7 @@ export default implementApp(manifest, {
         KiroSignInViewSchema.parse(await client.call('POST /v1/kiro/sign-in', { body: { with: way } })),
       cancel: async () => KiroSignInViewSchema.parse(await client.call('DELETE /v1/kiro/sign-in')),
       use: async use => KiroSignInViewSchema.parse(await client.call('PUT /v1/kiro/sign-in/use', { body: { use } })),
-      runtime: async () => await ensureKiroRuntime(client),
+      runtime: async () => await ensureOwnSignInRuntime(client, { key: KIRO, label: 'Kiro' }),
     };
     return {
       panels: {

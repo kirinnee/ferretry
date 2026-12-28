@@ -66,6 +66,7 @@ function world() {
       const asked = await spawn.run(FAKE_KIRO, ['whoami'], { env: environment, sealed: true, discardOutput: true });
       return asked.exitCode === 0 ? 'yes' : asked.exitCode === 1 ? 'no' : 'unknown';
     },
+    signedIn: () => undefined,
     setting: {
       get spends() {
         return spends;

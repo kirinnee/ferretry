@@ -12,7 +12,7 @@ import {
   LoginListSchema,
   MISSING_TOOL_SLOT,
 } from '@ferretry/plugin-logins/contract';
-import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
+import { ensureOwnSignInRuntime, MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
@@ -41,6 +41,8 @@ export function createSignInPanel(client: PluginClient) {
   // Next makes the built-in agent's runtime(s) for the key login that made its row Ready. The login's chosen model is not read here yet (a gap
   // until Logins' keys-only panel says which it chose): no model is the safe answer, strict only.
   const makeRuntimes = (loginId: string) => ensureBuiltinRuntimes(client, { loginId, model: undefined });
+  const makeOwnRuntime = (tool: { readonly key: string; readonly label: string }) =>
+    ensureOwnSignInRuntime(client, tool);
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
@@ -132,7 +134,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, makeRuntimes }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, makeRuntimes, makeOwnRuntime }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

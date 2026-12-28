@@ -20,6 +20,7 @@ import {
   ALREADY,
   ELSEWHERE,
   folderOf,
+  KEYS_WAIT,
   ONE_ACCOUNT,
   pageOf,
   SIGNED_IN,
@@ -96,18 +97,26 @@ export function KiroSignInPanel({
   const [opened, setOpened] = useState(false);
   const [otherWay, setOtherWay] = useState(false);
   const [runtime, setRuntime] = useState<{ readonly name?: string; readonly problem?: string } | undefined>(undefined);
+  /** This page saw the sign-in end: it says so at once. A page that opens later waits for Kiro's own word. */
+  const [sawTheEnd, setSawTheEnd] = useState(false);
   const live = useRef(true);
-  /** A sign-in was running, or a press asked for the one that is here: only then is "signed in" news. */
+  /** A press asked for the sign-in that is here already. */
   const asked = useRef(false);
+  /** "Signed in" was acted on: once for each sign-in and each opened page. */
+  const told = useRef(false);
+  /** Only the newest look counts: one that began before the sign-in ended would still say no. */
+  const looks = useRef(0);
   const latest = useRef<KiroSignInView | undefined>(undefined);
   // Held, not depended on: a page that hands a new function at every paint must not start a new look at every paint.
   const tellSignedIn = useRef(onSignedIn);
   tellSignedIn.current = onSignedIn;
 
   const lookNow = useCallback(async (): Promise<void> => {
+    looks.current += 1;
+    const mine = looks.current;
     setLooking(true);
     const next = await api.look().catch(() => undefined);
-    if (!live.current) return;
+    if (!live.current || mine !== looks.current) return;
     setLook(next);
     setLooking(false);
   }, [api]);
@@ -119,23 +128,19 @@ export function KiroSignInPanel({
       latest.current = next;
       setView(next);
       if (runs(next.flow)) {
-        asked.current = next.flow.state !== 'elsewhere';
+        told.current = false;
+        setSawTheEnd(false);
         return;
       }
       setOpened(false);
       if (next.flow.state === 'failed') setOtherWay(next.flow.terminal === true);
-      if (before !== undefined && runs(before.flow)) void lookNow();
-      if (!asked.current || next.spends !== 'this-computer' || next.flow.state === 'failed') return;
-      asked.current = false;
-      tellSignedIn.current?.();
-      api.runtime().then(
-        name => live.current && setRuntime({ name }),
-        (cause: unknown) =>
-          live.current &&
-          setRuntime({ problem: cause instanceof Error ? cause.message : 'This machine did not answer.' }),
-      );
+      if (before === undefined || (!runs(before.flow) && before.flow.state === next.flow.state)) return;
+      // What was looked up before the sign-in ended is old.
+      setSawTheEnd(true);
+      setLook(undefined);
+      void lookNow();
     },
-    [api, lookNow],
+    [lookNow],
   );
 
   const run = useCallback(
@@ -147,6 +152,7 @@ export function KiroSignInPanel({
         take(next);
         return next;
       } catch (cause) {
+        asked.current = false;
         if (live.current) setProblem(cause instanceof Error ? cause.message : 'This machine did not answer.');
         return undefined;
       } finally {
@@ -187,7 +193,11 @@ export function KiroSignInPanel({
   };
   const useThis = (): void => {
     asked.current = true;
-    void run(async () => await api.use('this-computer'), true);
+    told.current = false;
+    void run(async () => await api.use('this-computer'), true).then(next => {
+      // The machine asked Kiro itself before it said yes.
+      if (next !== undefined && live.current) setLook(seen => ({ ...seen, signedIn: 'yes' }));
+    });
   };
   const useKey = (): void => {
     const back = view?.spends === 'this-computer' || running ? run(async () => await api.use('key'), true) : undefined;
@@ -196,12 +206,33 @@ export function KiroSignInPanel({
 
   const flow = view?.flow ?? { state: 'idle' as const };
   const program = look?.program;
-  const inUse =
-    !running && view?.spends === 'this-computer' && (flow.state === 'signed-in' || look?.signedIn === 'yes');
-  const notInUse = !running && !inUse && (flow.state === 'not-in-use' || look?.signedIn === 'yes');
-  const known = view !== undefined && (look !== undefined || !looking);
+  // Kiro's own "no" beats a kept good end: somebody signed out at a terminal since.
+  const looked = look !== undefined || !looking;
+  const ends = (state: 'signed-in' | 'not-in-use'): boolean =>
+    flow.state === state && look?.signedIn !== 'no' && (looked || sawTheEnd);
+  const inUse = !running && view?.spends === 'this-computer' && (ends('signed-in') || look?.signedIn === 'yes');
+  const notInUse = !running && !inUse && (ends('not-in-use') || look?.signedIn === 'yes');
+  const known = view !== undefined && (looked || inUse || notInUse);
   const choosing = !running && !inUse && !notInUse;
 
+  // Signed in and used: the page that mounts this reads the tools again. After a sign-in (also one that ended while this page was away: a
+  // phone throws a page away while its owner is on Kiro's) or a press on "Use this sign-in", the runtime is made; nothing is made twice.
+  useEffect(() => {
+    if (!inUse || told.current) return;
+    told.current = true;
+    tellSignedIn.current?.();
+    if (flow.state !== 'signed-in' && !asked.current) return;
+    asked.current = false;
+    api.runtime().then(
+      name => live.current && setRuntime({ name }),
+      (cause: unknown) =>
+        live.current &&
+        setRuntime({ problem: cause instanceof Error ? cause.message : 'This machine did not answer.' }),
+    );
+  }, [api, inUse, flow.state]);
+
+  /** What a press changes, said before it. */
+  const before = look?.keyRuntimes === true ? `${ONE_ACCOUNT} ${KEYS_WAIT}` : ONE_ACCOUNT;
   const keyButton =
     onUseKey === undefined && view?.spends !== 'this-computer' ? null : (
       <Button type="button" variant="quiet" disabled={busy} onClick={useKey} data-kiro-use-key="">
@@ -322,7 +353,7 @@ export function KiroSignInPanel({
               Use this sign-in
             </Button>
           </div>
-          <Muted>{ONE_ACCOUNT}</Muted>
+          <Muted>{before}</Muted>
         </>
       ) : null}
       {(inUse || notInUse) && program !== undefined ? (
@@ -359,7 +390,7 @@ export function KiroSignInPanel({
               </Button>
             ))}
           </div>
-          <Muted>{ONE_ACCOUNT}</Muted>
+          <Muted>{before}</Muted>
         </>
       ) : null}
 

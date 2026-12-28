@@ -114,9 +114,12 @@ function fakeRuntimes(options: {
   channels?: Record<string, 'typed' | 'protocol'>;
   catalogFails?: boolean;
   asked?: 'default' | 'typed' | 'protocol';
+  spending?: readonly string[];
 }) {
-  if (options.channels === undefined && options.catalogFails !== true) return undefined;
+  if (options.channels === undefined && options.catalogFails !== true && options.spending === undefined)
+    return undefined;
   return {
+    list: async () => (options.spending ?? []).map(login => ({ harness: 'kiro', login })),
     catalog: async () => {
       if (options.catalogFails === true) throw new Error('the catalog is not readable');
       return Object.entries(options.channels ?? {}).map(([name, resolved]) => ({
@@ -150,6 +153,8 @@ export async function fixture(
     staleAcpLine?: boolean;
     /** What the runtimes catalog says each runtime's channel resolved to; `undefined` is no Runtimes half at all. */
     channels?: Record<string, 'typed' | 'protocol'>;
+    /** The logins the Kiro runtimes of this machine spend (`kiro`: its own sign-in). */
+    spending?: readonly string[];
     /** The runtimes catalog read fails. */
     catalogFails?: boolean;
     asked?: 'default' | 'typed' | 'protocol';

@@ -37,7 +37,14 @@ export interface KiroSignInRoutePorts {
   readonly look: () => Promise<KiroSignInLook>;
 }
 
-export function kiroSignInRoutes({ flow, setting, look }: KiroSignInRoutePorts) {
+export function kiroSignInRoutes({ flow, setting, look: ask }: KiroSignInRoutePorts) {
+  /** Somebody signed out at a terminal since the last sign-in ended well: that end is not told any more. */
+  const look = async (): Promise<KiroSignInLook> => {
+    const { ended } = flow;
+    const seen = await ask();
+    if (seen.signedIn === 'no') flow.forget(ended);
+    return seen;
+  };
   const answer = (by: string) =>
     jsonResponse(KiroSignInViewSchema.parse({ flow: flow.view(by), spends: setting.spends }));
   return {

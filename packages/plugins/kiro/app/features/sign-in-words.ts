@@ -10,6 +10,7 @@ export const pageOf = (way: KiroSignInWay): string => WAYS.find(item => item.way
 
 export const ONE_ACCOUNT =
   'All Kiro ferrets then use this one account. Kiro keeps the sign-in, Ferretry never sees it.';
+export const KEYS_WAIT = 'Your Kiro runtimes with a key do not start while this is on.';
 export const SIGNED_IN = 'Signed in on this computer.';
 export const ALREADY = 'Kiro is signed in on this computer already.';
 export const ALL_THE_SAME =

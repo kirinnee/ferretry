@@ -24,6 +24,8 @@ export interface KiroSignInPorts {
   readonly spawn: (binary: string, onOutput: (chunk: string) => void) => Promise<KiroSignInChild>;
   /** Kiro's own yes or no (its exit code alone). */
   readonly ask: () => Promise<KiroSignInLook['signedIn']>;
+  /** Told when Kiro said yes at the end of a sign-in. */
+  readonly signedIn: () => void;
   readonly setting: {
     press(): Promise<SettingAnswer>;
     keep(): Promise<void>;
@@ -206,6 +208,18 @@ export class KiroSignInFlow {
     return undefined;
   }
 
+  /** How the last sign-in ended, only to be handed back to {@link KiroSignInFlow.forget}. */
+  get ended(): object | undefined {
+    return this.#last;
+  }
+
+  /** Kiro says "not signed in" since: a kept good end is not true any more. `ended` was read before Kiro was asked, so a newer end stays. */
+  forget(ended: object | undefined): void {
+    const last = this.#last;
+    if (last === undefined || last !== ended) return;
+    if (last.view.state === 'signed-in' || last.view.state === 'not-in-use') this.#last = undefined;
+  }
+
   /** Ends whichever sign-in runs. Any device that may set this computer up may do it: ending is the stricter side. */
   async cancel(): Promise<void> {
     const run = this.#run;
@@ -296,6 +310,7 @@ export class KiroSignInFlow {
     await run.begun;
     await run.child?.end();
     const signedIn = cause === 'stopping' ? 'unknown' : await this.#ports.ask();
+    if (signedIn === 'yes') this.#ports.signedIn();
     if (signedIn === 'yes' && (cause === 'exit' || cause === 'new-words')) {
       await this.#ports.setting.keep();
       this.#over(run, { state: 'signed-in' });

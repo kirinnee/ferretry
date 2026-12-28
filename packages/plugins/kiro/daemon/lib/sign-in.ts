@@ -5,7 +5,12 @@ export const KIRO_NO_SIGN_IN =
   'Kiro is not signed in on this computer. Press "Sign in to Kiro" in Settings, Logins, Add login, then start again';
 
 /** `signIn: host` holds no login record, so a start that names one is a mistake. */
-export const KIRO_HOST_TAKES_NO_LOGIN = 'Kiro uses this machine’s own sign-in; start it from its runtime, not a login';
+export const KIRO_HOST_TAKES_NO_LOGIN =
+  'Kiro uses this computer’s sign-in now. Start it from its own runtime, or press "Use a key instead" in Settings, Logins, Add login';
+
+/** The setting is on while the person still confirms the code; a start in those minutes would say "not signed in". */
+export const KIRO_SIGN_IN_RUNS =
+  'A sign-in to Kiro is under way. Finish it, or press "Start over" on it, then start again';
 
 /** Where Linux kiro-cli keeps its sign-in below the owner’s home when no `hostDataHome` says otherwise (the XDG default). */
 const DEFAULT_DATA_HOME = '.local/share';

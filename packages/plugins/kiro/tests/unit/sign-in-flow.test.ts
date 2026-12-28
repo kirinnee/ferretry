@@ -4,6 +4,28 @@ import { CODE, LINKS, MENU, signInWorld } from '../support/sign-in-world.ts';
 
 const DOWN = '\u001b[B';
 
+describe('a kept end', () => {
+  test('is forgotten when Kiro said no since, never an end that is newer than the question, and never a failure', async () => {
+    const w = signInWorld();
+    await w.start('google');
+    const none = w.flow.ended;
+    w.signIn('yes');
+    w.exit(0);
+    await w.turn();
+    // Asked before this end stood: its "no" is old.
+    w.flow.forget(none);
+    expect(w.flow.view('phone')).toEqual({ state: 'signed-in' });
+    w.flow.forget(w.flow.ended);
+    expect(w.flow.view('phone')).toEqual({ state: 'idle' });
+    w.signIn('no');
+    await w.start('google');
+    w.exit(1);
+    await w.turn();
+    w.flow.forget(w.flow.ended);
+    expect(w.flow.view('phone')).toMatchObject({ state: 'failed' });
+  });
+});
+
 describe('a Kiro sign-in, from the press to "Signed in"', () => {
   test('each way presses its own line and no other, and shows its own link with the code', async () => {
     for (const [way, keys] of [

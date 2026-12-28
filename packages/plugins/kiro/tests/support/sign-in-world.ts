@@ -98,6 +98,7 @@ export function signInWorld(
       await options.slowAsk;
       return signedIn;
     },
+    signedIn: () => undefined,
     setting: {
       get spends() {
         return spends;

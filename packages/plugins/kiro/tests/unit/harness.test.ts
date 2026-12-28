@@ -881,7 +881,8 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
     const f = await fixture({ signIn: 'host' });
     expect(await f.probe.decide(ask('key'))).toEqual({
       allow: false,
-      reason: 'Kiro uses this machine’s own sign-in; start it from its runtime, not a login',
+      reason:
+        'Kiro uses this computer’s sign-in now. Start it from its own runtime, or press "Use a key instead" in Settings, Logins, Add login',
     });
     expect(await f.probe.decide(ask(undefined, true))).toMatchObject({ allow: false, code: 'unservable_model' });
     const throws = await fixture({ signIn: 'host', whoami: 'throws' });
