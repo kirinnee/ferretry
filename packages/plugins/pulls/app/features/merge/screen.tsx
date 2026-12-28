@@ -50,6 +50,9 @@ function useSaidStands(onStands: OnStands | undefined, stands: boolean | undefin
   }, [onStands, stands, tells]);
 }
 
+/** How long the line about a press that did not count stands. */
+const TOO_SOON_MS = 4_000;
+
 /** When any card was last pressed: one finger, one merge. */
 let lastPress = Number.NEGATIVE_INFINITY;
 
@@ -127,6 +130,12 @@ function OpenCard({
   );
 
   const box = useRef<HTMLDivElement | null>(null);
+  const [tooSoon, setTooSoon] = useState<number>();
+  useEffect(() => {
+    if (tooSoon === undefined) return undefined;
+    const over = setTimeout(() => setTooSoon(undefined), TOO_SOON_MS);
+    return () => clearTimeout(over);
+  }, [tooSoon]);
   // After a press the card is read anew first: "Try again" is offered on what stands now, never on what was refused.
   const [rereading, setRereading] = useState(false);
   const readAnew = (): void => {
@@ -176,7 +185,10 @@ function OpenCard({
         card={card}
         onLookAgain={lookAgain}
         onMerge={() => {
-          if (!still()) return;
+          // Never kept, never repeated: it says so, and the next press is the person's own.
+          const counts = still();
+          setTooSoon(counts ? undefined : performance.now());
+          if (!counts) return;
           lastPress = performance.now();
           void mergeCard(value.method, value.headSha, {
             baseRef: value.baseRef,
@@ -189,6 +201,7 @@ function OpenCard({
         }}
         refused={refused}
         rereading={rereading}
+        tooSoon={tooSoon !== undefined}
         press={moved && phase.status !== 'sending' ? { status: 'moved' } : pressOf(phase)}
         to={page?.to}
       />

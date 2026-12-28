@@ -13,7 +13,12 @@ import {
 } from '@ferretry/app/testing';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { createMergeCard, NOT_THIS_PROJECT, SETTLE_MS } from '../../../app/features/merge/screen.tsx';
-import { MOVED_WORDS, NOT_THIS_DEVICE, UNREVIEWED_WORDS } from '../../../app/features/merge/merge-card-view.tsx';
+import {
+  MOVED_WORDS,
+  NOT_THIS_DEVICE,
+  TOO_SOON_WORDS,
+  UNREVIEWED_WORDS,
+} from '../../../app/features/merge/merge-card-view.tsx';
 import type { ReactNode } from 'react';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { CARD_STANDS, CARD_WORDS, type MergeCard } from '../../../contract/index.ts';
@@ -210,9 +215,25 @@ describe('a merge card', () => {
     box.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
     await w.press('Merge');
     expect(w.sent).toEqual([]);
+    // The press is not kept and not repeated, and it says so.
+    expect(w.root.querySelector('[role=status]')?.textContent).toBe(TOO_SOON_WORDS);
     await w.still();
+    expect(w.sent).toEqual([]);
     await w.press('Merge');
     expect(w.sent).toHaveLength(1);
+    expect(w.root.textContent).not.toContain(TOO_SOON_WORDS);
+  });
+
+  it('the line about a press that came too soon goes by itself, and the line it stood for comes back', async () => {
+    const w = await open(card());
+    await w.shows('Merge');
+    await w.press('Merge');
+    expect(w.root.textContent).toContain(TOO_SOON_WORDS);
+    expect(w.root.textContent).not.toContain('as @me-fake on GitHub');
+    await w.still(4_000);
+    expect(w.root.textContent).not.toContain(TOO_SOON_WORDS);
+    expect(w.root.textContent).toContain('as @me-fake on GitHub');
+    expect(w.sent).toEqual([]);
   });
 
   it('two cards under one finger are one merge at most', async () => {

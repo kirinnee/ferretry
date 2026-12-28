@@ -32,6 +32,8 @@ const HELD_BUTTON: Partial<Record<CardStand, string>> = {
 export const UNREVIEWED_WORDS = "The ferrets' review of this version is not finished.";
 const FAILED_WORDS = 'GitHub lets it be merged all the same.';
 export const MOVED_WORDS = 'It changed since you looked.';
+/** A press that did not count, because the box had only just come up or moved under the finger. */
+export const TOO_SOON_WORDS = 'That press came too soon. Press again.';
 export const NOT_THIS_DEVICE = 'This device may not merge. Merge on another one, or at the computer.';
 const CARD_UNKNOWN_WORDS = 'GitHub did not answer, so it is not known whether this merged.';
 
@@ -62,6 +64,8 @@ export interface MergeCardViewProps {
   readonly refused?: boolean;
   /** It is being read again after a press: nothing can be pressed until it has been. */
   readonly rereading?: boolean;
+  /** The last press did not count: it came right after the box came up or moved. */
+  readonly tooSoon?: boolean;
   readonly onMerge: () => void;
   readonly onLookAgain: () => void;
   /** The pull request's own page, at its files. */
@@ -85,6 +89,7 @@ export function MergeCardView({
   press,
   refused = false,
   rereading = false,
+  tooSoon = false,
   onMerge,
   onLookAgain,
   to,
@@ -191,6 +196,10 @@ export function MergeCardView({
       {refused && !over && card.stand !== 'switched-off' ? (
         <span className="block text-meta text-muted" data-merge-card-refused="">
           {NOT_THIS_DEVICE}
+        </span>
+      ) : tooSoon && card.stand === 'ready' && (press.status === 'idle' || press.status === 'failed') ? (
+        <span className="block text-meta text-warn" data-merge-card-too-soon="" role="status">
+          {TOO_SOON_WORDS}
         </span>
       ) : card.stand === 'ready' && (press.status === 'idle' || press.status === 'failed' || sending) ? (
         <span className="block text-meta text-muted">
