@@ -4,7 +4,12 @@ import { installLine, installRows, planOf } from '../../../app/features/express/
 import {
   fromWords,
   nixBox,
+  nixFacts,
   nixRow,
+  nixThereWords,
+  skipWords,
+  thenWords,
+  whereWords,
   noBoxLine,
   offeredWords,
   nixUsable,
@@ -233,5 +238,40 @@ describe('the sentence of cases 2 and 3 stands where nothing can be ticked', () 
     });
     expect(nixUsable(three)).toBe(false);
     expect(noBoxLine('apt', three.reason, three.half, three.there)).toContain('Nix is half installed on this computer');
+  });
+});
+
+describe('nix words, the Nix step', () => {
+  const folder = { nix: '/nix', programs: '/home/sam/.local/share/ferretry/nix/0954f7ee2f6b/profile' };
+  it('says the three facts, the folder of Ferretry’s programs as the daemon names it, and asks only where sudo asks', () => {
+    expect(nixFacts(look({ folder }), true)).toEqual([
+      { label: 'Goes to', value: '/nix, for the whole computer' },
+      { label: 'Size', value: 'About 400 MB with the programs' },
+      { label: 'Programs folder', value: folder.programs },
+      { label: 'Asks', value: 'Your computer’s password, once' },
+    ]);
+    expect(nixFacts(look({ folder }), false).map(fact => fact.label)).toEqual(['Goes to', 'Size', 'Programs folder']);
+    // no folder from the daemon: nothing is guessed
+    expect(nixFacts(look(), false).map(fact => fact.label)).toEqual(['Goes to', 'Size']);
+  });
+  it('says what follows the press, and the done row of a Nix that was there', () => {
+    expect(thenWords(['tmux', 'git', 'Chrome'])).toBe('Then it installs tmux, git and Chrome.');
+    expect(thenWords(['tmux', 'git'])).toBe('Then it installs tmux and git.');
+    expect(thenWords(['tmux'])).toBe('Then it installs tmux.');
+    expect(skipWords(true)).toBe('If you skip this, tmux stays missing and no ferret can start.');
+    expect(skipWords(false)).toBe('If you skip this, these programs stay missing.');
+    expect(nixThereWords(look({ there: true, version: '2.30.0', folder }))).toBe(
+      'Nix 2.30.0 is already on this computer, in /nix. Your Nix settings stay as they are.',
+    );
+  });
+  it('says where a program goes: Ferretry’s own folder for Nix, the system’s for the rest, nothing when the daemon names none', () => {
+    const git = row('git', { from: { nix: 'nix', system: 'apt' } });
+    expect(whereWords(git, 'nix', look({ folder }), 'apt')).toBe(`Ferretry’s own folder: ${folder.programs}`);
+    expect(whereWords(git, 'system', look({ folder }), 'apt')).toBe('The system’s own folders, put there by apt.');
+    expect(
+      whereWords(row('chrome', { from: { nix: 'google', system: 'google' } }), 'nix', look({ folder }), 'apt'),
+    ).toBe('The system’s own folders, put there by apt.');
+    expect(whereWords(git, 'nix', look(), 'apt')).toBeUndefined();
+    expect(whereWords(row('git'), 'nix', look({ folder }), 'apt')).toBeUndefined();
   });
 });

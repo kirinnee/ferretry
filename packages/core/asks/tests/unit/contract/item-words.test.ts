@@ -25,6 +25,17 @@ describe('the words of an item', () => {
     );
   });
 
+  test('a need written with a blank at its end is the words that stand in Now, so nobody says it twice', () => {
+    const { now, need } = itemWords({
+      premise: 'x',
+      whereWeAre: 'It is bare.',
+      page: { leftOut: [], need: 'Pick one.\n' },
+    });
+    expect(need).toBe('Pick one.');
+    expect(now).toEndWith(need ?? 'none');
+    expect(itemWords({ premise: 'x', whereWeAre: 'y', page: { leftOut: [], need: ' ' } })).not.toHaveProperty('need');
+  });
+
   test('a need that was left out is none, whatever the last paragraph says', () => {
     const page = { leftOut: ['need', 'tabs'], basis: 'It was measured.' };
     const words = itemWords({ premise: 'A gate.', whereWeAre: 'It is bare.', page });

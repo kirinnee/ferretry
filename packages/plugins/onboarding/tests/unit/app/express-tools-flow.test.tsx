@@ -97,7 +97,10 @@ const MISSING = [
   row('x11', 'Sign-in window', 'recommended', 'missing'),
   row('fonts', 'Fonts', 'recommended', 'missing'),
 ];
-const viewOf = (tools: readonly object[], more: { job?: InstallJob; password?: object } = {}): ToolsView =>
+const viewOf = (
+  tools: readonly object[],
+  more: { job?: InstallJob; password?: object; nix?: object } = {},
+): ToolsView =>
   ToolsViewSchema.parse({
     platform: 'linux',
     manager: 'apt',
@@ -747,5 +750,154 @@ describe('the password page opened from the working page (the place "ask" with "
     expect(text()).toContain('What do you have?');
     expect(machine.logins.has('deepseek')).toBe(false);
     expect(machine.secrets.has('DEEPSEEK_API_KEY')).toBe(false);
+  });
+});
+
+describe('Nix is its own first step (E0)', () => {
+  const folder = { nix: '/nix', programs: '/home/anna/.local/share/ferretry/nix/0954f7ee2f6b/profile' };
+  const look = (more: object = {}) => ({
+    there: false,
+    ours: false,
+    fits: true,
+    prelude: ['a line as root'],
+    end: [],
+    install: { version: '2.36.1', sizeMb: 400 },
+    way: 'nix',
+    folder,
+    ...more,
+  });
+  const nixRow = (id: string, label: string, state: 'missing' | 'present', root = true) => ({
+    ...row(id, label, 'recommended', state),
+    ...(state === 'missing'
+      ? { nixGet: { command: `one ${id} nix`, from: [`${id} from Nix`], root }, from: { nix: 'nix', system: 'apt' } }
+      : {}),
+  });
+  const ROWS = [
+    nixRow('tmux', 'tmux', 'missing'),
+    nixRow('git', 'git', 'missing'),
+    nixRow('chrome', 'Google Chrome', 'missing'),
+  ];
+  const here = (more: object = {}) => viewOf(ROWS, { password: PASSWORD, nix: look(), ...more });
+
+  it('the press goes to a page of its own: what Nix is, where it goes, what it asks and what comes after; nothing is sent yet', async () => {
+    const { client, state } = machineWithTools(here());
+    await draw(client);
+    await press('[data-express-go="express"]');
+    expect(text()).toContain('Ferretry needs Nix');
+    expect(text()).toContain('Nix installs programs without touching the ones you have.');
+    const facts = find('[data-express-nix-facts]')?.textContent ?? '';
+    expect(facts).toContain('/nix, for the whole computer');
+    expect(facts).toContain('About 400 MB with the programs');
+    expect(facts).toContain(folder.programs);
+    expect(facts).toContain('Your computer’s password, once');
+    expect(find('[data-express-nix-then]')?.textContent).toBe('Then it installs tmux, git and Chrome.');
+    expect(find('[data-express-nix-skip]')?.textContent).toBe(
+      'If you skip this, tmux stays missing and no ferret can start.',
+    );
+    expect(field()).not.toBeNull();
+    expect([...(view?.container.querySelectorAll('button') ?? [])].map(item => item.textContent?.trim())).toContain(
+      'Install Nix',
+    );
+    expect(text()).toContain('Skip for now');
+    expect(state.presses).toEqual([]);
+  });
+
+  it('Install Nix is ONE press with every program and the password: nothing is pressed again when Nix is in, so one passkey and one sudo', async () => {
+    const { client, state } = machineWithTools(here());
+    state.onPress = () =>
+      job(
+        'running',
+        [
+          { id: 'tmux', state: 'waiting' },
+          { id: 'git', state: 'waiting' },
+          { id: 'chrome', state: 'waiting' },
+        ],
+        { nix: { state: 'installing' } },
+      );
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('MARKER-pw');
+    await pressLabel('Install Nix');
+    expect(state.presses).toEqual([{ tools: ['tmux', 'git', 'chrome'], password: 'MARKER-pw' }]);
+    expect(field()?.value ?? '').toBe('');
+    // sudo said yes: Nix is installing; the page goes on and says so at the foot
+    await wait(1_100);
+    expect(text()).toContain('What do you have?');
+    expect(find('[data-express-installing]')?.textContent).toBe('Nix is installing. You can go on.');
+    // the daemon did Nix and then the programs: the job is over, everything is here, and the page asked for nothing more
+    state.view = viewOf(
+      [
+        nixRow('tmux', 'tmux', 'present'),
+        nixRow('git', 'git', 'present'),
+        nixRow('chrome', 'Google Chrome', 'present'),
+      ],
+      {
+        password: PASSWORD,
+        nix: look({ there: true, prelude: [] }),
+        job: job(
+          'finished',
+          [
+            { id: 'tmux', state: 'here' },
+            { id: 'git', state: 'here' },
+            { id: 'chrome', state: 'here' },
+          ],
+          { nix: { state: 'ready' } },
+        ),
+      },
+    );
+    await wait(3_000);
+    expect(state.presses).toHaveLength(1);
+  });
+
+  it('the daemon was restarted in the middle of Nix (no job any more, tmux missing): the password page again with the "restarted" sentence, never a wait for ever', async () => {
+    const { client, state } = machineWithTools(here());
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('MARKER-pw');
+    await pressLabel('Install Nix');
+    expect(state.presses).toHaveLength(1);
+    // the machine lost the job; the tab goes on to the working page
+    await dropView();
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    state.view = here();
+    await draw(client);
+    await wait(5_000);
+    expect(text()).toContain('Your computer’s password');
+    expect(find('[data-express-restarted]')?.textContent).toContain('Ferretry was restarted while it installed.');
+  });
+
+  it('no password asked: the page has no field and no "Asks" fact, and the press is still its own, never silent', async () => {
+    const { client, state } = machineWithTools(
+      viewOf([nixRow('tmux', 'tmux', 'missing'), nixRow('git', 'git', 'missing')], {
+        nix: look({ prelude: ['a line as root'] }),
+      }),
+    );
+    await draw(client);
+    await press('[data-express-go="express"]');
+    expect(text()).toContain('Ferretry needs Nix');
+    expect(field()).toBeNull();
+    expect(find('[data-express-nix-facts]')?.textContent).not.toContain('password');
+    expect(state.presses).toEqual([]);
+    await pressLabel('Install Nix');
+    expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined }]);
+  });
+
+  it('where Nix is there already there is no Nix page: the press is as it always was', async () => {
+    const { client, state } = machineWithTools(
+      viewOf([nixRow('tmux', 'tmux', 'missing', false)], { nix: look({ there: true, prelude: [] }) }),
+    );
+    await draw(client);
+    await press('[data-express-go="express"]');
+    expect(text()).not.toContain('Ferretry needs Nix');
+    expect(state.presses).toEqual([{ tools: ['tmux'], password: undefined }]);
+  });
+
+  it('"Skip for now" goes on without installing anything', async () => {
+    const { client, state } = machineWithTools(here());
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await pressLabel('Skip for now');
+    expect(state.presses).toEqual([]);
+    expect(text()).toContain('What do you have?');
   });
 });

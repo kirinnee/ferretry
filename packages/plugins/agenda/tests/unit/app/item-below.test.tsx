@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { ItemBelow } from '../../../app/features/agenda/item/item-below.tsx';
-import { parseTalk } from '../../../app/features/agenda/item/item-talk-shape.ts';
+import { ItemTalkSchema } from '@ferretry/core-asks/contract/v2';
 import { mountShell, Shell } from '../../support/app/agenda-mount.tsx';
 
 ensureDom();
@@ -42,9 +42,12 @@ const runtimeOf = (body: unknown | (() => unknown)) => {
     client: {
       call: async (route: string) => {
         calls.push(route);
-        const answer = typeof body === 'function' ? (body as () => unknown)() : body;
+        const answer = await (typeof body === 'function' ? (body as () => unknown)() : body);
         if (answer instanceof Error) throw answer;
-        return answer;
+        // The route always says whether still older answers are gone for good: a body that leaves it out is `older: false`.
+        return typeof answer === 'object' && answer !== null && 'entries' in answer
+          ? { older: false, ...answer }
+          : answer;
       },
     },
   } as never;
@@ -120,7 +123,7 @@ describe('History', () => {
         { kind: 'answer', round: 1, at: AT, by: 'f1', words: 'Then one thing.' },
         { kind: 'answer', round: 1, at: AT, by: 'f1', words: 'And a second thing.' },
         { kind: 'reply', round: 2 },
-        { kind: 'not-kept', round: 2 },
+        { kind: 'not-kept', round: 2, by: 'f1' },
         { kind: 'something-new', round: 2 },
       ],
       left: 0,
@@ -141,7 +144,7 @@ describe('History', () => {
     expect(entries[1]?.[1]).toContain('Not now');
     expect(entries[1]?.[1]).toContain('later please');
     expect(entries[3]?.[1]).toContain('And a second thing.');
-    expect(entries[5]?.[1]).toBe('The answer was not kept.');
+    expect(entries[5]?.[1]).toBe('Pia’s answer was not kept.');
     expect(root.querySelectorAll('[data-item-talk-chat]')).toHaveLength(0);
   });
 
@@ -204,7 +207,7 @@ describe('History', () => {
     const { runtime } = runtimeOf({
       entries: [
         { kind: 'answer', round: 0, at: AT, by: 'f1', words: 'Hello.' },
-        { kind: 'not-kept', round: 0 },
+        { kind: 'not-kept', round: 1, by: 'f1' },
       ],
       left: 0,
     });
@@ -263,7 +266,6 @@ describe('History, what a reader found', () => {
       entries: [
         { kind: 'reply', round: 9 },
         { kind: 'not-kept', round: 1, by: 'f1' },
-        { kind: 'not-kept', round: 1 },
       ],
       left: 0,
     });
@@ -271,7 +273,6 @@ describe('History, what a reader found', () => {
     expect([...root.querySelectorAll('[data-item-talk-not-kept]')].map(each => each.textContent)).toEqual([
       'Your answer was not kept.',
       'Pia\u2019s answer was not kept.',
-      'The answer was not kept.',
     ]);
   });
 
@@ -316,21 +317,41 @@ describe('History, what a reader found', () => {
     expect(root.querySelector('[data-item-talk-reading]')).toBeNull();
     expect(root.textContent).toContain('First.');
     release();
-    await wait();
-    await wait();
+    for (let turn = 0; turn < 50 && !root.textContent?.includes('Second.'); turn += 1) await wait();
     expect(calls).toHaveLength(2);
     expect(root.textContent).toContain('Second.');
   });
 });
 
-describe('parseTalk', () => {
-  it('skips an unknown kind and an entry that is not whole, and reads a body that is no talk as a failure', () => {
-    expect(parseTalk(undefined)).toBeUndefined();
-    expect(parseTalk({ entries: 'x' })).toBeUndefined();
-    expect(
-      parseTalk({
-        entries: [{ kind: 'reply', round: 0 }, { kind: 'answer', round: 1 }, { kind: 'reply', round: 2 }, null, 4],
-      }),
-    ).toEqual({ entries: [{ kind: 'reply', round: 2 }], left: 0 });
+describe('History, when still older answers are gone', () => {
+  it('says so once, and is not "nothing was said" when that is all there is', async () => {
+    const { runtime } = runtimeOf({ entries: [], left: 0, older: true });
+    await draw(item([answered('wait'), OPEN], {}, { talk: 1 }), runtime);
+    const root = mounted?.container as HTMLElement;
+    toggles(root)[0]?.click();
+    await wait();
+    await wait();
+    expect(root.querySelector('[data-item-talk-older]')?.textContent).toBe('Still older messages are no longer kept.');
+    expect(root.querySelector('[data-item-talk-empty]')).toBeNull();
+  });
+});
+
+describe('the talk route\u2019s answer', () => {
+  it('leaves out a kind it does not know and an entry that is not whole, and is no talk at all without its numbers', () => {
+    expect(ItemTalkSchema.safeParse({ entries: 'x', left: 0, older: false }).success).toBe(false);
+    expect(ItemTalkSchema.safeParse({ entries: [] }).success).toBe(false);
+    const read = ItemTalkSchema.parse({
+      entries: [
+        { kind: 'reply', round: 0 },
+        { kind: 'answer', round: 1 },
+        { kind: 'reply', round: 2 },
+        null,
+        4,
+        { kind: 'new-one', round: 1 },
+      ],
+      left: 0,
+      older: false,
+    });
+    expect(read.entries).toEqual([{ kind: 'reply', round: 2 }]);
   });
 });

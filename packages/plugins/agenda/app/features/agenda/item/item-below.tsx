@@ -16,7 +16,7 @@ import type { FerretName } from '../../../lib/ferret-names.ts';
 import { RendererView, WorkProse } from '../../../shell.ts';
 import { useBringIntoView } from './bring-into-view.ts';
 import { answeredCount, ItemHistory } from './item-history.tsx';
-import type { ItemTalkEntry } from './item-talk-shape.ts';
+import type { ItemTalkEntry } from '@ferretry/core-asks/contract/v2';
 import './item-below.css';
 
 /** The papers it is about, by name: one line each. */

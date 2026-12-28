@@ -17,7 +17,8 @@ import { pacificMoment } from '../../../lib/ask-time.ts';
 import { WorkProse } from '../../../shell.ts';
 import { answeredLead } from '../answered-by.ts';
 import { YourAnswer } from '../your-answer.tsx';
-import { AGENDA_TALK, type ItemTalk, type ItemTalkEntry, parseTalk } from './item-talk-shape.ts';
+import { type ItemTalk, type ItemTalkEntry, ItemTalkSchema } from '@ferretry/core-asks/contract/v2';
+import { AGENDA_TALK } from '../../../lib/agenda-wire.ts';
 
 type Read =
   | { readonly kind: 'reading' }
@@ -71,7 +72,8 @@ export function ItemHistory({
     agendaCall(client, AGENDA_TALK, { params: { id } }).then(
       body => {
         if (!live) return;
-        const talk = parseTalk(body);
+        const parsed = ItemTalkSchema.safeParse(body);
+        const talk: ItemTalk | undefined = parsed.success ? parsed.data : undefined;
         setRead(held =>
           talk !== undefined ? { kind: 'ready', talk } : held.kind === 'ready' ? held : { kind: 'failed' },
         );
@@ -107,7 +109,7 @@ export function ItemHistory({
         </button>
       </div>
     );
-  const { entries, left } = read.talk;
+  const { entries, left, older } = read.talk;
   const drawn = entries.flatMap((entry, at) => {
     const node = entryNode(entry, at, round, names);
     return node === null ? [] : [{ entry, at, node }];
@@ -119,7 +121,12 @@ export function ItemHistory({
           {left === 1 ? '1 older message is not shown.' : `${left} older messages are not shown.`}
         </p>
       ) : null}
-      {drawn.length === 0 && left === 0 ? (
+      {older ? (
+        <p className="fy-item-talk__note" data-item-talk-older="">
+          Still older messages are no longer kept.
+        </p>
+      ) : null}
+      {drawn.length === 0 && left === 0 && !older ? (
         <p className="fy-item-talk__note" data-item-talk-empty="">
           Nothing was said here yet.
         </p>
@@ -151,7 +158,7 @@ const entryNode = (entry: ItemTalkEntry, at: number, round: AgendaRound, names: 
   if (entry.kind === 'not-kept')
     return (
       <p className="fy-item-talk__note" data-item-talk-not-kept="">
-        {entry.by === undefined ? 'The answer was not kept.' : `${whoOf(entry.by, names)}’s answer was not kept.`}
+        {`${whoOf(entry.by, names)}’s answer was not kept.`}
       </p>
     );
   if (entry.kind === 'answer') {

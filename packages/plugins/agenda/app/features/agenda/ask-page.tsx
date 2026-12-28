@@ -966,6 +966,11 @@ export function AskPage({
   const title = closedEntry
     ? 'Secure entry'
     : plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
+  // A line over the tabs that only says the title again is not drawn: the title is then shown whole.
+  // Where the words are not the owner's wish (a program's item, a Request), the line never says so.
+  const lines = itemPage?.overview
+    .filter(line => !repeats(line.text, [title]))
+    .map(line => (notWanted && line.label === 'You wanted' ? { ...line, label: 'About' } : line));
   const askWords = owned || closedEntry ? undefined : need;
   /**
    * Whether the item has a "What I need from you" card at all: every item that asks something does (its words, else its title); a notice asks nothing and a
@@ -1712,7 +1717,7 @@ export function AskPage({
           onClose={onBack}
           title={title}
           tools={tools}
-          whole={once.inTitle}
+          whole={once.inTitle || lines?.length !== itemPage?.overview.length}
         />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
@@ -1748,7 +1753,7 @@ export function AskPage({
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <AddressesStay when={shown !== undefined && !ferretsOwn}>
             <div className="fy-ask-parts" inert={still}>
-              {itemPage === undefined ? null : <ItemOverview id={id} lines={itemPage.overview} />}
+              {lines === undefined ? null : <ItemOverview id={id} lines={lines} />}
               {planOn?.newer === undefined ? null : (
                 <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
               )}
