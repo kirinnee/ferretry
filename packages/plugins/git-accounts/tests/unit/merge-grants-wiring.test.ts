@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { MergeClaimsState, MergeGrantsState, MergeRequestsState } from '../../contract/index.ts';
+import { AskPasses } from '../../daemon/features/gh-ask/passes.ts';
 import { MERGE_WAIT_MS, mergeWiring, type MergeWiringPorts } from '../../daemon/features/merge-consent/wiring.ts';
 import type { MergeTarget } from '../../daemon/features/merge-consent/resolver.ts';
 
@@ -48,6 +49,7 @@ function boot(extra: Partial<MergeWiringPorts> = {}) {
     board: () => undefined,
     loops: () => undefined,
     api: async () => ({ status: 404, body: {}, headers: {} }),
+    passes: new AskPasses(),
     ...extra,
   };
   return { ports, store, timers, flags };

@@ -65,10 +65,11 @@ export const worktreeSources = (project: ProjectInfo): readonly WorktreeSource[]
 };
 
 /**
- * Worktree lists are read twelve at a time per daemon (the computer runs sixteen requests at once): a project of a hundred repositories
- * never fills the line, so a Send, the ferret list or a file read has places left and is never queued behind all of them.
+ * Worktree lists are read ten at a time per daemon (the computer runs sixteen requests at once, and the app gives one kind of read ten
+ * of them): a project of a hundred repositories never fills the line, so a Send, the ferret list or a file read has places left. No more
+ * than the app's own ten, so a read still waits HERE, where leaving the page takes it out of the line.
  */
-const WORKTREE_READS_AT_ONCE = 12;
+const WORKTREE_READS_AT_ONCE = 10;
 const READERS = new WeakMap<ProjectsClient, FewAtOnce>();
 const readerOf = (client: ProjectsClient): FewAtOnce => {
   const known = READERS.get(client);
@@ -83,18 +84,22 @@ export const readRepoWorktrees = async (
   source: WorktreeSource,
   project?: string,
   full = false,
+  /** Ends when nobody looks any more: a read that still waits its turn is never sent. One already sent is let finish (the computer runs it anyway). */
+  signal?: AbortSignal,
 ): Promise<RepoWorktreeListResponse> =>
   RepoWorktreeListResponseSchema.parse(
-    await readerOf(client)(() =>
-      client.call(LIST_ROUTE, {
-        query: {
-          ...(source.project === undefined
-            ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
-            : { project: source.project }),
-          ...(full ? { full: '1' } : {}),
-        },
-        ...(full ? { quiet: false } : {}),
-      }),
+    await readerOf(client)(
+      () =>
+        client.call(LIST_ROUTE, {
+          query: {
+            ...(source.project === undefined
+              ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
+              : { project: source.project }),
+            ...(full ? { full: '1' } : {}),
+          },
+          ...(full ? { quiet: false } : {}),
+        }),
+      signal,
     ),
   );
 

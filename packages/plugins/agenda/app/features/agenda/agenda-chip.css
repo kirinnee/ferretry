@@ -19,34 +19,36 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
-/* WHEN SOMETHING WAITS the number CALLS (Kirin, 2026-12-26: "icon on the bottom right IS nice, but it should call to attention MORE"): a strong filled ground,
-   the icon and the number on it in the role's own on-ground colour. The ground is drawn by ::before and is 28px high even where the finger area is
-   44px, so the row stays 32px and the key is strong by colour, never by size. Resting items only (the tone 'quiet'): no ground, as before.
-   Urgent is told apart by more than colour: a "!" after the number. The exact colours are natalie's (the role tokens stand until her drawing). */
+/* WHEN SOMETHING WAITS the number is a BIG round badge (the owner's wish, 2026-12-28): at least 22px high,
+   bold 15px, filled in the colour of "needs you" (the accent; the warn colour when something is urgent, told apart by a "!" too), the text on it in the
+   role's own on-colour. The button keeps the row's height (28px, 32px on a phone, a finger gets 44px): the badge sits inside it and its width is its
+   own, so nothing beside it moves. Nothing waiting: no badge, as before. The exact colours are natalie's (the role tokens stand until her drawing). */
 .fy-agenda-number[data-tone='needs'],
 .fy-agenda-number[data-tone='urgent'] {
-  isolation: isolate;
-  padding-inline: 10px;
-  color: var(--accent-fg);
-  font-weight: 700;
+  padding-inline: 6px;
+  color: var(--fg);
 }
-.fy-agenda-number[data-tone='urgent'] {
+.fy-agenda-number__badge {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding-inline: 6px;
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 1;
+}
+.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__badge {
+  background: var(--warn);
   color: var(--bg);
 }
-.fy-agenda-number[data-tone='needs']::before,
-.fy-agenda-number[data-tone='urgent']::before {
-  position: absolute;
-  inset-block: calc(50% - 14px);
-  inset-inline: 0;
-  z-index: -1;
-  border-radius: var(--radius-control);
-  background: var(--accent);
-  content: '';
-}
-.fy-agenda-number[data-tone='urgent']::before {
-  background: var(--warn);
-}
-.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__n::after {
+.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__badge::after {
   content: '!';
   margin-inline-start: 1px;
 }
@@ -77,10 +79,13 @@
 .fy-agenda-number[aria-expanded='true'] {
   background: var(--accent-soft);
 }
-/* On the filled ground the hover must not paint the 44px box over it: the ground stays the call, the hover only lifts it a little. */
+/* The badge is the call: the hover only lifts it a little, it never paints the 44px box over it. */
 .fy-agenda-number[data-tone='needs']:is(:hover, [aria-expanded='true']),
 .fy-agenda-number[data-tone='urgent']:is(:hover, [aria-expanded='true']) {
   background: transparent;
+}
+.fy-agenda-number[data-tone='needs']:is(:hover, [aria-expanded='true']) .fy-agenda-number__badge,
+.fy-agenda-number[data-tone='urgent']:is(:hover, [aria-expanded='true']) .fy-agenda-number__badge {
   filter: brightness(1.08);
 }
 .fy-agenda-number:focus-visible {
@@ -96,12 +101,11 @@
   border-radius: var(--radius-dot);
   background: var(--accent);
 }
-/* On the filled ground (natalie's drawing, lizzette's yes): the new answer is a green dot, 10px, on the ground's upper outer corner, with a line in the
-   surface colour round it so it is clear on either ground. */
+/* The new answer is a green dot, 10px, on the badge's upper outer corner, with a line in the surface colour round it so it is clear on either ground. */
 .fy-agenda-number[data-tone='needs'] .fy-agenda-number__dot,
 .fy-agenda-number[data-tone='urgent'] .fy-agenda-number__dot {
   top: calc(50% - 16px);
-  inset-inline-end: -2px;
+  inset-inline-end: 0;
   width: 10px;
   height: 10px;
   border: 2px solid var(--surface);

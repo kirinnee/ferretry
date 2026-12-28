@@ -14,7 +14,7 @@ describe('Work text drawn by Durian hypermedia (phone)', () => {
       expect(await doc.locator('[data-dh-part="terminal"]').count()).toBe(1);
       expect(await doc.locator('[data-dh-part="fy-render"] pre').count(), 'the fence stays code').toBe(1);
       const reference = doc.locator('a[data-fy-reference]').first();
-      expect(await reference.getAttribute('href')).toBe('/d/scene-machine/board/F4');
+      expect(await reference.getAttribute('href')).toBe('/d/scene-machine/task/F4');
       const prevented = await reference.evaluate(link => {
         const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
         link.dispatchEvent(event);

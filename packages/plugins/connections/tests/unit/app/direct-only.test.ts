@@ -85,7 +85,9 @@ describe('the option "Direct only"', () => {
   test('can be chosen, and says in plain words where it works', () => {
     const html = option(drawn('default', undefined));
     expect(html).toContain('Direct only');
-    expect(html).toContain('Straight to this machine’s own address. Works on the same network or over a VPN.');
+    // One line on the card; the reason (same network, or a VPN) stands behind "More".
+    expect(html).toContain('This machine’s own address.');
+    expect(html).not.toContain('Works on the same network or over a VPN.');
     expect(html).not.toContain('disabled');
   });
 

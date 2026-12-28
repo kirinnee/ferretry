@@ -10,12 +10,20 @@ They read it cold, often on a phone, days later, with other work in their head. 
 
 Each field stands by itself, in its own colour, in this order and with this name:
 
-- \`need\`, "What I need from you": the one thing they do now. It is always there.
+- \`need\`, "What I need from you": the one thing they do now, in one sentence that the title does not already say. \`null\` when you ask nothing (a Got it): then there is no box.
 - \`about\`, "What this is about": their wish, in one short line.
 - \`basis\`, "Based on": what your answer or your pick rests on.
 - \`context\`, "Context": what somebody has to know first who knows nothing of it.
 - \`where\`, "Where we are": the answer, or how far it is.
 - \`after\`, "What happens after your answer": one sentence, what you do the moment they answer.
+
+Every field may be left out when it does not apply: write \`null\` (or the word not-needed). Never repeat the title in a field, never invent words to fill one: a left-out field is not drawn.
+
+## Short boxes, and where the questions go
+
+Each box is ONE sentence, two at most. The page shows two lines at 1280 and three at 390 and folds the rest behind "More". Details go into a tab.
+Never put a form, a list of questions, the options or the steps into \`need\` or any other box: they are the item's own fields (\`options\`, \`fields\`, \`sections\`, \`steps\`) and stand
+UNDER the boxes in the whole width. \`need\` says what is asked ("Pick the colour of the gate"), and the box then says "3 questions below" by itself.
 
 The first tab stands open under these fields, without a press: put the one they need most there. No tab says again what a field says.
 
@@ -68,17 +76,26 @@ What goes where:
 - In a tab of the item: what they may want to look up before they answer, like the comparison or the numbers.
 - On a page of a topic: what stays true after this question is answered.
 
-Pick the form that is quickest to read:
+Pick the form that is quickest to read. A page is Durian Markdown: headings, lists, tables, task lists, code, links.
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
-- Who talks to whom, or what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
 - Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
 - One fact: a sentence. No picture, no table.
 
-How to write each fence: \`fy render guide <name>\`.
+A page shows only those two fences and \`tierlist\`, \`alignment\` and \`editor\`. \`fy-render\` blocks, \`mermaid\`, \`chart\`, \`animation\`, \`:::tabs\`, raw HTML and images stay plain text there, so a flow is a numbered list. How to write a fence: \`fy render guide <name>\`.
+
+## Tabs and subtabs
+
+- The first tab holds the answer. A second one is for what they look up. "tabs: not-needed" is often right. At most about 5 tabs.
+- One tab, one purpose: "Costs", "How it works". A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
+
+## Links
+
+- A link stands in the sentence that needs it, with words that say what is behind it: "the prices are in [the March cost sheet](https://example.com/cost), 3 options". Never "here", never a "Links" tab or a list at the end.
+- A file, task or topic of this app is a bare reference, not a link: \`@src/api.ts:120\`, \`&F12\`, \`#T12\`. The app turns it into a link. \`fy render guide references\` lists them.
 
 ## Before you send
 
-Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide.
+Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide. Only what you know: no sums or guesses of your own unless you mark them; one table less rather than one more.
 `;
