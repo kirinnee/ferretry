@@ -82,6 +82,7 @@ const bySaid = (by: string | undefined): NotCountedBy | undefined => {
 export const notCountedFacts = (
   round: (Pick<AgendaRound, 'agenda'> & { readonly state?: string }) | undefined,
   sentChoice: string | undefined,
+  sentWords = false,
 ): Pick<NotCounted, 'by' | 'answer' | 'kindOfAnswer' | 'why' | 'sentence'> | undefined => {
   if (round === undefined) return { why: 'refused', sentence: 'This question is already closed.' };
   if (round.state !== 'answered') return { why: 'withdrawn' };
@@ -94,7 +95,7 @@ export const notCountedFacts = (
       }
     | undefined;
   const chosen = last?.reply?.answer?.choice;
-  if (chosen !== undefined && chosen === sentChoice) return undefined;
+  if (chosen !== undefined && chosen === sentChoice) return sentWords ? { why: 'words' } : undefined;
   const label = answeredLabel(round);
   const by = bySaid(last?.reply?.by);
   return chosen !== undefined && label !== ''

@@ -17,6 +17,7 @@
  */
 import { X } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
+import { useOptionalShell } from '../shell/context.tsx';
 
 /** Who answered while this answer was on its way. */
 export type NotCountedBy =
@@ -41,7 +42,9 @@ export interface NotCounted {
    * Why it did not count when nobody else's answer is the reason: the request `changed` or was `withdrawn` while it stood, the daemon `refused` it
    * (`sentence` is its own words), or the line `lost` before it was answered and nobody knows.
    */
-  readonly why?: 'changed' | 'withdrawn' | 'refused' | 'lost' | undefined;
+  readonly why?: 'changed' | 'withdrawn' | 'refused' | 'lost' | 'words' | undefined;
+  /** The machine it is about: the line goes when this device no longer holds that machine, or while it is locked. */
+  readonly daemon?: string | undefined;
   readonly sentence?: string | undefined;
   /** Told when the person closes the line (the other places that hold the same refusal let it go). */
   readonly onClose?: (() => void) | undefined;
@@ -84,6 +87,8 @@ export function notCountedWords(facts: NotCounted): string {
       return facts.sentence === undefined || plain(facts.sentence) === ''
         ? `${lead} did not count.`
         : `${lead} did not count: ${plain(facts.sentence)}`;
+    case 'words':
+      return `Your answer${about} was taken, but the words you wrote beside it were not: it had already been answered the same way.`;
     case 'lost':
       return `Not sure your answer${about} arrived: the connection was lost. Look before you answer again.`;
     default: {
@@ -96,8 +101,12 @@ export function notCountedWords(facts: NotCounted): string {
   }
 }
 
+/** At most this many lines stand at once; the rest are counted and are in the Inbox. */
+const MOST_SHOWN = 3;
+
 interface Line {
   readonly key: string;
+  readonly daemon: string | undefined;
   readonly words: string;
   readonly onClose: (() => void) | undefined;
 }
@@ -110,7 +119,7 @@ const changed = (): void => {
 
 /** Shows the line, or replaces the one with the same key. */
 export function tellNotCounted(facts: NotCounted): void {
-  const line: Line = { key: facts.key, words: notCountedWords(facts), onClose: facts.onClose };
+  const line: Line = { key: facts.key, daemon: facts.daemon, words: notCountedWords(facts), onClose: facts.onClose };
   lines = lines.some(each => each.key === facts.key)
     ? lines.map(each => (each.key === facts.key ? line : each))
     : [...lines, line];
@@ -132,10 +141,30 @@ const snapshot = (): readonly Line[] => lines;
 
 /** The lines, at the frame root. Nothing is drawn while there is none. */
 export function NotCountedNotices() {
-  const shown = useSyncExternalStore(subscribe, snapshot, snapshot);
-  if (shown.length === 0) return null;
+  const all = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const runtime = useOptionalShell()?.runtime;
+  // A line that is about a machine this device no longer holds, or that is locked, goes with it (a primitive, so a change of either redraws).
+  const away = (): string =>
+    all
+      .filter(line => line.daemon !== undefined && runtime !== undefined)
+      .filter(
+        line =>
+          runtime?.daemons.get(line.daemon ?? '') === undefined || runtime?.lockedDaemons().includes(line.daemon ?? ''),
+      )
+      .map(line => line.key)
+      .join('\n');
+  const gone = useSyncExternalStore(runtime === undefined ? subscribe : runtime.subscribe, away, away);
+  const standing = all.filter(line => !gone.split('\n').includes(line.key));
+  if (standing.length === 0) return null;
+  const shown = standing.slice(0, MOST_SHOWN);
+  const more = standing.length - shown.length;
   return (
     <div className="fy-not-counted" data-not-counted="">
+      {more > 0 ? (
+        <p className="fy-not-counted__line" data-not-counted-more="" role="status">
+          <span className="fy-not-counted__words">{`${more} more in the Inbox.`}</span>
+        </p>
+      ) : null}
       {shown.map(line => (
         <p className="fy-not-counted__line" data-not-counted-line={line.key} key={line.key} role="status">
           <span className="fy-not-counted__words">{line.words}</span>
