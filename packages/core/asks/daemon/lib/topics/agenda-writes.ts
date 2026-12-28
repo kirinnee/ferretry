@@ -402,7 +402,7 @@ export async function replaceAgenda(
           JSON.stringify(stored.rounds) !== JSON.stringify(parsed.agenda.rounds) ||
           JSON.stringify(stored.links) !== JSON.stringify(parsed.agenda.links);
         const claimed = parsed.stillTrue ?? [];
-        const unsaid = stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
+        const unsaid = stillTrueProblem(unchanged, claimed, changed, 'fy', ref, { stored: was, written: now });
         if (unsaid !== undefined)
           throw new AskRefusedError(unsaid.replace(' agenda put ', ' agenda doc put '), 'invalid');
       }
