@@ -1,4 +1,4 @@
-/* COPY ON A BLOCK OF CODE (code-copy.tsx). The button is the whole target; its icon is a mask, so a block costs one element. */
+/* COPY ON A BLOCK OF CODE (`prose/code-copy.tsx`). The button is the whole target; its icon is a mask, so a block costs one element. */
 .fy-code {
   position: relative;
   min-width: 0;

@@ -2,13 +2,12 @@
  * COPY, ON EVERY BLOCK OF CODE THE APP DRAWS (Kirin, 27 December 2026: "code blocks should come with copy, no?"): one quiet button at the
  * upper right of the block. On a phone it always shows; with a mouse it shows while the block is pointed at or the button has the focus.
  *
- * A chat holds hundreds of blocks, so this is ONE element: the icon is a mask in CSS, nothing listens and nothing is measured. The
+ * A chat holds hundreds of blocks, so this is ONE element: the icon is a mask in CSS (`ui/code-copy.css`), nothing listens and nothing is measured. The
  * block around it is `position: relative`. It copies the text as the block was given it, never what a selection of the drawing would hold.
  */
 
 import { useEffect, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter } from '../ui/copy-button.tsx';
-import './code-copy.css';
 
 /** How long the tick (or the refusal) stands before the button is itself again. */
 const SAID_MS = 2_000;
