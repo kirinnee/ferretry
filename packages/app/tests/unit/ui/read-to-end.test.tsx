@@ -59,18 +59,23 @@ describe('a text that is allowed only after its end was in sight', () => {
     measure(box, { client: 200, scroll: 1000, top: 800 });
     await interact(() => box.dispatchEvent(new Event('scroll')));
     expect(heard.at(-1)).toBe(true);
-    // The ferret writes the question again: a longer text, same box, same size.
-    measure(box, { client: 200, scroll: 1000, top: 0 });
+    // The ferret writes the question again: a new box that begins at its top, not read.
     await view.render(<ReadToEnd text="second long text" onRead={onRead} />);
+    const next = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the new box');
+    expect(next).not.toBe(box);
+    expect(next.scrollTop).toBe(0);
+    measure(next, { client: 200, scroll: 1000, top: 0 });
+    await interact(() => next.dispatchEvent(new Event('scroll')));
     expect(heard.at(-1)).toBe(false);
-    await interact(() => box.dispatchEvent(new Event('scroll')));
-    expect(heard.at(-1)).toBe(false);
-    measure(box, { client: 200, scroll: 1000, top: 800 });
-    await interact(() => box.dispatchEvent(new Event('scroll')));
+    measure(next, { client: 200, scroll: 1000, top: 800 });
+    await interact(() => next.dispatchEvent(new Event('scroll')));
     expect(heard.at(-1)).toBe(true);
-    // A short text after it fits: read at once.
-    measure(box, { client: 200, scroll: 200, top: 0 });
+    // A short text after it: a new box; once it fits, read.
     await view.render(<ReadToEnd text="short" onRead={onRead} />);
+    expect(heard.at(-1)).toBe(false);
+    const last = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the last box');
+    measure(last, { client: 200, scroll: 200, top: 0 });
+    await interact(() => last.dispatchEvent(new Event('scroll')));
     expect(heard.at(-1)).toBe(true);
     await view.unmount();
   });
