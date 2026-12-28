@@ -728,12 +728,13 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         // Also when only SOME models leave the list: the new reading then has calls with NO PRICE and its dollars are fewer than the
         // stored ones. A price CUT with every call priced replaces the row, and so does a floor made for another reason (a cache write
         // with no split by lifetime): only a call without a price says that the price is what is missing. (A row with an unpriced
-        // model that also gets a price cut keeps the old amount: declared.)
+        // model that also gets a price cut keeps the old amount: declared.) A stored $0 (a free model) is no amount that could be lost.
         const newDollars = result.row.raw.equivalentApiCostUsdMicros;
         const priceLost =
           marker !== undefined &&
           marker.hasUsage &&
           typeof marker.dollars === 'number' &&
+          marker.dollars > 0 &&
           result.row.usageRefusal === null &&
           (newDollars === null || (result.unpriced && newDollars < marker.dollars));
         const kept =
