@@ -118,7 +118,7 @@ export class AgendaDocController {
     this.#put(id, await this.#send('PUT /v1/agendas/:id', body, { id }));
   }
 
-  /** `fy topic agenda answer <id> --etag E --got-it | --choice <option> | --values <file> | --later <instant>`. */
+  /** `fy topic agenda answer <id> --etag E --reply got-it | --choice <option> | --values <file> | --later <instant>`. */
   async answerAgenda(
     id: string,
     flags: {

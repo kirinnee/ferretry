@@ -249,12 +249,11 @@ tier pins move with it.
 from the built-in catalogs until it has read the published one again; with no network it stays on them.
 
 **When it checks.** At boot, and then every hour (Logins' `logins.catalog-check` job, which replaced the lazy six-hour
-check a read of the catalogs used to start). `fy models refresh` checks now. A check is plain GETs with no credential and
+check a read of the catalogs used to start). `fy login models refresh` checks now. A check is plain GETs with no credential and
 no inference.
 
 **Precedence.** `config/models/<id>.yaml` > the published catalog > the built-in one, per id.
-`fy models list` shows which is in effect for each, and `fy models list --login <id>` the one a login
-reads.
+`fy login models list` shows which is in effect for each catalog; a login reads the catalog its preset names.
 
 **Switches.** `FY_MODEL_CATALOG=off` follows no published catalog; `FY_MODEL_CATALOG_ORIGIN=<origin>`
 reads it from another origin (a self-hosted app built from this repository). Every test tier runs with
@@ -270,7 +269,7 @@ daemon and makes it exit once the test process is gone, even if that process was
 2. `bun test packages/fleet/tests/unit/models.test.ts` — every preset must still have a catalog with
    models, exactly one default per CLI, and tier pins that name its models.
 3. Merge to `main`. The Pages deploy publishes the new version within minutes; each daemon takes it at
-   its next check (at most an hour, or now with `fy models refresh`). The next release also builds it
+   its next check (at most an hour, or now with `fy login models refresh`). The next release also builds it
    in.
 
 ## The signed model feed
