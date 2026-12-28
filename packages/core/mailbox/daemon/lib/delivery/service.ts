@@ -115,6 +115,8 @@ export interface SendMessageRequest {
   readonly retryOf?: string | undefined;
   readonly message: string;
   readonly attachmentIds?: readonly string[] | undefined;
+  /** The name each attached file goes by in THIS message, in the order of `attachmentIds` (the number a person wrote: `picture-4-lamp.jpg`). Absent: each file's stored name. */
+  readonly attachmentNames?: readonly string[] | undefined;
   /** Stop the active turn first, rather than riding the harness's queue behind it. */
   readonly now?: boolean | undefined;
   /** The sender is parked awaiting the reply, so the receiver is told how to unblock them. */
@@ -1540,6 +1542,9 @@ export class SessionSendService {
       ...(request.attachmentIds === undefined || request.attachmentIds.length === 0
         ? {}
         : { attachmentIds: [...request.attachmentIds] }),
+      ...(request.attachmentNames === undefined || request.attachmentNames.length === 0
+        ? {}
+        : { attachmentNames: [...request.attachmentNames] }),
       ...(request.replyExpected === true ? { replyExpected: true } : {}),
       ...this.attribution(sender),
       ...ledgerBatchOf(request.parts),

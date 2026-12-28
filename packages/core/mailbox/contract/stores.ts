@@ -110,6 +110,8 @@ export interface SendRecord {
   /** The turn this send STARTS, when it starts one. Absent for a native-queue ride. */
   readonly turn?: number | undefined;
   readonly attachmentIds?: readonly string[] | undefined;
+  /** The name each attached file goes by in THIS message, in the order of `attachmentIds` (the number a person wrote: `picture-4-lamp.jpg`). Absent: each file's stored name. */
+  readonly attachmentNames?: readonly string[] | undefined;
   /** The sending session, present only for peer-to-peer messages. Its absence means a human sent it. */
   readonly from?: string | undefined;
   readonly fromName?: string | undefined;

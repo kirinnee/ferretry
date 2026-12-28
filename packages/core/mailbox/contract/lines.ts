@@ -148,6 +148,7 @@ export const SendLineSchema = z.strictObject({
   matchText: z.string().optional(),
   turn: NonNegativeInteger.optional(),
   attachmentIds: z.array(z.string()).optional(),
+  attachmentNames: z.array(z.string()).optional(),
   from: z.string().optional(),
   fromName: z.string().optional(),
   senderKind: SenderKindSchema.optional(),

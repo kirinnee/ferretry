@@ -43,6 +43,8 @@ export interface OutboxEntry {
   readonly references?: readonly string[];
   /** Files already on the daemon. */
   readonly attachmentIds: readonly string[];
+  /** The name each of `attachmentIds` goes by in this message, in the same order (the number a person wrote). Absent: the stored names. */
+  readonly attachmentNames?: readonly string[];
   /** What each uploaded file is called and its type, kept beside its id so the bubble can draw it before the machine's record lists it. */
   readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   /** Files still to upload; emptied (into `attachmentIds`) as each one goes up. */
@@ -111,6 +113,7 @@ export interface OutboxSender {
     input: {
       readonly message: string;
       readonly attachmentIds?: string[];
+      readonly attachmentNames?: string[];
       readonly now?: boolean;
       readonly sharedDraft?: DraftSent;
     },
@@ -214,6 +217,7 @@ export interface OutboxEnqueue {
   readonly ferretId: string;
   readonly message: string;
   readonly attachmentIds?: readonly string[];
+  readonly attachmentNames?: readonly string[];
   /** See {@link OutboxEntry.uploaded}: known at once for a file the composer uploaded when it was picked. */
   readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   readonly files?: readonly OutboxFile[];
@@ -411,6 +415,7 @@ export class SendOutbox {
       message: input.message,
       ...(input.references === undefined || input.references.length === 0 ? {} : { references: [...input.references] }),
       attachmentIds: [...(input.attachmentIds ?? [])],
+      ...(input.attachmentNames === undefined ? {} : { attachmentNames: [...input.attachmentNames] }),
       ...(input.uploaded === undefined || input.uploaded.length === 0 ? {} : { uploaded: [...input.uploaded] }),
       files: [...(input.files ?? [])],
       now: input.now === true,
@@ -587,6 +592,7 @@ export class SendOutbox {
         current = {
           ...current,
           attachmentIds: [...current.attachmentIds, attachmentId],
+          attachmentNames: [...(current.attachmentNames ?? current.attachmentIds.map(() => '')), file.name],
           uploaded: [...(current.uploaded ?? []), { id: attachmentId, name: file.name, type: file.type }],
           files: current.files.filter(candidate => candidate !== file),
         };
@@ -614,6 +620,7 @@ export class SendOutbox {
         {
           message: withReferences(current.message, current.references ?? []),
           ...(current.attachmentIds.length === 0 ? {} : { attachmentIds: [...current.attachmentIds] }),
+          ...(current.attachmentNames === undefined ? {} : { attachmentNames: [...current.attachmentNames] }),
           ...(current.now ? { now: true } : {}),
           ...(current.sharedDraft === undefined ? {} : { sharedDraft: current.sharedDraft }),
         },
@@ -643,6 +650,7 @@ export class SendOutbox {
     const next: OutboxEntry = {
       ...live,
       attachmentIds: entry.attachmentIds,
+      ...(entry.attachmentNames === undefined ? {} : { attachmentNames: entry.attachmentNames }),
       files: entry.files,
       reason: outcome.reason,
       phase: 'waiting',

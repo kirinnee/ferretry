@@ -18,6 +18,8 @@ export interface QueueRequest {
   readonly by?: QueueAuthor | undefined;
   readonly text: string;
   readonly attachmentIds?: readonly string[] | undefined;
+  /** The name each attached file goes by in THIS message, in the order of `attachmentIds` (the number a person wrote: `picture-4-lamp.jpg`). Absent: each file's stored name. */
+  readonly attachmentNames?: readonly string[] | undefined;
   readonly replyExpected?: boolean | undefined;
   /** Stop the running turn first, when this message's turn comes. */
   readonly interrupt?: boolean | undefined;

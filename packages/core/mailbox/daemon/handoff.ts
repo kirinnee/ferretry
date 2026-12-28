@@ -26,11 +26,18 @@ export function handoffReader(ferrets: FerretsApi, ledger: SendLedger, source: A
     const record = records.find(row => (turn === undefined ? row.sendId === queued : row.turn === Number(turn)));
     const attachments: TrustedHandoffAttachment[] = [];
     const { files } = readHandoffDocument(found.text, TURN_PROTOCOL_REMINDER);
-    for (const attachmentId of new Set(record?.attachmentIds ?? [])) {
+    // Each file as THIS message named it: the same picture sent under two numbers is two files of one folder.
+    const sent = new Map<string, readonly [string, string]>();
+    (record?.attachmentIds ?? []).forEach((id, at) => {
+      const named = record?.attachmentNames?.[at] ?? '';
+      sent.set(`${id}\0${named}`, [id, named]);
+    });
+    for (const [attachmentId, named] of sent.values()) {
       // IDs and filenames come from delivery/store metadata, never from parsing a footer in the person's words.
       const metadata = await source?.lookup(ferret, attachmentId).catch(() => undefined);
       if (metadata === undefined || metadata.id !== attachmentId) continue;
-      const filename = deliveredFilename(metadata.filename);
+      // A file above 32 MiB lies once under its first name; every other file was written under the name the send gave it.
+      const filename = deliveredFilename(metadata.large === true || named === '' ? metadata.filename : named);
       const path = await turns?.attachmentFile?.(attachmentId, filename).catch(() => undefined);
       if (path === undefined || !files.some(file => file.path === path)) continue;
       // Read and verify original bytes only for a scope-proved copy that will actually receive an id.
@@ -42,7 +49,7 @@ export function handoffReader(ferrets: FerretsApi, ledger: SendLedger, source: A
       if (
         stored === undefined ||
         stored.attachment.id !== attachmentId ||
-        deliveredFilename(stored.attachment.filename) !== filename
+        (named === '' && deliveredFilename(stored.attachment.filename) !== filename)
       )
         continue;
       attachments.push({ path, attachmentId, filename, mime: stored.attachment.mime });

@@ -65,7 +65,7 @@ export const attachmentProof = (
       const state = listed.state(key, scope);
       if (state === undefined) return undefined;
       const file = fileOf(scope.ferret, key);
-      return { key, state, ...(file === undefined ? {} : { title: plainName(file.filename) }) };
+      return { key, state, ...(file === undefined ? {} : { title: plainName(key.slice(key.indexOf('/') + 1)) }) };
     },
     open: (key, scope) => {
       const ferret = scope.ferret;

@@ -49,6 +49,7 @@ export class MailboxResumes {
       ...(row.from === undefined ? {} : { senderSessionId: row.from }),
       ...(row.by === undefined ? {} : { by: row.by }),
       ...(row.attachmentIds === undefined ? {} : { attachmentIds: row.attachmentIds }),
+      ...(row.attachmentNames === undefined ? {} : { attachmentNames: row.attachmentNames }),
       ...(row.replyExpected === undefined ? {} : { replyExpected: row.replyExpected }),
       ...(sender === 'daemon' ? { notice: true as const } : {}),
       ...(row.by?.kind === 'ferretry' && row.by.feature === 'Warden' ? { warden: true as const } : {}),

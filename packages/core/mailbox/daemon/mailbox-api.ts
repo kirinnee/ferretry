@@ -75,7 +75,7 @@ export function sendApi({
         mayGo(request);
         const delivered = await timed(
           'attachmentsMs',
-          async () => await deliverAttachments(ferret, request.attachmentIds, request.message),
+          async () => await deliverAttachments(ferret, request.attachmentIds, request.message, request.attachmentNames),
         );
         const sendId = request.sendId ?? String(kernel.ids.mint('send'));
         counted = sendId;
@@ -88,6 +88,7 @@ export function sendApi({
               delivered,
             ),
             ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
+            ...(request.attachmentNames === undefined ? {} : { attachmentNames: request.attachmentNames }),
             ...(request.label === undefined ? {} : { label: request.label }),
             ...(request.now === undefined ? {} : { now: request.now }),
             ...(request.replyExpected === undefined ? {} : { replyExpected: request.replyExpected }),
@@ -232,7 +233,12 @@ export function sendRoutes(
         if (kept !== undefined) return kept;
         // Asked before the text is prepared: a refused send runs no `message.before-send` transform.
         mayGo(request);
-        const delivered = await deliverAttachments(parseSessionId(id), request.attachmentIds, request.message);
+        const delivered = await deliverAttachments(
+          parseSessionId(id),
+          request.attachmentIds,
+          request.message,
+          request.attachmentNames,
+        );
         return await submit(parseSessionId(id), {
           ...request,
           message: messageWithAttachments(await prepared(id, request.message), delivered),

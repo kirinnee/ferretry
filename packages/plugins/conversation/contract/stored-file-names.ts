@@ -4,6 +4,8 @@
  * How the number is GIVEN and shown in the box is `app/composer/picture-numbers.ts`.
  */
 
+import { withoutNumberPrefix } from '@ferretry/core-mailbox/contract';
+
 export type NumberKind = 'Picture' | 'File';
 
 /** `picture-2-shot.png` / `file-3-notes.pdf`: the kind, the number, then the name the file came with. */
@@ -18,7 +20,7 @@ export function numberOfName(name: string): { readonly kind: NumberKind; readonl
 
 /** The name a person knows the file by: the number's prefix taken off. */
 export function plainName(name: string): string {
-  return NUMBERED_NAME.exec(name)?.[3] ?? name;
+  return withoutNumberPrefix(name);
 }
 
 /** The longest a name a person gave may be inside a stored name: the wire takes 255 signs and the longest number prefix (`picture-999-`) is 12. */

@@ -98,6 +98,7 @@ export const SendRecordSchema = z.strictObject({
   message: z.string(),
   turn: NonNegativeInteger.optional(),
   attachmentIds: z.array(z.string()),
+  attachmentNames: z.array(z.string()).optional(),
   from: z.string().optional(),
   fromName: z.string().optional(),
   senderKind: SenderKindSchema.optional(),
@@ -149,6 +150,7 @@ export const SendRequestSchema = z.strictObject({
    */
   sendId: z.string().min(1).max(128).optional(),
   attachmentIds: z.array(z.string()).optional(),
+  attachmentNames: z.array(z.string()).optional(),
   now: z.boolean().optional(),
   replyExpected: z.boolean().optional(),
   label: MessageLabelSchema.optional(),
@@ -215,6 +217,7 @@ export const QueuedMessageSchema = z.strictObject({
   by: QueueAuthorSchema.optional(),
   text: z.string(),
   attachmentIds: z.array(z.string()),
+  attachmentNames: z.array(z.string()).optional(),
   replyExpected: z.boolean().optional(),
   interrupt: z.boolean().optional(),
   label: MessageLabelSchema.optional(),

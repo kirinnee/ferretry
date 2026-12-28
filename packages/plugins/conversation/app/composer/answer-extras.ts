@@ -18,7 +18,8 @@ const tokenOf = (entry: PendingAttachment): string | null => {
   const id = entry.view?.id ?? (entry.localId.startsWith(SHARED) ? entry.localId.slice(SHARED.length) : undefined);
   return id === undefined
     ? null
-    : attachmentToken({ attachmentId: id, filename: entry.view?.filename ?? entry.file.name });
+    : // The box's own name for it (its number), not the store's first name of the same content: the words say [Picture 4], the token must too.
+      attachmentToken({ attachmentId: id, filename: entry.file.name });
 };
 
 /** What stands in the box beside the words, as words of an answer; or the one sentence why it cannot go now. */

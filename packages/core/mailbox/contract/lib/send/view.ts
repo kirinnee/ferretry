@@ -22,6 +22,7 @@ export function sendRecordView(record: SendRecord): SendRecordView {
     path: record.path,
     message: record.message,
     attachmentIds: [...(record.attachmentIds ?? [])],
+    ...(record.attachmentNames === undefined ? {} : { attachmentNames: [...record.attachmentNames] }),
     fate: withdrawn ? 'accepted' : record.fate,
     ...(withdrawn ? { withdrawn: true } : {}),
     ...optional('turn', record.turn),

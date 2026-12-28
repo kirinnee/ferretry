@@ -170,6 +170,7 @@ export const SendRecordSchema = z.object({
   message: z.string(),
   turn: NonNegativeIntegerSchema.optional(),
   attachmentIds: z.array(z.string()),
+  attachmentNames: z.array(z.string()).optional(),
   from: z.string().optional(),
   fromName: z.string().optional(),
   /** Who asked for it. A person retries by hand; an agent's sends are retried by the daemon. */
@@ -507,6 +508,7 @@ export const PeerMessageLabelSchema = z.enum(PEER_MESSAGE_LABELS);
 export const SendRequestSchema = z.strictObject({
   message: z.string().min(1),
   attachmentIds: z.array(z.string()).optional(),
+  attachmentNames: z.array(z.string()).optional(),
   now: z.boolean().optional(),
   replyExpected: z.boolean().optional(),
   /**

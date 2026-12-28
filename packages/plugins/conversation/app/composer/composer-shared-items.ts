@@ -21,6 +21,7 @@ import type { SharedDraft } from './use-shared-draft.ts';
 import { loadAttachmentBlob } from './attachment-source.ts';
 import { isImageMime } from './attachments.ts';
 import type { PendingAttachment } from './pending-attachments.tsx';
+import { numberOfName } from './picture-numbers.ts';
 import type { ConversationCaller, DaemonFerretScope } from './seam.ts';
 
 type SharedDraftAttachment = Extract<DraftItem, { readonly kind: 'attachment' }>;
@@ -49,7 +50,8 @@ const attachmentItem = (entry: PendingAttachment): SharedDraftAttachment | undef
     ? {
         kind: 'attachment',
         id: entry.view.id,
-        name: entry.view.filename,
+        // The name the box shows (its number): another device draws the same chip, not the store's first name of the content.
+        name: entry.file.name,
         mime: entry.view.mime,
         bytes: entry.view.size,
       }
@@ -116,6 +118,8 @@ export interface SharedComposerItems {
   readonly entries: readonly PendingAttachment[];
   /** Every file a send names, from every device, in the order they were attached. */
   readonly attachmentIds: readonly string[];
+  /** The name each of `attachmentIds` goes by in this message (same order), only when one differs from the name the store gave back; else `undefined`. */
+  readonly attachmentNames: readonly string[] | undefined;
   /** Removes a chip here and on every device. */
   readonly remove: (entry: PendingAttachment) => void;
   /** Opens a chip's file; another device's is read from the daemon first. */
@@ -296,9 +300,28 @@ export function useSharedComposerItems({
     return [...attachments.entries, ...remote, ...placeholders];
   }, [attachments.entries, previews, remoteItems, uploads]);
 
-  const attachmentIds = useMemo(
-    () => [...new Set([...items.filter(isAttachment).map(item => item.id), ...attachments.readyIds])],
-    [attachments.readyIds, items],
+  // Every file a send names, as (file, name) PAIRS in the order of the chips: the same picture under two numbers is two files, the same pair once.
+  const sendRefs = useMemo(() => {
+    const seen = new Set<string>();
+    return entries.flatMap(entry => {
+      if (entry.status !== 'ready') return [];
+      const id = entry.localId.startsWith(REMOTE_PREFIX) ? entry.localId.slice(REMOTE_PREFIX.length) : entry.view?.id;
+      if (id === undefined) return [];
+      const key = `${id}\0${entry.file.name}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      // The store's own name for it, when this device knows it; another device's chip does not say, so a numbered name is sent.
+      const differs =
+        entry.view === undefined
+          ? numberOfName(entry.file.name) !== undefined
+          : entry.view.filename !== entry.file.name;
+      return [{ id, name: entry.file.name, differs }];
+    });
+  }, [entries]);
+  const attachmentIds = useMemo(() => sendRefs.map(ref => ref.id), [sendRefs]);
+  const attachmentNames = useMemo(
+    () => (sendRefs.some(ref => ref.differs) ? sendRefs.map(ref => ref.name) : undefined),
+    [sendRefs],
   );
 
   const remove = useCallback(
@@ -338,5 +361,5 @@ export function useSharedComposerItems({
     syncedFix.current = null;
   }, []);
 
-  return { entries, attachmentIds, remove, open, sent };
+  return { entries, attachmentIds, attachmentNames, remove, open, sent };
 }

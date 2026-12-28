@@ -943,6 +943,7 @@ export function Composer({
 
   // Every device's files, not only this one's: a send names what every screen shows.
   const attachmentIds = sharedItems.attachmentIds;
+  const attachmentNames = sharedItems.attachmentNames;
   const attachmentHold = attachmentHoldNotice(attachments.uploading, attachments.failed);
   // Files alone are a message: the send still carries a sentence, because the route requires one and
   // the agent should be told why a list of paths arrived.
@@ -1022,10 +1023,12 @@ export function Composer({
       {
         message,
         attachmentIds,
+        // The names this message gives its files (the numbers a person wrote), when the store knows a file by another.
+        ...(attachmentNames === undefined ? {} : { attachmentNames }),
         // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
         uploaded: sharedItems.entries.flatMap(entry =>
           entry.view !== undefined && attachmentIds.includes(entry.view.id)
-            ? [{ id: entry.view.id, name: entry.view.filename, type: entry.view.mime }]
+            ? [{ id: entry.view.id, name: entry.file.name, type: entry.view.mime }]
             : [],
         ),
         // Files that waited for the connection: the outbox uploads them before it sends.
