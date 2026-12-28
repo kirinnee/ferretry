@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { cryptoSteps } from '../../../../plugins/connections/tests/support/crypto-steps.ts';
 import type { SocketListeners } from '../../../src/client/transport.ts';
 import type { CarrierSocketEvents } from '../../../src/session/session-transport.ts';
 import { SessionTransport } from '../../../src/session/session-transport.ts';
@@ -19,7 +20,9 @@ import {
  */
 
 const device = await testDevice('fy_dev_moves');
-const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 40));
+/** Until nothing is sealed, opened or signed any more, at both ends: never a time, which a busy computer needs more of. */
+const quiet = cryptoSteps();
+const settle = (): Promise<void> => quiet(12);
 
 type Script = 'answers' | 'dead' | 'late';
 
