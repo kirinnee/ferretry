@@ -105,4 +105,30 @@ describe('an answer that did not count', () => {
     await interact(() => press(t, 'blue'));
     expect(lines()).toEqual(['Your answer to “Roof slate” did not count. It changed, look again.']);
   });
+
+  test('says the words beside it were not taken when both picked the same option and this device wrote some', async () => {
+    view = await mount(<NotCountedNotices />);
+    const t = await setup();
+    t.world.daemon.agendas.A1 = answeredBy('device:pixel', { type: 'choice', choice: 'red' });
+    const posted = await t.answers.reply(
+      D,
+      row(1, { title: 'Roof slate' }),
+      { etag: 'A1.v1' },
+      { type: 'choice', choice: 'red', text: 'Mind the frost.' },
+    );
+    await interact(() => posted.outcome.catch(() => undefined));
+    expect(lines()).toEqual([
+      'Your answer to “Roof slate” was taken, but the words you wrote beside it were not: it had already been answered the same way.',
+    ]);
+  });
+
+  test('takes the old line away when the person answers again', async () => {
+    view = await mount(<NotCountedNotices />);
+    const t = await setup();
+    t.world.daemon.agendas.A1 = answeredBy('device:pixel', { type: 'choice', choice: 'red' });
+    await interact(() => press(t, 'blue'));
+    expect(lines()).toHaveLength(1);
+    await interact(() => t.answers.seen(D, 'A1'));
+    expect(lines()).toEqual([]);
+  });
 });

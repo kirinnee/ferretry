@@ -9,6 +9,7 @@ import {
   notCountedWords,
   tellNotCounted,
 } from '../../../src/notices/not-counted.tsx';
+import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import { ensureDom, interact, type Mounted, mount, must } from '../../../src/testing/index.ts';
 
 ensureDom();
@@ -119,5 +120,65 @@ describe('the line wherever the person is', () => {
       must(view, 'mounted').container.querySelector<HTMLButtonElement>('[data-not-counted-line="a"] button')?.click(),
     );
     expect(told).toEqual(['closed']);
+  });
+});
+
+/** A shell with only what the line reads: which machines this device holds, and which are locked. */
+const shellOf = (held: Set<string>, locked: Set<string>) => {
+  const listeners = new Set<() => void>();
+  const runtime = {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    daemons: { get: (daemon: string) => (held.has(daemon) ? {} : undefined) },
+    lockedDaemons: () => [...locked],
+  };
+  return {
+    model: { runtime } as unknown as ShellModel,
+    changed: () =>
+      listeners.forEach(each => {
+        each();
+      }),
+  };
+};
+
+describe('many lines, and a machine that goes away', () => {
+  it('shows three lines and counts the rest, so they never cover the message box', async () => {
+    view = await mount(<NotCountedNotices />);
+    for (const key of ['a', 'b', 'c', 'd', 'e'])
+      await interact(() => tellNotCounted(facts({ key, about: `Item ${key}`, why: 'changed' })));
+    expect(lines()).toHaveLength(3);
+    expect(view.container.querySelector('[data-not-counted-more]')?.textContent).toBe('2 more in the Inbox.');
+    for (const key of ['c', 'd', 'e']) dismissNotCounted(key);
+  });
+
+  it('takes the lines of a machine away when this device lets it go, or while it is locked, and brings them back with it', async () => {
+    const held = new Set(['m1', 'm2']);
+    const locked = new Set<string>();
+    const shell = shellOf(held, locked);
+    view = await mount(
+      <ShellContext.Provider value={shell.model}>
+        <NotCountedNotices />
+      </ShellContext.Provider>,
+    );
+    await interact(() => tellNotCounted(facts({ key: 'a', daemon: 'm1', about: 'Roof slate', why: 'changed' })));
+    await interact(() => tellNotCounted(facts({ key: 'b', daemon: 'm2', about: 'Gate hinge', why: 'changed' })));
+    expect(lines()).toHaveLength(2);
+    held.delete('m1');
+    await interact(() => shell.changed());
+    expect(lines()).toEqual(['Your answer to “Gate hinge” did not count. It changed, look again.']);
+    locked.add('m2');
+    await interact(() => shell.changed());
+    expect(lines()).toEqual([]);
+    locked.delete('m2');
+    await interact(() => shell.changed());
+    expect(lines()).toHaveLength(1);
+  });
+
+  it('says that the words beside an answer were not taken when the same option was already chosen', () => {
+    expect(notCountedWords(facts({ about: 'Roof slate', why: 'words' }))).toBe(
+      'Your answer to “Roof slate” was taken, but the words you wrote beside it were not: it had already been answered the same way.',
+    );
   });
 });
