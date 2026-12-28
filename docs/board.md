@@ -405,7 +405,7 @@ stage <id> work --reason 'the owner said: "…"'`, for a `make` and an `act` tas
 words: "the session list is too narrow", "the login page has two titles" and up to three words in quotes stay tiny. Not in the list, so as small as the ferret says: who may see or do what, making a page public to
 everybody, and how data is stored. GAPs: a deed the list does not know passes ("Make it live.", "Empty the diary."): of 33 plain wishes about the four it stops all, of 41 that another reader wrote to find holes 24. An `act` task has no
 rounds, so it gets the plan and the owner's yes (also on a topic left to run on its own) but no second look. A brief one ferret wrote for another is not read, only its title; a task nobody triaged (a helper's, a quick start) is not held against it;
-and what a tiny task then really changes is not looked at. **The words beside a "Build it" brake in doubt** (`besideWarning`): the press is the yes to a plan only when it is sure which one, but its words count for every task they may be about. Left out is
+and what a tiny task then really changes is only asked about, once ("One question, once, before a tiny task counts as done"). **The words beside a "Build it" brake in doubt** (`besideWarning`): the press is the yes to a plan only when it is sure which one, but its words count for every task they may be about. Left out is
 only what is clearly about another: the item names that one and not this, it was the yes to its plan, or he pressed before this task was made and the ferret made another in between. They are read at the triage, and once
 more when a task called tiny earlier goes to work. When they cannot be read, a tiny task waits and the ferret is told to try again. GAP: words pressed when a tiny task is at work already (one that was parked meanwhile gets its plan first).
 GAP: only a ferret's newest 1,000 items are looked at (by when they were raised): his words on an older one do not hold its tiny task.
@@ -413,12 +413,21 @@ GAP: only a ferret's newest 1,000 items are looked at (by when they were raised)
 For a TINY task everything it says of itself is read, whoever wrote it: title, ask, brief, the line "what it changes", its answer, and the title and ask of
 the tasks above it and of the wish it came out of.
 
-**Not covered:** a second task under a tiny one does not stop it; a ferret that changes the work without a new triage.
+**Not covered:** a second task under a tiny one does not stop it; a ferret that changes the work, is asked about it once, and says that it is still the same.
 
 **A tiny task that grows** (`daemon/lib/work/outgrown.ts`). Tiny is said before a file is changed. When it turns out larger, its ferret runs `fy task triage` again and says so (a larger size, a higher risk, a risk tag, or loop yes): the task
 goes from work back to **triage** in that one write, on its way to a plan, and what was changed stays in the folder. It is never a way to something smaller, or to the same: "tiny" once more is refused in words. A task whose plan has
 the owner's yes, a part and a Discovery are not on this way; they keep the rule they had. Where loop or no loop is asked, a ferret's own "no loop" was one for the tiny task, so it is asked again; the owner's "no loop" stays. A done that was kept for the
 tiny task (an open pull request held it) is dropped. Parts that helpers have of it stay as they are.
+
+**One question, once, before a tiny task counts as done** (`daemon/lib/work/outgrown.ts` holds the numbers, `outgrown-service.ts` asks, `daemon/outgrown-wiring.ts` joins it to the board). The Board counts what git shows was changed since the task began, committed or not, without
+tests, lock files and made files. Its ferret is asked "Is it still the change you triaged?" when that is **more than 1 file and more than 15 lines**, or **more than 60 lines**, or when a file's name speaks of the sign-in, money, going live or how data is stored, whatever the size. For the sign-in, money and
+going live the question is sharper ("Does it change who gets in?"); stored data gets the ordinary one, for it is not one of the owner's four. **Nothing is refused**: done said again goes through, and the numbers stand in the task's story. It is asked at its ferret's done, at its
+move to built or done (the refused command shows the question, the same command then works), and after a turn that made it large, half a minute after that turn. It goes to the task's lead. The owner is asked nothing, and a task the owner sized is left alone. The numbers are a first guess from about ten real
+runs in one small shop: the right tiny ones changed 1 file and 2 to 6 lines, one that had grown 2 files and 21 lines.
+
+GAPs: it goes by file names, so it is a net with holes: a file about the sign-in need not say so, a file that says so may hold only a title, and nothing here sees that something is **deleted**. An uncommitted deletion is not counted. In a folder several ferrets share, the edits of all count. A change nobody
+can count (no git, no folder, git too slow) asks nothing: the done goes through and the story says "not counted". A tiny task whose pull request is merged before its ferret says done is built already and is not asked.
 
 The quick path, of a part and of a tiny task:
 
