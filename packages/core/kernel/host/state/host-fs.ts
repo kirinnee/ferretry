@@ -104,6 +104,8 @@ export interface HostFs {
   removeEmptyDirectory(path: string): Promise<void>;
   /** Removes a file or a whole folder; a path already gone is no error. */
   remove(path: string): Promise<void>;
+  /** Removes one file and never a folder (that throws); a path already gone is no error. */
+  removeFile(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   setMode(path: string, mode: number): Promise<void>;
 }
@@ -476,6 +478,9 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
     },
     async remove(path) {
       await rm(path, { recursive: true, force: true });
+    },
+    async removeFile(path) {
+      await files.discard(path);
     },
     async rename(from, to) {
       await rename(from, to);
