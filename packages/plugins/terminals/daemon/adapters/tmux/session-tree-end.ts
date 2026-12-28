@@ -77,6 +77,8 @@ const unitOf = (group: string): string => group.split('/').at(-1) ?? '';
 const APP_GROUP = /^app-.+\.scope$/u;
 /** A browser that a program drives, not a person: a test or a tool started it, and it goes with the ferret. */
 const DRIVEN = /(?:^|\s)--(?:headless|remote-debugging-(?:port|pipe)|enable-automation)(?=[=\s]|$)/u;
+/** The terminal server: the parent of every pane, never a browser. */
+const TERMINAL_SERVER = /^(?:\S*\/)?tmux(?=[:\s]|$)/u;
 /**
  * Another ferret's group, by its unit and by the slice around it (two ids can share a unit's spelling). Without the ferret's id only
  * the group it was named in can say whose is whose.
@@ -112,10 +114,16 @@ async function claim(
  * their windows. Chrome takes itself into a group of the desktop's, with a window or without, and leaves its helpers where they were: what
  * stands below such a program stays with it. A browser that a program drives (a test, a tool) takes the same group and is the ferret's.
  * A command that cannot be read is taken for the person's: their windows are never closed on a guess.
+ *
+ * A daemon started by hand from a desktop's terminal stands in such a group itself, and so does the terminal server it started: that
+ * group, and that server, say nothing of the ferrets below them.
  */
 async function isPersons(host: PaneProcessHost, pid: number, group: string | undefined): Promise<boolean> {
   if (group === undefined || !APP_GROUP.test(unitOf(group))) return false;
-  return !DRIVEN.test((await host.commandOf?.(pid).catch(() => undefined)) ?? '');
+  const command = (await host.commandOf?.(pid).catch(() => undefined)) ?? '';
+  if (DRIVEN.test(command) || TERMINAL_SERVER.test(command)) return false;
+  const [daemon] = await host.protectedPids();
+  return daemon === undefined || (await host.processOf?.(daemon))?.scope !== group;
 }
 
 /** The rows below a pane that stay with a program of the person's, each with that program's number. */

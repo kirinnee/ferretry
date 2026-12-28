@@ -565,3 +565,17 @@ test('A STOP MUST STOP: a helper is looked at once more right before its signal:
   expect(w.signals).toEqual(['SIGTERM:10']);
   expect([...w.live.keys()]).toEqual([11, 12]);
 });
+
+test('A STOP MUST STOP: an agent below a terminal server that stands in a desktop terminal’s group is no program of the person’s', async () => {
+  const terminal = 'app-terminal-5.scope';
+  // The session is gone, so no pane names the agent: only the look into the ferret's own group does.
+  for (const above of [
+    // The daemon was started in the same terminal; or it was started anew elsewhere, and the server is still where it was.
+    [inGroup(99, 5, terminal), inGroup(7, 5, terminal)],
+    [inGroup(99, 5, 'daemon.service'), { ...inGroup(7, 5, terminal), argv: '/usr/bin/tmux -S /run/s new-session' }],
+  ]) {
+    const w = world([...above, row(77, 7), row(78, 77)]);
+    await patient(w, await nameDoomed(w.host, [], owned, 'own'));
+    expect(w.signals).toEqual(['SIGTERM:77', 'SIGTERM:78']);
+  }
+});
