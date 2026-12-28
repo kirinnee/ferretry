@@ -92,7 +92,7 @@ export const useDesignComments = (
  * the task; the ferret is told before the comment is marked sent), so after a refusal nobody can say that nothing was done: they keep the machine's
  * word that it is not sure.
  */
-export const refusalWords = (error: BoardWriteError, act: CommentAct['kind'] = 'say'): string => {
+const refusalWords = (error: BoardWriteError, act: CommentAct['kind'] = 'say'): string => {
   if (error.message === BOARD_UNSURE_MESSAGE || error.status !== 503) return error.message;
   if (act === 'settle' || act === 'send') return 'It is not sure whether this was done. Look before you press again.';
   // A take-away has no box: nothing of the person's is kept anywhere to be told about.
