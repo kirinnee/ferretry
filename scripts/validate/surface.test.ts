@@ -300,11 +300,14 @@ describe('the refusal itself: every removed verb and flag, typed through the rea
         const { world, io } = fakeWorld({ registry });
         const code = await runFy(argv, world);
         const said = `${io.stdout()}${io.stderr()}`;
-        if (code === 2 && printsLine(said, row.now)) {
-          ok = true;
+        if (code === 0) {
+          // A word that still runs is a failure at once, whatever another try says.
+          tried.push('still ENDS 0 when typed');
+          ok = false;
           break;
         }
-        tried.push(code === 2 ? 'refused but did not print the line' : `ended ${code}, not 2`);
+        if (code === 2 && printsLine(said, row.now)) ok = true;
+        else tried.push(code === 2 ? 'refused but did not print the line' : `ended ${code}, not 2`);
       }
       if (!ok)
         failures.push(

@@ -26,7 +26,8 @@
     "../validate/read-scoped.ts",
     "../validate/registries-fresh.ts",
     "../validate/unwired-seams.ts",
-    "../validate/words.ts"
+    "../validate/words.ts",
+    "../../packages/plugins/browsers/cli/text-assets.d.ts"
   ],
   "exclude": ["./tests/.tmp/**", "./today/**"]
 }
