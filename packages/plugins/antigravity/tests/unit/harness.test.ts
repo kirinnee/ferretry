@@ -118,6 +118,8 @@ async function fixture(
     signInVersion?: boolean;
     /** The applied Live replies plugin switch (`streaming` in the kernel inventory). Default: on. */
     liveReplies?: boolean;
+    /** What `<agy> usage --json` prints, or nothing: with none the program answers with a failure. */
+    usageText?: string;
   } = {},
 ) {
   const acp = fakeAcp(options.acp);
@@ -137,8 +139,25 @@ async function fixture(
         ...(options.binary === null ? {} : { binary: options.binary ?? FAKE_AGY }),
       },
     },
-    start(program, _args, spawnOptions) {
+    start(program, args, spawnOptions) {
       starts.push({ program, options: spawnOptions });
+      // agy's own `usage` command: it answers at once, with the text the case names, or fails.
+      if (args[0] === 'usage')
+        return {
+          pid: 12346,
+          stdout: new ReadableStream({
+            start: controller => {
+              if (options.usageText !== undefined) controller.enqueue(new TextEncoder().encode(options.usageText));
+              controller.close();
+            },
+          }),
+          stderr: new ReadableStream({ start: controller => controller.close() }),
+          write: () => undefined,
+          kill: () => undefined,
+          exited: Promise.resolve(options.usageText === undefined ? 1 : 0),
+          pipes: [],
+          closePipes: () => undefined,
+        };
       return {
         pid: 12345,
         stdout: new ReadableStream({ start: controller => controller.close() }),
@@ -252,6 +271,37 @@ const inertSignInRoutes = () =>
       after: () => () => undefined,
     }),
   );
+
+describe('whether this machine is signed in to Antigravity', () => {
+  const USAGE = JSON.stringify({
+    command: {
+      data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.4 }] }] },
+    },
+  });
+  test('says yes only when agy’s own usage command answers with a limit', async () => {
+    const f = await fixture({ usageText: USAGE });
+    try {
+      expect(await f.harness.runtime?.signedIn?.()).toBe('yes');
+      expect(f.starts.find(start => start.options?.env !== undefined)?.options).toMatchObject({ sealed: true });
+    } finally {
+      await f.host.stop();
+    }
+  });
+  test('cannot say, never "no" and never "yes", when the command fails or answers with nothing readable', async () => {
+    const failing = await fixture();
+    try {
+      expect(await failing.harness.runtime?.signedIn?.()).toBe('unknown');
+    } finally {
+      await failing.host.stop();
+    }
+    const odd = await fixture({ usageText: '{"command":{"data":{"groups":[]}}}' });
+    try {
+      expect(await odd.harness.runtime?.signedIn?.()).toBe('unknown');
+    } finally {
+      await odd.host.stop();
+    }
+  });
+});
 
 describe('Antigravity on one machine sign-in', () => {
   test('it declares a machine sign-in, accepts no login kind, and discovers the binary by its version', async () => {

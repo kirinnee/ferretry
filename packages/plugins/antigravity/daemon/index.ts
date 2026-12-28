@@ -25,7 +25,18 @@ export default implementDaemon(manifest, {
       },
       liveOn: () => liveRepliesOn(ctx.kernel),
     };
-    const harness = antigravityHarness(ctx.kernel, config, () => ctx.uses.acp.current(), undefined, channel);
+    // The reader of what is left (`agy usage`) also answers "is this machine signed in": a limit read means yes, anything else cannot say.
+    // It is made after the harness (it asks the harness where the program is), so the look reads it lazily.
+    const left: { reader?: AntigravityUsageReader } = {};
+    const harness = antigravityHarness(
+      ctx.kernel,
+      config,
+      () => ctx.uses.acp.current(),
+      undefined,
+      channel,
+      undefined,
+      async () => ((await left.reader?.read())?.state === 'read' ? 'yes' : 'unknown'),
+    );
     // Sign in where the owner's terminal signs in (store: host). The kernel shares only the two allowed files into
     // ferrets' private homes; the plugin never reads or copies either file.
     const signIn = new AntigravitySignInFlow({
@@ -47,6 +58,7 @@ export default implementDaemon(manifest, {
       run: binary => runAgyUsage(ctx.kernel, ctx.kernel.paths.home())(binary),
       nowMs: () => ctx.kernel.clock.nowMs(),
     });
+    left.reader = usage;
     return {
       routes: { ...antigravitySignInRoutes(signIn), ...antigravityUsageRoutes(usage) },
       // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
