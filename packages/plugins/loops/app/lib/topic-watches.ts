@@ -6,7 +6,7 @@
 
 import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { TopicTreeResponseSchema } from '@ferretry/plugin-board/contract';
-import { LoopsEndpoints, type WatchCheckRow, type WatchRow } from '../../contract/index.ts';
+import { type WatchCheckRow, WatchEndpoints, type WatchRow } from '../../contract/index.ts';
 
 const TOPIC_TREE = 'GET /v1/board/topics/:ask';
 
@@ -24,7 +24,7 @@ const statusOf = (failure: unknown): number | undefined =>
     ? (failure as { status: number }).status
     : undefined;
 
-const watchOf = async (api: EndpointsClient<typeof LoopsEndpoints>, task: TaskFace): Promise<TopicWatch> => {
+const watchOf = async (api: EndpointsClient<typeof WatchEndpoints>, task: TaskFace): Promise<TopicWatch> => {
   try {
     return { kind: 'running', task, watch: await api.watch({ params: { task: task.id } }) };
   } catch (failure) {
@@ -38,7 +38,7 @@ export const readTopicWatches = async (client: Client, ask: string): Promise<rea
   const watches = read.tasks
     .filter(task => task.kind === 'watch')
     .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
-  const api = endpointsClient(LoopsEndpoints, client);
+  const api = endpointsClient(WatchEndpoints, client);
   return await Promise.all(watches.map(task => watchOf(api, { id: task.id, title: task.title })));
 };
 

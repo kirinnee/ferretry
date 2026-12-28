@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
-import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
+import { buildRoundVerbs } from '../../../rounds/cli/lib/round-commands.ts';
 import type { DesignAnswer, Finding, FindingsAnswer, RoundsAnswer, VerdictAnswer } from '../../contract/index.ts';
 
 const HEAD = 'a'.repeat(40);

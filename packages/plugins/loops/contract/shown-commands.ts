@@ -9,6 +9,7 @@ export const SHOWN_COMMANDS = {
     `fy watch start ${task} --probe command --target "<command>" --every 600 --rule exit-nonzero`,
   watchShow: (task: string) => `fy watch show ${task}`,
   watchApprove: (task: string, digest = '<digest>') => `fy watch approve ${task} --digest ${digest}`,
+  watchHeard: (task: string) => `fy watch heard ${task}`,
   watchStop: (task: string) => `fy watch stop ${task}`,
   roundShow: (task: string) => `fy round show ${task}`,
   roundStart: (task: string) =>
@@ -35,6 +36,7 @@ export const SHOWN_FOR = {
   watchStart: 'lead',
   watchShow: 'lead',
   watchApprove: 'owner',
+  watchHeard: 'lead',
   watchStop: 'owner',
   roundShow: 'lead',
   roundStart: 'holder',

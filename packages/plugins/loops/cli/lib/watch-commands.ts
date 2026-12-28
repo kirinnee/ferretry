@@ -1,5 +1,5 @@
 /**
- * `fy watch start|stop|show|approve` (E12). A watch is built from flags, then sent whole: the daemon parses it (a typo is a 400)
+ * `fy watch start|stop|show|heard|approve` (E12). A watch is built from flags, then sent whole: the daemon parses it (a typo is a 400)
  * and decides who may do what. Each write mints one request id, so a retry is the same request.
  */
 import {
@@ -10,7 +10,7 @@ import {
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
 import { readTask, readTopicTree } from '@ferretry/plugin-board/contract';
-import { LoopsEndpoints, type WatchRow } from '../../contract/index.ts';
+import { type WatchRow, WatchEndpoints } from '../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import { WATCH_APPROVAL_ON_AGENDA } from '../../contract/watch-approval.ts';
 
@@ -18,7 +18,7 @@ const OK = 0;
 const USAGE = 2;
 const DEFAULT_TIMEOUT_SEC = 30;
 
-type WatchVerb = 'watch start' | 'watch stop' | 'watch show' | 'watch approve';
+type WatchVerb = 'watch start' | 'watch stop' | 'watch show' | 'watch heard' | 'watch approve';
 
 const textOf = (invocation: VerbInvocation, name: string): string | undefined => {
   const value = invocation.options[name];
@@ -123,7 +123,7 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
     return USAGE;
   };
   const headers = () => ({ 'x-fy-request-id': crypto.randomUUID() });
-  const api = endpointsClient(LoopsEndpoints, client);
+  const api = endpointsClient(WatchEndpoints, client);
   const print = (invocation: VerbInvocation, row: WatchRow): number => {
     io.out(has(invocation, 'json') ? `${JSON.stringify(row)}\n` : renderWatch(row));
     return OK;
@@ -175,6 +175,17 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
       const id = task(invocation);
       if (id === undefined) return usage('name the task (for example F12)');
       return print(invocation, await api.watch({ params: { task: id } }));
+    },
+    'watch heard': async invocation => {
+      const id = task(invocation);
+      if (id === undefined) return usage('name the task (for example F12)');
+      const row = await api.heardWatch({ params: { task: id }, headers: headers() });
+      io.out(
+        has(invocation, 'json')
+          ? `${JSON.stringify(row)}\n`
+          : `What ${row.task}'s watch told is forgotten: you hear at once if a check finds something again.\n`,
+      );
+      return OK;
     },
     'watch approve': async invocation => {
       const id = task(invocation);

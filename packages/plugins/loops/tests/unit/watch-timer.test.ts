@@ -127,6 +127,51 @@ describe('the watch timer: waking (D4, D7)', () => {
   const failing = (r: Awaited<ReturnType<typeof timerRig>>) =>
     r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: { at: r.time.clock.now(), status: 'error' } }));
 
+  test('"I cured it": the next check that finds the same is heard at once, and nothing else of the watch moves', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ rules: [{ kind: 'exit-nonzero' }] }), true);
+    r.script(() => ({
+      startedAtMs: r.time.clock.nowMs(),
+      observation: quiet(r.time.clock, { exitCode: 1, text: 'down', fingerprint: 'down' }),
+    }));
+    const check = async () => {
+      await r.fire();
+      r.time.advance(MIN);
+      return r.woke.length;
+    };
+    expect([await check(), await check()]).toEqual([1, 1]);
+    const before = (await r.store.get('F1'))!;
+    expect(await r.store.heard('fy-lead', 'req-heard', before)).toBe('heard');
+    // Heard twice is heard once; no check was made, and the command, the approval and the counter stand.
+    expect(await r.store.heard('fy-lead', 'req-heard-2', before)).toBe('heard');
+    expect(await r.store.get('F1')).toEqual(before);
+    expect((await r.store.recent('F1', 5)).map(row => row.reason.match(/\(.*\)$/u)?.[0])).toEqual(['(heard)', undefined]);
+    expect([await check(), await check()]).toEqual([2, 2]);
+    // A watch that was stopped, or another start of it, is not this one.
+    expect(await r.store.heard('fy-lead', 'req-heard-3', { ...before, generation: before.generation + 1 })).toBe('stale');
+  });
+
+  test('"I cured it" on a probe that is broken: broken again is told again; a quiet check has nothing to forget', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    await r.fire();
+    const quietRow = (await r.store.get('F1'))!;
+    const log = await r.store.recent('F1', 5);
+    expect(await r.store.heard('owner', 'req-quiet', quietRow)).toBe('heard');
+    expect(await r.store.recent('F1', 5)).toEqual(log);
+    failing(r);
+    const broken = async (checks: number) => {
+      for (let i = 0; i < checks; i += 1) {
+        r.time.advance(MIN);
+        await r.fire();
+      }
+      return r.woke.filter(({ message }) => message.includes('broken')).length;
+    };
+    expect(await broken(5)).toBe(1);
+    expect(await r.store.heard('fy-lead', 'req-broken', (await r.store.get('F1'))!)).toBe('heard');
+    expect(await broken(3)).toBe(2);
+  });
+
   test('a probe that stays broken wakes the lead ONCE per episode, and the next good check ends the episode', async () => {
     const r = await timerRig({ settings: { brokenAfter: 2, maxProbes: 4 } });
     await r.start('F1', spec(), true);
