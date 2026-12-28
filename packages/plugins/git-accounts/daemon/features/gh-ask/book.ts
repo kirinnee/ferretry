@@ -4,10 +4,10 @@ import { GH_ASK_HOURS, type GhAsks, GhAsksState } from '../../../contract/index.
 
 export const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-type Entry = GhAsks['asks'][number];
-const EMPTY: GhAsks = { format: 1, asks: [] };
-/** Longer than a question and its answer can count together, so an entry goes only when nothing on it is a yes any more. */
-const KEEP_MS = 2 * GH_ASK_HOURS * 3_600_000;
+export type Entry = GhAsks['asks'][number];
+const EMPTY: GhAsks = { format: 2, asks: [] };
+/** Longer than a question and its answer can count together (a "today" can have 25 hours), so an entry goes only when nothing on it is a yes any more. */
+const KEEP_MS = (2 * GH_ASK_HOURS + 2) * 3_600_000;
 /** The file takes 100: the oldest go first. A used one that went is no yes: its question is not found again. */
 const KEEP = 90;
 
@@ -31,7 +31,18 @@ export class AskBook {
     ferret: string,
     fn: (asks: readonly Entry[]) => Promise<readonly Entry[]> | readonly Entry[],
   ): Promise<Written> {
-    const name = hashOf(ferret);
+    return await this.changeFile(hashOf(ferret), fn);
+  }
+
+  /** The names of the files: each the hash of a ferret's id. */
+  async files(): Promise<readonly string[]> {
+    return await this.state.list(GhAsksState);
+  }
+
+  async changeFile(
+    name: string,
+    fn: (asks: readonly Entry[]) => Promise<readonly Entry[]> | readonly Entry[],
+  ): Promise<Written> {
     let ran = false;
     const write = async () =>
       await this.state.update(
@@ -41,7 +52,7 @@ export class AskBook {
           const before = current ?? EMPTY;
           const after = await fn(before.asks);
           if (after === before.asks) return before;
-          return { format: 1 as const, asks: after.filter(each => this.nowMs() - each.at < KEEP_MS).slice(-KEEP) };
+          return { format: 2 as const, asks: after.filter(each => this.nowMs() - each.at < KEEP_MS).slice(-KEEP) };
         },
         name,
       );

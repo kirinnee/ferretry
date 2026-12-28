@@ -35,7 +35,7 @@ export const NO = { effect: 'choose', choice: 'No' } as const;
 const FILE = '/repos/acme/app/contents/.github/workflows/release.yml';
 /** GitHub as it stands at the start: one branch, one tag, one release, one workflow and one of each thing that can be deleted. */
 const github = (): Record<string, unknown> => ({
-  '/repos/acme/app': { default_branch: 'main', visibility: 'public', private: false },
+  '/repos/acme/app': { owner: { login: 'acme' }, default_branch: 'main', visibility: 'public', private: false },
   '/repos/acme/app/commits/heads/main': { sha: MAIN },
   '/repos/acme/app/commits/heads/next': { sha: NEXT },
   '/repos/acme/app/commits/tags/v1': { sha: MAIN },
@@ -84,6 +84,8 @@ export function world(acts: RowSettings = {}) {
   const state = disk.port([MergeClaimsState, MergeGrantsState, MergeRequestsState, GhAsksState]);
   const told: { ferret: string; text: string }[] = [];
   const sent: (readonly string[])[] = [];
+  /** What the security log says of a yes that lasts. */
+  const log: { event: { kind: string }; actor: object; detail: Record<string, unknown> }[] = [];
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const w = {
     rules: { rows: acts, damaged: false } as GhRules,
@@ -95,6 +97,8 @@ export function world(acts: RowSettings = {}) {
     secret: 'hunter2-hunter2',
     exitCode: 0,
     beforeSend: undefined as (() => void) | undefined,
+    /** The paired devices; `undefined`: Access is off. */
+    devices: ['phone'] as readonly string[] | undefined,
   };
   const asks = () => {
     if (!w.agenda) return undefined;
@@ -136,6 +140,12 @@ export function world(acts: RowSettings = {}) {
       board: () => undefined,
       loops: () => undefined,
       api,
+      devices: async () => w.devices?.map(id => ({ id })),
+      rules: () => w.rules,
+      rulesMoved: listener => {
+        moved = listener;
+      },
+      audit: async draft => void log.push(draft as never),
       passes,
     });
     const account = {
@@ -184,6 +194,7 @@ export function world(acts: RowSettings = {}) {
     });
     return { runner, asking: wired.asking };
   };
+  let moved = (): void => undefined;
   let half = build();
   /** Runs a command to its answer, letting the time pass that it waits. */
   const gh = async (argv: readonly string[], ferret: string | null = 'willow'): Promise<GhRunAnswer> => {
@@ -224,12 +235,24 @@ export function world(acts: RowSettings = {}) {
     raised,
     sent,
     audits,
+    log,
     gh,
     settle,
     answer,
+    /** The same, with the machine's clock at the moment of the press: the stub agenda's own runs a second ahead with each act. */
+    press: async (id: string, said: object, by?: string): Promise<void> => {
+      await answer(id, said, by);
+      await clock.advance(Math.max(0, Date.parse(AGENDA_START) + store.clock * 1_000 - clock.nowMs()));
+    },
     /** The newest question. */
     last: () => [...store.asks.values()].at(-1)?.full,
     open: () => [...store.asks.values()].filter(each => each.full.state === 'open').map(each => each.full.id),
+    /** The person sets rows: the config file moved. */
+    set: async (rows: RowSettings, damaged = false) => {
+      w.rules = { rows, damaged };
+      moved();
+      for (let turn = 0; turn < 20; turn += 1) await new Promise(next => setImmediate(next));
+    },
     ended: async (ferret: string) => await half.asking.ended(ferret),
     restart: async () => {
       half = build();
@@ -237,3 +260,37 @@ export function world(acts: RowSettings = {}) {
     },
   });
 }
+
+/** The everyday rows at Ask me, and what they are about. */
+export const EVERYDAY_ASKS = { work: 'ask', draft: 'ask', branch: 'ask', label: 'ask' } as const;
+
+export const everyday = () => {
+  const w = world(EVERYDAY_ASKS);
+  w.github['/repos/acme/app/pulls/41'] = {
+    id: 41,
+    title: 'A bench by the pond',
+    body: 'Old words',
+    state: 'open',
+    draft: true,
+    locked: false,
+    labels: [{ name: 'bug' }],
+    assignees: [{ login: 'octo' }],
+    milestone: { number: 3 },
+    head: { ref: 'bench', sha: NEXT, repo: { full_name: 'acme/app', default_branch: 'main' } },
+    base: { ref: 'main', repo: { full_name: 'acme/app' } },
+  };
+  w.github['/repos/acme/app/issues/41'] = { id: 41, title: 'A bench by the pond', state: 'open', pull_request: {} };
+  w.github['/repos/acme/app/commits/heads/bench'] = { sha: NEXT };
+  w.github['/repos/acme/app/actions/runs/900'] = {
+    id: 900,
+    name: 'Tests',
+    status: 'completed',
+    conclusion: 'failure',
+    head_branch: 'bench',
+    head_sha: NEXT,
+    run_attempt: 1,
+  };
+  w.github['/repos/acme/app/actions/runs/901'] = { id: 901, name: 'Tests', status: 'queued', conclusion: null };
+  w.github['/repos/acme/app/actions/jobs/77'] = { id: 77, run_id: 900, name: 'unit' };
+  return w;
+};

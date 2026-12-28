@@ -1,43 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { answerTone } from '@ferretry/core-asks/contract/v2';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
-import { ALLOW, MAIN, NEXT, world } from '../support/gh-ask-world.ts';
+import { ALLOW, everyday, MAIN, NEXT } from '../support/gh-ask-world.ts';
 
 /** The everyday commands of a person who set their rows to Ask me: asked with what decides, and a yes sends exactly that, once. */
 
-const ASK = { work: 'ask', draft: 'ask', branch: 'ask', label: 'ask' } as const;
 const R = ['-R', 'acme/app'] as const;
-
-const everyday = () => {
-  const w = world(ASK);
-  w.github['/repos/acme/app/pulls/41'] = {
-    id: 41,
-    title: 'A bench by the pond',
-    body: 'Old words',
-    state: 'open',
-    draft: true,
-    locked: false,
-    labels: [{ name: 'bug' }],
-    assignees: [{ login: 'octo' }],
-    milestone: { number: 3 },
-    head: { ref: 'bench', sha: NEXT, repo: { full_name: 'acme/app', default_branch: 'main' } },
-    base: { ref: 'main' },
-  };
-  w.github['/repos/acme/app/issues/41'] = { id: 41, title: 'A bench by the pond', state: 'open', pull_request: {} };
-  w.github['/repos/acme/app/commits/heads/bench'] = { sha: NEXT };
-  w.github['/repos/acme/app/actions/runs/900'] = {
-    id: 900,
-    name: 'Tests',
-    status: 'completed',
-    conclusion: 'failure',
-    head_branch: 'bench',
-    head_sha: NEXT,
-    run_attempt: 1,
-  };
-  w.github['/repos/acme/app/actions/runs/901'] = { id: 901, name: 'Tests', status: 'queued', conclusion: null };
-  w.github['/repos/acme/app/actions/jobs/77'] = { id: 77, run_id: 900, name: 'unit' };
-  return w;
-};
 
 /** What is run, what is sent, the title's end and what the question says of the thing. */
 const COMMANDS: readonly (readonly [readonly string[], readonly string[], string, readonly string[]])[] = [
