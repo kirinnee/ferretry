@@ -38,6 +38,9 @@ describe('the sign-in panel of the setup', () => {
       call: async (route: string) => {
         if (route === 'GET /v1/onboarding')
           return {
+            steps: [],
+            complete: false,
+            setUp: false,
             harnesses: [
               { key: 'kiro', label: 'Kiro', install: { found: true, version: '1.0.0' }, accepts: ['api-key'] },
             ],
