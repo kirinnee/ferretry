@@ -4,7 +4,7 @@
  * Every login name and every number here is invented; each expected sum is worked out by hand in the comment above its rows.
  */
 import { describe, expect, it } from 'bun:test';
-import { barsOf, firstRead, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
+import { barsOf, barStarts, firstRead, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
 
 const HOUR = 3_600_000;
 /** An invented Pacific midnight (the viewer's zone below), 2026-12-10 00:00 PST. */
@@ -185,5 +185,26 @@ describe('ultrasNeeded', () => {
   });
   it('says nothing for bars that are not 14 days', () => {
     expect(ultrasNeeded([], 2, 0)).toBeUndefined();
+  });
+});
+
+describe('barStarts', () => {
+  it("lists the 24 hours and the 14 days oldest first, the last being now's hour and today, in the viewer's zone", () => {
+    const now = DAY_ONE + 8.5 * HOUR;
+    const { hours, days } = barStarts(now, ZONE);
+    expect(hours).toHaveLength(24);
+    expect(days).toHaveLength(14);
+    expect(hours.at(-1)).toBe(DAY_ONE + 8 * HOUR);
+    expect(hours[0]).toBe(DAY_ONE + 8 * HOUR - 23 * HOUR);
+    expect(days.at(-1)).toBe(DAY_ONE);
+    expect(days[0]).toBe(Date.parse('2026-11-27T00:00:00-08:00'));
+  });
+  it('keeps one bar per Pacific day across the day the clocks go back (25 hours long)', () => {
+    // 2026-11-01 is 25 hours long in Pacific time; its bar must not be skipped or doubled.
+    const now = Date.parse('2026-11-03T12:00:00-08:00');
+    const { days } = barStarts(now, ZONE);
+    expect(days.map(at => new Date(at).toISOString())).toContain('2026-11-01T07:00:00.000Z');
+    expect(new Set(days).size).toBe(14);
+    expect(days.at(-1)).toBe(Date.parse('2026-11-03T00:00:00-08:00'));
   });
 });
