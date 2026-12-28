@@ -15,6 +15,8 @@ import { StepWait } from '../project-setup/step-wait.tsx';
 import { ChooseFromGithub } from './choose-from-github.tsx';
 import type { UnfinishedCopies } from './use-unfinished-copies.ts';
 
+const LOOKING_WORDS = 'Looking for repositories…';
+
 export function EmptyProjectQuestion({
   client,
   daemon,
@@ -65,8 +67,12 @@ export function EmptyProjectQuestion({
   }, [client, project.id]);
   if (!looked)
     return (
-      <div data-project-question="looking">
-        <StepWait active label="Looking for repositories…" />
+      <div className="grid gap-xs" data-project-question="looking">
+        {/* The loader below says nothing for its first 300 ms and keeps its label for readers only: the sentence stands from the start. */}
+        <p className="m-0 text-meta text-muted" data-project-looking="" role="status">
+          {LOOKING_WORDS}
+        </p>
+        <StepWait active label={LOOKING_WORDS} />
       </div>
     );
   return (

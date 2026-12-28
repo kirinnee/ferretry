@@ -111,6 +111,9 @@ describe('grant vocabulary', () => {
     expect(stepUpAct({ capability: 'browser', axis: 'configure', act: 'test-browser-proxy' })).toBe(
       'test the browser proxy',
     );
+    expect(stepUpAct({ capability: 'fleet', axis: 'configure', act: 'delete-older-copies' })).toBe(
+      'delete the older copies of your data',
+    );
     expect(stepUpAct({ capability: 'secrets', axis: 'use' })).toBe('run a command with a stored secret');
     expect(stepUpAct({ capability: 'sharing', axis: 'use', act: 'publish-code' })).toBe(
       'Publish or export plugin code from this review',
