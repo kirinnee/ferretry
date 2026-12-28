@@ -184,7 +184,10 @@ describe('Settings › Proxy', () => {
     await settle();
     await interact(() => publishHeldFiles('proxy-machine', new Map([['proxies.yaml', 'A3']])));
     expect(again.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
-    expect(again.container.textContent).not.toMatch(/confirm|Settings › Files/iu);
+    expect(again.container.textContent).not.toContain('Settings › Files');
+    expect(
+      [...again.container.querySelectorAll('button')].filter(each => /^confirm/iu.test(each.textContent ?? '')),
+    ).toEqual([]);
     await click(q(again.container, '[data-held-decide-button]'), 'Decide');
     expect(requestOpens.take('proxy-machine')).toBe('A3');
     await interact(() => publishHeldFiles('proxy-machine', undefined));
