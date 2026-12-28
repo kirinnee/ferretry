@@ -15,6 +15,7 @@ describe('the names a browser keeps a choice under are a list that only grows', 
       "const d = 'fy:app:trail';",
       'const e = localKey(owner, name, key);',
       'const f = localKey(props.owner, name);',
+      "const g = 'fy-carrier-preference-v1'; const h = 'fy.start.v1:'; const i = 'fy-a2m__cap'; const j = 'fy-quiet'; const k = 'fy-board-view-v1.ts';",
     ].join('\n');
     expect(keysOf('x.ts', text).sort()).toEqual([
       'fy:?:? (x.ts)',
@@ -22,7 +23,12 @@ describe('the names a browser keeps a choice under are a list that only grows', 
       'fy:app:trail',
       'fy:board:item-work-index',
       'fy:usage:pack-how',
+      'fy-carrier-preference-v1',
+      'fy.start.v1',
     ]);
+    // an unversioned text counts in a .ts that touches a browser store, never in a .tsx
+    expect(keysOf('x.ts', "localStorage.getItem('fy-machine-rtt')")).toEqual(['fy-machine-rtt']);
+    expect(keysOf('x.tsx', "localStorage.getItem('fy-machine-rtt')")).toEqual([]);
   });
 
   test('a name gone with no line is red; a line that says where it went makes it green; a line with no sentence is red', () => {

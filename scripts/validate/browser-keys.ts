@@ -9,6 +9,9 @@
  * the list is compared with the one of the base of the change (\`FY_CHECK_BASE\`, else \`origin/rebuild/5.0-after\`; a missing named base is
  * red; at the list's first landing its first commit stands in), and \`--write\` only grows it.
  *
+ * Two spellings are read: the new \`fy:<owner>:<name>\` and the OLDER \`fy-…\` / \`fy.…\` texts (\`fy-carrier-preference-v1\`, \`fy.start.v1\`): a versioned
+ * text anywhere in the program, an unversioned one only in a .ts file that touches a browser store. A CSS class in a .tsx is not a name.
+ *
  * Not seen, said openly: a name put together at run time (the owner or the name is not a quoted text or a constant of the same file: it is
  * listed as \`fy:?:?\` with its file, so a NEW dynamic one is still a new line), what is stored under a name (a changed form of the value
  * reads as absent by design, \`format: 1\` inside), and sessionStorage / IndexedDB names other than the typed \`fy:…\` texts.
@@ -40,13 +43,21 @@ export const keysOf = (file: string, text: string): readonly string[] => {
   for (const match of text.matchAll(/\blocalKey\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*[,)]/gu)) {
     const rawOwner = match[1] ?? '';
     const rawName = match[2] ?? '';
-    if (/^owner\b|^name\b/u.test(rawOwner)) continue; // the definition's own parameters
+    if (rawOwner.includes(':') || rawName.includes(':')) continue; // the definition's own typed parameters, not a call
     const owner =
       /^['"]([a-z][a-z0-9-]*)['"]$/u.exec(rawOwner)?.[1] ?? (rawOwner === 'APP_OWNER' ? 'app' : consts.get(rawOwner));
     const name = /^['"]([a-z][a-z0-9-]*)['"]$/u.exec(rawName)?.[1];
     found.add(owner !== undefined && name !== undefined ? `fy:${owner}:${name}` : `fy:?:? (${file})`);
   }
   for (const match of text.matchAll(/['"]((?:fy:[a-z][a-z0-9-]*:[a-z][a-z0-9-]*))['"]/gu)) found.add(match[1] ?? '');
+  // The OLDER spelling the app still keeps many choices under: `fy-carrier-preference-v1`, `fy.start.v1`. A versioned text is a storage
+  // name by its own convention; an unversioned `fy-…` text counts only in a .ts file that touches a browser store (a CSS class in a .tsx does not).
+  const touchesStore = /\b(?:getItem|setItem|removeItem|localStorage|sessionStorage|indexedDB)\b/u.test(text);
+  for (const match of text.matchAll(/['"`](fy[-.][a-z0-9][a-z0-9.:_-]*)['"`]/gu)) {
+    const name = (match[1] ?? '').replace(/:$/u, '');
+    if (name.includes('__') || /\.(?:ts|tsx|css|json|js)$/u.test(name)) continue;
+    if (/[-.:]v\d+$/u.test(name) || (file.endsWith('.ts') && touchesStore)) found.add(name);
+  }
   return [...found];
 };
 
