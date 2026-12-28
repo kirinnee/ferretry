@@ -93,6 +93,12 @@ const reasonLines = (input: PlanItemInput, named: boolean): readonly string[] =>
 const listed = (text: string): string =>
   `- ${asWritten(clipAtWord(text, GOAL_LENGTH)).replace(/^(\d*)([-+>#.)])/u, '$1\\$2')}`;
 
+/**
+ * How the paragraph begins that says what to look at before a yes, for a spec and for a design. The Agenda's page finds it by these words
+ * (`before-yes.tsx`) and leads back to it from the buttons.
+ */
+export const noteBeforeYes = (sentences: readonly string[]): string => `**Before you say yes:** ${sentences.join(' ')}`;
+
 /** What the item says when the plan calls every decision the owner's own or a rule's. */
 const CLAIMED = 'The spec says its decisions are yours already, or follow a rule: check them in the tab Spec.';
 
@@ -118,7 +124,7 @@ const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
             : `The spec makes ${String(decided.length)} decisions you have not made yet, in its own words:`,
         ];
   return [
-    `**Before you say yes:** ${[...reasons, ...which].join(' ')}`,
+    noteBeforeYes([...reasons, ...which]),
     ...(decided.length === 0
       ? []
       : [

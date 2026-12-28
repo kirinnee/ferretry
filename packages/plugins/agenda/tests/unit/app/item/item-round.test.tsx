@@ -368,6 +368,49 @@ describe('an item on the ask page', () => {
     }
   });
 
+  it('says how many answers end below the edge, in words and never as a press; an item whose answers all fit has no such row', async () => {
+    type Box = readonly [ratio: number, bottom: number];
+    let hear: ((boxes: readonly Box[], edge?: number) => void) | undefined;
+    const Real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      private readonly answers: Element[] = [];
+      constructor(on: (seen: readonly unknown[]) => void) {
+        hear = (boxes, edge) =>
+          on(
+            this.answers.map((target, at) => ({
+              target,
+              intersectionRatio: boxes[at]?.[0],
+              boundingClientRect: { bottom: boxes[at]?.[1] },
+              rootBounds: edge === undefined ? null : { bottom: edge },
+            })),
+          );
+      }
+      observe(answer: Element): void {
+        this.answers.push(answer);
+      }
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const request = { yes: ['red'] };
+      const { root } = await open({ ...saying(choicePage({ need: 'May he?' }), {}), request });
+      const line = () => root.querySelector('[data-answers-below]');
+      expect(root.querySelectorAll('.fy-ask-page__answers [data-answer]')).toHaveLength(2);
+      const says = async (first: Box, second: Box, edge?: number) => {
+        await interact(() => hear?.([first, second], edge));
+        return line()?.textContent;
+      };
+      expect(await says([1, 600], [1, 690], 700), 'both fit').toBeUndefined();
+      expect(await says([0, 760], [0, 840]), 'an edge nobody knows').toBeUndefined();
+      expect(await says([0.4, 760], [0, 840], 700), 'a half seen one counts').toBe('2 answers below');
+      expect(line()?.closest('button, a') ?? line()?.querySelector('button, a')).toBeNull();
+      expect(await says([1, 600], [0.9, 701], 700)).toBe('1 answer below');
+      expect(await says([1, 600], [1, 690], 700), 'the row stays, empty').toBe('');
+      expect(await says([0, -20], [0, 60], 700), 'scrolled past').toBe('');
+    } finally {
+      globalThis.IntersectionObserver = Real;
+    }
+  });
+
   it('an answer’s small print is not its label again, and the reason of the pick is not that answer’s small print again', async () => {
     const { root } = await open(saying(choicePage(), {}));
     const details = [...root.querySelectorAll('.fy-ask-choice__detail')].map(each => each.textContent);

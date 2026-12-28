@@ -1,7 +1,7 @@
 /** THE NOTE BEFORE A YES: what to look at first stands over a spec and scrolls away, while Approve stays in sight. Then one line over the buttons leads back to it. */
 import { type ReactNode, type RefObject, useCallback } from 'react';
 
-/** How Board begins the paragraph (`plan-item.ts`). Only a paragraph that STARTS so is the note: a ferret's own words stand behind a list mark. */
+/** How Board begins the paragraph, for a spec and for a design (`noteBeforeYes` in `plan-item.ts`). Only a paragraph that STARTS so is the note: a ferret's own words stand behind a list mark. */
 const NOTE = '**Before you say yes:**';
 
 export const holdsNote = (where: string | undefined): boolean =>

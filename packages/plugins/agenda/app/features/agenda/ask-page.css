@@ -574,6 +574,17 @@
   flex: none;
   margin-top: auto;
 }
+/* How many answers end below the edge: a row of its own over the box. Once it was needed it keeps its room. */
+.fy-ask-answers-below {
+  min-height: calc(var(--text-sm) * 1.5);
+  margin: 0;
+  padding-inline: var(--ask-dock-gutter);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  text-align: center;
+}
 /* ONE TO THREE ANSWERS RIGHT ON THE BOX: a phone shares its width between them, a big screen gives each the width of its words, at the left. */
 /* The same edges as the box under them (the chat's own gutters, `.fy-chat-input__column`). */
 .fy-ask-reply {

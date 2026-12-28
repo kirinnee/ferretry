@@ -402,6 +402,12 @@ describe('the plan in its item', () => {
       disconnect(): void {}
     } as unknown as typeof IntersectionObserver;
     try {
+      // The same over a design: Board begins its note with the same words.
+      const design = await open({ ...saying(NOTE), key: 'board.design:F12:v2', tabs: [] });
+      expect(design.root.querySelector('[data-ask-at-foot] [data-note-line]')?.textContent).toBe(
+        'Before you say yes: read the note at the top',
+      );
+      await mounted?.unmount();
       const { root } = await open(saying(NOTE));
       const line = () => root.querySelector<HTMLElement>('[data-ask-at-foot] [data-note-line]');
       expect(line()?.textContent).toBe('Before you say yes: read the note at the top');
