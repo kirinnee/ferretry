@@ -18,6 +18,7 @@ import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
+import { NowText } from './item/now-text.tsx';
 
 export type RoundRead =
   | { readonly kind: 'reading' }
@@ -184,10 +185,12 @@ export function AgendaRoundRest({
     );
   const where =
     words.where === undefined ? null : itemPageOf(round) !== undefined ? (
-      // One text, whole: the tab is its name, and nothing of it is folded.
-      <div data-ask-part="now">
-        <WorkProse docKey={`agenda:${id}:now`} text={words.where} />
-      </div>
+      // One text: the tab is its name. A Got it has nothing under it to reach, and a press that allows something is given on all of it.
+      <NowText
+        docKey={`agenda:${id}:now`}
+        text={words.where}
+        whole={allows || whereWhole || round.action.type === 'got-it'}
+      />
     ) : (
       <AskSection
         allows={allows}

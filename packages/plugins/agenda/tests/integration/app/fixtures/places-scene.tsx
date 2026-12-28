@@ -273,7 +273,7 @@ const SHOP = {
       {
         action: { type: 'got-it' },
         after: 'I look for the cause.',
-        reply: { at: ago(300), by: 'owner', answer: SHOP_REPLY },
+        reply: { at: ago(300), by: 'host', answer: SHOP_REPLY },
       },
       { action: SHOP_ACTION, after: 'I build it and show you the new time.' },
     ],
