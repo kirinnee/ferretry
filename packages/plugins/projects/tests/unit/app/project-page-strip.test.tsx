@@ -111,15 +111,15 @@ describe('the needs-you strip', () => {
     await none.unmount();
   });
 
-  it('is on the page while a source has not answered, and for one that failed, beside its last count', async () => {
+  it('is not on the page while a source has not answered, and is for one that failed, beside its last count', async () => {
     const waiting = await mount(
       page({
         [PROJECTS_NEEDS_ASKS_HOOK]: source({ state: 'loading' }),
         [PROJECTS_NEEDS_CHECKS_HOOK]: source(ready(0, '/x')),
       }),
     );
-    await settleUntil(() => waiting.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
-    expect(waiting.container.querySelector('[data-project-need-note="asks"]')?.textContent).toBe('Checking asks…');
+    await shown(waiting);
+    expect(waiting.container.querySelector('[data-project-needs]')).toBeNull();
     await waiting.unmount();
 
     const failed = await mount(
