@@ -306,7 +306,7 @@ describe('the Requests modal', () => {
         // The page says :hover is on the window (a mouse is over it, or a finger's last touch left it there).
         Element.prototype.matches = function (this: Element, selector: string): boolean {
           return selector === ':hover' ? this.hasAttribute('data-requests-modal') : realMatches.call(this, selector);
-        };
+        } as never;
         globalThis.matchMedia = ((query: string) => ({ matches: fine && query.includes('hover: hover') })) as never;
         const world = rig([card('a', { leaveAfterMs: 3_000 })]);
         const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
