@@ -150,6 +150,9 @@ const TITLES: Readonly<Record<WorkKind, string>> = {
   watch: 'Watch spec',
 };
 
+/** What a template says under a heading, as it stands in the Markdown. */
+const remarkOf = (section: SectionDef): string => `<!-- ${section.hint} -->`;
+
 /**
  * The Markdown a ferret is handed to fill in: every section the depth asks for (the conditional `Performance` one only
  * when asked), each with a comment saying what goes in it. Comments do not count as filling.
@@ -157,7 +160,7 @@ const TITLES: Readonly<Record<WorkKind, string>> = {
 export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options: SpecOptions = {}): string => {
   const sections = SECTIONS[kind]
     .filter(section => applies(section, depth, { fits: true, ...options }))
-    .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
+    .map(section => `## ${section.name}\n\n${remarkOf(section)}\n`);
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
 };
 
@@ -172,7 +175,7 @@ export const tinySpecTemplate = (): string => {
   const names = ['Goal', 'Done when', 'Built check'];
   const sections = SECTIONS.make
     .filter(section => names.includes(section.name))
-    .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
+    .map(section => `## ${section.name}\n\n${remarkOf(section)}\n`);
   return ['# Tiny make spec (three lines, no yes)\n', ...sections].join('\n');
 };
 
@@ -202,6 +205,8 @@ export interface SpecLine {
   readonly source: string;
   readonly fenced: boolean;
   readonly delimiter: boolean;
+  /** The line begins inside a comment an earlier line opened. */
+  readonly insideComment: boolean;
 }
 
 interface Fence {
@@ -255,17 +260,20 @@ const scanSections = (
   let fence: Fence | null = null;
   let inComment = false;
   let at = -1;
+  let insideComment = false;
   const put = (source: string, text: string, fenced: boolean, delimiter: boolean): void => {
-    if (current !== null) sections.get(current)?.push({ index: at, source, text, fenced, delimiter });
+    if (current !== null) sections.get(current)?.push({ index: at, source, text, fenced, delimiter, insideComment });
   };
   for (const raw of markdown.split(/\r?\n/)) {
     at += 1;
     if (fence !== null) {
+      insideComment = false;
       const closes = closesFence(raw, fence);
       if (closes) fence = null;
       put(raw, raw, true, closes);
       continue;
     }
+    insideComment = inComment;
     const stripped = stripComments(raw, inComment);
     inComment = stripped.inComment;
     const line = stripped.text;
@@ -305,6 +313,31 @@ const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string
 
 const readSections = (markdown: string): ReadonlyMap<string, boolean> =>
   new Map([...readSectionLines(markdown)].map(([name, lines]) => [name, lines.some(line => line.trim() !== '')]));
+
+/** Every template's remarks, each as its lines (some hold an example on lines of its own). */
+const TEMPLATE_REMARKS: readonly (readonly string[])[] = Object.values(SECTIONS)
+  .flat()
+  .map(section => remarkOf(section).split('\n'));
+
+/**
+ * A plan without what the TEMPLATE says to its writer ("The owner's own words."): those remarks are no words of the plan, and its reader would
+ * see them. Only a remark that is one of them letter for letter goes, with the blank line behind it. Every other remark, one that was changed
+ * and one inside a code block or another remark stay, because what is approved is shown whole.
+ */
+export const withoutTemplateRemarks = (markdown: string): string => {
+  const lines = markdown.split('\n');
+  const plain = lines.map(line => line.replace(/\r$/u, ''));
+  const gone = new Set<number>();
+  for (const { index, fenced, insideComment } of [...readSectionEntries(markdown).values()].flat()) {
+    if (fenced || insideComment) continue;
+    const remark = TEMPLATE_REMARKS.find(each => each.every((line, at) => plain[index + at] === line));
+    if (remark === undefined) continue;
+    const end = index + remark.length;
+    for (let at = index; at < end; at += 1) gone.add(at);
+    if (plain[index - 1]?.trim() === '' && plain[end]?.trim() === '') gone.add(end);
+  }
+  return gone.size === 0 ? markdown : lines.filter((_, at) => !gone.has(at)).join('\n');
+};
 
 /**
  * The words under one `## Section` of a spec (comments removed, code-block text kept, blank edges trimmed), or `undefined`
