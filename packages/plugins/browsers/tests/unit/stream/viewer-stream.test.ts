@@ -271,6 +271,28 @@ describe('browser viewer stream — the picture a device asks for', () => {
     should(downstream.sent.length).be.aboveOrEqual(10);
   });
 
+  it('should forget how long a picture waited for the way when that picture goes away unsent: the next one starts afresh', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    host.onFrame?.(frame({ dataBase64: btoa('a') }));
+    downstream.buffered = 1_000;
+    host.onFrame?.(frame({ dataBase64: btoa('b') }));
+    clock.advance(150);
+
+    // Act: the waiting picture goes (the page stopped), then a short hold of the next page
+    host.onPictureStopped?.('page-1');
+    clock.advance(100);
+    host.onFrame?.(frame({ dataBase64: btoa('c') }));
+    downstream.buffered = 0;
+    clock.advance(20);
+    host.onFrame?.(frame({ dataBase64: btoa('d') }));
+    clock.advance(40);
+
+    // Assert: a, c and d went; d was not slowed to 5 a second by the old wait
+    should(downstream.sent).have.length(3);
+  });
+
   it('should call a viewer behind when a picture waited 200 ms or more for the way: then 5 a second at most', async () => {
     // Arrange
     const { host, downstream, clock, stream } = await connect();

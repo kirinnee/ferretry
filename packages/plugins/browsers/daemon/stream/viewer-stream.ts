@@ -277,6 +277,7 @@ export class BrowserViewerStream {
     // holds are not sent again — and supersede a different frame still waiting, which is now stale.
     if (this.deliveredFrame !== undefined && sameBytes(this.deliveredFrame, envelope.value)) {
       this.pendingFrame = undefined;
+      this.heldSince = undefined;
       return;
     }
     this.pendingFrame = envelope.value;
@@ -292,6 +293,7 @@ export class BrowserViewerStream {
     if (this.closed) return;
     this.pendingFrame = undefined;
     this.pendingStamp = undefined;
+    this.heldSince = undefined;
     this.deliveredFrame = undefined;
     this.pendingNotice = JSON.stringify({ pictureStopped: pageId } satisfies BrowserStreamPictureStopped);
     this.flushPending();
