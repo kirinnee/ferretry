@@ -5,10 +5,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { CallContext, KernelPorts } from '@ferretry/kernel/contract';
 import { DEFAULT_PROJECT_INDEX_LIMITS, ProjectFolderRefused } from '../../../daemon/features/files/build.ts';
-import { ProjectIndexSummarySchema } from '../../../contract/index.ts';
+import { ProjectFilesAnswerSchema, ProjectIndexSummarySchema } from '../../../contract/index.ts';
+import type { ProjectRegistry } from '../../../daemon/lib/registry.ts';
 import { kernelBrowser } from '../../../daemon/features/folders/adapter.ts';
 import { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
+import { filesRoutes } from '../../../daemon/features/files/index.ts';
+import { NAMES_AT_ONCE } from '../../../daemon/features/files/listing.ts';
 import { placeOf } from '../../../daemon/features/files/pins.ts';
 import { FilesRefresh } from '../../../daemon/features/files/refresh.ts';
 import { cleanUp, git, put, world } from './files-support.ts';
@@ -451,4 +455,46 @@ describe('a project that is the home folder itself (P17): dotfiles on a real dis
 
     expect(paths(index.files).sort()).toEqual(['.gitignore', '.profile', 'notes.md']);
   });
+});
+
+describe('the build the daemon itself makes', () => {
+  test('answers the names of the disk, the private ones left out, and gives the daemon its turn while it judges them', async () => {
+    const w = await world();
+    const many = Object.fromEntries(
+      Array.from({ length: NAMES_AT_ONCE + 1 }, (_, at) => [`src/f${String(at)}.ts`, '']),
+    );
+    await put(w.project, { ...many, 'top.md': '', '.hidden': '' });
+    const id = crypto.randomUUID();
+    const project = { id, path: w.project };
+    const registry = { find: async () => project, list: async () => [project] } as unknown as ProjectRegistry;
+    let turns = 0;
+    const kernel = {
+      ...w.kernel,
+      clock: {
+        nowMs: () => Date.now(),
+        after: (delay: number, fn: () => void) => {
+          if (Number(delay) === 0) turns += 1;
+          const timer = setTimeout(fn, Number(delay));
+          return () => clearTimeout(timer);
+        },
+      },
+    } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'clock'>;
+    const { routes } = filesRoutes(kernel, registry);
+    const ask = async (query: Readonly<Record<string, string>>) => {
+      const response = await routes['GET /v1/projects/:id/files']({
+        request: {
+          query: new Map(Object.entries(query).map(([name, value]) => [name, [value]])),
+          text: async () => '',
+        },
+        params: new Map([['id', id]]),
+        credential: { tokenClass: 'admin' },
+        actor: 'owner',
+      } as unknown as CallContext);
+      return ProjectFilesAnswerSchema.parse(JSON.parse(String(response.body)));
+    };
+
+    expect(paths((await ask({ q: 'top' })).files)).toEqual(['top.md']);
+    expect((await ask({})).total).toBe(NAMES_AT_ONCE + 2);
+    expect(turns).toBeGreaterThanOrEqual(1);
+  }, 120_000);
 });
