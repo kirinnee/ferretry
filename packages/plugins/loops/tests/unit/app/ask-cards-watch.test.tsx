@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, installManualClock, interact, mount, type Mounted } from '@ferretry/app/testing';
 import { watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { DIGEST, fakeClient, flush, OTHER_DIGEST, press, refused, watchRow } from './ask-cards-rig.ts';
@@ -15,8 +15,8 @@ const WATCH = 'GET /v1/watches/:task';
 const APPROVE = 'POST /v1/watches/:task/approve';
 const STOP = 'POST /v1/watches/:task/stop';
 
-const draw = async (client: ReturnType<typeof fakeClient>['client'], digest = DIGEST, on = true) => {
-  const Card = loopsAskRenderer(client, { watchApprovalOn: on });
+const draw = async (client: ReturnType<typeof fakeClient>['client'], digest = DIGEST) => {
+  const Card = loopsAskRenderer(client);
   mounted = await mount(<Card value={{ raiseKey: watchAskKey('F12', digest), subject: 'A watch waits', ask: 'A5' }} />);
   await flush();
   return mounted.container;
@@ -47,16 +47,32 @@ describe('the watch card of ask:loops', () => {
     expect(root.querySelector('[data-ask-reject]')).not.toBeNull();
   });
 
-  test('with the agenda approval switched OFF (the default) the card shows what runs and the command, and offers no Approve and no Reject', async () => {
-    const { client, sent } = fakeClient({ [WATCH]: () => watchRow() });
-    const root = await draw(client, DIGEST, false);
-    expect(root.querySelector('[data-ask-approve]')).toBeNull();
-    expect(root.querySelector('[data-ask-reject]')).toBeNull();
-    const off = root.querySelector('[data-approval-off]')?.textContent ?? '';
-    expect(off).toContain('switched off for now');
-    expect(off).toContain(`fy watch approve F12 --digest ${DIGEST}`);
-    expect(sent(APPROVE).length + sent(STOP).length).toBe(0);
-    expect(root.querySelector('[data-watch-target]')?.textContent).toBe('./check-oak.sh --quiet');
+  test('says what to look at before a yes, for each kind of target, and how many messages it may send', async () => {
+    const said: string[] = [];
+    for (const [kind, target] of [
+      ['command', './check-oak.sh'],
+      ['http', 'https://pine.example.test/up'],
+      ['file', 'logs/oak.txt'],
+      ['github', 'pine/ridge#4'],
+    ] as const) {
+      const row = watchRow({}, target);
+      const spec = { ...row.spec, probe: { ...row.spec.probe, kind }, rules: [{ kind: 'changed' as const }] };
+      const { client } = fakeClient({ [WATCH]: () => ({ ...row, spec }) });
+      const root = await draw(client);
+      said.push(root.querySelector('[data-look-first]')?.textContent ?? '');
+      expect(root.textContent).toContain('At most 10 a day.');
+      expect(root.querySelector('[data-ask-reject]')?.textContent).toBe('Not needed');
+      await mounted?.unmount();
+      mounted = null;
+    }
+    expect(said).toEqual([
+      'Look at the command: it should only look, and change nothing.',
+      'It only asks this address.',
+      'It only reads this file.',
+      'It only reads this on GitHub.',
+    ]);
+    const { client } = fakeClient({ [WATCH]: () => watchRow({ approval: 'approved', messagesToday: 10 }) });
+    expect((await draw(client)).textContent).toContain('10 of 10 messages today: what it finds next waits in the Log.');
   });
 
   test('makes hidden characters visible as escapes and never shows the raw character', async () => {
@@ -94,21 +110,30 @@ describe('the watch card of ask:loops', () => {
     expect(sent(APPROVE)[0]?.init?.body).toEqual({ digest: OTHER_DIGEST });
   });
 
-  test('a refusal is said in words, the row is read again, and the new digest is shown, not sent', async () => {
+  test('another command under an open card: no Approve stands under it until a press asks for the new one, and nothing was approved', async () => {
     const { client, sent } = fakeClient({
-      [WATCH]: (_init, n) => watchRow(n === 1 ? {} : { digest: OTHER_DIGEST }),
-      [APPROVE]: () => {
-        throw refused(409, 'the watch changed after you read it');
+      [WATCH]: (_init, n) => (n === 1 ? watchRow() : watchRow({ digest: OTHER_DIGEST }, './burn-oak.sh')),
+      [APPROVE]: (_init, n) => {
+        if (n === 1) throw refused(409, 'the watch changed after you read it');
+        return {};
       },
     });
     const root = await draw(client);
+    const target = () => root.querySelector('[data-watch-target]')?.textContent;
     await press(root, '[data-ask-approve]');
     expect(root.querySelector('[data-refused]')?.textContent).toContain('the watch changed after you read it');
     expect(sent(WATCH).length).toBe(2);
-    expect(root.querySelector('[data-ask-card="watch"]')?.getAttribute('data-digest')).toBe(OTHER_DIGEST);
-    // The old digest went once; the new one is only shown until the owner presses again.
+    // What was read still stands there, with nothing to press but the way to the new one.
+    expect(target()).toBe('./check-oak.sh --quiet');
+    expect(root.querySelector('[data-changed-now]')?.textContent).toContain('This watch changed.');
+    expect([...root.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Show the new one']);
+    expect(sent(APPROVE).map(call => call.init?.body)).toEqual([{ digest: DIGEST }]);
+    await press(root, '[data-show-new]');
+    expect(target()).toBe('./burn-oak.sh');
+    expect(root.querySelector('[data-refused]')).toBeNull();
     expect(sent(APPROVE).length).toBe(1);
-    expect(root.querySelector('[data-ask-approve]')).not.toBeNull();
+    await press(root, '[data-ask-approve]');
+    expect(sent(APPROVE).at(-1)?.init?.body).toEqual({ digest: OTHER_DIGEST });
   });
 
   test('a device that may not approve is told so, and the watch is read again', async () => {
@@ -124,7 +149,34 @@ describe('the watch card of ask:loops', () => {
     expect(sent(WATCH).length).toBe(2);
   });
 
-  test('Reject calls the stop route', async () => {
+  test('an open card notices the other command by itself, says nothing of a limit its daemon does not have, and stops reading once settled', async () => {
+    const clock = installManualClock();
+    try {
+      let now = watchRow({ messagesToday: undefined });
+      const { client, sent } = fakeClient({ [WATCH]: () => now });
+      const root = await draw(client);
+      expect(root.textContent).not.toContain('a day.');
+      expect(root.querySelector('[data-ask-approve]')).not.toBeNull();
+      now = watchRow({ digest: OTHER_DIGEST }, './burn-oak.sh');
+      await interact(() => clock.advance(10_000));
+      await flush();
+      expect(root.querySelector('[data-ask-approve]')).toBeNull();
+      expect(root.querySelector('[data-changed-now]')).not.toBeNull();
+      expect(root.querySelector('[data-watch-target]')?.textContent).toBe('./check-oak.sh --quiet');
+      await press(root, '[data-show-new]');
+      now = watchRow({ digest: OTHER_DIGEST, approval: 'approved' }, './burn-oak.sh');
+      await interact(() => clock.advance(10_000));
+      await flush();
+      expect(root.querySelector('[data-settled="approved"]')).not.toBeNull();
+      const reads = sent(WATCH).length;
+      await interact(() => clock.advance(60_000));
+      expect(sent(WATCH).length).toBe(reads);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('Not needed calls the stop route', async () => {
     let stopped = false;
     const { client, sent } = fakeClient({
       [WATCH]: () => watchRow(stopped ? { state: 'stopped' } : {}),
@@ -140,7 +192,7 @@ describe('the watch card of ask:loops', () => {
     expect(root.querySelector('[data-settled="stopped"]')).not.toBeNull();
   });
 
-  test('Reject names the instance shown: after a refusal the new digest is shown and not sent', async () => {
+  test('Not needed names the start that was shown: after a refusal the new one is not sent', async () => {
     const { client, sent } = fakeClient({
       [WATCH]: (_init, n) => watchRow(n === 1 ? {} : { digest: OTHER_DIGEST }),
       [STOP]: () => {
@@ -152,10 +204,11 @@ describe('the watch card of ask:loops', () => {
     expect(root.querySelector('[data-refused]')?.textContent).toContain('the watch changed since you read it');
     expect(sent(STOP).map(call => call.init?.body)).toEqual([{ digest: DIGEST }]);
     expect(sent(WATCH).length).toBe(2);
-    expect(root.querySelector('[data-ask-card="watch"]')?.getAttribute('data-digest')).toBe(OTHER_DIGEST);
+    expect(root.querySelector('[data-show-new]')).not.toBeNull();
+    expect(root.querySelector('[data-ask-reject]')).toBeNull();
   });
 
-  test('a folder that cannot be read is said so, with no Approve and a reason, and Reject stays', async () => {
+  test('a folder that cannot be read is said so, with no Approve and a reason, and Not needed stays', async () => {
     const { client } = fakeClient({ [WATCH]: () => watchRow({ folder: undefined }) });
     const root = await draw(client);
     const text = root.textContent ?? '';
@@ -166,7 +219,7 @@ describe('the watch card of ask:loops', () => {
     expect(root.querySelector('[data-ask-reject]')).not.toBeNull();
   });
 
-  test('an approved watch whose folder cannot be read says nothing runs, never "running", with no Approve and Reject kept', async () => {
+  test('an approved watch whose folder cannot be read says nothing runs, never "running", with no Approve and Not needed kept', async () => {
     const { client } = fakeClient({ [WATCH]: () => watchRow({ approval: 'approved', folder: undefined }) });
     const root = await draw(client);
     const text = root.textContent ?? '';
