@@ -176,7 +176,11 @@ export function contextTooPoor(item: Reading): string | undefined {
   const asked = content(`${item.title} ${item.about} ${item.need}`);
   if (shareOf(content(context), asked) >= 0.75)
     return say('it says again what the question says; write what it is about before the question, and why now');
-  if (/^(it|this|that|they|these|those|he|she)\s+(is|was|has|are|were|have|had|will|did|does)\b/iu.test(context.trim()))
+  if (
+    /^(it|they|he|she)\b|^(this|that|these|those)\s+(is|was|has|are|were|have|had|will|did|does)\b/iu.test(
+      context.trim(),
+    )
+  )
     return say('it begins with "it" or "this" and nothing has been named yet; start with what the thing is');
   return undefined;
 }

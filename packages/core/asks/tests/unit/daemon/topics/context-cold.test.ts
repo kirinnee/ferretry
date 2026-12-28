@@ -100,7 +100,7 @@ describe('a context that somebody with no clue can read', () => {
     expect(missing(BAD[3]![1])).toContain('short forms nobody told them (WPM, HRQ');
     expect(missing(BAD[4]![1])).toContain('says again what the question says');
     expect(
-      missing('It is broken since the last change and nobody knows why yet. The old build still runs well.'),
+      missing('It stopped working after the last change and nobody knows why yet. The old build still runs well.'),
     ).toContain('begins with "it"');
   });
 
