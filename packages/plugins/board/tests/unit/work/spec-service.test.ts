@@ -1658,7 +1658,7 @@ describe('with topics switched off (docs/board.md "Topics off")', () => {
 });
 
 describe('from tiny to a plan and on', () => {
-  it('should take the plan, the yes and then need its rounds, as if it had never been tiny', async () => {
+  it('should take its short plan at once and go back to work, as a task its ferret may finish', async () => {
     const record = triage({ size: 'tiny' });
     const world = workWorld([
       boardTask({
@@ -1668,20 +1668,15 @@ describe('from tiny to a plan and on', () => {
       }),
     ]);
 
-    world.reviews.mode = 'on';
-
     await world.work.move(F1, { stage: 'spec', reason: 'it needs a plan after all' }, LEAD);
     should(needsRounds(stored(world, F1))).be.true();
     const early = await refusal(world.work.move(F1, { stage: 'work' }, LEAD));
     should(early.message).containEql('no approved spec');
     await world.spec.write(F1, { markdown: spec(record) }, LEAD);
-    await world.spec.approve(F1, { version: 1 }, OWNER);
-    if (stored(world, F1).work.stage === 'spec') await world.work.move(F1, { stage: 'work' }, LEAD);
-
     should(stored(world, F1).work.stage).equal('work');
-    should(stored(world, F1).work.spec?.approved).be.ok();
-    const unseen = await refusal(world.work.move(F1, { stage: 'built' }, LEAD));
-    should(unseen.message).containEql('fy round start');
+    should(stored(world, F1).work.spec?.approved).containEql({ via: 'none' });
+    await world.work.move(F1, { stage: 'built' }, LEAD);
+    should(stored(world, F1).work.stage).equal('built');
   });
 });
 
@@ -1740,7 +1735,7 @@ describe('SpecService.write with his “Build it” behind it', () => {
     should(task.work.spec?.approved?.via).equal('owner');
     should(world.raised.approvals).be.empty();
     const notes = task.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
-    should(notes[0]).containEql('the board put the spec in the form the rounds read');
+    should(notes[0]).containEql('the Board put the plan in order: ');
     should(notes[1]).containEql('"Build it" on ^A9');
   });
 

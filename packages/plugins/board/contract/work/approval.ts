@@ -54,8 +54,8 @@ export const ApprovalInputSchema = z.strictObject({
   /** The task is the mitigation an emergency's triage made (`work.origin.kind === 'mitigation'`): the model asks the owner only about what is hard to undo. */
   mitigation: z.boolean().default(false),
   /**
-   * A make task that is tiny, low risk and all clear, and whose loop decision says yes (the owner, 24 Dec: "if user say loop then loop"):
-   * its three-line plan is taken at once and the rounds build it. Decided by the service from the stored triage and the decision file.
+   * A make task of the owner's own that is tiny, low risk and all clear: its three-line plan is taken at once. Decided by the service from
+   * the stored task and its triage.
    */
   tinyWithLoop: z.boolean().optional(),
 });
@@ -140,7 +140,7 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
         },
       ],
     };
-  // A design is asked about like a spec, but for the two paths that let a SPEC run on: its own yes is not a question's bound, nor a tiny plan's loop.
+  // A design is asked about like a spec, but for the two paths that let a SPEC run on: its own yes is not a question's bound, nor a tiny plan.
   const design = input.subject === 'design';
   if (!design && input.kind === 'make' && input.tinyWithLoop === true)
     return {
@@ -148,7 +148,7 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
       reasons: [
         {
           code: 'tiny-with-loop',
-          text: 'a tiny, low risk, clear task with "loop: yes": its three-line plan is taken at once, then the rounds build it',
+          text: 'it is tiny, low risk and clear: its short plan is taken at once',
         },
       ],
     };

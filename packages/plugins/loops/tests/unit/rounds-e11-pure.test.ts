@@ -5,7 +5,9 @@ import {
   type BreakerTrip,
   type Finding,
   OWNER_CHOICES,
+  FIXER_VERIFIER_GONE,
   RoundRuntimesSchema,
+  RoundStartRuntimesSchema,
   type RoundsAnswer,
   RuleRequestSchema,
 } from '../../contract/index.ts';
@@ -209,10 +211,17 @@ describe('what a trip does (pure)', () => {
 });
 
 describe('contract words', () => {
-  test('a verifier may not run on the builder’s runtime; one on another is fine', () => {
+  test('a run an earlier build started keeps its fixer and verifier readable; a new start refuses both by one sentence', () => {
     const base = { builder: 'a', reviewers: ['b'] };
-    expect(RoundRuntimesSchema.safeParse({ ...base, verifier: 'a' }).success).toBe(false);
-    expect(RoundRuntimesSchema.safeParse({ ...base, verifier: 'c' }).success).toBe(true);
+    expect(RoundRuntimesSchema.safeParse({ ...base, fixer: 'c', verifier: 'c' }).success).toBe(true);
+    for (const gone of ['fixer', 'verifier']) {
+      const refused = RoundStartRuntimesSchema.safeParse({ ...base, [gone]: 'c' });
+      expect(refused.success).toBe(false);
+      expect(refused.success ? '' : refused.error.issues.map(issue => issue.message).join('; ')).toBe(
+        FIXER_VERIFIER_GONE,
+      );
+    }
+    expect(RoundStartRuntimesSchema.safeParse(base).success).toBe(true);
   });
 
   test('a rule names an issue and a reason, with optional evidence', () => {

@@ -96,7 +96,6 @@ export default implementCli(manifest, {
       ...(pluginOff === undefined
         ? {}
         : {
-            loopsOff: async () => await pluginOff('rounds'),
             watchesOff: async () => await pluginOff('loops'),
             agendaOff: async () => await pluginOff('agenda'),
           }),
@@ -233,19 +232,9 @@ export default implementCli(manifest, {
             emergency: on(invocation, 'emergency'),
             perf: list(invocation, 'perf'),
             perfMode: text(invocation, 'perfMode'),
-            loop: text(invocation, 'loop'),
-            loopWhy: text(invocation, 'loopWhy'),
-            loopSaid: text(invocation, 'loopSaid'),
             title: text(invocation, 'title'),
             lessRisk: text(invocation, 'lessRisk'),
             topic: text(invocation, 'topic'),
-          });
-        }),
-        'task loop': verb(async invocation => {
-          await work.loop(first(invocation), invocation.args[1] ?? '', {
-            json: json(invocation),
-            why: text(invocation, 'why'),
-            said: text(invocation, 'said'),
           });
         }),
         'task answer': verb(async invocation => {

@@ -81,8 +81,6 @@ export interface TaskContext {
   /** The ended owner ferret a live lead may ADOPT the task from (the service judged the orphan: `orphanedOwnerOf`). */
   readonly adoptedFrom?: string;
   readonly index: BoardIndex;
-  /** Whether Loops is on (absent: on): a sentence names a loop only then. */
-  readonly loops?: boolean;
   /** Whether the ferret that acts has a lead: a sentence never tells it to triage. */
   readonly helper?: boolean;
 }
@@ -112,7 +110,7 @@ export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext
  */
 export const admitQuickStart = (
   task: Task,
-  context: Pick<TaskContext, 'now' | 'index' | 'actor' | 'loops' | 'helper'>,
+  context: Pick<TaskContext, 'now' | 'index' | 'actor' | 'helper'>,
 ): QuickChange | null => {
   const waiting = blockedBy(task, context.index).map(ref => ({ ref }));
   const refused = quickStartRefusal(task, context.now, waiting);
