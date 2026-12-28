@@ -7,9 +7,10 @@
  * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { dirname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import type { Page } from 'playwright-core';
+import { runStyleBuild } from '../../../plugins/conversation/app/vite-durian.ts';
 import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
@@ -21,15 +22,8 @@ const scene = visualScene({
 const HOME = 'https://github.com/octo-fake/garden';
 /** Durian's own stylesheet, which Vite makes and a scene lacks: laid under the page's, as in the app, so tables and code look as they do there. */
 const durianStyles = async (page: Page) => {
-  const owner = resolve(import.meta.dir, '../../../plugins/conversation');
-  const root = dirname(Bun.resolveSync('durian-hypermedia/package.json', owner));
-  // The package's own script, in a child that is handed nothing but the path, as the app's build runs it.
-  const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
-  const css = execFileSync(process.execPath, ['--eval', script], {
-    encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '' },
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const owner = new URL('../../../plugins/conversation/package.json', import.meta.url).pathname;
+  const css = runStyleBuild(dirname(createRequire(owner).resolve('durian-hypermedia/package.json')));
   await page.evaluate(text => {
     const sheet = document.createElement('style');
     sheet.textContent = text;
@@ -234,6 +228,45 @@ describe('the text of a pull request and of an issue', () => {
         expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
         await text.locator('table').first().scrollIntoViewIfNeeded();
         await run.shot(page, `${String(width)}-${scheme}-text`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+
+    it(`a Markdown file of it is read like its comments, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        const asked: string[] = [];
+        page.on('request', request => asked.push(request.url()));
+        await open(page, run.goto, CHAT, scheme);
+        await durianStyles(page);
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        await page
+          .getByRole('tab', { name: /^Files/u })
+          .first()
+          .click();
+        const file = page.locator('[data-diff-file="docs/beds.md"]').first();
+        await file.locator('[data-diff-view="rendered"]').click();
+        const sides = file.locator('[data-pull-file-text]');
+        await sides.nth(1).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
+        await sides.nth(0).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
+        for (const side of [sides.nth(0), sides.nth(1)]) {
+          expect(await side.locator('img, iframe, a[data-fy-reference]').count()).toBe(0);
+          expect(await side.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual([
+            'https://example.com/pump-book',
+          ]);
+          const said = await side.innerText();
+          for (const words of [
+            '(https://example.com/pump-book)',
+            'the next page',
+            'the plan of the beds',
+            '<!-- the hours are of summer -->',
+            '<script>',
+          ])
+            expect(said).toContain(words);
+        }
+        expect(await page.title()).not.toBe('ran');
+        expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
+        await sides.nth(0).scrollIntoViewIfNeeded();
+        await run.shot(page, `${String(width)}-${scheme}-file`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);
       }));
