@@ -311,6 +311,8 @@ export function configStatusView(sources: AgentConfigSources): {
     readonly ownSave?: boolean;
     /** The ferret that made it, by callsign (or short id). */
     readonly ferretName?: string;
+    readonly alsoOwnSave?: boolean;
+    readonly alsoOutside?: boolean;
     /** The maker whose held files are asked about together with this one: one item, one touch. */
     readonly set?: string;
   }[];

@@ -52,6 +52,9 @@ type Doing =
 export const UNKNOWN_AUTHOR =
   "Who made it is not known: it was made outside Ferretry's agent door, or before this daemon last started.";
 
+/** The one line in sight (not folded) about what No also does; the whole sentence stands under Details. */
+export const NO_ALSO_TAKES_BACK = 'No also takes back everything else saved in this file since.';
+
 /** What the card says when the change moved after it was first shown. */
 export const EDITED_WORDS =
   'This change was edited since you opened it. Look at it again before you decide: Allow and No stay off until you do.';
@@ -138,11 +141,9 @@ export function HeldChangeCard({
     );
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
-      {askedBy(pending) === undefined ? null : (
-        <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-asked="">
-          {askedBy(pending)}
-        </p>
-      )}
+      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-asked="">
+        {askedBy(pending)}
+      </p>
       {titleSaysIt(pending) ? null : (
         <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" data-held-change-list="">
           {pending.changes.map(change => (
@@ -172,7 +173,7 @@ export function HeldChangeCard({
         </Button>
       ) : null}
       <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
-        No also takes back everything else saved in this file since.
+        {NO_ALSO_TAKES_BACK}
       </p>
       <details className="min-w-0" data-held-change-details="">
         <summary className="cursor-pointer text-cell text-fg-muted">Details</summary>

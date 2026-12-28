@@ -22,8 +22,23 @@ export function questionOf(pending: Pick<ConfigPending, 'changes' | 'removal'>):
 export const titleSaysIt = (pending: Pick<ConfigPending, 'changes' | 'removal'>): boolean =>
   pending.removal !== true && pending.changes.length === 1 && questionOf(pending) !== 'Allow this change?';
 
-/** The small line under the title: who asked, in a few plain words. Absent when the daemon does not know (the Details carry its sentence). */
-export function askedBy(pending: Pick<ConfigPending, 'ownSave' | 'ferretName'>): string | undefined {
-  if (pending.ownSave === true) return 'You changed this just now';
-  return pending.ferretName === undefined ? undefined : `Asked by ${pending.ferretName}`;
+/**
+ * The small line under the title: who made it, in a few plain words, and NEVER folded: it is the one fact a person must see before pressing
+ * Allow. A change nobody can name says so ("Changed outside Ferretry, not known by whom"). A removal names its file here, because the title
+ * cannot.
+ */
+export function askedBy(
+  pending: Pick<ConfigPending, 'ownSave' | 'ferretName' | 'alsoOwnSave' | 'alsoOutside' | 'removal' | 'path'>,
+): string {
+  const who =
+    pending.ownSave === true
+      ? 'You changed this just now'
+      : pending.ferretName !== undefined
+        ? `Asked by ${pending.ferretName}${pending.alsoOwnSave === true ? ', and changed by you too' : ''}`
+        : 'Changed outside Ferretry, not known by whom';
+  const outside =
+    pending.alsoOutside === true && pending.ferretName === undefined && pending.ownSave === true
+      ? ', with an earlier change from outside Ferretry'
+      : '';
+  return `${pending.removal === true ? `${pending.path}: ` : ''}${who}${outside}`;
 }

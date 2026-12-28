@@ -19,6 +19,7 @@ import {
   REFUSE_ALSO_DROPS,
   movedSince,
   seenEdits,
+  NO_ALSO_TAKES_BACK,
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
@@ -132,6 +133,11 @@ describe('the card of one held change', () => {
     expect(view.container.querySelector('[data-held-change-author]')?.textContent).toBe(UNKNOWN_AUTHOR);
     expect(UNKNOWN_AUTHOR).toContain('not known');
     expect(UNKNOWN_AUTHOR).toContain("outside Ferretry's agent door");
+    // Who made it is the one fact never folded: the small line says it with Details still closed.
+    expect(view.container.querySelector('[data-held-change-asked]')?.textContent).toBe(
+      'Changed outside Ferretry, not known by whom',
+    );
+    expect(view.container.querySelector('[data-held-change-details]')?.hasAttribute('open')).toBe(false);
     await view.unmount();
   });
 
@@ -264,7 +270,9 @@ describe('an edit that moved under the card', () => {
   it('keeps Refuse off too until the owner looked again, and says before what Refuse also drops', async () => {
     const w = card(() => ({ path: 'voice.yaml', discarded: true }), pending, { edited: true });
     const view = await mount(w.element);
-    expect(view.container.querySelector('[data-held-change-refuse-drops]')?.textContent).toBe(REFUSE_ALSO_DROPS);
+    // One short line stays in sight; the whole sentence is under Details.
+    expect(view.container.querySelector('[data-held-change-refuse-drops]')?.textContent).toBe(NO_ALSO_TAKES_BACK);
+    expect(view.container.querySelector('[data-held-change-details]')?.textContent).toContain(REFUSE_ALSO_DROPS);
     const refuse = must(view.container.querySelector<HTMLButtonElement>('[data-held-change-refuse]'), 'refuse');
     expect(refuse.disabled).toBe(true);
     await press(view.container, '[data-held-change-refuse]');
@@ -463,8 +471,9 @@ describe('a removal', () => {
   it('draws "The removal of" from the removal flag, not from the etag', async () => {
     const view = await mount(card(() => ({}), removal).element);
     const text = view.container.textContent ?? '';
-    expect(text).toContain('The removal of limits.yaml loosens');
-    expect(text).not.toContain('A change to');
+    // The title cannot name the file of a removal, so the small line under it does; the Details say it is to be removed.
+    expect(view.container.querySelector('[data-held-change-asked]')?.textContent).toStartWith('limits.yaml: ');
+    expect(text).toContain('(to be removed)');
     await view.unmount();
   });
 });
@@ -596,7 +605,8 @@ describe('Allow from a paired device', () => {
 describe('a change whose etag looks like a removal', () => {
   it('stays "A change to" without the removal flag (the etag is never read for it)', async () => {
     const view = await mount(card(() => ({}), { path: 'limits.yaml', etag: 'absent', changes: ['lifts it'] }).element);
-    expect(view.container.textContent ?? '').toContain('A change to limits.yaml');
+    expect(view.container.textContent ?? '').toContain('File: limits.yaml');
+    expect(view.container.textContent ?? '').not.toContain('(to be removed)');
     await view.unmount();
   });
 });
