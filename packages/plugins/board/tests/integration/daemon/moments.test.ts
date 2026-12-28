@@ -222,7 +222,7 @@ describe.each([[6], [70]])('%d notes after the owner moved it to another topic',
     for (const [when, state] of [
       ['before', 'waiting-owner'],
       ['after', 'approved'],
-    ]) {
+    ] as const) {
       const w = await world();
       await stands(w, 'spec', OLD);
       if (when === 'before') w.item.at = await w.later();
