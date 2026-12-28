@@ -1,4 +1,6 @@
 /** Local task look: input stays in pipes and shell variables; only an event word goes to Ferretry. */
+import { FERRET_SESSIONS_FOLDER } from './sessions-root.ts';
+
 const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** JSON strings and structural tokens, separated without interpreting anything in a string as syntax. */
@@ -207,7 +209,7 @@ export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: strin
     'session="${FY_SESSION_ID:-}"',
     'case $session in',
     "  ''|*[!A-Za-z0-9_-]*) ;;",
-    '  *) (set -C; : > "$home/run/task-hook-away-$session") || exit 0 ;;',
+    `  *) (set -C; : > "$home/${FERRET_SESSIONS_FOLDER}/$session/task-hook-away") || exit 0 ;;`,
     'esac',
     `printf '%s\\n' ${quote(AWAY)}`,
   ].join('\n')}; exit 0; }`,

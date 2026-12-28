@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLAUDE_SIGNAL_HOOKS } from '../../daemon/lib/harness/signal-hook.ts';
+import { FERRET_SESSIONS_FOLDER } from '@ferretry/core-ferrets/contract';
 
 const binary = process.env.CLAUDE_TASK_HOOK_BINARY;
 const USER = 'HAND_OVER_PROOF';
@@ -51,6 +52,7 @@ async function proof(mode: 'deny' | 'away' | 'ask') {
   const home = join(root, 'home');
   const fy = join(root, 'fy');
   await mkdir(work); await mkdir(home); await mkdir(join(fy, 'run'), { recursive: true });
+  await mkdir(join(fy, FERRET_SESSIONS_FOLDER, 'synthetic-session'), { recursive: true });
   expect(await Bun.spawn(['git', 'init', '-q', work]).exited).toBe(0);
   await writeFile(join(work, 'proof.txt'), 'synthetic proof\n');
   expect(await Bun.spawn(['git', '-C', work, 'add', 'proof.txt']).exited).toBe(0);

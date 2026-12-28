@@ -83,6 +83,11 @@ describe('Codex native Warden readings', () => {
     expect(theirs.Stop).toEqual([own]);
   });
 
+  test.each(['UserPromptSubmit', 'PreToolUse'] as const)('keeps the person’s %s hook first and approves only ours', event => {
+    const result = overlay(['-c', `hooks.${event}=${tomlInline([own])}`]);
+    expect(result.hooks).toEqual({ ...CODEX_SIGNAL_HOOKS, [event]: [own, ...CODEX_SIGNAL_HOOKS[event]], state: ourTrust({ [event]: 1 }) });
+  });
+
   test('combines dotted keys in every config flag spelling, with repeated keys taking the last value', () => {
     for (const flags of [
       ['-c', `hooks.Stop=${tomlInline([own])}`],

@@ -125,6 +125,15 @@ describe('the Claude report hooks in the fixed layer', () => {
     should(merged.Other).eql([{ other: true }]);
     should(merged.Stop).have.length(1);
   });
+
+  it('keeps the person’s shell hook before the call record and task look in an askable launch', () => {
+    const own = { matcher: 'Bash', hooks: [{ type: 'command', command: 'printf person' }] };
+    should(withSignalHooks({ PreToolUse: [own] }, true).PreToolUse).eql([
+      own,
+      { matcher: 'Bash', hooks: [{ type: 'command', command: claudeCallRecordCommand(), timeout: 2 }] },
+      ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
+    ]);
+  });
 });
 
 describe('the conversation report command', () => {

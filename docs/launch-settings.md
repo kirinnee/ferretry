@@ -760,7 +760,8 @@ other Git operations, amend, dry runs, tag-only pushes, deletion pushes, quoted 
 
 Each ask has a 1 s connection limit and 2 s total limit. A missing credential or home says nothing. Missing `curl`, a
 daemon that is away or late, or a non-200 answer leaves the prompt unchanged. A hand-over goes through with this
-message, at most once per session (an empty marker in the daemon's run folder remembers it):
+message, at most once per session (an empty `task-hook-away` marker in the ferret's own session folder remembers it and
+is removed with that folder by the existing ferret cleanup):
 “Ferretry did not answer, so this went through without a look at its task.” A Claude background job asks nothing.
 Existing hooks keep their order and results. Ferrets already running keep their launch's hooks until their next start;
 this fixed-layer change never adds **Restart needed**.

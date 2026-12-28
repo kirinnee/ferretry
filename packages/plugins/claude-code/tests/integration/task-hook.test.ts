@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { taskAskCommand } from '@ferretry/core-ferrets/contract';
+import { FERRET_SESSIONS_FOLDER, taskAskCommand } from '@ferretry/core-ferrets/contract';
 import { fakeDaemon, runHook as shellHook } from '../support/signal-hook.ts';
 
 let repo = '';
@@ -92,6 +92,18 @@ export function taskHookCases(make: typeof taskAskCommand) {
       const result = await runHook(make('prompt'), { CLAUDE_JOB_DIR: '/made-up-job' }, { stdin: 'x'.repeat(1_048_576) });
       expect(result).toEqual({ code: 0, out: '', err: '' });
     });
+    test('a background job with a credential still asks nothing; an open prompt pipe never holds the hook', async () => {
+      const home = await mkdtemp(join(tmpdir(), 'task-hook-job-'));
+      const daemon = await fakeDaemon(home, async () => new Response(REMINDER));
+      try {
+        const env = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN, CLAUDE_JOB_DIR: '/synthetic-job' };
+        for (const event of ['prompt', 'hand-over'] as const) {
+          expect(await runHook(make(event), env, { stdin: '{"tool_input":{"command":"git commit"}}' })).toEqual({ code: 0, out: '', err: '' });
+        }
+        expect(daemon.seen).toEqual([]);
+        expect(await runHook(make('prompt'), {}, { stdin: '{}', keepOpen: true })).toEqual({ code: 0, out: '', err: '' });
+      } finally { daemon.stop(); await rm(home, { recursive: true, force: true }); }
+    });
     test.each(['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'])(
       'allows a commit continuing %s, including git -C and cd', async marker => {
         const context = await mkdtemp(join(tmpdir(), 'task-hook-continuing-'));
@@ -110,11 +122,12 @@ export function taskHookCases(make: typeof taskAskCommand) {
       const home = await mkdtemp(join(tmpdir(), 'task-hook-old-'));
       const daemon = await fakeDaemon(home, async () => new Response('old daemon', { status: 404 }));
       try {
+        await mkdir(join(home, FERRET_SESSIONS_FOLDER, 'made-up-session'), { recursive: true });
         const env = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN, FY_SESSION_ID: 'made-up-session' };
         const stdin = '{"tool_input":{"command":"git commit"}}';
         expect((await runHook(make('hand-over'), env, { stdin })).out).toBe(`${AWAY}\n`);
         expect(await runHook(make('hand-over'), env, { stdin })).toEqual({ code: 0, out: '', err: '' });
-        expect(await Bun.file(join(home, 'run/task-hook-away-made-up-session')).text()).toBe('');
+        expect(await Bun.file(join(home, FERRET_SESSIONS_FOLDER, 'made-up-session/task-hook-away')).text()).toBe('');
         expect(await runHook(make('hand-over'), { FY_HOME: home }, { stdin })).toEqual({ code: 0, out: '', err: '' });
         expect(daemon.seen.map(each => each.body)).toEqual(['{"event":"hand-over"}', '{"event":"hand-over"}']);
       } finally { daemon.stop(); await rm(home, { recursive: true, force: true }); }

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
+import { FERRET_SESSIONS_FOLDER, type LaunchSpec, type Runner, type RunSpec } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
@@ -133,6 +133,7 @@ export function launchWorld({
   const reports: string[] = [];
   const taskAsks: unknown[] = [];
   mkdirSync(join(root, 'fy-home', 'run'), { recursive: true });
+  mkdirSync(join(root, 'fy-home', FERRET_SESSIONS_FOLDER, 'first'), { recursive: true });
   const daemon = Bun.serve({
     unix: join(root, 'fy-home', 'run', 'fyd.sock'),
     async fetch(request) {
@@ -207,7 +208,7 @@ export function launchWorld({
     const made = tmux(
       ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
       ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],
-      ...['-e', `HOME=${root}`, '-e', `FY_HOME=${join(root, 'fy-home')}`, '-e', `FY_SESSION_TOKEN=${SIT_TOKEN}`],
+      ...['-e', `HOME=${root}`, '-e', `FY_HOME=${join(root, 'fy-home')}`, '-e', `FY_SESSION_TOKEN=${SIT_TOKEN}`, '-e', 'FY_SESSION_ID=first'],
       ...spec.command,
     );
     if (made.exitCode !== 0) throw new Error(made.stderr.toString());
