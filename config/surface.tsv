@@ -2836,6 +2836,7 @@ route	POST /v1/speedups/:provider/test
 route	POST /v1/ssh-grants/:ask/answer
 route	POST /v1/ssh-plan
 route	POST /v1/step-up
+route	POST /v1/step-up/minute
 route	POST /v1/step-up/options
 route	POST /v1/stt/enhance
 route	POST /v1/system/open-url
