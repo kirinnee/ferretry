@@ -1,10 +1,13 @@
 import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import type { FileIdentity, HostFs, OpenedFile } from './adapters/node-fs.ts';
 import type { IndexedPlace } from './fence-index.ts';
 
 const WITNESS_LIMIT = 256;
 const ROW_BYTES = 16 * 1024;
+/** The most entries the checkpoint (and the list of closed devices) may hold. */
+const CHECKPOINT_LIMIT = 262_144;
 const SHARD_ROWS = 64n;
 const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
 const DEPARTED_FAILURE =
@@ -29,6 +32,39 @@ const UNSURE =
 const OLDER_MARKER = '{"format":1}';
 /** Far above any save (about 1,500,000 entries). Past it the save is refused, and the marker already there keeps its entries. */
 const MARKER_BYTES = 256 * 1024 * 1024;
+
+/** One checkpoint row: device, inode, birth time (digits) and the path under the home (no `/` first, no `.`, `..` or empty piece). */
+const rowAccepted = (row: unknown): row is readonly [string, string, string, string] =>
+  Array.isArray(row) &&
+  row.length === 4 &&
+  row.every(value => typeof value === 'string') &&
+  /^\d+$/u.test(row[0]) &&
+  /^\d+$/u.test(row[1]) &&
+  /^\d+$/u.test(row[2]) &&
+  !row[3].startsWith('/') &&
+  !row[3].split('/').some((part: string) => part === '..' || part === '.' || part === '') &&
+  !row[3].includes('\0') &&
+  Buffer.byteLength(JSON.stringify(row)) <= ROW_BYTES;
+
+const checksum = (places: unknown, closed: unknown): string =>
+  createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex');
+
+/**
+ * `state/kernel/fence-departed.json`, the checkpoint: the departed history's immutable base. A field beside these four is
+ * ignored; the checksum must hold over the rows and the closed devices exactly as written. The reader takes the file by this
+ * schema, then turns each row into a place. The shard files and the dirty marker beside it are other forms, each guarded by
+ * its own checksum in this file, and are NOT in this record. The record is `kernel:fence-departed.json` in config/store-schemas.tsv.
+ */
+export const DepartedCheckpointSchema = z
+  .object({
+    format: z.literal(1),
+    places: z
+      .array(z.tuple([z.string(), z.string(), z.string(), z.string()]).refine(row => rowAccepted(row)))
+      .max(CHECKPOINT_LIMIT),
+    closed: z.array(z.string().regex(/^\d+$/u)).max(CHECKPOINT_LIMIT),
+    checksum: z.string(),
+  })
+  .refine(saved => saved.checksum === checksum(saved.places, saved.closed));
 
 const STOPPING = 'The daemon is stopping, so no private place is looked at any more.';
 
@@ -56,7 +92,6 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
   // For a person, never read back: the limit of a rebuilt list, on disk before the marker that proves it goes.
   const limitPath = join(folderPath, 'fence-departed.limit.txt');
   // The old bounded file remains an immutable base. Each changed identity overrides it in one bounded shard.
-  const checkpointLimit = 262_144;
   const maxBytes = 64 * 1024 * 1024;
   let known: Map<string, IndexedPlace> | undefined;
   const checkpointKeys = new Set<string>();
@@ -100,8 +135,6 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
       return false;
     }
   };
-  const checksum = (places: unknown, closed: unknown): string =>
-    createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex');
   const shardChecksum = (places: unknown, removed: unknown): string =>
     createHash('sha256').update(JSON.stringify({ places, removed })).digest('hex');
   const shardText = (page: ReadonlyMap<string, IndexedPlace | undefined>): string => {
@@ -117,19 +150,7 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
     return JSON.stringify({ format: 1, places: rows, closed, checksum: checksum(rows, closed) });
   };
   const placeOf = (row: unknown): IndexedPlace => {
-    if (
-      !Array.isArray(row) ||
-      row.length !== 4 ||
-      row.some(value => typeof value !== 'string') ||
-      !/^\d+$/u.test(row[0]) ||
-      !/^\d+$/u.test(row[1]) ||
-      !/^\d+$/u.test(row[2]) ||
-      row[3].startsWith('/') ||
-      row[3].split('/').some((part: string) => part === '..' || part === '.' || part === '') ||
-      row[3].includes('\0') ||
-      Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES
-    )
-      throw new Error();
+    if (!rowAccepted(row)) throw new Error();
     const device = BigInt(row[0]),
       inode = BigInt(row[1]),
       birthNs = BigInt(row[2]);
@@ -218,24 +239,13 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
     const saved = (await read(path, maxBytes).catch((error: unknown) => {
       if ((error as { code?: string }).code === 'ENOENT') return undefined;
       throw error;
-    })) as { format?: unknown; places?: unknown; closed?: unknown; checksum?: unknown } | undefined;
+    })) as unknown;
     if (saved !== undefined) {
-      if (
-        saved === null ||
-        saved.format !== 1 ||
-        !Array.isArray(saved.places) ||
-        saved.places.length > checkpointLimit ||
-        !Array.isArray(saved.closed) ||
-        saved.closed.length > checkpointLimit ||
-        saved.checksum !== checksum(saved.places, saved.closed)
-      )
-        throw new Error();
+      const parsed = DepartedCheckpointSchema.safeParse(saved);
+      if (!parsed.success) throw new Error();
       // Preserve old stronger refusals: keys already discarded by an earlier version cannot be reconstructed.
-      for (const value of saved.closed) {
-        if (typeof value !== 'string' || !/^\d+$/u.test(value)) throw new Error();
-        closed.add(BigInt(value));
-      }
-      for (const row of saved.places) {
+      for (const value of parsed.data.closed) closed.add(BigInt(value));
+      for (const row of parsed.data.places) {
         const place = placeOf(row);
         if (loaded.has(place.key)) throw new Error();
         loaded.set(place.key, place);
@@ -411,7 +421,7 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
         if (!observationsOnly && (await fs.identity(path)) === undefined) {
           // Bootstrap once in one bounded checkpoint; subsequent observations write only changed shards.
           const first = [...(known?.values() ?? [])];
-          const text = first.length <= checkpointLimit ? checkpoint(first) : '';
+          const text = first.length <= CHECKPOINT_LIMIT ? checkpoint(first) : '';
           // Only while no shard says anything: a shard overrides the checkpoint, so an older row there would win at the next start.
           if (corrupt.size === 0 && pages.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
             await write(path, text);
