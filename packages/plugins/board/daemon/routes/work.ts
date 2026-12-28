@@ -55,13 +55,13 @@ type WorkRoutes = {
     | 'POST /v1/board/tasks/:taskId/supersede']: RouteHandler;
 };
 
-const pathTaskId = (call: Parameters<RouteHandler>[0]): TaskId => {
+export const pathTaskId = (call: Parameters<RouteHandler>[0]): TaskId => {
   const parsed = parseTaskRef(pathParameter(call, 'taskId', 'task id'));
   if (!parsed.ok) throw new ApiError(400, 'the task id in the path is not usable', 'invalid');
   return parsed.value.id;
 };
 
-const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
+export const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
   const key = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
   return key === '' ? undefined : key;
 };

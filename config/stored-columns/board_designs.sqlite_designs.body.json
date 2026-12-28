@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "content": {
+      "additionalProperties": false,
+      "properties": {
+        "pages": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "exclusiveMinimum": 0,
+                "maximum": 102400,
+                "type": "integer"
+              },
+              "group": {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$",
+                "type": "string"
+              },
+              "sha": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "title": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["id", "title", "sha", "bytes"],
+            "type": "object"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        },
+        "pictures": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "exclusiveMinimum": 0,
+                "maximum": 4194304,
+                "type": "integer"
+              },
+              "path": {
+                "pattern": "^(?:[A-Za-z0-9_-][A-Za-z0-9._ -]{0,99}\\/){0,4}[A-Za-z0-9_-][A-Za-z0-9._ -]{0,99}$",
+                "type": "string"
+              },
+              "sha": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "type": {
+                "enum": ["png", "jpeg", "webp", "gif", "svg"],
+                "type": "string"
+              }
+            },
+            "required": ["path", "sha", "bytes", "type"],
+            "type": "object"
+          },
+          "maxItems": 200,
+          "type": "array"
+        }
+      },
+      "required": ["pages", "pictures"],
+      "type": "object"
+    },
+    "decisions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$",
+            "type": "string"
+          },
+          "words": {
+            "maxLength": 400,
+            "type": "string"
+          }
+        },
+        "required": ["page", "words"],
+        "type": "object"
+      },
+      "maxItems": 40,
+      "type": "array"
+    },
+    "reasons": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["code", "text"],
+        "type": "object"
+      },
+      "maxItems": 8,
+      "type": "array"
+    },
+    "words": {
+      "maxLength": 20000,
+      "type": "string"
+    }
+  },
+  "required": ["content", "reasons", "decisions"],
+  "type": "object"
+}
