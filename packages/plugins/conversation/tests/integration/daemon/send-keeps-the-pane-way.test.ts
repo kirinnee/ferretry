@@ -37,7 +37,10 @@ const settle = async (): Promise<void> => {
 
 class CarriedFerrets extends FakeFerrets {
   readonly typed: string[] = [];
-  readonly transcript: TranscriptEntry[] = [];
+  /** A talk that has begun: an empty one proves nothing, so a send missing from it would only be "not sure". */
+  readonly transcript: TranscriptEntry[] = [
+    { id: 'a-0', role: 'assistant', text: 'ready', at: '2026-12-28T08:00:00.000Z' as Instant },
+  ];
   readonly gone = new Set<string>();
   readonly unknown = new Set<string>();
 
