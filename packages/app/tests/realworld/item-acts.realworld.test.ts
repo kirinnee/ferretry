@@ -298,6 +298,13 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   await shot(desk, '7-task-beside');
   // The chat under it offers no Got it: that would put the item away with its yes unanswered.
   expect(await desk.getByRole('button', { name: 'Got it' }).count()).toBe(0);
+  // The task's own page asks for the same: its end first, then the yes.
+  const own = desk.locator('.fy-work-approve button');
+  expect([await own.textContent(), await own.isDisabled()]).toEqual([' Read to the end first', true]);
+  await desk.locator('[data-item-work="spec"] .fy-work-doc__end').scrollIntoViewIfNeeded();
+  await desk.getByRole('button', { name: 'Approve version 1' }).waitFor({ timeout: 10_000 });
+  expect(await own.isDisabled()).toBe(false);
+  await shot(desk, '7-task-beside-read');
   await desk.goto(itemUrl(item));
   // Words to the item: it rests at once on every window, and a yes is refused by the machine too.
   const read = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };

@@ -5,12 +5,14 @@
  * their lanes; an unknown or unreadable task is one sentence. Every name is invented.
  */
 
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { createElement, type FunctionComponent, type ReactElement } from 'react';
 import { ROUNDS_STOPS, specBytes, type TaskView } from '../../../contract/index.ts';
+import { END_SEEN_MS } from '../../../app/hooks/use-end-seen.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
@@ -19,11 +21,16 @@ import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import { APPROVE_SETTLE_MS } from '../../../app/views/spec-document.tsx';
 import manifest from '../../../manifest.ts';
 import { boardAnswer, boardTask, fakeEnvironment, fakePort, flush, PROJECT, servedBoard } from './board-support.ts';
-import { specState, specTask } from './work-detail-support.ts';
+import { specState, specTask, withoutSight } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
+let sightBack: () => void = () => undefined;
+beforeEach(() => {
+  sightBack = withoutSight();
+});
 afterEach(async () => {
+  sightBack();
   await view?.unmount();
   view = null;
   localStorage.clear();
@@ -156,6 +163,57 @@ describe('the spec tab', () => {
       interact,
     );
     expect(w.approvals).toEqual([{ id: 'F1', version: 2 }]);
+  });
+
+  it('the yes waits for the end of the text and says so, for each version anew', async () => {
+    const restore = rememberOwn(globalThis, 'IntersectionObserver');
+    const watching = new Set<(seen: boolean) => void>();
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = class {
+      private readonly tell: (seen: boolean) => void;
+      constructor(hear: (entries: readonly { readonly isIntersecting: boolean }[]) => void) {
+        this.tell = seen => hear([{ isIntersecting: seen }]);
+      }
+      observe(): void {
+        watching.add(this.tell);
+      }
+      disconnect(): void {
+        watching.delete(this.tell);
+      }
+    };
+    jest.useFakeTimers();
+    try {
+      const w = world([withSpec(2, V2)]);
+      const root = await show(w, { task: 'F1', kind: 'spec' });
+      const says = () => [approve(root)?.textContent?.trim(), approve(root)?.disabled];
+      const end = async (inSight: boolean) =>
+        await interact(async () => {
+          for (const tell of [...watching]) tell(inSight);
+          jest.advanceTimersByTime(END_SEEN_MS);
+          await flush();
+        });
+      expect(says()).toEqual(['Read to the end first', true]);
+      await interact(() => approve(root)?.click());
+      await end(false);
+      expect(says()).toEqual(['Read to the end first', true]);
+      await end(true);
+      expect(says()).toEqual(['Approve version 2', false]);
+      expect(w.approvals).toEqual([]);
+
+      w.tasks.set('F1', withSpec(3, V3));
+      w.state.current = specState({ version: 3 });
+      await changed(w, 'F1');
+      await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
+      await interact(async () => {
+        await flush();
+        jest.advanceTimersByTime(APPROVE_SETTLE_MS);
+      });
+      expect(says()).toEqual(['Read to the end first', true]);
+      await end(true);
+      expect(says()).toEqual(['Approve version 3', false]);
+    } finally {
+      jest.useRealTimers();
+      restore();
+    }
   });
 
   it('takes no press while the text does not stand on the page whole, and takes it once it does', async () => {
