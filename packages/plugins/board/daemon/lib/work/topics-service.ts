@@ -8,7 +8,7 @@
  * and a retried split finds the tasks already moved and moves nothing twice.
  */
 import type { AgendaRead, TopicRead } from '@ferretry/core-asks/contract/v2';
-import { askReference as ask } from '@ferretry/core-asks/contract/v2';
+import { askReference as ask, topicReference } from '@ferretry/core-asks/contract/v2';
 import {
   type BoardChangedEvent,
   type BoardProjectId,
@@ -20,6 +20,7 @@ import {
   type TopicTreeResponse,
   MAX_TOPIC_TASKS,
   formatTaskRef,
+  movedOnNote,
 } from '../../../contract/index.ts';
 import type { BoardCaller } from '../board/authority.ts';
 import { BoardError } from '../board/errors.ts';
@@ -122,10 +123,17 @@ export class TopicsService {
         if (current.work === undefined || was === undefined || topicAskOf(current) !== from.id)
           throw new BoardError('invalid', `${formatTaskRef(current)} is not a top task on ${ask(from.id)} any more`);
         const topic = { ferret: to.lead ?? was.ferret, id: to.id };
-        const next = withEvent(
+        const now = this.deps.clock.now();
+        // What the owner said on that topic before is no word for this task: from now on it counts (`putOnTopicAt`).
+        const put = withEvent(
           { ...current, work: { ...current.work, topic } },
+          { type: 'note', text: movedOnNote(topicReference(to.id)) },
+          { now, actor: { kind: 'daemon' } },
+        );
+        const next = withEvent(
+          put,
           { type: 'note', text: `moved from ${ask(from.id)} to ${ask(to.id)} (a split)` },
-          { now: this.deps.clock.now(), actor },
+          { now, actor },
         );
         return { task: next, result: true };
       });

@@ -11,7 +11,7 @@
  * | `released`         | undepended, or unblocked with `waives`           | `card_links` `undepended` rows       |
  * | `claimWaits`       | a SHIP wait the daemon wrote, no override        | `card_links` `depends` rows, `state` |
  * | `askedAt`          | the Board's line {@link askedAtNote}             | `card_links` `asked-at` row, `state_at` |
- * | `topicAt`          | the Board's line {@link putOnNote}               | `card_links` `topic-at` row, `state_at` |
+ * | `topicAt`          | its {@link putOnNote} or {@link movedOnNote}     | `card_links` `topic-at` row, `state_at` |
  *
  * A fact new since a release stands in `card_links`, never in the body: {@link CardFactsSchema} is strict, so the program before would refuse the
  * whole task, and it reads only the kinds of rows it knows.
@@ -32,6 +32,8 @@ export const askedAtNote = (at: string): string => `${ASKED_AT}${at}`;
 const PUT_ON = 'put on the topic ';
 /** The Board's line in the story of a task that was put on a topic at its triage. `topic`: as people read it (`#T12`). */
 export const putOnNote = (topic: string): string => `${PUT_ON}${topic} at its triage`;
+/** The same line for a task that was moved there from another topic. */
+export const movedOnNote = (topic: string): string => `${PUT_ON}${topic} by a move`;
 
 export const CardFactsSchema = z.strictObject({
   /** Whether the card's last refile to Unfiled was a person's or a ferret's: it stays where it was put. */
@@ -44,7 +46,7 @@ export const CardFactsSchema = z.strictObject({
   claimWaits: z.array(CardRefSchema).default([]),
   /** From when on what the owner writes to the ferret is about this work; absent: from the start. */
   askedAt: BoardInstantSchema.optional(),
-  /** When it was put on its topic, by its triage; absent: it was made there, or moved there otherwise. */
+  /** When it was put on its topic, by its triage or by a move; absent: it was made there. */
   topicAt: BoardInstantSchema.optional(),
 });
 export type CardFacts = z.infer<typeof CardFactsSchema>;
