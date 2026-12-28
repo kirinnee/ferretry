@@ -1,5 +1,11 @@
 import { ApiError } from '@ferretry/kernel/contract';
-import { type MailboxRefusal, SendDraftRefused, SendPending, SendRefused } from '../../contract/index.ts';
+import {
+  type MailboxRefusal,
+  SendDraftRefused,
+  SendPending,
+  SendRefused,
+  SendUnconfirmed,
+} from '../../contract/index.ts';
 import { SessionSendError } from './delivery/mounts/session-send.ts';
 
 /**
@@ -33,6 +39,9 @@ export const actRefusal = (error: unknown): MailboxRefusal => ({
 /** Today's session-layer refusals (`SendRefused` and its kinds), in the send route's taxonomy. */
 export const sendRefusal = (error: unknown): never => {
   if (error instanceof SendRefused) throw new SessionSendError('refused', error.message);
+  // A send that was typed and not proven is not a failure: every act on a send (a retry, Send it, Clear it) answers it as the first send does, 409 with the send's id.
+  if (error instanceof SendUnconfirmed)
+    throw new SessionSendError('unconfirmed', error.message, undefined, error.sendId);
   throw error;
 };
 

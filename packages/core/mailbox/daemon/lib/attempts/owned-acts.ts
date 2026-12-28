@@ -36,7 +36,7 @@ export class OwnedSendActs {
     reattempt: async (id, sendId, _options, ordinary, lane) =>
       await this.owned(id, sendId, lane, ordinary, async () => {
         throw new SendRefused(
-          `send ${sendId} is owned by its delivery attempt; an uncertain send needs a person's new-id Retry`,
+          "this message is owned by its delivery attempt; an uncertain send needs a person's new-id Retry",
         );
       }),
     cancel: async (id, sendId, ordinary, lane) =>
@@ -45,7 +45,7 @@ export class OwnedSendActs {
         if (row.fate === 'cancelled') return row;
         const last = entry === undefined ? undefined : lastAttempt(entry);
         if (row.fate === 'delivered' || last?.phase === 'proven')
-          throw new SendRefused(`send ${sendId} has already been received and cannot be taken back`);
+          throw new SendRefused('this message has already been received and cannot be taken back');
         const untouched =
           row.owner === 'mailbox' ||
           (checked && (entry === undefined || last?.phase === 'prepared' || last?.phase === 'refused'));
@@ -65,7 +65,7 @@ export class OwnedSendActs {
       }),
     submit: async (id, sendId, ordinary, lane) =>
       await this.owned(id, sendId, lane, ordinary, async () => {
-        throw new SendRefused(`send ${sendId} cannot be pressed through the pane; use Retry if it is unconfirmed`);
+        throw new SendRefused('this message cannot be pressed through the pane; use Retry if it is unconfirmed');
       }),
     resubmit: async (id, sendId, ordinary, lane) => await this.owned(id, sendId, lane, ordinary, async () => undefined),
     resubmitStuck: async (id, sendId, ordinary, lane) =>
