@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserCapture, CaptureFrameEvent } from './capture/index.ts';
+import { AckPacer } from './ack-pacer.ts';
 import { CastRearm } from './cast-rearm.ts';
 import { SharpSettle, type SharpSettlePorts } from './sharp-settle.ts';
 
@@ -14,6 +15,8 @@ interface Cast {
   readonly session: CDPSession;
   readonly listener: (event: CaptureFrameEvent) => void;
   readonly frames: SharpSettle<CaptureFrameEvent>;
+  /** Holds each frame's acknowledgement until the cast's pace is due. */
+  readonly acks: AckPacer;
 }
 interface ScreencastPorts {
   readonly now: () => number;
@@ -36,6 +39,8 @@ export class Screencasts {
   /** Pages somebody watches whose picture could not be started again: no cast, until an ask or a newer start brings one back. */
   private readonly lost = new Map<string, Page>();
   private readonly rearm: CastRearm;
+  /** The time between pictures each watched page's cast is paced to (the daemon says it); nothing until it does, and then every frame is acknowledged at once as before. */
+  private readonly paces = new Map<string, number>();
 
   constructor(private readonly ports: ScreencastPorts) {
     this.rearm = new CastRearm({
@@ -54,6 +59,13 @@ export class Screencasts {
   /** Somebody watches this page, whether or not its picture is running at the moment. */
   watched(id: string): boolean {
     return this.casts.has(id) || this.lost.has(id);
+  }
+
+  /** The time between pictures the cast of this page wants: Chrome is held to it, so what it renders, encodes and hands over follows the quickest viewer. */
+  setPace(id: string, castMs: number): void {
+    this.paces.set(id, castMs);
+    const cast = this.casts.get(id);
+    cast?.acks.changed();
   }
 
   touched(id: string): void {
@@ -105,6 +117,7 @@ export class Screencasts {
       alive,
       guarded: () => capture.paintsOwnPixels(page),
       scale: () => this.ports.viewport(id).scale ?? 1,
+      spacing: () => this.paces.get(id) ?? 0,
       native: async event => await capture.frame(page, String(event.data), event.metadata?.timestamp, event.receivedAt),
       take: async () => await capture.sharpFrame(page),
       send: (pixels, sharp, event) => {
@@ -127,11 +140,16 @@ export class Screencasts {
       withheld: () => this.rearm.withheld(page, id, epoch ?? 0),
       timers: this.ports.timers,
     });
+    const acks = new AckPacer({
+      now: this.ports.now,
+      timers: this.ports.timers,
+      send: sessionId => void session.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined),
+      castMs: () => this.paces.get(id) ?? 0,
+    });
     const listener = (event: CaptureFrameEvent) => {
       if (!alive()) return;
-      // Acknowledged once, on receipt: no Chrome ID survives in a held event or reaches a viewer.
-      if (typeof event.sessionId === 'number')
-        void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+      // Acknowledged once, when the cast's pace allows: no Chrome ID survives in a held event or reaches a viewer.
+      if (typeof event.sessionId === 'number') acks.arrived(event.sessionId);
       if (typeof event.data !== 'string') return;
       const hash = createHash('sha256').update(event.data).digest('hex');
       // The guarded path retains only a hash and metadata. Its native pixels can never be sent or retained by the scheduler.
@@ -149,7 +167,7 @@ export class Screencasts {
     // The tab can close (or a newer start win) while the cast is prepared: its stop() found nothing to stop, so nothing is registered.
     if (page.isClosed()) throw new Error('The page closed before its picture started.');
     if (this.epochs.get(id) !== epoch) return;
-    const cast: Cast = { page, session, listener, frames };
+    const cast: Cast = { page, session, listener, frames, acks };
     this.casts.set(id, cast);
     session.on('Page.screencastFrame', listener);
     try {
@@ -176,7 +194,9 @@ export class Screencasts {
     const cast = this.casts.get(id);
     this.casts.delete(id);
     cast?.frames.stop();
+    cast?.acks.end();
     if (left) {
+      this.paces.delete(id);
       const page = cast?.page ?? this.lost.get(id);
       const starting = this.starting.get(id);
       if (starting !== undefined) starting.left = true;
