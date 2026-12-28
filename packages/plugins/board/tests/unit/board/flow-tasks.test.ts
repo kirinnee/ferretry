@@ -124,6 +124,7 @@ describe('a Discovery that a ferret says it is through with', () => {
 
     should(told).be.empty();
     should(stored(ports).history.map(event => event.type)).containEql('note');
+    should(stored(ports).work.stage).equal('done');
   });
 });
 
