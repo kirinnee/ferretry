@@ -1,0 +1,13 @@
+#!/bin/sh
+# A made-up claude: the repository's own stand-in screen, with a program beside it that eats memory while /tmp/eat is there.
+case " $* " in *" --session-id "* | *" --resume "*)
+  echo "$(date +%s) $*" | cut -c1-80 >>/tmp/claude-starts
+  (while :; do
+    if [ -e /tmp/eat ]; then
+      perl -e 'my @k; while(-e "/tmp/eat"){ my $p=fork; if(!$p){ my $x="d"x(70<<20); while(-e "/tmp/eat"){ select undef,undef,undef,0.5 } exit } push @k,$p; select undef,undef,undef,0.15; while((my $w=waitpid(-1,1))>0){} }'
+    fi
+    sleep 1
+  done) </dev/null >/dev/null 2>&1 &
+  if [ -e /tmp/eat-self ]; then rm -f /tmp/eat-self; sleep 8; exec perl -e 'my @x; while(1){ push @x,"d"x(64<<20); select undef,undef,undef,0.05 }'; fi ;;
+esac
+exec /tmp/walk/fake-claude-tui.sh "$@"
