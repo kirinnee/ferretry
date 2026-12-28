@@ -48,6 +48,7 @@ import { clip } from './signal-done.ts';
 import { doneButAtWork } from '../work/finish-line.ts';
 import { roundStartLine, standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
 import { type CourseRead, courseUnreadWords } from '../work/course.ts';
+import type { StillTiny } from '../work/outgrown-service.ts';
 import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
@@ -98,6 +99,11 @@ export interface FerretTasksPorts {
   readonly bin: string;
   /** Says something to a ferret as the board (Conversation, when it is on); `key` makes a resend one message. Absent: it is only logged. */
   readonly tell?: (ferret: string, message: string, key: string, about?: AlertAbout) => Promise<void>;
+  /** The one question to a tiny task that grew, for the ferret that is about to say done; `say` it once that is noted. Absent: nobody asks. */
+  readonly outgrown?: {
+    atDone(ferret: string): Promise<StillTiny | undefined>;
+    say(question: StillTiny): Promise<void>;
+  };
   /** Whether the ferret only answered a question of the owner's (`held-ready.ts`). Absent: nobody looks. */
   readonly plainAnswer?: (ferret: string) => Promise<boolean>;
   /** Whether Loops is on: the way on after a plan names rounds only then. Absent: on. */
@@ -688,14 +694,18 @@ export class FerretTasks {
   async signalled(ferret: string, message: string | undefined): Promise<SignalDoneOutcome | null> {
     // A question was answered, and the ferret says that it is through: nothing was worked on, so there is nothing to triage.
     if ((await this.ports.plainAnswer?.(ferret)) === true) return null;
+    const question = await this.ports.outgrown?.atDone(ferret);
     let outcome: SignalDoneOutcome | null;
     try {
-      outcome = await this.ports.board.signalDone(ferret, message);
+      outcome = await this.ports.board.signalDone(ferret, message, question !== undefined);
     } catch (error) {
       this.ports.diagnostics.warn(`could not record ${ferret}'s done on its task: ${said(error)}`);
+      // Its line stands in the story already, so nobody asks a second time.
+      if (question !== undefined) await this.ports.outgrown?.say(question);
       return null;
     }
-    if (outcome !== null) {
+    if (question !== undefined) await this.ports.outgrown?.say(question);
+    else if (outcome !== null) {
       await this.stillUnanswered(ferret, outcome.task);
       await this.stillNew(ferret, outcome.task);
       await this.stillUnreviewed(ferret, outcome.task);

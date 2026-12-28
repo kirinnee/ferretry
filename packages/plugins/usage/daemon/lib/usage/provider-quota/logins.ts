@@ -1,4 +1,5 @@
 import type { LoginList, ProviderPresetCatalog } from '../../../../contract/index.ts';
+import { loginAddressHosts, makerHostsOf, plainValuesOf } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaLogin } from './plan.ts';
 
 /**
@@ -32,6 +33,12 @@ export function providerQuotaLogins(list: LoginList, presets: ProviderPresetCata
           ? {}
           : { codexBaseUrl: environment.codexProvider.baseUrl }),
         builtIn: preset?.origin === 'built-in',
+        makerHosts: makerHostsOf(
+          preset?.detect?.hosts ?? [],
+          (preset?.variables ?? []).map(variable => variable.value),
+          plainValuesOf(environment.variables),
+        ),
+        addresses: loginAddressHosts(environment.variables, environment.codexProvider?.baseUrl),
         unverified: (preset?.unverified.length ?? 0) > 0,
         agent: login.id,
         ...(login.disabled === undefined ? {} : { disabled: true as const }),
