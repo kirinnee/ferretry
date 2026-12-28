@@ -15,20 +15,29 @@ describe('the names a browser keeps a choice under are a list that only grows', 
       "const d = 'fy:app:trail';",
       'const e = localKey(owner, name, key);',
       'const f = localKey(props.owner, name);',
-      "const g = 'fy-carrier-preference-v1'; const h = 'fy.start.v1:'; const i = 'fy-a2m__cap'; const j = 'fy-quiet'; const k = 'fy-board-view-v1.ts';",
+      "const k = 'fy-board-view-v1'; const cls = 'fy-a2m__cap'; const tag = 'fy-quiet';",
+      "localStorage.setItem('fy.start.v1', x); localStorage.getItem(CARRIER); localStorage.getItem(`${NUDGE}${id}`); sessionStorage.removeItem('fy-theme-v1:');",
+      "const db = databaseName('access'); const dbw = databaseName(who);",
     ].join('\n');
-    expect(keysOf('x.ts', text).sort()).toEqual([
+    const global = new Map([
+      ['CARRIER', new Set(['fy-carrier-preference-v1'])],
+      ['NUDGE', new Set(['fy-passkey-nudge-dismissed-v1'])],
+    ]);
+    expect(keysOf('x.ts', text, global).sort()).toEqual([
+      'fy-carrier-preference-v1',
+      'fy-passkey-nudge-dismissed-v1',
+      'fy-theme-v1',
+      'fy.start.v1',
       'fy:?:? (x.ts)',
       'fy:app:theme',
       'fy:app:trail',
       'fy:board:item-work-index',
       'fy:usage:pack-how',
-      'fy-carrier-preference-v1',
-      'fy.start.v1',
+      'idb:fy-? (x.ts)',
+      'idb:fy-access',
     ]);
-    // an unversioned text counts in a .ts that touches a browser store, never in a .tsx
-    expect(keysOf('x.ts', "localStorage.getItem('fy-machine-rtt')")).toEqual(['fy-machine-rtt']);
-    expect(keysOf('x.tsx', "localStorage.getItem('fy-machine-rtt')")).toEqual([]);
+    // a text that only looks like a name (a CSS class, a tag) is not one: it is not handed to a store
+    expect(keysOf('x.tsx', "const cls = 'fy-machine-rtt'")).toEqual([]);
   });
 
   test('a name gone with no line is red; a line that says where it went makes it green; a line with no sentence is red', () => {

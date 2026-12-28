@@ -9,8 +9,9 @@
  * the list is compared with the one of the base of the change (\`FY_CHECK_BASE\`, else \`origin/rebuild/5.0-after\`; a missing named base is
  * red; at the list's first landing its first commit stands in), and \`--write\` only grows it.
  *
- * Two spellings are read: the new \`fy:<owner>:<name>\` and the OLDER \`fy-…\` / \`fy.…\` texts (\`fy-carrier-preference-v1\`, \`fy.start.v1\`): a versioned
- * text anywhere in the program, an unversioned one only in a .ts file that touches a browser store. A CSS class in a .tsx is not a name.
+ * Three spellings are read: the new \`fy:<owner>:<name>\`, IndexedDB names from \`databaseName('<owner>')\` (\`idb:fy-<owner>\`: a new name means every phone and
+ * browser starts empty, access first), and the OLDER \`fy-…\` / \`fy.…\` names handed to getItem / setItem / removeItem by a quoted text or a
+ * constant (of any file). No list of exceptions: a CSS class is never handed to a store.
  *
  * Not seen, said openly: a name put together at run time (the owner or the name is not a quoted text or a constant of the same file: it is
  * listed as \`fy:?:?\` with its file, so a NEW dynamic one is still a new line), what is stored under a name (a changed form of the value
@@ -35,28 +36,59 @@ export interface Removed {
 }
 
 /** The names a source text keeps: `localKey(owner, 'name'…)` calls and whole `'fy:owner:name'` texts. */
-export const keysOf = (file: string, text: string): readonly string[] => {
+/** The `const NAME = 'fy…'` texts of the whole program: a name handed to the store by a constant that lies in another file. */
+export const constantsOf = (texts: ReadonlyMap<string, string>): ReadonlyMap<string, ReadonlySet<string>> => {
+  const found = new Map<string, Set<string>>();
+  for (const text of texts.values())
+    for (const match of text.matchAll(
+      /\b(?:const|let)\s+([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*['"`](fy[-.][^'"`]*)['"`]/gu,
+    )) {
+      const name = match[1] ?? '';
+      found.set(name, (found.get(name) ?? new Set<string>()).add((match[2] ?? '').replace(/:$/u, '')));
+    }
+  return found;
+};
+
+/**
+ * The names a source text keeps: `localKey(owner, 'name'…)` calls, whole `'fy:owner:name'` texts, `databaseName('owner')` calls (IndexedDB:
+ * `idb:fy-<owner>`, where a new name means every browser starts empty) and the OLDER `fy-…` / `fy.…` names, found by what is HANDED to
+ * `getItem` / `setItem` / `removeItem` (a quoted text, or a constant, in this file or any other): never by every text that begins with fy-.
+ */
+export const keysOf = (
+  file: string,
+  text: string,
+  global: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+): readonly string[] => {
   const consts = new Map<string, string>();
   for (const match of text.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*['"]([a-z][a-z0-9-]*)['"]/gu))
     consts.set(match[1] ?? '', match[2] ?? '');
+  const ownerOf = (raw: string): string | undefined =>
+    /^['"]([a-z][a-z0-9-]*)['"]$/u.exec(raw)?.[1] ?? (raw === 'APP_OWNER' ? 'app' : consts.get(raw));
   const found = new Set<string>();
   for (const match of text.matchAll(/\blocalKey\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*[,)]/gu)) {
     const rawOwner = match[1] ?? '';
     const rawName = match[2] ?? '';
     if (rawOwner.includes(':') || rawName.includes(':')) continue; // the definition's own typed parameters, not a call
-    const owner =
-      /^['"]([a-z][a-z0-9-]*)['"]$/u.exec(rawOwner)?.[1] ?? (rawOwner === 'APP_OWNER' ? 'app' : consts.get(rawOwner));
+    const owner = ownerOf(rawOwner);
     const name = /^['"]([a-z][a-z0-9-]*)['"]$/u.exec(rawName)?.[1];
     found.add(owner !== undefined && name !== undefined ? `fy:${owner}:${name}` : `fy:?:? (${file})`);
   }
+  for (const match of text.matchAll(/\bdatabaseName\(\s*([^()]*?)\s*\)/gu)) {
+    const raw = match[1] ?? '';
+    if (raw.includes(':')) continue; // the definition's typed parameter
+    const owner = ownerOf(raw);
+    found.add(owner === undefined ? `idb:fy-? (${file})` : `idb:fy-${owner}`);
+  }
   for (const match of text.matchAll(/['"]((?:fy:[a-z][a-z0-9-]*:[a-z][a-z0-9-]*))['"]/gu)) found.add(match[1] ?? '');
-  // The OLDER spelling the app still keeps many choices under: `fy-carrier-preference-v1`, `fy.start.v1`. A versioned text is a storage
-  // name by its own convention; an unversioned `fy-…` text counts only in a .ts file that touches a browser store (a CSS class in a .tsx does not).
-  const touchesStore = /\b(?:getItem|setItem|removeItem|localStorage|sessionStorage|indexedDB)\b/u.test(text);
-  for (const match of text.matchAll(/['"`](fy[-.][a-z0-9][a-z0-9.:_-]*)['"`]/gu)) {
-    const name = (match[1] ?? '').replace(/:$/u, '');
-    if (name.includes('__') || /\.(?:ts|tsx|css|json|js)$/u.test(name)) continue;
-    if (/[-.:]v\d+$/u.test(name) || (file.endsWith('.ts') && touchesStore)) found.add(name);
+  for (const match of text.matchAll(/\.(?:getItem|setItem|removeItem)\(\s*([^,)\n]+)/gu)) {
+    const arg = (match[1] ?? '').trim();
+    const quoted = /^['"`](fy[-.][^'"`$]*)['"`]$/u.exec(arg)?.[1];
+    if (quoted !== undefined) found.add(quoted.replace(/:$/u, ''));
+    else {
+      // a constant, or a template that starts with one (`${PREFIX}${daemon}`: the prefix is the name)
+      const id = /^`\$\{([A-Za-z_]\w*)\}/u.exec(arg)?.[1] ?? arg;
+      for (const name of global.get(id) ?? []) found.add(name);
+    }
   }
   return [...found];
 };
@@ -143,11 +175,11 @@ export const currentKeys = (root: string): readonly string[] => {
   const files = run(['ls-files', '--', 'packages/**/*.ts', 'packages/**/*.tsx'])
     .split('\n')
     .filter(file => file !== '' && !/(^|\/)tests\/|\.test\.|\/generated\//u.test(file));
+  const texts = new Map<string, string>();
+  for (const file of files) if (existsSync(join(root, file))) texts.set(file, readFileSync(join(root, file), 'utf8'));
+  const global = constantsOf(texts);
   const keys = new Set<string>();
-  for (const file of files) {
-    const path = join(root, file);
-    if (existsSync(path)) for (const key of keysOf(file, readFileSync(path, 'utf8'))) keys.add(key);
-  }
+  for (const [file, text] of texts) for (const key of keysOf(file, text, global)) keys.add(key);
   return [...keys];
 };
 
