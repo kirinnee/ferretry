@@ -13,16 +13,18 @@ import { buildVerbTable, resolveVerb } from '../../src/lib/verbs.ts';
  */
 const ROOT = path.resolve(import.meta.dir, '../../../..');
 const table = buildVerbTable(registry);
-const declared = (words: readonly string[]): boolean =>
-  table.entries.some(entry => entry.alias === undefined && entry.words.join(' ') === words.join(' '));
+const lines = new Set(table.entries.filter(entry => entry.alias === undefined).map(entry => entry.words.join(' ')));
+const declared = (words: readonly string[]): boolean => lines.has(words.join(' '));
 
+/** Never walked: what is installed or built, and the rows themselves, which name old words on purpose. */
+const SKIPPED = new Set(['node_modules', 'tests', 'generated', 'dist', 'fixtures', '.git']);
 const filesOf = (folder: string, wanted: RegExp): readonly string[] =>
   existsSync(path.join(ROOT, folder))
-    ? readdirSync(path.join(ROOT, folder), { recursive: true, encoding: 'utf8' })
-        .filter(
-          file => wanted.test(file) && !/(?:^|\/)(?:node_modules|tests|generated|dist|fixtures)\/|\.test\./u.test(file),
-        )
-        .map(file => path.join(folder, file))
+    ? readdirSync(path.join(ROOT, folder), { withFileTypes: true }).flatMap(entry => {
+        const file = path.join(folder, entry.name);
+        if (entry.isDirectory()) return SKIPPED.has(entry.name) ? [] : filesOf(file, wanted);
+        return entry.isFile() && wanted.test(file) && !/\.test\./u.test(file) ? [file] : [];
+      })
     : [];
 const packages = ['packages/app', 'packages/cli', 'packages/std', 'packages/core', 'packages/plugins'];
 
@@ -31,7 +33,7 @@ const LIVING = [
   'README.md',
   'INSTALLATION.md',
   'CLAUDE.md',
-  ...filesOf('docs', /^(?!design\/|rebuild\/|release-notes\/).*\.md$/u),
+  ...filesOf('docs', /^docs\/(?!design\/|rebuild\/|release-notes\/).*\.md$/u),
   ...filesOf('.claude/skills', /\.md$/u),
   ...packages.flatMap(each => filesOf(each, /\.(?:tsx?|md)$/u)),
   // The lists of the gone words, and the notes of a move that name both, are the place for them.
