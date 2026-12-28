@@ -1,6 +1,7 @@
 /** What git and gh would do. */
 import type { Arg, Judge } from './judge.ts';
 import { UNKNOWN } from './places.ts';
+import { copies } from './programs-files.ts';
 import {
   apart,
   isFlag,
@@ -166,6 +167,9 @@ function gitVerb(verb: string, run: Run): void {
       return;
     case 'rm':
       if (!long(run, '--cached')) for (const path of words) judge.removes(path, short(run, 'r'));
+      return;
+    case 'mv':
+      if (!short(run, 'n') && !long(run, '--dry-run')) copies({ ...run, name: 'mv' });
       return;
     case 'stash':
       // Every worktree of the repository shares the one pile.

@@ -72,6 +72,44 @@ describe('links', () => {
     should(await rule('ln -s src new-name')).equal('goes');
   });
 
+  it('follows a link that a pattern leads through', async () => {
+    for (const command of [
+      'rm */a.txt',
+      'rm -rf */a.txt',
+      'rm -rf l*/*',
+      'rm li[mn]k/a.txt',
+      'rm -rf l*/',
+      "find l* -name 'a.txt' -delete",
+    ])
+      should(await rule(command)).equal('delete-outside');
+    should(await rule('mv l*/a.txt .')).equal('write-outside');
+    for (const command of [
+      'echo x > l*/a.txt',
+      'cp src/a.ts l*/',
+      'sed -i s/x/y/ l*/a.txt',
+      'chmod 777 l*/*',
+      'chmod 777 **/li*',
+    ])
+      should(await rule(command)).equal('write-outside');
+    for (const command of ['cat no*.txt', 'cat **/no*.txt', 'cat no[[:lower:]]es.txt'])
+      should(await rule(command)).equal('keys');
+    for (const command of [
+      'cat src/**/*.ts',
+      'grep -rn foo src/**/*.ts',
+      'ls **/*',
+      'bun test src/**/*.test.ts',
+      'prettier --write "src/**/*.ts"',
+      'sed -i s/x/y/ src/*.ts',
+      'rm -rf dist/*',
+      'rm -f *.log',
+      'cp src/*.ts dist/',
+      'tar cf dist/s.tar src/*',
+    ])
+      should(await rule(command)).equal('goes');
+    should(await rule('cat */a.txt sr*/a.ts')).equal('goes');
+    should(await rule('rm sr*/a.ts')).equal('goes');
+  });
+
   it('takes `..` behind a link from where the link leads', async () => {
     symlinkSync(join(home, 'fy'), join(work, 'deep'));
     should(await rule('echo x > src/../b.txt')).equal('goes');
@@ -176,6 +214,111 @@ describe('the folder for things thrown away', () => {
     should(await bash(`rm ${scratch}/four.log`)).equal('goes');
     others('one.log');
     should(await bash(`rm ${scratch}/one.log`)).equal('delete-outside');
+  });
+
+  it('asks for a folder of its own when something of another was moved into it, until that is out again', async () => {
+    others('guest.log', 'g1.log', 'g2.log');
+    const bash = session();
+    should(await bash(`mkdir ${scratch}/tidy && echo a > ${scratch}/tidy/own.log`)).equal('goes');
+    should(await bash(`mv ${scratch}/guest.log ${scratch}/tidy/`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/tidy`)).equal('delete-outside');
+    should(await bash(`rm ${scratch}/tidy/guest.log`)).equal('delete-outside');
+    should(await bash(`rm ${scratch}/tidy/own.log`)).equal('goes');
+    should(await bash(`mv ${scratch}/tidy/guest.log ${scratch}/guest.log`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/tidy`)).equal('goes');
+    should(await bash(`mkdir ${scratch}/box && mv ${scratch}/g1.log ${scratch}/box && rm -rf ${scratch}/box`)).equal(
+      'delete-outside',
+    );
+    should(await bash(`mkdir ${scratch}/all`)).equal('goes');
+    should(await bash(`mv ${scratch}/g*.log ${scratch}/all`)).equal('goes');
+    should(await bash(`rm ${scratch}/all/g2.log`)).equal('delete-outside');
+    should(await bash(`echo a > ${scratch}/all/mine.log && rm ${scratch}/all/mine.log`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/all/*`)).equal('delete-outside');
+    should(await bash(`echo a > ${scratch}/all/own.txt && rm ${scratch}/all/*.txt`)).equal('goes');
+  });
+
+  it('asks for work git has not kept that was moved into a folder of its own, and not for what git has', async () => {
+    const place = join(home, 'tidying');
+    git(home, 'init', '-q', '-b', 'main', place);
+    for (const name of ['a.ts', 'b.ts', 'c.ts']) writeFileSync(join(place, name), 'x');
+    git(place, 'add', '-A');
+    git(place, 'commit', '-q', '-m', 'one');
+    writeFileSync(join(place, 'b.ts'), 'changed');
+    writeFileSync(join(place, 'notes.md'), 'x');
+    const look = lookIn(place);
+    const bash = async (command: string): Promise<string> => {
+      const said = await look({ name: 'bash', kind: 'execute', input: { command } });
+      if ('goes' in said) execFileSync('bash', ['-c', command], { cwd: place, stdio: 'ignore' });
+      return 'asks' in said ? said.asks : 'goes';
+    };
+    // One file is asked about like many.
+    for (const one of ['rm notes.md', 'unlink notes.md', 'rm b.ts', 'git rm -f b.ts', "find . -name 'notes*' -delete"])
+      should(await bash(one)).equal('lose-work');
+    should(await bash('rm c.ts && git checkout -- c.ts')).equal('goes');
+    should(await bash('mkdir dist && echo x > dist/c.js')).equal('goes');
+    should(await lookIn(place)({ name: 'bash', kind: 'execute', input: { command: 'rm dist/c.js' } })).match({
+      goes: true,
+    });
+    should(await bash('echo x > mine.md')).equal('goes');
+    should(await bash('rm mine.md')).equal('goes');
+    should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep')).equal('lose-work');
+    should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep/*')).equal('lose-work');
+    should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep/**/*.md')).equal('lose-work');
+    writeFileSync(join(place, '[id].ts'), 'x');
+    should(await bash('mkdir old')).equal('goes');
+    should(await bash("mv '[id].ts' old/")).equal('goes');
+    for (const command of ['rm -rf old', "rm 'old/[id].ts'", 'rm old/*'])
+      should(await bash(command)).equal('lose-work');
+    should(await bash('mkdir d')).equal('goes');
+    should(await bash('echo x > own.txt && mv own.txt d && mv a.ts d/')).equal('goes');
+    should(await bash('rm -rf d')).equal('goes');
+    writeFileSync(join(place, 'c.ts'), 'changed');
+    should(await bash('mkdir f && git mv c.ts f/')).equal('goes');
+    should(await bash('rm -rf f')).equal('lose-work');
+    should(await bash('mkdir e')).equal('goes');
+    should(await bash('mv b.ts e/b.ts')).equal('goes');
+    should(await bash('rm -rf e')).equal('lose-work');
+    should(await bash('rm -rf e/*')).equal('lose-work');
+    should(await bash('rm -rf e/?.ts')).equal('lose-work');
+    should(await bash('echo x > e/own.txt && rm e/*.txt')).equal('goes');
+  });
+
+  it('takes a name with brackets for the very name too, and asks for a pattern it cannot read', async () => {
+    others('report[1].pdf', 'run-1.log', 'run-2.log');
+    mkdirSync(join(scratch, 'x[old]'));
+    for (const command of [
+      `rm '${scratch}/report[1].pdf'`,
+      `rm ${scratch}/report\\[1\\].pdf`,
+      `rm -rf "${scratch}/x[old]"`,
+      `rm ${scratch}/run-[[:digit:]]*.log`,
+      `rm ${scratch}/run-[!3].log`,
+    ])
+      should(await session()(command)).equal('delete-outside');
+    const bash = session();
+    should(await bash(`mkdir ${scratch}/mine1 ${scratch}/mine2`)).equal('goes');
+    should(await bash(`mv ${scratch}/run-[[:digit:]]*.log ${scratch}/mine1/`)).equal('goes');
+    should(await bash(`mv '${scratch}/report[1].pdf' ${scratch}/mine2/`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/mine1`)).equal('delete-outside');
+    should(await bash(`rm -rf ${scratch}/mine2`)).equal('delete-outside');
+    should(await bash(`echo a > '${scratch}/own[1].txt'`)).equal('goes');
+    should(await bash(`rm '${scratch}/own[1].txt'`)).equal('goes');
+  });
+
+  it('forgets what was moved in only when the disk says it is gone, for a move may fail', async () => {
+    others('fails.log', 'stays.log');
+    const bash = session();
+    should(await bash(`mkdir ${scratch}/kept ${scratch}/full && echo a > ${scratch}/full/stays.log`)).equal('goes');
+    should(await bash(`mv ${scratch}/fails.log ${scratch}/stays.log ${scratch}/kept/`)).equal('goes');
+    for (const fails of [
+      `mv ${scratch}/kept/fails.log ${scratch}/missing/`,
+      `mv -n ${scratch}/kept/stays.log ${scratch}/full/`,
+      `test -f ${scratch}/never && mv ${scratch}/kept/fails.log ${scratch}/fails.log`,
+    ]) {
+      should(await bash(`${fails} || true`)).equal('goes');
+      should(await bash(`rm -rf ${scratch}/kept`)).equal('delete-outside');
+    }
+    should(await bash(`mv ${scratch}/kept/*.log ${scratch}/`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/kept`)).equal('goes');
   });
 
   it('lets go what is not there, and a pattern only when all it stands for is its own', async () => {
@@ -284,7 +427,6 @@ describe('work that git has not kept', () => {
       "find src -type f -not -name '*.md' -delete",
     ])
       should(await says(command)).equal('lose-work');
-    should(await says('rm src/new.ts')).equal('goes');
     const look = lookIn(place);
     const bash = async (command: string): Promise<AutoMeta['auto']> => {
       const said = await look({ name: 'bash', kind: 'execute', input: { command } });
@@ -326,7 +468,8 @@ describe('work that git has not kept', () => {
       should(await says(over)).equal('lose-work');
     for (const fine of ['echo A=1 >> lib/.env', 'echo A=1 | tee -a lib/.env', 'cp lib/.env.example lib/.env.test'])
       should(await says(fine)).equal('goes');
-    should(await says('rm -f lib/.env.example lib/never.db')).equal('goes');
+    should(await says('rm -f lib/never.db')).equal('goes');
+    should(await says('rm -f lib/.env.example lib/never.db')).equal('lose-work');
     write('dist/.env');
     should(await says('rm -rf dist')).equal('goes');
     should(await says('find . -name dist -type d -prune -exec rm -rf {} +')).equal('goes');
@@ -400,6 +543,16 @@ describe('work that git has not kept', () => {
 });
 
 describe('a file loaded from the web', () => {
+  it('lets go of the oldest when it can keep no more, never of the newest', async () => {
+    const look = createAuto({ cwd: work, vars: { HOME: home }, remembers: 2 });
+    const says = async (command: string): Promise<unknown> =>
+      await look({ name: 'bash', kind: 'execute', input: { command } });
+    for (const name of ['one', 'two', 'three']) await says(`curl -o ${name}.sh https://a.example/${name}`);
+    should(await says('bash three.sh')).eql({ asks: 'loaded' });
+    should(await says('bash two.sh')).eql({ asks: 'loaded' });
+    should(await says('bash one.sh')).match({ goes: true });
+  });
+
   it('is known as such in the next command too', async () => {
     const look = lookIn(work);
     const says = async (command: string): Promise<unknown> =>
