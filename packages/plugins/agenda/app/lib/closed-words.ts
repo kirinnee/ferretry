@@ -11,6 +11,11 @@ const BY_REASON: Readonly<Record<string, string>> = {
   dismissed: 'Dismissed',
 };
 
+/** The line an open page draws for an item that closed: its closer's own sentence when it wrote one, else the word for its reason. */
+export const closedLine = (
+  ask: Parameters<typeof closedWord>[0] & { readonly closeNote?: string | undefined },
+): string => (ask.closeNote === undefined || ask.closeNote.trim() === '' ? closedWord(ask) : ask.closeNote.trim());
+
 export const closedWord = (ask: {
   readonly state: string;
   readonly type?: string | undefined;

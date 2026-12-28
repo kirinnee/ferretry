@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { closedWord } from '../../../app/lib/closed-words.ts';
+import { closedLine, closedWord } from '../../../app/lib/closed-words.ts';
 
 describe('closedWord', () => {
   it('says Acknowledged for a notice the owner read, Answered for everything else he answered', () => {
@@ -20,5 +20,17 @@ describe('closedWord', () => {
     expect(closedWord({ state: 'dismissed', closeReason: 'withdrawn' })).toBe('Closed');
     expect(closedWord({ state: 'answered' })).toBe('Answered');
     expect(closedWord({ state: 'dismissed' })).toBe('Closed');
+  });
+});
+
+describe('closedLine', () => {
+  it('says the closer’s own sentence when it wrote one, else the word for the reason as before', () => {
+    const closed = { state: 'dismissed', closeReason: 'superseded' } as const;
+    expect(closedLine({ ...closed, closeNote: '  This watch changed, so a new item asks.  ' })).toBe(
+      'This watch changed, so a new item asks.',
+    );
+    expect(closedLine(closed)).toBe('Closed');
+    expect(closedLine({ ...closed, closeNote: '   ' })).toBe('Closed');
+    expect(closedLine({ state: 'dismissed', closeReason: 'approved', closeNote: 'Shipped.' })).toBe('Shipped.');
   });
 });

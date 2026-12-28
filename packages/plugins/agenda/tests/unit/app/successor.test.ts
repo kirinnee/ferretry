@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'bun:test';
+import { successorOf } from '../../../app/lib/successor.ts';
+import { row } from '../../support/app/ask-world.ts';
+
+const watch = (n: number, over = {}) =>
+  row(n, { raiser: 'loops', about: { kind: 'task', ref: 'F12' }, from: undefined, ...over });
+
+describe('the new item an item gave way to', () => {
+  const old = { ...watch(1, { state: 'dismissed' }), closeReason: 'superseded' } as const;
+
+  it('is the newest open item of the same raiser about the same thing', () => {
+    const rows = [watch(2), watch(3), watch(4, { raiser: 'board' }), watch(5, { about: { kind: 'task', ref: 'F99' } })];
+    expect(successorOf(rows, old)?.id).toBe('A3');
+  });
+
+  it('is nothing when no such item is open, or for an item that closed another way, or one still open', () => {
+    expect(successorOf([watch(2, { state: 'dismissed' })], old)).toBeUndefined();
+    expect(successorOf([watch(2)], { ...old, closeReason: 'withdrawn' })).toBeUndefined();
+    expect(successorOf([watch(2)], watch(1))).toBeUndefined();
+    expect(successorOf([watch(2)], undefined)).toBeUndefined();
+    expect(successorOf([watch(2)], { ...old, raiser: undefined })).toBeUndefined();
+  });
+
+  it('never is the closed item itself', () => {
+    expect(successorOf([watch(1)], old)).toBeUndefined();
+  });
+});

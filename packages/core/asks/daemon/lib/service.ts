@@ -1940,7 +1940,13 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     if (row === undefined) return undefined;
-    const full = toFull(row, this.#deps.clock.now());
+    const head = toFull(row, this.#deps.clock.now());
+    // The words its closer wrote with the reason: a page says them beside "Closed". Warden's own asks keep theirs to themselves.
+    const note =
+      row.close_reason === null || row.raiser === WARDEN_RAISER
+        ? undefined
+        : (await this.closeNotes([row.id])).get(row.id);
+    const full = note === undefined ? head : { ...head, closeNote: note.slice(0, 2_048) };
     if (row.state !== 'answered') return full;
     const delivery = await this.#deliveryLine(row.id);
     return delivery === undefined ? full : { ...full, delivery };

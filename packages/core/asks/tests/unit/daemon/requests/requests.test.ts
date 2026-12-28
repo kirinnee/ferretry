@@ -430,6 +430,8 @@ describe('expiry', () => {
       r.tick = 0;
       const notes = await r.rig.service().closeNotes([Number(made.id.slice(1))]);
       expect(JSON.stringify([...notes])).toContain('expired: park was used');
+      // The one ask read as a whole carries the same words, for a page to say beside "Closed".
+      expect((await r.rig.service().show(made.id))?.closeNote).toContain('expired: park was used');
       r.at -= minutes(11);
     });
 
