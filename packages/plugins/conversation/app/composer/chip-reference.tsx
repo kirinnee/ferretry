@@ -47,7 +47,8 @@ export function ChipReference({
       {cut && end !== '' ? (
         <span
           aria-hidden="true"
-          className="mono pointer-events-none absolute inset-y-0 right-0 flex max-w-full items-center overflow-hidden whitespace-nowrap bg-surface-2 group-has-[a]:text-accent"
+          // The type of the link beside it. Where even the end is too long for the chip, its own front goes (`justify-end`), never the lines.
+          className="mono pointer-events-none absolute inset-y-0 right-0 flex max-w-full items-center justify-end overflow-hidden whitespace-nowrap bg-surface-2 text-fg [font-size:var(--md-font-size)] group-has-[a]:text-accent group-has-[a]:[text-decoration:var(--md-link-decoration)] group-has-[a]:underline-offset-2"
           data-chip-end=""
         >
           …{end}
