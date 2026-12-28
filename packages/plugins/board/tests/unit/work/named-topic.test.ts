@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { BoardProjectId, Task } from '../../../contract/index.ts';
-import { AsksNamedTopics } from '../../../daemon/adapters/named-topics.ts';
 import { topicsNamedIn } from '../../../daemon/lib/work/named-topic.ts';
+import { NamedTopicsService } from '../../../daemon/lib/work/named-topics-service.ts';
 import { workTask } from '../../support/work.ts';
 
 const GARDEN = { id: 'A3', title: 'Garden' };
@@ -47,7 +47,7 @@ describe('which open topic a message names', () => {
 const HERE = 'p1' as BoardProjectId;
 const THERE = 'p2' as BoardProjectId;
 const task = { ...workTask({ stage: 'triage' }, { id: 'F1' }), projectId: HERE } as Task;
-const row = (id: string, title: string, over: object = {}) => ({ id, title, raisedBy: 'agent', raiser: 'f7', ...over });
+const row = (id: string, title: string, over: object = {}) => ({ id, title, raiser: 'f7', ...over });
 
 const world = (messages: readonly string[] | Error, over: object = {}) => {
   const its = {
@@ -56,15 +56,9 @@ const world = (messages: readonly string[] | Error, over: object = {}) => {
     lead: undefined as string | undefined,
     ...over,
   };
-  const asked: string[] = [];
-  const topics = new AsksNamedTopics({
-    asks: {
-      find: async (query: object) => {
-        asked.push(JSON.stringify(query));
-        return { rows: its.rows, next: null };
-      },
-      readTopic: async () => (its.lead === undefined ? undefined : { lead: its.lead }),
-    } as never,
+  const topics = new NamedTopicsService({
+    open: async () => its.rows,
+    leadOf: async () => its.lead,
     ownerFor: async () => {
       if (messages instanceof Error) throw messages;
       return messages;
@@ -72,15 +66,14 @@ const world = (messages: readonly string[] | Error, over: object = {}) => {
     projectsOn: async id => new Set(its.projects[id] ?? []),
     projectOf: async ferret => (ferret === 'f7' ? HERE : THERE),
   });
-  return { asked, of: async (topic: string) => await topics.named('lead', task, topic) };
+  return { of: async (topic: string) => await topics.named('lead', task, topic) };
 };
 
 describe('whether a ferret may put its task on a topic it did not raise', () => {
   it('should be yes when his message names it and no other of this project, under the topic’s own lead', async () => {
-    const its = world(['For the topic Garden shop: say one day ago.']);
-    expect(await its.of('A20')).toEqual({ ref: { ferret: 'f7', id: 'A20' } });
-    // Only open topics are looked at.
-    expect(its.asked[0]).toContain('"state":["open"]');
+    expect(await world(['For the topic Garden shop: say one day ago.']).of('A20')).toEqual({
+      ref: { ferret: 'f7', id: 'A20' },
+    });
     expect(await world(['on #T20'], { lead: 'f9' }).of('A20')).toEqual({ ref: { ferret: 'f9', id: 'A20' } });
   });
   it.each([
@@ -101,10 +94,6 @@ describe('whether a ferret may put its task on a topic it did not raise', () => 
     expect(await world(['the topic Garden shop', 'I mean #T21'], twice).of('A21')).toEqual({
       ref: { ferret: 'f7', id: 'A21' },
     });
-  });
-  it('should be no for the Board’s own approvals topic, whatever he calls it', async () => {
-    const its = world(['on #T50'], { rows: [row('A50', 'Approvals', { raisedBy: 'daemon', raiser: 'board' })] });
-    expect(await its.of('A50')).toEqual({ why: '#T50 is not an open topic you can use' });
   });
   it('should read the project off the tasks on it before that of the ferret that raised it', async () => {
     expect(await world(['on #T20'], { projects: { A20: [THERE] } }).of('A20')).toEqual({

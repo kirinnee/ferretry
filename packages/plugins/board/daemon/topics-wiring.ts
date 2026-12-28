@@ -3,9 +3,10 @@
  * and what Board does for Asks' topics (E7a): the count of tasks that still run on a topic, and the wake of an archived topic when a
  * card is put on it or a watch starts on a card.
  */
-import type { AskRef, AsksApiV2, TopicActivitySource } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema, type AskRef, type AsksApiV2, type TopicActivitySource } from '@ferretry/core-asks/contract/v2';
 import { type BoardChangedEvent, MAX_TOPIC_TASKS, type TaskId } from '../contract/index.ts';
-import { AsksNamedTopics, type NamedTopicsNeeds } from './adapters/named-topics.ts';
+import { allRows } from './adapters/asks.ts';
+import { type NamedTopicsPorts, NamedTopicsService } from './lib/work/named-topics-service.ts';
 import type { BoardStore } from './lib/board/index.ts';
 import { AsksTopics } from './adapters/topics-asks.ts';
 import { TopicTreeRows } from './adapters/store/topic-tree.ts';
@@ -52,11 +53,20 @@ export const topicAttached =
 export const namedTopics = (
   db: Pick<BoardDb, 'read'>,
   store: Pick<BoardStore, 'many'>,
-  needs: Omit<NamedTopicsNeeds, 'projectsOn'>,
-): AsksNamedTopics => {
+  {
+    asks,
+    ...needs
+  }: Pick<NamedTopicsPorts, 'ownerFor' | 'projectOf'> & {
+    readonly asks: Pick<AsksApiV2, 'find' | 'readTopic'>;
+  },
+): NamedTopicsService => {
   const rows = new TopicTreeRows(db);
-  return new AsksNamedTopics({
+  return new NamedTopicsService({
     ...needs,
+    // The project's own approvals topic is the Board's: nobody puts a task there by name.
+    open: async () =>
+      (await allRows(asks, { type: ['topic'], state: ['open'] })).filter(row => row.raisedBy !== 'daemon'),
+    leadOf: async topic => (await asks.readTopic?.(AskIdSchema.parse(topic)))?.lead ?? undefined,
     projectsOn: async topic =>
       new Set((await store.many(await rows.idsOn(topic, MAX_TOPIC_TASKS))).map(task => task.projectId)),
   });
