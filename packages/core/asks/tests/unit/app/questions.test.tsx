@@ -91,13 +91,16 @@ const board = async (topics = true) => {
 };
 
 describe('what a task asks, with Agenda off', () => {
-  it('stands on "Waiting on you" with its reason, its plan folded and its options, and the pick lands with the words', async () => {
+  it('stands on "Waiting on you" with its reason, its whole plan open and its options, and the pick lands with the words', async () => {
     const w = await board();
     const id = await w.ask('Approve the plan: delivery day', 'F12', PLAN);
     const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(shown(root)).toEqual(['Approve the plan: delivery day']);
     expect(root.textContent).toContain('Why: Approve the plan: delivery day.');
-    expect(must(root.querySelector('details'), 'the fold').textContent).toContain('The whole plan, word for word.');
+    // What a yes is for stands open: a plan the owner decides about is never behind "Read all of it".
+    expect(root.querySelector('details')).toBeNull();
+    expect(root.textContent).toContain('The whole plan, word for word.');
+    expect(root.textContent).toContain('- Five.');
     expect(root.textContent).not.toContain('Nothing is waiting on you.');
 
     await type(must(root.querySelector('textarea'), 'the words'), '  Show the week too. ');
@@ -129,7 +132,7 @@ describe('what a task asks, with Agenda off', () => {
     expect([shown(root).length, root.querySelectorAll('[data-ask]').length]).toEqual([0, 1]);
   });
 
-  it('says what a yes brings outside the fold, and a result word for word with no fold at all', async () => {
+  it('says what a yes brings once, and a plan or a result word for word with no fold at all', async () => {
     const w = await board();
     const id = await w.ask('Approve the plan', 'F12', PLAN);
     const { call } = w.client;
@@ -148,7 +151,8 @@ describe('what a task asks, with Agenda off', () => {
     }) as typeof call;
     const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
     expect(root.textContent).toContain(money);
-    expect(must(root.querySelector('details'), 'the fold').textContent).not.toContain(money);
+    expect(root.querySelector('details')).toBeNull();
+    expect(root.textContent?.split(money)).toHaveLength(2);
     await mounted?.unmount();
 
     await w.ask('Done: the delivery day', 'F13', { type: 'got-it' });
@@ -237,7 +241,7 @@ describe('what a task asks, with Agenda off', () => {
 
   it('in the chat the answers and what a yes costs stand in one foot that stays in sight, and only the text scrolls', async () => {
     const w = await board();
-    await w.ask('Approve the plan', 'F12', PLAN);
+    await w.ask('Approve the plan', 'F12', PLAN, {}, 'The whole plan fits in two lines.\n\n- One.');
     const { call } = w.client;
     let where = '';
     w.client.call = (async (route, init) => {
@@ -278,6 +282,36 @@ describe('what a task asks, with Agenda off', () => {
     const plain = await draw(chat);
     expect(must(plain.querySelector('[data-question-foot]'), 'the foot').textContent).not.toContain('It stands alone.');
     expect(plain.textContent).toContain('It stands alone.');
+  });
+
+  it('in the chat a plan too long to be read whole beside the answers offers no yes there, and says where to say it', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN);
+    const root = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />, {});
+    const foot = must(root.querySelector('[data-question-foot]'), 'the foot');
+    expect([...foot.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(['Change']);
+    expect(root.querySelector('details'), 'the text is not folded').toBeNull();
+    expect(root.textContent).toContain('- Five.');
+    expect(must(root.querySelector('[data-question-no-yes]'), 'the sentence').textContent).toContain('no yes here');
+    expect(root.textContent).toContain('About &F12');
+  });
+
+  it('on the page of its task the same plan stands open whole beside its yes', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN);
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.querySelector('details')).toBeNull();
+    expect(root.textContent).toContain('- Five.');
+    expect(root.querySelector('[data-question-no-yes]')).toBeNull();
+    expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
+  });
+
+  it('a question about no task keeps its fold and its answers', async () => {
+    const w = await board();
+    await w.ask('Needs your look', undefined, PLAN);
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
+    expect(must(root.querySelector('details'), 'the fold').textContent).toContain('The whole plan, word for word.');
+    expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
   });
 
   it('a plan that writes the sentence of the cost itself never gets it beside the buttons', async () => {
