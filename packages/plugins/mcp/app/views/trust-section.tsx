@@ -2,9 +2,10 @@
  * Settings › MCP › Trusted repositories: every approval of a repository's own MCP servers, by scope (this branch, every
  * branch and worktree of a repository, a GitHub organization), with the servers it covers; each can be narrowed or taken back
  * (docs/mcp-scopes.md › Trust scopes). Narrowing only ever tightens, so it applies at once; adding an organization is the
- * owner's confirm at the machine and is not done here.
+ * person's OK (the one Decide line below opens its Request) and is not done here.
  */
-import { Button, ContextNote, Loading } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { Button, ContextNote, Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
 import type { McpTrustItem } from '../../contract/index.ts';
 import { type McpClient, narrowMcpTrust, readMcpTrust, revokeMcpTrust } from '../lib/client.ts';
@@ -57,6 +58,7 @@ export function McpTrustSection({ client, canChange }: { readonly client: McpCli
         one reaches. A server runs only as you approved it: one that is added or changed asks again. Riding on trust
         only means an approved server also runs on the repository’s other branches and worktrees.
       </p>
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="mcp-trust.yaml" onAnswered={() => void read()} />
       {note === undefined ? null : (
         <p className="m-0 break-words text-meta text-warn" data-mcp-trust-note="" role="status">
           {note}
