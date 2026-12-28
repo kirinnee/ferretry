@@ -708,7 +708,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
   const outgrown = outgrownWiring({
-    ...{ kernel, ferrets, store, note, tell: tellFerret, warn: diagnostics.warn },
+    ...{ kernel, ferrets, store, note, heldBy, find: asks, tell: tellFerret, warn: diagnostics.warn },
     focusOf: async ferret => await focus.focusOf(ferret),
     loops: () => loops.asked(),
   });
