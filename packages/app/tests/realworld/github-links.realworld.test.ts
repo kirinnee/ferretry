@@ -7,7 +7,10 @@
  * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import type { Page } from 'playwright-core';
+import { runStyleBuild } from '../../../plugins/conversation/app/vite-durian.ts';
 import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
@@ -17,6 +20,16 @@ const scene = visualScene({
   shots: 'GITHUB_LINKS',
 });
 const HOME = 'https://github.com/octo-fake/garden';
+/** Durian's own stylesheet, which Vite makes and a scene lacks: laid under the page's, as in the app, so tables and code look as they do there. */
+const durianStyles = async (page: Page) => {
+  const owner = new URL('../../../plugins/conversation/package.json', import.meta.url).pathname;
+  const css = runStyleBuild(dirname(createRequire(owner).resolve('durian-hypermedia/package.json')));
+  await page.evaluate(text => {
+    const sheet = document.createElement('style');
+    sheet.textContent = text;
+    document.head.prepend(sheet);
+  }, css);
+};
 const look = (scheme: string) => `github=1&theme=watercolour-${scheme}&style=paint&mode=${scheme}`;
 const CHAT = '/d/ws/ferrets/zoe/chat';
 
@@ -193,11 +206,23 @@ describe('the text of a pull request and of an issue', () => {
         const asked: string[] = [];
         page.on('request', request => asked.push(request.url()));
         await open(page, run.goto, CHAT, scheme);
+        await durianStyles(page);
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
         const text = page.locator('[data-pull-page] [data-gh-text]').first();
         await text.locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
         await text.locator('.code-block').first().waitFor({ timeout: 20_000 });
         expect(await text.locator('img, iframe, a[data-fy-reference], h1, h2').count()).toBe(0);
+        // The old reader's rules for code and tables do not lie over the chat's.
+        expect(await page.locator('.md .dh-doc').count()).toBe(0);
+        const inside = await text
+          .locator('.code-block')
+          .first()
+          .evaluate(box => {
+            const code = box.querySelector('pre')?.getBoundingClientRect();
+            const own = box.getBoundingClientRect();
+            return code !== undefined && code.left >= own.left && code.right <= own.right + 1;
+          });
+        expect(inside, 'the code stays in its box').toBe(true);
         expect(await text.innerText()).toContain('(https://example.com/pump-book)');
         expect(await text.innerText()).toContain('the plan of the beds');
         expect(asked.filter(url => url.includes('example.com'))).toEqual([]);

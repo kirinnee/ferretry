@@ -185,7 +185,10 @@ export function SafeProse({ text, sourceUrl }: { readonly text: string; readonly
   const long = visible.length > COLLAPSED_CHARS;
   const cut = long && !open;
   const strangers = useMemo(
-    () => ({ standIn: <>{drawBlocks(cut ? collapsed(visible) : parseVisible(visible), sourceUrl)}</> }),
+    // `.md` is of the small reader alone: its rules for code and tables would lie over those of the chat's view.
+    () => ({
+      standIn: <div className="md">{drawBlocks(cut ? collapsed(visible) : parseVisible(visible), sourceUrl)}</div>,
+    }),
     [cut, sourceUrl, visible],
   );
   const read = useMemo(() => {
@@ -193,7 +196,7 @@ export function SafeProse({ text, sourceUrl }: { readonly text: string; readonly
     return part === undefined ? undefined : writtenOut(part);
   }, [cut, visible]);
   return (
-    <div className="md fy-seg min-w-0 break-words" data-gh-text="">
+    <div className="fy-seg min-w-0 break-words" data-gh-text="">
       {read === undefined ? (
         <AddressesShown>{strangers.standIn}</AddressesShown>
       ) : (
