@@ -63,6 +63,20 @@ export class ConversationLedger {
     );
   }
 
+  /** What he wrote to this ferret after a moment, oldest first, without the titles in front. Throws when it cannot be read. */
+  async writtenSince(
+    ferret: string,
+    since: string,
+  ): Promise<readonly { readonly text: string; readonly at: string }[]> {
+    const conversation = this.conversation();
+    if (conversation === undefined) return [];
+    const sends = await this.sends(conversation, FerretIdSchema.parse(ferret));
+    return sends
+      .filter(sent => isHis(sent) && Date.parse(sent.acceptedAt) > Date.parse(since))
+      .toSorted((one, other) => Date.parse(one.acceptedAt) - Date.parse(other.acceptedAt))
+      .map(sent => ({ text: withoutTitles(sent.message), at: sent.acceptedAt }));
+  }
+
   /** Whether he wrote to this ferret since a moment. Throws when it cannot be read. */
   async wroteSince(ferret: string, since: string): Promise<boolean> {
     const conversation = this.conversation();

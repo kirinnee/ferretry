@@ -273,10 +273,13 @@ export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): Transit
   const tracked = facts.assumptions ?? (started.ok ? started.value : undefined);
   // A list the store would refuse is never taken as settled: no cut list stands in for the whole.
   const assumptionsSettled = tracked !== undefined && discoveryDone(tracked);
+  // A Discovery at work IS the finding out: what it does not know yet is its job, and holds nothing back.
+  const itsJob = record.kind === 'find-out' && record.quick === true;
   return {
     kind: record.kind,
     needsDiscovery,
-    discoveryCleared: assumptionsSettled && (!needsDiscovery || facts.discoveryOutcome?.outcome === 'clear'),
+    discoveryCleared:
+      itsJob || (assumptionsSettled && (!needsDiscovery || facts.discoveryOutcome?.outcome === 'clear')),
     splits: facts.splits,
     hasProvenCheck: facts.hasProvenCheck,
     resumeTo: facts.resumeTo,

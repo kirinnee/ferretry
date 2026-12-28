@@ -358,6 +358,26 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // The end of a Discovery: what was found, and the tasks that come out of it.
+      route('POST /v1/board/tasks/:taskId/answer', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // Something unknown on the way: a Discovery under the task, which waits for it.
+      route('POST /v1/board/tasks/:taskId/unknown', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
       route('POST /v1/board/tasks/:taskId/stage', {
         minimum: 'operator',
         caller: 'any',
@@ -861,7 +881,7 @@ export default definePlugin({
           },
           {
             flag: '--kind <kind>',
-            help: 'one of find-out | make | act | watch (a change of files is always make; act is something outside the files: delete, send, go live)',
+            help: 'one of discovery | make | act | watch (discovery finds something out and changes nothing; a change of files is always make; act is something outside the files: delete, send, go live)',
           },
           { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
           {
@@ -913,6 +933,10 @@ export default definePlugin({
             flag: '--title <text>',
             help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
           },
+          {
+            flag: '--less-risk <why>',
+            help: 'a next task of a Discovery only: why it risks less than the triage of the wish it came out of said',
+          },
         ],
       }),
       verb('task loop', {
@@ -928,6 +952,35 @@ export default definePlugin({
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--why <text>', help: 'one line: why that answer' },
           { flag: '--said <text>', help: "the owner's own words, when he said it: his word wins from then on" },
+        ],
+      }),
+      verb('task answer', {
+        summary: 'end a Discovery: what you found, and the tasks that come out of it',
+        args: [{ name: 'id', help: 'the Discovery: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--text <answer>', help: 'what was found, in plain words (Markdown)' },
+          {
+            flag: '--next <task>',
+            help: 'a next task: "<discovery | make | act | watch> | <title of 2 to 5 words> | <what it changes, one line>" (repeatable) (default: [])',
+          },
+          {
+            flag: '-f, --file <path>',
+            help: 'read it from a YAML or JSON file: answer, and next with kind, title and change (- reads standard input)',
+          },
+        ],
+      }),
+      verb('task unknown', {
+        summary: 'something unknown stops the work: make a Discovery for it, and the task waits for its answer',
+        args: [
+          { name: 'id', help: 'the task you work on: &F21 (or F21)' },
+          { name: 'question', help: 'what nobody knows yet, as one question' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--size <size>', help: 'one of tiny | small | medium | large (default: small)' },
         ],
       }),
       verb('task stage', {
@@ -992,10 +1045,10 @@ export default definePlugin({
           { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
           {
             flag: '--template <kind>',
-            help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
+            help: 'print the spec template of a kind (discovery | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
             withPlugin: 'loops',
             helpWithout:
-              'print the spec template of a kind (find-out | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
+              'print the spec template of a kind (discovery | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
           },
           { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],

@@ -39,6 +39,7 @@ import type { ReviewStanding } from './review-gate.ts';
 import { isDeed } from './his-yes.ts';
 import { lastStepBack } from './step-back.ts';
 import { BoardError } from '../board/errors.ts';
+import { askedAt } from '../board/held-ready.ts';
 
 const BUILT_FIRST = 'built-first:';
 export const builtFirstEntry = (id: TaskId, kind: BuiltFirst): string => `${BUILT_FIRST}${id}:${kind}`;
@@ -172,7 +173,13 @@ export class BuiltFirstService {
     let messages: readonly string[];
     try {
       // For a deed his word serves once: what he wrote before it was done and went back began the one of then.
-      messages = await this.ports.ownerOn(ferret, task, isDeed(task) ? lastStepBack(task)?.at : undefined);
+      // What he wrote for the wish is no word for a task that came out of its Discovery: only what he wrote since that task was made.
+      const back = isDeed(task) ? lastStepBack(task)?.at : undefined;
+      messages = await this.ports.ownerOn(
+        ferret,
+        task,
+        back ?? askedAt(task) ?? (task.work.origin?.kind === 'discovery' ? task.createdAt : undefined),
+      );
     } catch (error) {
       throw new BoardError(
         'blocked-by',

@@ -166,9 +166,12 @@ export function resultWiring(needs: ResultNeeds) {
         await needs.asks.raise(entry, {
           task: record.task,
           topic: await needs.topicOf(task),
-          about: 'Done',
+          about: record.answer === undefined ? 'Done' : 'Answer',
           ...resultWords(record),
-          whereWeAre: `${inWords(record.task)} is finished.`,
+          whereWeAre:
+            record.answer === undefined || record.answer.next.length === 0
+              ? `${inWords(record.task)} is finished.`
+              : `${inWords(record.task)} is answered, and the work goes on.`,
           ...(record.notCommitted === true
             ? { ...COMMIT_QUESTION, recommended: COMMIT_IT }
             : {
