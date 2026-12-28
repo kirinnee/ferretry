@@ -116,6 +116,7 @@ const SHUTDOWN_TIMEOUT_MS = 2_000;
 
 /** Only the variables a browser needs; nothing else about this host leaks into the child (today's). */
 export const FORWARDED_ENVIRONMENT = [
+  'FY_PM_NOACK',
   'PATH',
   'HOME',
   'USER',
