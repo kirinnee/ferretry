@@ -44,8 +44,8 @@
 .fy-work-doc[data-foot='always'] .fy-work-doc__yes {
   flex: 1 1 100%;
 }
-/* A link the keyboard goes to is not left behind the foot. */
-.fy-work-doc[data-foot='always'] .fy-work-doc__text :is(a, button) {
+/* A link or a button the keyboard goes to is not left behind the row above or the foot. */
+.fy-work-doc[data-foot='always'] .fy-work-doc__main :is(a, button) {
   scroll-margin-block: 4rem 9rem;
 }
 .fy-work-doc__host {
@@ -89,8 +89,8 @@
   .fy-work-doc[data-foot] .fy-work-doc__step[data-step='Next'] {
     display: none;
   }
-  /* A link the keyboard goes to is not left behind the foot. */
-  .fy-work-doc[data-foot] .fy-work-doc__text :is(a, button) {
+  /* A link or a button the keyboard goes to is not left behind the row above or the foot. */
+  .fy-work-doc[data-foot] .fy-work-doc__main :is(a, button) {
     scroll-margin-block: 4rem 9rem;
   }
 }
@@ -101,7 +101,8 @@
 .fy-work-doc__bar {
   position: sticky;
   z-index: 2;
-  top: calc(var(--fy-doc-over, 0px) * -1);
+  /* Under a head that sticks at the top of the same box, where there is one (an agenda item). */
+  top: calc(var(--fy-head-over, 0px) - var(--fy-doc-over, 0px));
   display: flex;
   min-width: 0;
   min-height: 44px;
@@ -403,9 +404,9 @@
   }
   .fy-work-doc__pages {
     position: sticky;
-    top: var(--gap-sm);
+    top: calc(var(--fy-head-over, 0px) + var(--gap-sm));
     display: block;
-    max-height: calc(var(--app-h, 100dvh) - 8rem);
+    max-height: calc(var(--app-h, 100dvh) - 8rem - var(--fy-head-over, 0px));
     align-self: start;
     overflow-y: auto;
     overscroll-behavior: contain;
