@@ -24,6 +24,7 @@ import {
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
+import type { KernelClient } from '../../../app/lib/client.ts';
 import { recordingClient } from '../../support/app-client.ts';
 
 const pending = {
