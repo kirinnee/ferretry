@@ -130,6 +130,42 @@ describe('PullPageView', () => {
     diffView.forget();
   });
 
+  it('takes the width of the tab a person pressed, not the one the page was opened with, and mounts nothing anew', async () => {
+    const mounted = await mount(view(clientOf(page())));
+    await shown(mounted);
+    const wide = (): number => mounted.container.querySelectorAll('[class*="max-w-[1600px]"]').length;
+    const press = async (label: string): Promise<void> => {
+      const button = must(
+        [...mounted.container.querySelectorAll<HTMLButtonElement>('[data-pull-tab]')].find(b =>
+          (b.textContent ?? '').startsWith(label),
+        ),
+        label,
+      );
+      await interact(() => button.click());
+    };
+    diffView.forget();
+    const header = must(mounted.container.querySelector('[data-pull-header]'), 'header');
+    const page_ = must(mounted.container.querySelector('[data-pull-page]'), 'page');
+    expect(wide(), 'opened on Conversation').toBe(0);
+    await press('Files');
+    expect(wide(), 'Files pressed, Split').toBe(2);
+    // Nothing was mounted anew: the same header and page nodes stand, the choice of tab is the one pressed.
+    expect(mounted.container.querySelector('[data-pull-header]')).toBe(header);
+    expect(mounted.container.querySelector('[data-pull-page]')).toBe(page_);
+    expect(mounted.container.querySelector('[data-pull-files]')).not.toBeNull();
+    await press('CI');
+    expect(wide(), 'back to CI').toBe(0);
+    await press('Files');
+    expect(wide(), 'Files again').toBe(2);
+    await press('Conversation');
+    expect(wide(), 'back to Conversation').toBe(0);
+    diffView.set({ split: false });
+    await press('Files');
+    expect(wide(), 'Files pressed, Unified').toBe(0);
+    diffView.forget();
+    await mounted.unmount();
+  });
+
   it('asks for the one PR by project, owner~name and number', async () => {
     const calls: unknown[] = [];
     const mounted = await mount(view(clientOf(page(), calls)));

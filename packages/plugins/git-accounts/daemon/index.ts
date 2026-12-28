@@ -87,7 +87,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         () => kernel.clock.now(),
         locks,
       );
-      const http = new FetchGithubHttp(kernel.fetch);
+      const http = new FetchGithubHttp(kernel.fetch, async () => await kernel.clock.sleep(milliseconds(0)));
       const settings = () => kernel.config.file(GitAccountsConfigFile) ?? GitAccountsConfigSchema.parse({});
       const flows = new DeviceFlows({
         http,
