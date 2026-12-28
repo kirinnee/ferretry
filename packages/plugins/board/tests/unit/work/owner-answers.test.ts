@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task } from '../../../contract/index.ts';
+import { putOnNote, type Task } from '../../../contract/index.ts';
 import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
 import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
 import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
+import { withHistory } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 const MADE = '2026-12-24T11:00:00.000Z';
@@ -113,10 +114,7 @@ describe('what the owner wrote on his agenda', () => {
 
   test('what he said on a topic before the task was put on it is no word for it, unless the item names it', async () => {
     const put = (at: string) =>
-      ({
-        ...task,
-        history: [{ seq: 1, at, type: 'note', text: 'put on the topic #T7 at its triage', actor: { kind: 'daemon' } }],
-      }) as unknown as Task;
+      withHistory(task, [{ seq: 1, at, type: 'note', text: putOnNote('#T7'), actor: { kind: 'daemon' } }] as never);
     const said = async (given: Given, at: string) => await new OwnerAnswers(asks(given) as never).to('f1', put(at));
     const after = '2026-12-24T12:30:00.000Z';
     expect(await said({ choice: 'b' }, after)).toEqual([]);
