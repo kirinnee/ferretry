@@ -10,7 +10,7 @@ cheap, and show the impact of new work before it starts. Board owns it (`package
 | Part          | What                                                                                          |
 | ------------- | --------------------------------------------------------------------------------------------- |
 | `skill`       | The folder `ferretry-planning/` (one `SKILL.md`), linked into the ferret's home as `skills/`. |
-| `instruction` | One line: "Before you plan, split or start work, read the ferretry-planning skill."           |
+| `instruction` | One line: "Before you split work or start helpers, read the ferretry-planning skill."         |
 
 Both come from Board's `launch.parts` hook, so they reach every launch: a start, a resume, a revive, a move. They are
 **always on while Board is on**. There is no profile or config switch; an opt-out is a later, separate decision.

@@ -41,7 +41,7 @@ describe('the Board instruction', () => {
       'Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
       'one or several tasks, each triaged too.',
-      '**Make** changes something that stays. **Act** does something once. **Watch** looks again and again.',
+      '**Make** changes something that stays. **Act** does something once (change a key). **Watch** looks again and again.',
       "**Small or larger:** a spec first, and the owner's yes.",
     ])
       expect(BOARD_RULE).toContain(word);
@@ -104,7 +104,7 @@ describe('the Board instruction', () => {
       "its state and the owner's exact words stand on the task. Work without one: on the topic.",
     );
     expect(WITH_TOPICS).toContain(
-      'Say in a task which topic and goal it serves. A Watch without an end belongs to the topic. Their feedback may change the topic too.',
+      'Say in a task which topic (`fy task new --thread T12`) and goal it serves. A Watch without an end belongs to the topic. Their feedback may change the topic too.',
     );
     expect(WITH_TOPICS).toContain('Ask once per topic, before work other than Discovery');
   });

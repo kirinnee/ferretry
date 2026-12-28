@@ -1,1 +1,1 @@
-**An item is what the owner needs now; a topic asks nothing.** Every item names its topic: `topic: T12`, or `newTopic: "<title>"`. None fits: `newTopic: "Small questions"`, later its id. Before you write a topic page: `fy agenda guide`.
+**An item is what the owner needs now; a topic asks nothing.** An item names its topic: `topic: T12`, or `newTopic: "<title>"`; the answer to a plain question needs none. Before you write a topic page: `fy agenda guide`.

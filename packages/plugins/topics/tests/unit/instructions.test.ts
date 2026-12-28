@@ -51,7 +51,7 @@ describe('the Topics instructions', () => {
   });
 
   test('the text for both says that an item names its topic', () => {
-    for (const word of ['`topic: T12`', '`newTopic: "<title>"`', '`newTopic: "Small questions"`'])
+    for (const word of ['`topic: T12`', '`newTopic: "<title>"`', 'the answer to a plain question needs none.'])
       expect(TOGETHER).toContain(word);
   });
 
