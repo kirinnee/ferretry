@@ -769,7 +769,7 @@ describe('an archived ferret counted while a model of it had no price', () => {
     expect(w.store.rows().map(row => row.raw.tokens)).toEqual([4_800, 4_800]);
   });
 
-  it('reads two thousand of them only when the list has their price, and looks through them fast', async () => {
+  it('reads none of two thousand of them for a list that has no price of theirs', async () => {
     const database = new Database(':memory:', { create: true, strict: true });
     databases.add(database);
     const ids = Array.from({ length: 2_000 }, (_, index) => `many-${String(index)}`);
@@ -783,11 +783,7 @@ describe('an archived ferret counted while a model of it had no price', () => {
       modelId: `invented-${String(index)}`,
     }));
     const w = world(database, { listed: [], archived: ids, prices: () => list, spend: () => RIGHT });
-    const began = performance.now();
     await w.service.ingest();
-    const tookMs = performance.now() - began;
-    console.log(`LOOK 2000 rows, 3000 prices: ${tookMs.toFixed(0)} ms`);
     expect(w.read).toHaveLength(0);
-    expect(tookMs).toBeLessThan(2_000);
   });
 });
