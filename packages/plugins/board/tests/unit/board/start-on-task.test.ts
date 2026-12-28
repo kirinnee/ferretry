@@ -336,9 +336,9 @@ describe('starting a ferret on a card', () => {
     should(untriaged.started[0]?.prompt).containEql('it stays in Triage and nothing moves it yet. It needs');
   });
 
-  it('should answer a card some other live ferret has as its focus with that ferret', async () => {
+  it('should answer a card at work some other live ferret has as its focus with that ferret', async () => {
     // Arrange
-    const { ports, started, alive } = world({ assignee: 'gone' });
+    const { ports, started, alive } = world({ assignee: 'gone', laneId: 'doing' });
     alive.set('helper', ID);
 
     // Act
