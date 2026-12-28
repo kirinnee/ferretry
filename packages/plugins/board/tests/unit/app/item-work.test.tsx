@@ -368,6 +368,18 @@ describe('the spec tab', () => {
     }
   });
 
+  it('says nothing to its host of a version whose text is not on the read: that one was not shown', async () => {
+    const seen: unknown[] = [];
+    const root = await show(world([withSpec(2, '')]), {
+      task: 'F1',
+      kind: 'spec',
+      approve: 'host',
+      onSpec: (at: unknown) => seen.push(at),
+    });
+    expect(root.textContent).toContain('The text of version 2 is not on this read.');
+    expect(seen).toEqual([]);
+  });
+
   it('says a task with no spec has none, in one sentence', async () => {
     const w = world([boardTask('F1')]);
     const root = await show(w, { task: 'F1', kind: 'spec' });

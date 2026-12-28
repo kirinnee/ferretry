@@ -23,7 +23,7 @@ import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
 import { WorkDocument } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
-import { termedProse } from './prose.tsx';
+import { ApprovedProse } from './prose.tsx';
 
 /** The one section of the spec drawn: a tag when it is new or changed, then its text. */
 function SpecText({
@@ -39,7 +39,6 @@ function SpecText({
   readonly note: ReadNote | null;
 }) {
   const before = note !== null && (note.kind === 'newer' || note.kind === 'again') ? note.before : null;
-  const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const diff = useMemo(() => diffSections(before?.markdown ?? null, markdown), [before, markdown]);
   const changed = diff.sections.filter(section => section.change !== 'same');
   return (
@@ -78,7 +77,7 @@ function SpecText({
               {section.change}
             </span>
           )}
-          {draw(section.text)}
+          <ApprovedProse terms={task.terms} text={section.text} />
         </section>
       ))}
     </div>
@@ -107,7 +106,7 @@ export interface SpecDocumentProps {
   readonly stamp?: string;
   /** Who says the yes: this view's own button (`here`), or the host's (`host`: no button and no word about the yes is drawn). */
   readonly approve?: 'here' | 'host';
-  /** Told what is on screen whenever it moves. */
+  /** Told what is on screen whenever it moves; never of a version whose text is not on this read, because that one was not shown. */
   readonly onSpec?: ((seen: SpecSeen) => void) | undefined;
   /** Drawn after the text, from what is known of its versions and its yes. */
   readonly after?: (view: SpecView) => ReactNode;
@@ -171,13 +170,15 @@ export function SpecDocument({
   const view = useMemo(() => specView(task, stateOf, now), [task, stateOf, now]);
   const version = shown?.version;
   const newest = live?.version;
+  const written = shown !== null && shown.markdown !== '';
   // Only the version on screen can be said yes to, and only while it is also the version the board holds.
   const canApprove = !newer && view?.canApprove === true && view.version === version && settled;
   const seen = useRef(onSpec);
   seen.current = onSpec;
   useEffect(() => {
-    if (version !== undefined && newest !== undefined) seen.current?.({ task: task.id, version, newest, canApprove });
-  }, [task.id, version, newest, canApprove]);
+    if (written && version !== undefined && newest !== undefined)
+      seen.current?.({ task: task.id, version, newest, canApprove });
+  }, [task.id, version, newest, canApprove, written]);
   if (spec === undefined || shown === null || view === null) return null;
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.
   const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {

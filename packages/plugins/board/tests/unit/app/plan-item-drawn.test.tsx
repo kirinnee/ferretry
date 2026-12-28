@@ -2,8 +2,16 @@
 
 import { afterEach, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
+import { ferretNamer } from '../../../app/lib/board-present.ts';
+import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
+import { itemWork } from '../../../app/views/item-work.tsx';
+import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { taskProse } from '../../../app/views/prose.tsx';
+import type { BoardRuntime } from '../../../app/views/runtime.ts';
+import { specBytes } from '../../../contract/index.ts';
 import { planItemWords } from '../../../daemon/lib/work/plan-item.ts';
+import { fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
+import { specState, specTask } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
@@ -45,6 +53,46 @@ it('should draw a goal and the whole plan letter for letter', async () => {
     await settleUntil(() => read().includes('slugify'), 'the text is drawn', interact);
     for (const each of wanted) expect(read()).toContain(each);
     expect(drawn.container.querySelectorAll('em, del, b')).toHaveLength(0);
+    await drawn.unmount();
+    view = null;
+  }
+});
+
+it('should draw the plan whole where the board shows it with an Approve: in the item and on the task’s own page', async () => {
+  const markdown = `# Titles\n\n${HIDDEN}\n\n## Steps\n\n${EATEN.join('\n\n')}\n\n:::llm\nand the leek\n:::\n\n\`\`\`mermaid\n%% and the plums\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 | and the kale |\n`;
+  const task = specTask({}, { spec: { version: 2, bytes: specBytes(markdown), markdown } });
+  const store = new DaemonBoardStore(
+    fakePort({ card: async () => ({ card: task }), specState: async () => specState() as never }),
+    fakeEnvironment(),
+  );
+  const names = ferretNamer(new Map());
+  const Item = itemWork({ store } as unknown as BoardRuntime, () => names);
+  for (const page of [
+    <Item item="A1" key="item" kind="spec" stamp="s1" subject="A1" task="F1" />,
+    <BoardDetail
+      key="task"
+      machine={{ connection: laptop, name: 'Laptop' }}
+      names={names}
+      now={Date.parse('2026-08-01T10:00:00.000Z')}
+      onClose={() => undefined}
+      onNavigate={() => undefined}
+      phone
+      projectName={id => id}
+      siblings={[]}
+      store={store}
+      taskId="F1"
+    />,
+  ]) {
+    const drawn = await mount(page);
+    view = drawn;
+    await interact(() => flush());
+    const read = () => (drawn.container.textContent ?? '').replaceAll(/\s+/gu, ' ');
+    await settleUntil(() => read().includes('and the kale'), 'the plan is drawn', interact);
+    expect(read()).toContain('Approve version 2');
+    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
+      expect(read()).toContain(each);
+    expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
+    expect(drawn.container.querySelector('table')).not.toBeNull();
     await drawn.unmount();
     view = null;
   }
