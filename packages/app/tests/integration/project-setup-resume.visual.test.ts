@@ -158,15 +158,33 @@ describe('project setup, one device walked from a fresh open to the first ferret
     expect(await reach_('http://93.184.216.34/'), 'a foreign address by number is refused').toBe(false);
 
     await intoProjectSetup(fresh);
-    expect(await fresh.locator('[data-first-ferret-prompt]').inputValue(), '(d) the first job is prefilled').toContain(
-      'five bullets',
-    );
+    // The words as a person sees them: the first job's box is the shared message box (the chat's own editor, a textarea or a live editor), or today's plain textarea while none is offered.
+    const seen = await fresh
+      .locator('[data-first-ferret-job]')
+      .first()
+      .evaluate(job => {
+        const field = job.querySelector<HTMLElement>('textarea, [contenteditable="true"]');
+        return field instanceof HTMLTextAreaElement ? field.value : (field?.innerText ?? '');
+      });
+    expect(seen, '(d) the first job is prefilled').toContain('five bullets');
     expect(
       await fresh.locator('[data-first-ferret-chip][aria-pressed="true"]').count(),
       '(d) one chip is pressed',
     ).toBe(1);
     expect(await fresh.locator('[data-step-next]').count(), '(d) one primary: the footer').toBe(1);
     expect((await fresh.locator('[data-step-next]').innerText()).trim(), '(d) its words').toBe('Start ferret');
+    // No second START or Send beside the footer's one: the box carries no arrow of its own. Its small buttons may be there, and these are all of them.
+    const boxButtons = await fresh
+      .locator('[data-first-ferret-job] button')
+      .evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('aria-label') ?? button.textContent?.trim() ?? ''),
+      );
+    console.log('##BOXBUTTONS', JSON.stringify(boxButtons));
+    expect(
+      boxButtons.filter(name => /^(start|send)/iu.test(name)),
+      '(d) no second Start or Send in the box',
+    ).toEqual([]);
+    expect(await fresh.locator('[data-composer-send]').count(), '(d) the box draws no send arrow').toBe(0);
     expect(
       await fresh.locator('[data-onboarding-step-body="first-ferret"] button.kt-btn').count(),
       '(d) the page draws no button of its own',
