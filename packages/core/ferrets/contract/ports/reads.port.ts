@@ -264,7 +264,7 @@ export interface ReadsApi {
    * Every worktree of one repository, as `git worktree list` names them (`GET /v1/worktrees/repo?commonDir=`): each with
    * its live state, whether Ferretry tracks it (`managed`, `adopted`, `none`) and the ferrets standing in it. At most 500
    * rows; a row Git could not be read for says so (`live.undetermined`), never a guess. `commonDir` must be an absolute
-   * path to an existing git common directory: anything else is refused `422 invalid_common_directory`. Read only. Optional,
+   * path to an existing git common directory: anything else is refused `422 invalid_common_directory` (`422 linked_checkout` for the `.git` file of a linked checkout). Read only. Optional,
    * so it is additive: absent on a host with no managed worktree root. `only` names one of its checkouts: Git's list is
    * read whole, but only that row's live state is inspected (so one big repository costs one row, not all of them).
    */

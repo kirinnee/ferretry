@@ -158,15 +158,36 @@ describe('project setup, one device walked from a fresh open to the first ferret
     expect(await reach_('http://93.184.216.34/'), 'a foreign address by number is refused').toBe(false);
 
     await intoProjectSetup(fresh);
-    expect(await fresh.locator('[data-first-ferret-prompt]').inputValue(), '(d) the first job is prefilled').toContain(
-      'five bullets',
-    );
+    // The words as a person sees them. The first job's box is the shared message box (the chat's own live editor), drawn a moment after
+    // the step stands, or today's plain textarea while none is offered: wait for the field, then for its words, and say how long each took.
+    const field = fresh.locator('[data-first-ferret-job] [data-live-editor], [data-first-ferret-job] textarea').first();
+    const asked = Date.now();
+    await field.waitFor({ state: 'visible', timeout: 30_000 });
+    const fieldMs = Date.now() - asked;
+    const read = async (): Promise<string> =>
+      await field.evaluate(box => (box instanceof HTMLTextAreaElement ? box.value : (box as HTMLElement).innerText));
+    expect(fieldMs, '(d) the box stands within a moment of the step').toBeLessThan(10_000);
+    expect(await read(), '(d) the first job is prefilled').toContain('five bullets');
     expect(
       await fresh.locator('[data-first-ferret-chip][aria-pressed="true"]').count(),
       '(d) one chip is pressed',
     ).toBe(1);
     expect(await fresh.locator('[data-step-next]').count(), '(d) one primary: the footer').toBe(1);
     expect((await fresh.locator('[data-step-next]').innerText()).trim(), '(d) its words').toBe('Start ferret');
+    // No second START or Send beside the footer's one: the box carries no arrow of its own. Its small buttons may be there, and these are all of them.
+    const boxButtons = await fresh
+      .locator('[data-first-ferret-job] button')
+      .evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('aria-label') ?? button.textContent?.trim() ?? ''),
+      );
+    expect(boxButtons, "(d) the box's small buttons include its Add a photo, file or location").toContain(
+      'Add a photo, file or location',
+    );
+    expect(
+      boxButtons.filter(name => /^(start|send)/iu.test(name)),
+      '(d) no second Start or Send in the box',
+    ).toEqual([]);
+    expect(await fresh.locator('[data-composer-send]').count(), '(d) the box draws no send arrow').toBe(0);
     expect(
       await fresh.locator('[data-onboarding-step-body="first-ferret"] button.kt-btn').count(),
       '(d) the page draws no button of its own',
