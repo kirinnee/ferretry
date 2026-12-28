@@ -4,9 +4,11 @@
  *
  * Asserted at 1280: a pull request, a comment of it, a comment on a line, a CI job and an issue pressed in the chat each stand in a tab beside
  * it, at the place the link names, while the chat stays; a repository that is not the project's stays a link to GitHub, and so does any press
- * with Ctrl. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
+ * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
 import { settled, visualScene } from '../support/browser/index.ts';
 
@@ -17,6 +19,23 @@ const scene = visualScene({
   shots: 'GITHUB_LINKS',
 });
 const HOME = 'https://github.com/octo-fake/garden';
+/** Durian's own stylesheet, which Vite makes and a scene lacks: laid under the page's, as in the app, so tables and code look as they do there. */
+const durianStyles = async (page: Page) => {
+  const owner = resolve(import.meta.dir, '../../../plugins/conversation');
+  const root = dirname(Bun.resolveSync('durian-hypermedia/package.json', owner));
+  // The package's own script, in a child that is handed nothing but the path, as the app's build runs it.
+  const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
+  const css = execFileSync(process.execPath, ['--eval', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '' },
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  await page.evaluate(text => {
+    const sheet = document.createElement('style');
+    sheet.textContent = text;
+    document.head.prepend(sheet);
+  }, css);
+};
 const look = (scheme: string) => `github=1&theme=watercolour-${scheme}&style=paint&mode=${scheme}`;
 const CHAT = '/d/ws/ferrets/zoe/chat';
 
@@ -26,8 +45,8 @@ const open = async (page: Page, goto: (path: string) => Promise<void>, path: str
   await settled(page, { within: 30_000 }).catch(() => undefined);
 };
 /** Presses the link and waits for what it leads to, in view. */
-const press = async (page: Page, href: string, lands: string) => {
-  await page.locator(`a[data-own-page][href="${href}"]`).first().click();
+const press = async (page: Page, href: string, lands: string, within = '') => {
+  await page.locator(`${within} a[data-own-page][href="${href}"]`).first().click();
   const place = page.locator(lands).first();
   await place.waitFor({ timeout: 20_000 });
   await page.waitForTimeout(400);
@@ -69,11 +88,20 @@ const PLACES: readonly (readonly [string, string, string, string])[] = [
   ['issue', `${HOME}/issues/12`, '[data-issue-header]', 'Issue #12'],
 ];
 
+/** The words of the first link to `href`, as a person reads them. */
+const words = async (page: Page, href: string): Promise<string> =>
+  (await page.locator(`a[data-own-page][href="${href}"]`).first().innerText()).replace(/\s+/gu, ' ').trim();
+
 describe('links to GitHub in the chat', () => {
   for (const scheme of ['dark', 'light'] as const) {
     it(`each opens its own tab beside the chat at 1280, ${scheme}`, () =>
       scene.open({ width: 1280, scheme }, async (page, run) => {
         await open(page, run.goto, CHAT, scheme);
+        await page.waitForSelector('a[data-own-page] [data-link-label="pull"] [data-link-ci="failing"]', {
+          timeout: 20_000,
+        });
+        expect(await words(page, `${HOME}/pull/42`)).toStartWith('#42 Water the beds by a timer');
+        expect(await words(page, `${HOME}/issues/12`)).toBe('the leaking hose');
         await run.shot(page, `1280-${scheme}-chat`);
         for (const [name, href, lands, tab] of PLACES) {
           await press(page, href, lands);
@@ -117,6 +145,113 @@ describe('links to GitHub in the chat', () => {
       expect((await tabs(page)).join('|')).toBe(before);
       expect(await page.locator('[data-pull-header]').count()).toBe(0);
     }));
+});
+
+describe('the red check of a pull request', () => {
+  for (const [width, scheme] of [
+    [1280, 'dark'],
+    [1280, 'light'],
+    [390, 'dark'],
+    [390, 'light'],
+  ] as const)
+    it(`leads to its job, the end of its log in view, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        await open(page, run.goto, CHAT, scheme);
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        await page.locator('[data-pull-tab="ci"]').first().click();
+        await press(
+          page,
+          `${HOME}/actions/runs/1002/job/5`,
+          '[data-ci-job="5"] [data-ci-log-ready]',
+          '[data-pull-ci-tab]',
+        );
+        const line = (words: string) => page.locator('[data-ci-log-line]', { hasText: words }).first();
+        await line('The pump test ended with exit code 1.').waitFor({ timeout: 20_000 });
+        // Its box stands at the end: the last line is inside the box's own window.
+        const inBox = await line('The pump test ended').evaluate(row => {
+          const box = row.closest('section[tabindex]')?.getBoundingClientRect();
+          const own = row.getBoundingClientRect();
+          return box !== undefined && own.top >= box.top - 1 && own.bottom <= box.bottom + 1;
+        });
+        expect(inBox).toBe(true);
+        /** On the screen itself, not only in the box: nothing lies over it at its place. */
+        const seen = (selector: string) =>
+          page.waitForFunction(
+            wanted => {
+              const row = [...document.querySelectorAll(wanted)].at(-1);
+              const own = row?.getBoundingClientRect();
+              if (row === undefined || own === undefined) return false;
+              const at = document.elementFromPoint(own.left + 4, own.top + own.height / 2);
+              return own.bottom <= window.innerHeight && at !== null && row.contains(at);
+            },
+            selector,
+            { timeout: 10_000 },
+          );
+        await seen('[data-ci-log-line="402"]');
+        await run.shot(page, `${String(width)}-${scheme}-log`);
+        await page.locator('[data-ci-log-search]').first().fill('no water');
+        await page.keyboard.press('Enter');
+        await page.locator('[data-ci-log-here] mark').waitFor({ timeout: 10_000 });
+        await seen('[data-ci-log-here]');
+        await run.shot(page, `${String(width)}-${scheme}-search`);
+        // Nothing pushes the page sideways.
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+});
+
+describe('the text of a pull request and of an issue', () => {
+  for (const [width, scheme] of [
+    [1280, 'dark'],
+    [1280, 'light'],
+    [390, 'dark'],
+    [390, 'light'],
+  ] as const) {
+    it(`is drawn as the chat draws it, and lends a stranger nothing, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        const asked: string[] = [];
+        page.on('request', request => asked.push(request.url()));
+        await open(page, run.goto, CHAT, scheme);
+        await durianStyles(page);
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        const text = page.locator('[data-pull-page] [data-gh-text]').first();
+        await text.locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
+        await text.locator('.code-block').first().waitFor({ timeout: 20_000 });
+        expect(await text.locator('img, iframe, a[data-fy-reference], h1, h2').count()).toBe(0);
+        // The old reader's rules for code and tables do not lie over the chat's.
+        expect(await page.locator('.md .dh-doc').count()).toBe(0);
+        const inside = await text
+          .locator('.code-block')
+          .first()
+          .evaluate(box => {
+            const code = box.querySelector('pre')?.getBoundingClientRect();
+            const own = box.getBoundingClientRect();
+            return code !== undefined && code.left >= own.left && code.right <= own.right + 1;
+          });
+        expect(inside, 'the code stays in its box').toBe(true);
+        expect(await text.innerText()).toContain('(https://example.com/pump-book)');
+        expect(await text.innerText()).toContain('the plan of the beds');
+        expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
+        await text.locator('table').first().scrollIntoViewIfNeeded();
+        await run.shot(page, `${String(width)}-${scheme}-text`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+
+    it(`an issue takes a comment as the account on the button, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        await open(page, run.goto, CHAT, scheme);
+        await press(page, `${HOME}/issues/12`, '[data-issue-header]');
+        expect(await page.locator('[data-issue-state]').first().textContent()).toBe('Open');
+        await page.locator('[data-issue-page] [data-compose-open]').first().click();
+        await page.locator('[data-compose-box]').first().fill('The timer stops it since this morning.');
+        await run.shot(page, `${String(width)}-${scheme}-comment`);
+        await page.getByRole('button', { name: 'Post as @dora-fake' }).first().click();
+        await page.locator('[data-compose-posted="10"]').first().waitFor({ timeout: 10_000 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+  }
 });
 
 describe('the same link in an item, a topic and a task', () => {

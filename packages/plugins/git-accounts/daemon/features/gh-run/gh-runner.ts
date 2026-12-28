@@ -143,7 +143,10 @@ interface Unsettled {
 const onlyPlainAsks = (rows: readonly GhRow[]): string =>
   `Refused: "${rows.map(row => GH_ROWS[row].name).join('" and "')}" stands at Ask me, and the person can be asked only for the plain command. Use it (for example \`gh release create\`) in place of gh api.`;
 
-const askDetail = (allowed: Allowed) => ({ consent: 'owner-yes', consentRef: allowed.ask });
+const askDetail = (allowed: Allowed) => ({
+  consent: allowed.lasting === true ? 'owner-yes-for-a-while' : 'owner-yes',
+  consentRef: allowed.ask,
+});
 
 /** The command with the ONE repository it names: two of them (`-R` and an address) are two answers to "where", so nobody is asked. */
 function askedCommand(

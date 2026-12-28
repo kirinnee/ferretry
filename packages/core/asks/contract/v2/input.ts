@@ -16,6 +16,11 @@ export const MAX_TITLE = 240;
 export const MAX_WHY = 2_048;
 /** What an ask says the owner is to do when its raiser named nothing: it tells a reader nothing about THIS ask, so a page may leave it out. */
 export const DEFAULT_HOW_TO_RESOLVE = 'Answer this item on the agenda (it records who answered).';
+/** The two stock sentences of a notice (`fy notify`, a rule's notice): they say nothing about THIS notice, so a page leaves them out. Any other words a notice carries are what the person has to do. */
+export const NOTICE_READ_THEN_GOT_IT = 'Read it, then press Got it.';
+export const NOTICE_ONLY_TO_READ = 'Only to read. It goes once you have seen it.';
+/** The stock line a notice carried until opening it stopped clearing it: a notice still open from then holds it, and it says nothing to do. */
+export const NOTICE_OLD_OPEN_CLEARS = 'Read it in the agenda; opening it clears it.';
 export const MAX_CONTEXT = 64_000;
 export const MAX_OPTIONS = 12;
 export const MAX_OPTION = 120;

@@ -241,6 +241,7 @@ export {
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
 export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
+export { useVisitState } from './shell/visit-memory.ts';
 export { hasSidePanelListener, requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
 export { SidePaneToggle } from './shell/side-pane-toggle.tsx';
@@ -421,6 +422,8 @@ export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
 export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
 export {
+  AddressesShown,
+  AddressesStay,
   type LinkPlace,
   LinkPlaceProvider,
   type OwnPage,
@@ -471,6 +474,7 @@ export {
   referenceHasTrustedOrigin,
 } from './prose/markdown.tsx';
 export { CopyableFence, CopyableSpan } from './prose/markdown-copy.tsx';
+export { CodeCopy } from './prose/code-copy.tsx';
 export { MarkdownTable, type MarkdownTableProps } from './prose/markdown-table.tsx';
 export { cellText, remarkTableLabels } from './prose/remark-table-labels.ts';
 export {
@@ -482,6 +486,7 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
 export { type ChangeBlock, type ChangeSegment, changeSegments } from './prose/change-segments.ts';
 export { ChangesSince } from './prose/changes-since.tsx';
@@ -646,6 +651,9 @@ export {
   quotableTranscriptSelectionText,
   useQuoteMenu,
 } from './shared/quote-menu.tsx';
+export { AtMarkedWords, type MarkedPlace } from './shared/at-marked-words.tsx';
+export { ownMarks } from './shared/own-marks.ts';
+export { deliverQuote, QuoteSource, type QuoteSourceOf, useQuoteSource } from './shared/quote-selection.tsx';
 export {
   type ChatScroll,
   type ChatScrollSlot,

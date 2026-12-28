@@ -5,8 +5,7 @@
  * judges nothing and warns of nothing. Pure and total; the service is `job-result-service.ts`.
  */
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
-import type { Task, TaskId } from '../../../contract/index.ts';
-import { DONE_PREFIX } from '../board/signal-done.ts';
+import { DONE_PREFIX, type Task, type TaskId } from '../../../contract/index.ts';
 import { NOT_COMMITTED } from './not-committed.ts';
 import type { NoRoundsWhy } from './review-gate.ts';
 import { isHisAsk } from './triage-first.ts';

@@ -390,8 +390,10 @@ export function NewFerretPage({
   const fastReason = fastUnavailableReason(chosen, draft.model);
   const remoteControlReason = chosen?.kind === 'codex' ? REMOTE_CONTROL_CODEX_REASON : undefined;
   // The typed model box says only where blank is unclear; a catalog's select box always carries its own line (see `catalogModelNote`).
+  // No runtime picked yet: a model belongs to a runtime, so the box says so in itself and waits, instead of standing empty with a hint.
+  const awaitingRuntime = chosen === null && draft.runtime.trim() === '';
   const typedModelNote =
-    chosen?.modelCatalog !== undefined
+    awaitingRuntime || chosen?.modelCatalog !== undefined
       ? undefined
       : chosen?.requiresModel === true
         ? 'This runtime has no default model.'
@@ -741,9 +743,10 @@ export function NewFerretPage({
             <input
               className="kt-input w-full font-mono"
               id={fieldId('model')}
+              disabled={awaitingRuntime}
               list={models.length === 0 ? undefined : MODEL_LIST_ID}
               onChange={event => update('model', event.target.value)}
-              placeholder={modelPlaceholder(chosen)}
+              placeholder={awaitingRuntime ? 'Choose a runtime first' : modelPlaceholder(chosen)}
               value={draft.model}
             />
           </>

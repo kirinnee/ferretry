@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { deviceControls } from '@ferretry/app';
-import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, forgetPageLines, interact, type Mounted, pageSays } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
@@ -640,7 +640,7 @@ describe('no empty bar under the item parts', () => {
     expect(sheet).toMatch(/\.fy-ask-need:empty\s*\{\s*display:\s*none;/);
   });
 
-  it('what has something to say still stands: a choice item keeps its options, and Not needed asks to close it', async () => {
+  it('what has something to say still stands: a choice item keeps its options, and Not needed asks nothing first', async () => {
     const choice = await open(
       agendaOf(
         { type: 'choice', need: 'Pick the gate colour.', leftOut: [], tabs: [], ticks: { round: 1, done: {} } },
@@ -663,8 +663,10 @@ describe('no empty bar under the item parts', () => {
       each => each.textContent === 'Not needed',
     );
     await interact(() => (notNeeded as HTMLElement | undefined)?.click());
-    expect(root.querySelector('[data-ask-answer] [data-ask-closing]')).not.toBeNull();
-    expect(root.textContent).toContain('Close it without an answer?');
+    await spin();
+    expect(root.textContent).not.toContain('Close it without an answer?');
+    expect(pageSays()).toEqual(['Closed as not needed.']);
+    forgetPageLines();
   });
 });
 

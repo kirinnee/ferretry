@@ -117,6 +117,15 @@ describe('fy topic', () => {
     expect(quiet.out[0]).toBe('#T1: no change');
   });
 
+  test('put prints the daemon’s one hint under what it wrote, when there is one', async () => {
+    const r = run(
+      { 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' },
+      { 'PUT /v1/topics/:id': { etag: 'A1.v2', changed: true, hint: 'Read it whole first.' } },
+    );
+    await r.verb('topic put <id>', ['T1'], { file: 'p.yaml' });
+    expect(r.out[0]).toBe('#T1 written (A1.v2)\nRead it whole first.');
+  });
+
   test('close and open are the owner’s: a ferret is refused before any call, the owner says what happened', async () => {
     const ferret = run();
     expect(await ferret.verb('topic close <id>', ['T1'], {})).toBe(1);

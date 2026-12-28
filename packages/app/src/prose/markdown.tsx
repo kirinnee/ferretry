@@ -65,6 +65,8 @@ import {
   type AgentReferenceResolver,
   type CodeReference,
   findReferences,
+  type PullReference,
+  type PullReferenceResolver,
   parseReferenceHref,
   REFERENCE_ARCHIVED_ATTRIBUTE,
   REFERENCE_ORIGIN_ATTRIBUTE,
@@ -91,6 +93,7 @@ import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
 import { TextLink } from '../ui/external-link.tsx';
 import { fenceLanguage, useHighlight } from './highlight.ts';
+import { CodeCopy } from './code-copy.tsx';
 import { CopyableFence, CopyableSpan } from './markdown-copy.tsx';
 import { MarkdownTable } from './markdown-table.tsx';
 import { remarkTableLabels } from './remark-table-labels.ts';
@@ -197,6 +200,8 @@ export interface MarkdownProps {
   readonly skillReferenceResolver?: SkillReferenceResolver;
   /** Proves `+project` against the machine's project list, aliases included. Without it, prose. */
   readonly projectReferenceResolver?: ProjectReferenceResolver;
+  /** Proves `%pull:owner/repo#7` against the repositories of the project the text stands in. */
+  readonly pullReferenceResolver?: PullReferenceResolver;
   /** Session filesystem context. Without it, code-shaped text stays plain. */
   readonly resolveFilePaths?: FilePathResolver;
   readonly onTaskOpen?: (id: string, opener?: HTMLElement | null) => void;
@@ -210,6 +215,9 @@ export interface MarkdownProps {
   /** Where a proved `#topic` points as an ordinary address: its ferret's chat with the topic open beside it. */
   readonly topicHref?: (id: string) => string | undefined;
   readonly onTopicOpen?: (id: string, opener?: HTMLElement | null) => void;
+  /** Where a proved `%pull:` points as an ordinary address: the page of the pull request, at the file and lines it names. */
+  readonly pullHref?: (reference: PullReference) => string | undefined;
+  readonly onPullOpen?: (reference: PullReference, opener?: HTMLElement | null) => void;
   /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
   readonly projectHref?: (handle: string) => string | undefined;
   /** Opens a proved project; the handle is the project's CURRENT one (the live index is asked for its address when the link is drawn and again when it is followed). */
@@ -372,7 +380,7 @@ function MarkdownCode({ node: _node, className: fenceClassName, children, ...res
 
 /**
  * A fence: a location block draws as its chip, every other fence is the ordinary `<pre>` (highlighted or escaped by
- * `code`), with a Copy button where the surface asked for one. Markdown draws NO illustration: a `fy-render` fence is
+ * `code`), with a quiet Copy at its corner, or the louder one where the surface asked for it (`copyable`: a command to run). Markdown draws NO illustration: a `fy-render` fence is
  * code here, on every surface; Conversation's `HypermediaProse` is the one reader that draws them.
  */
 function MarkdownPre({ node, children, ...rest }: ElementProps<'pre'>) {
@@ -381,7 +389,13 @@ function MarkdownPre({ node, children, ...rest }: ElementProps<'pre'>) {
   const fix = locationBody === null ? null : parseLocationBlock(locationBody);
   if (fix !== null) return <LocationChip fix={fix} />;
   const fence = <pre {...rest}>{children}</pre>;
-  if (copyable === undefined) return fence;
+  if (copyable === undefined)
+    return (
+      <div className="fy-code">
+        {fence}
+        <CodeCopy text={fenceText(node)} />
+      </div>
+    );
   return (
     <CopyableFence text={fenceText(node)} write={copyable}>
       {fence}
@@ -450,6 +464,9 @@ export const Markdown = memo(function Markdown({
   onTopicOpen,
   projectHref,
   onProjectOpen,
+  pullReferenceResolver,
+  pullHref,
+  onPullOpen,
   onCodeReferenceOpen,
   onAgendaOpen,
   onSurfaceOpen,
@@ -502,6 +519,7 @@ export const Markdown = memo(function Markdown({
     surface: surfaceReferenceResolver,
     skill: skillReferenceResolver,
     project: projectReferenceResolver,
+    pull: pullReferenceResolver,
   };
   // Re-proving a rendered link asks whether its CANONICAL path is still one we
   // resolved, not whether the authored candidate maps to it again.
@@ -540,6 +558,9 @@ export const Markdown = memo(function Markdown({
       case 'loop':
         // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
         break;
+      case 'pull':
+        onPullOpen?.(target, opener);
+        break;
       case 'project':
         onProjectOpen?.(target.handle, opener);
         break;
@@ -569,6 +590,8 @@ export const Markdown = memo(function Markdown({
         return onTopicOpen !== undefined;
       case 'loop':
         return false;
+      case 'pull':
+        return onPullOpen !== undefined;
       case 'project':
         return onProjectOpen !== undefined;
       case 'surface':
@@ -589,7 +612,9 @@ export const Markdown = memo(function Markdown({
             ? (topicHref?.(target.id) ?? referenceHref(target))
             : target.kind === 'project'
               ? (projectHref?.(target.handle) ?? referenceHref(target))
-              : referenceHref(target);
+              : target.kind === 'pull'
+                ? (pullHref?.(target) ?? referenceHref(target))
+                : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A

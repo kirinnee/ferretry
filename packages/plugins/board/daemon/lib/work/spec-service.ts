@@ -53,6 +53,7 @@ import {
   validateSpec,
   whoApproves,
   workLaneOfTask,
+  withoutTemplateRemarks,
   workSpecOf,
 } from '../../../contract/index.ts';
 import type { BoardCaller } from '../board/authority.ts';
@@ -143,6 +144,8 @@ export interface SpecApprovalDraft {
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
 export interface AutonomyDraft {
   readonly topic: AskRef;
+  /** The topic's name now: the question says it in its own words, so a later rename changes nothing the owner reads there. */
+  readonly title: string | undefined;
   /** Loops is off: the item says no word of rounds. */
   readonly loopsOff?: true;
 }
@@ -819,12 +822,14 @@ export class SpecService {
   }
 
   /**
-   * How the plan fits the open work (`## Fits with the open work`): the plan as it is to be stored and every fault of the section. A make
+   * How the plan fits the open work (`## Fits with the open work`): the plan as it is to be stored (without the template's own remarks to
+   * its writer) and every fault of the section. A make
    * task that is not quick and not tiny is asked; a plan that joins or replaces a task must go to the owner, since only his yes does that.
    */
-  private async fitted(held: Task, markdown: string): Promise<FitsChecked> {
+  private async fitted(held: Task, handedIn: string): Promise<FitsChecked> {
     // A long run of spaces is refused before any pattern reads the plan (the fit section's reader is one of them).
-    if (LONG_SPACE_RUN.test(markdown)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
+    if (LONG_SPACE_RUN.test(handedIn)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
+    const markdown = withoutTemplateRemarks(handedIn);
     if (!fitsAsked(held)) return { markdown, lines: [], faults: [] };
     const decided = await this.decide(held, markdown);
     return await new FitsGate(this.ports.store, this.ports.machineId).check(
@@ -1429,7 +1434,7 @@ export class SpecService {
         .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
       if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
         return;
-      await this.asks.autonomy({ topic, ...this.loopsOff() });
+      await this.asks.autonomy({ topic, title: fields.title, ...this.loopsOff() });
     } catch (error) {
       await this.noteFailure(
         task.id,

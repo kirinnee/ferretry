@@ -1114,6 +1114,11 @@ button.fy-receipt {
   color: var(--fy-muted);
   padding-left: 9px;
 }
+/* One sign of a quote is enough: where its ">" is shown (Markdown), the bar is not. */
+.fy-live-editor [data-block='quote']:has(> [data-md-marker='quote']:not([data-md-hidden])) {
+  border-left: 0;
+  padding-left: 0;
+}
 .fy-live-editor [data-block='code'],
 .fy-live-editor [data-block='fence'] {
   background: var(--code-bg, var(--fy-surface-2));

@@ -57,6 +57,16 @@ export const plainAnswers = ({
 export const answeredInChat = (ask: Pick<AskFull, 'raisedBy' | 'raiser' | 'raiseKey' | 'request'>): boolean =>
   ask.raisedBy === 'agent' && ask.request === undefined && !isRightQuestion(ask);
 
+/**
+ * Whether an item's own tabs may DRAW a diagram, a chart or an inline picture: only an item a ferret raised for itself, with no Request on its
+ * round and no right it gives. In an item of the program ("Approve the plan") the tab's words are what the person says yes to, so a code block
+ * stays the code it is. `request` is the round's, which is what the item asks now.
+ */
+export const ownTabsDraw = (
+  ask: Pick<AskFull, 'raisedBy' | 'raiser' | 'raiseKey' | 'request'>,
+  request: unknown,
+): boolean => request === undefined && answeredInChat(ask);
+
 /** The ONE item of these that needs the owner; nothing when none does, or two: a chat then shows no answers, so nobody answers the wrong one. */
 export const onlyWaiting = (rows: readonly AskRow[]): AskRow | undefined => {
   const waiting = groupAsks(rows).find(group => group.id === 'needs-you')?.rows ?? [];
