@@ -28,13 +28,13 @@ const heardPress = (): void => {
 };
 
 /** How long after a press here a person's own change still counts as made here. */
-export const OWN_PRESS_WINDOW_MS = 15_000;
+const OWN_PRESS_WINDOW_MS = 15_000;
 
 /** Whether the person pressed or typed on THIS device within the window before `now`: only then is a change of theirs "made here". */
 export const pressedHere = (now: number): boolean => now - Math.max(lastKeyAt, lastPressAt) <= OWN_PRESS_WINDOW_MS;
 
 /** The time since the last key was typed anywhere in this page (Infinity before any). */
-export const quietFor = (now: number): number => now - lastKeyAt;
+const quietFor = (now: number): number => now - lastKeyAt;
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const isQuiet = (now: number): boolean => Number.isFinite(POPUP.pauseMs) && quietFor(now) >= POPUP.pauseMs;
