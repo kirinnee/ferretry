@@ -11,13 +11,14 @@ import { as, boot } from './harness.ts';
 
 const PROJECT = '6f2c2f1e-0000-4000-8000-000000000011';
 const FOLDER = '/srv/garden';
-const projects = [
+const PROJECTS = [
   { id: PROJECT, name: 'Garden', path: FOLDER, source: 'existing-folder', createdAt: '2026-01-01T00:00:00.000Z' },
 ];
 const NUDGE = 'You changed code this turn without a task.';
 
-const world = async () => {
+const world = async (more: { readonly archivedAt?: string } = {}) => {
   const talk = fakeConversation();
+  const projects = PROJECTS.map(each => ({ ...each, ...more }));
   const base = await boot({
     uses: {
       conversation: talk,
@@ -43,13 +44,13 @@ const world = async () => {
     await base.host.settle();
     return (await talk.sends(ferretId(id))).sends.map(sent => sent.message).filter(text => text.startsWith(NUDGE));
   };
-  const starts = async (id: string, folder = FOLDER): Promise<void> => {
+  const starts = async (id: string, folder = FOLDER, by = 'owner'): Promise<void> => {
     await base.observe('ferret.started', {
       ferret: id,
       name: id,
       role: 'lead',
       folder,
-      by: 'owner',
+      by,
       brief: 'Paint it',
     });
     await base.host.settle();
@@ -77,6 +78,19 @@ describe('a board nobody touched', () => {
     w.ferret('new', w.host.clock.now());
     await w.starts('new');
     expect(await w.tasks()).toBe(1);
+
+    // a writer or a reviewer of a round works on the round's task: no task of its own beside it
+    w.ferret('seat', w.host.clock.now());
+    await w.starts('seat', FOLDER, 'loop');
+    expect(await w.tasks()).toBe(1);
+  });
+
+  test('an archived project takes no task: a start there makes none and a turn end says nothing', async () => {
+    const w = await world({ archivedAt: '2026-10-01T00:00:00.000Z' });
+    w.ferret('new', w.host.clock.now());
+    await w.starts('new');
+    expect(await w.tasks()).toBe(0);
+    expect(await w.edits('new')).toEqual([]);
   });
 
   test('no wave after the update: a ferret that already ran is told nothing and made no task, a new one is reminded', async () => {

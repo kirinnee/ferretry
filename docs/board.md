@@ -37,7 +37,9 @@ not changed ([config-files.md](config-files.md#a-new-homes-pluginsyaml)).
 once. On a board that is on only by default, the [turn-end check](#the-turn-end-check) and the check for work built before its plan speak
 only of a ferret started since then, or of a task made since then. So an update sends no wave of messages to the ferrets that already run,
 and a restart makes them no tasks. A board the owner switched on speaks to everybody, as before. A file that cannot be read or written
-counts as "since this start". An archived project's board takes no task, so nobody is told to make one there.
+counts as "since this start". An archived project's board takes no task: a start there makes none, and nobody is told to make one.
+
+A writer or a reviewer that a round starts gets no task of its own: it works on the round's task.
 
 A ferret makes a task when one of these holds
 
