@@ -931,6 +931,16 @@ describe('Nix is its own first step (E0)', () => {
       expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined }]);
     });
 
+    it('says nothing on the key page: the button would take the person away from a key being typed', async () => {
+      sessionStorage.setItem(PLACE, JSON.stringify({ at: 'key', have: 'deepseek', tool: 'claude-code' }));
+      sessionStorage.setItem(`${PLACE}:tools`, 'pressed');
+      const { client } = machineWithTools(ended());
+      await draw(client);
+      await wait(500);
+      expect(find('[data-express-restarted]')).toBeNull();
+      expect(find('[data-express-restarted-press]')).toBeNull();
+    });
+
     it('says nothing when no press went out, or while a job runs, or when the person went on without', async () => {
       for (const chosen of [undefined, 'declined'] as const) {
         sessionStorage.clear();

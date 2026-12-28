@@ -329,9 +329,7 @@ function Pages({
   };
   // The daemon ended in the middle of a press this tab made: the pages after the first question say so, and one press brings what is missing.
   const cut =
-    place.at === 'have' || place.at === 'plan' || place.at === 'key'
-      ? restartedNote(tools.view, chosenOf(daemon) === 'pressed')
-      : undefined;
+    place.at === 'have' || place.at === 'plan' ? restartedNote(tools.view, chosenOf(daemon) === 'pressed') : undefined;
   const restarted =
     cut === undefined ? undefined : { ...cut, onPress: () => go({ at: 'ask', restarted: true, from: place }) };
   return (
