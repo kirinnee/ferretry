@@ -110,32 +110,43 @@ const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/u;
 /** What runs a script: then the script's own name stands among its first arguments. */
 const INTERPRETER = /^(?:node|nodejs|bun|deno|env|(?:ba|da|z|k|fi)?sh)(?:[-.\d]*)$/u;
 
-/** What may stand behind a program's name in the name of its file: a version, the computer it was built for, the end of a script. */
+/** What may stand behind a program's name: a version, the computer it was built for, the end of a script. */
 const AFTER_NAME =
-  /^(?:-code|-cli)?(?:[-_@]?v?\d[\w.+-]*|-(?:linux|darwin|win32|x86_64|x64|aarch64|arm64)[\w.-]*)?(?:\.(?:exe|[cm]?js))?$/u;
+  /^(?:-code|-cli|-agent-sdk)?(?:[-_@]?v?\d[\w.+-]*|-(?:linux|darwin|win32|x86_64|x64|aarch64|arm64)[\w.-]*)?(?:\.(?:exe|[cm]?js))?$/u;
 
-/** A file or folder with a program's own name, whole: `claude`, `claude-code`, `codex-x86_64-unknown-linux-musl`, Nix's `.claude-wrapped`. */
+/** What Nix calls the program behind a start file of its own: `.claude-wrapped`, `.claude-unwrapped`, `.claude-wrapped_`. */
+const NIX_NAME = /^-(?:un)?wrapped_*$/u;
+
+/** A file or folder with a program's own name, whole: `claude`, `claude-code`, `codex-x86_64-unknown-linux-musl`. */
 const isNamed = (part: string, named: readonly string[]): boolean =>
   named.some(
-    name => part === `.${name}-wrapped` || (part.startsWith(name) && AFTER_NAME.test(part.slice(name.length))),
+    name =>
+      (part.startsWith(name) && AFTER_NAME.test(part.slice(name.length))) ||
+      (part.startsWith(`.${name}`) && NIX_NAME.test(part.slice(name.length + 1))),
   );
 
-/**
- * Whether one of the last `depth` names of a path is one of these. A word with a space is a line of text, not a path. A helper beside a
- * tool (`claude-mem/worker.js`, `.claude/server.js`) has a name of its own, and is not the tool.
- */
-const names = (word: string, depth: number, named: readonly string[]): boolean =>
-  !/\s/u.test(word) &&
-  word
-    .split('/')
-    .slice(-depth)
-    .some(part => isNamed(part, named));
+/** A file that is the program only by the folder it lies in: a version, or the start of a package. */
+const VERSION_FILE = /^v?\d[\w.+-]*$/u;
+const PACKAGE_START = /^(?:cli|index|main)\.[cm]?js$/u;
 
-/** Whether a command line is one of these programs: `claude`, `…/claude/versions/2.1`, `node …/claude-code/cli.js`. */
+/**
+ * Whether a word is the path of one of these programs: by the name of its file, as `…/claude/versions/2.1`, or as `…/claude-code/cli.js`.
+ * A word with a space that does not begin as a path is a line of text. A helper beside a tool (`claude-mem/worker.js`, `.claude/server.js`,
+ * `codex/bin/codex-code-mode-host`) has a name of its own, and is not the tool.
+ */
+function isPathOf(word: string, named: readonly string[]): boolean {
+  if (!word.startsWith('/') && /\s/u.test(word)) return false;
+  const [file = '', folder = '', above = ''] = word.split('/').toReversed();
+  if (isNamed(file, named)) return true;
+  if (PACKAGE_START.test(file)) return isNamed(folder, named);
+  return VERSION_FILE.test(file) && (isNamed(folder, named) || isNamed(above, named));
+}
+
+/** Whether a command line is one of these programs, started by itself or by what runs a script. */
 export function isProgram([program = '', ...args]: readonly string[], named: readonly string[]): boolean {
-  if (names(program, 3, named)) return true;
+  if (isPathOf(program, named)) return true;
   const base = program.slice(program.lastIndexOf('/') + 1).replace(/^-/u, '');
-  return INTERPRETER.test(base) && args.slice(0, 3).some(word => names(word, 2, named));
+  return INTERPRETER.test(base) && args.slice(0, 3).some(word => isPathOf(word, named));
 }
 
 /** Whether `pid` is a whole number the kernel will ask about at all. */
