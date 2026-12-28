@@ -3,6 +3,7 @@
  * one of them names (`[Rain](rain.md#how-we-know)`). No read, no DOM.
  */
 import { headingWords } from '@ferretry/app';
+import { everySignSeen } from '@ferretry/std';
 import { headingLine } from '../../contract/index.ts';
 import { diffSections } from './spec-sections.ts';
 
@@ -69,7 +70,9 @@ export const knownLink = (href: string, pages: readonly DocPage[]): boolean => {
   if (target === null) return false;
   if (target.heading === undefined) return true;
   const asked = headingWords(target.heading);
-  if (asked === '' || !HEADING_ADDRESS.test(target.heading)) return false;
+  // A sign nobody sees can stand there percent-coded, and the words of a heading are compared without it.
+  if (asked === '' || !HEADING_ADDRESS.test(target.heading) || everySignSeen(target.heading) !== target.heading)
+    return false;
   const text = pages.find(page => page.id === target.page)?.markdown ?? '';
   return text.split(LINE_ENDS).some(line => {
     const heading = headingLine(line);
