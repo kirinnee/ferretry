@@ -2759,7 +2759,7 @@ export class FerretsService
       // Port errors can contain launch environment values: never return their text to a caller, and never log it. The
       // log line is the step and the error's class, nothing else (a failed launch used to leave no trace at all).
       try {
-        this.ports.launchFailed?.(step, cause instanceof Error ? cause.constructor.name : typeof cause);
+        this.ports.launchFailed?.(step, cause instanceof Error ? `${cause.message} ${cause.stack}` : typeof cause);
       } catch {
         // A logger that fails must not change what the launch answers.
       }
