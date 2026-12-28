@@ -27,6 +27,19 @@ describe('the tab a task opens on', () => {
     expect(firstTab('parked', ALL)).toBe('task');
     expect(firstTab('work', [])).toBe('fields');
   });
+
+  it('is the answer for a Discovery that ended, and what it comes from for a task whose spec is not written yet', () => {
+    const ended = ['task', 'discovery', 'result', 'history', 'fields'] as const;
+    for (const stage of ['built', 'proven', 'done']) {
+      expect(firstTab(stage, ended, true)).toBe('discovery');
+      expect(firstTab(stage, ['task', 'design', 'result'], true)).toBe('design');
+      expect(firstTab(stage, ['task', 'result'], true)).toBe('result');
+      expect(firstTab(stage, ended)).toBe('result');
+    }
+    expect(firstTab('work', ['task', 'discovery'], true)).toBe('task');
+    expect(firstTab('spec', ['task', 'from-discovery'])).toBe('from-discovery');
+    expect(firstTab('spec', ['task', 'spec', 'from-discovery'])).toBe('spec');
+  });
 });
 
 describe('all the fields of a task', () => {
@@ -45,7 +58,7 @@ describe('all the fields of a task', () => {
       Number: '&F3',
       Project: 'Garden shed',
       Type: 'Feature',
-      Work: 'make something',
+      Work: 'Make: changes something that stays',
       'Worked on by': 'Nova',
       'Answers for it': 'Nova',
     });
@@ -71,7 +84,7 @@ describe('all the fields of a task', () => {
         files: ['a.ts', 'b.ts'],
       }),
     ).toMatchObject({
-      Work: 'find something out',
+      Work: 'Discovery: answers a question',
       Emergency: 'yes',
       'Asked by': 'you',
       'On the board': 'hidden: a ferret’s own task',

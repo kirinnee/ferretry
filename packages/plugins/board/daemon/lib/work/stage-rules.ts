@@ -87,8 +87,8 @@ const smaller = (task: Task, record: TriageRecord): string | undefined => {
     : `&${task.id} had a plan or was at work already, so a new triage may make it bigger, never smaller: keep ${less.join(', ')}. Only the owner makes it smaller`;
 };
 
-/** The kind of task each route makes. */
-const ORIGIN_KIND: Readonly<Record<WorkOrigin['kind'], WorkKind>> = { mitigation: 'act', scoping: 'find-out' };
+/** The kind of task each route makes; a part and a next task of a Discovery are no route's, and keep the kind their own record says. */
+const ORIGIN_KIND: Readonly<Partial<Record<WorkOrigin['kind'], WorkKind>>> = { mitigation: 'act', scoping: 'find-out' };
 
 /** The facts a new triage replaces; everything else on the block (priority, deadline, topic, spec) is kept. */
 const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof: _p, made: _m, ...rest }: WorkBlock) =>
@@ -134,7 +134,7 @@ export const triagedWork = (
   // A task a route made keeps the kind the route gave it, whatever its own record says: a mitigation is an `act`, a scoping
   // is a `find-out` (the holds on its parent read it as done only by that kind's own finish).
   const origin = task.work.origin;
-  const kind = origin === undefined ? record.kind : ORIGIN_KIND[origin.kind];
+  const kind = (origin === undefined ? undefined : ORIGIN_KIND[origin.kind]) ?? record.kind;
   // A plan nobody had to say yes to was let through for what the task was then: what it is now is judged on its next version.
   const { spec } = task.work;
   const plan =
