@@ -74,6 +74,22 @@
             "need": {
               "type": "string"
             },
+            "overview": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": ["label", "text"],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "sections": {
               "items": {
                 "additionalProperties": false,
