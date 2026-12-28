@@ -84,10 +84,12 @@ export function overRows(world: () => { readonly world: OverWorld; readonly lead
       const refused = await w.fy('resume', id, 'green').done(60_000);
       expect(refused.code).not.toBe(0);
       expect(refused.err).toContain('your words were NOT passed on');
+      // Nobody else writes to this lead, and a wait types nothing to it: a second request is the helper's message.
+      expect(w.model.kindsOf('LEAD-7')).toEqual(['first']);
       await w.ferret('HELPER-8', 'say hi', lead);
       await eventually(
         'the lead got the words of its helper',
-        () => w.model.kindsOf('LEAD-7').includes('again'),
+        () => w.model.kindsOf('LEAD-7').length > 1,
         () => w.model.story(),
       );
     },
