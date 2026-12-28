@@ -74,4 +74,44 @@ describe('fy agenda put: a stored item of today, rewritten whole', () => {
     should(patch.err).containEql('fy agenda put');
     should(await openIds(FERRET)).containEql(id);
   });
+
+  it('a wrong name in --still-true is refused with the reason, and the second try, as the sentence says, is written', async () => {
+    const made = await daemon.fy(FERRET, raise('Relay second try'));
+    expect(made.code, made.err).toBe(0);
+    const id = ((made.json as Board).items.at(-1) as Item).id;
+    const yaml = await daemon.fy(FERRET, ['agenda', 'show', id, '--yaml']);
+    const dir = await mkdtemp(join(tmpdir(), 'still-true-words-'));
+    const file = join(dir, 'item.yaml');
+    const edited = yaml.out.replace('A relay ships Friday', 'A relay ships Monday');
+    expect(edited).not.toBe(yaml.out);
+    await writeFile(file, edited);
+
+    // The write names what still holds.
+    const half = await daemon.fy(FERRET, ['agenda', 'put', id, '--file', file]);
+    should(half.code).equal(1);
+    const named = /--still-true ([a-zA-Z,:]+)/u.exec(half.err)?.[1] as string;
+    const changedField = ['premise', 'whereWeAre', 'context'].find(name => !named.split(',').includes(name));
+    expect(changedField, 'a changed field to name wrongly').toBeDefined();
+
+    // First try: it also lists a field that did change. The refusal says that, and what to do, and that nothing is saved yet.
+    const wrong = await daemon.fy(FERRET, [
+      'agenda',
+      'put',
+      id,
+      '--file',
+      file,
+      '--still-true',
+      `${named},${changedField}`,
+    ]);
+    should(wrong.code).equal(1);
+    should(wrong.err).containEql(`${changedField} changed in your file`);
+    should(wrong.err).containEql('take it out of --still-true');
+    should(wrong.err).containEql('nothing is saved yet');
+    should((await daemon.fy(FERRET, ['agenda', 'show', id])).out).not.containEql('A relay ships Monday');
+
+    // Second try, as the sentence says: take it out.
+    const second = await daemon.fy(FERRET, ['agenda', 'put', id, '--file', file, '--still-true', named]);
+    expect(second.code, second.err).toBe(0);
+    should((await daemon.fy(FERRET, ['agenda', 'show', id])).out).containEql('A relay ships Monday');
+  });
 });
