@@ -96,6 +96,9 @@ const withPage = async (
     const tab = await context.newPage();
     tab.setDefaultTimeout(15_000);
     const errors: string[] = [];
+    tab.on('console', message => {
+      if (message.text().startsWith('PANEL#')) console.log(message.text());
+    });
     tab.on('pageerror', error => {
       console.log(`PAGEERROR:${error.message.slice(0, 300)}`);
       errors.push(error.message);
