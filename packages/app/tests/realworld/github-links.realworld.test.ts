@@ -108,6 +108,18 @@ describe('links to GitHub in the chat', () => {
           expect((await tabs(page)).join('|'), name).toContain(tab);
           expect(await page.evaluate(() => location.pathname)).toBe(CHAT);
           await run.shot(page, `1280-${scheme}-${name}`);
+          if (name === 'pull') for (const height of ['', '26px', '28px', '36px', '44px']) for (const long of [false, true]) {
+            console.log('MEASURE', JSON.stringify(await page.evaluate(([h, more]) => {
+              document.documentElement.style.setProperty('--control-h', h as string); if (h === '') document.documentElement.style.removeProperty('--control-h');
+              const head = document.querySelector('[data-pull-header]') as HTMLElement; const title = head.querySelector('h2') as HTMLElement; const was = title.innerHTML;
+              if (more) title.append(' and the beds by the wall and the beds by the gate and the beds by the shed and the beds by the old tree and more beds behind it');
+              const range = document.createRange(); range.selectNodeContents(title); const line = range.getClientRects()[0] as DOMRect; const lines = Math.round(range.getBoundingClientRect().height / line.height);
+              const mid = (box: DOMRect) => box.top + box.height / 2; const back = head.querySelector('[data-pull-back] svg') as Element; const dots = head.querySelector('[data-pull-more] svg') as Element;
+              const seen = { button: (head.querySelector('[data-pull-back]') as Element).getBoundingClientRect().height, lines, lower: +(mid(line) - mid(back.getBoundingClientRect())).toFixed(1), dots: +(mid(line) - mid(dots.getBoundingClientRect())).toFixed(1), row: head.getBoundingClientRect().height };
+              title.innerHTML = was; return seen;
+            }, [height, long] as const)));
+            await page.evaluate(() => document.documentElement.style.removeProperty('--control-h'));
+          }
         }
         expect(run.errors).toEqual([]);
       }));
