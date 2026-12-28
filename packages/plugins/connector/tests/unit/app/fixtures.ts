@@ -35,7 +35,7 @@ export const grantView = (overrides: Partial<ConnectorGrantView> = {}): Connecto
 export const OFF: ConnectorStatus = {
   enabled: false,
   switchedOn: false,
-  disabledReason: 'Switch it on in Settings › Claude connector.',
+  disabledReason: 'Switch it on in Settings › MCP server.',
   pending: [],
   grants: [],
 };

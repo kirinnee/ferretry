@@ -5,7 +5,7 @@
  * nowhere an owner could read it — v4's component form showed it as the component's `body`. The catalogue already
  * carries the text (`ComponentView.content`, with any secret-looking value cut out by the daemon), so this draws it;
  * it adds no route and no write. Changing the text stays where it already is: a change the daemon previews and applies
- * behind the passkey step-up (`fy component edit instructions/<name>`, or the file itself).
+ * behind the passkey step-up (or the file itself).
  *
  * A profile also reaches instructions through the profiles it contains. THE ORDER IS THE RESOLVER'S, NOT A SECOND
  * ONE: the items come out of `expandStack` — the very function the daemon flattens a profile with — so a base is

@@ -130,7 +130,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-paste-rule': 'let Ferretry paste a sealed copy for ferrets without asking, under this one paste rule',
   'show-terminals': 'show open terminals',
   'test-browser-proxy': 'test the browser proxy',
-  'approve-connector': 'approve a Claude connector',
+  'approve-connector': 'approve an app for the MCP server',
   'approve-sign-in-grant': 'let a ferret sign in',
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',

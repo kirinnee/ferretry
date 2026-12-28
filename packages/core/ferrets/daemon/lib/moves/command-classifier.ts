@@ -8,7 +8,6 @@ import {
   fyGlobalFlags,
   fySendHoldingFlags,
   fySendVerb,
-  fyVerbOldSpellings,
   fyVerbsWithSubverbs,
   harmlessRedirect,
   httpHeads,
@@ -318,8 +317,7 @@ function classifyFy(values: readonly string[]): InflightVerdict {
   const index = headIndex(values, 'fy');
   let position = index + 1;
   while (fyGlobalFlags.has(values[position] ?? '')) position++;
-  const typed = values[position] ?? '';
-  const verb = fyVerbOldSpellings.get(typed) ?? typed;
+  const verb = values[position] ?? '';
   const rest = values.slice(position + 1);
   if (verb === fySendVerb)
     return [...fyOptionNames(rest)].some(name => fySendHoldingFlags.has(`--${name}`)) ? 'unknown' : 're_armable';

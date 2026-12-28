@@ -1,5 +1,5 @@
 /**
- * THE WORDS AND PURE RULES of Settings › Claude connector. Nothing here touches the network or the DOM.
+ * THE WORDS AND PURE RULES of Settings › MCP server. Nothing here touches the network or the DOM.
  *
  * Every sentence a person acts on is written once, here, so a test can pin it and the tab cannot word the same warning
  * two ways. Short, plain, one idea each (the owner reads on a phone, tired).
@@ -10,16 +10,18 @@ import { CONNECTOR_REFUSAL_CODES, type ConnectorGrantView, type ConnectorScope }
 /** How often the tab reads again while it is on screen: a sign-in lives ten minutes and the owner is waiting on a page that refreshes itself. */
 export const CONNECTOR_POLL_MS = 2_000;
 
-export const SWITCH_NAME = 'Let Claude connect';
-export const SWITCH_HINT_OFF = 'Off. Nothing on this machine answers Claude.';
-export const SWITCH_HINT_ON = 'On. You still approve each Claude sign-in with your passkey.';
+export const SWITCH_NAME = 'Let AI apps connect';
+export const SWITCH_HINT_OFF = 'Off. No AI app can reach this machine.';
+export const SWITCH_HINT_ON = 'On. Claude can sign in, and you approve each sign-in with your passkey.';
 /** The warning that is the phishing defence: said in the same breath as the code and the Approve button, never behind a disclosure. */
 export const MATCH_CODE_WARNING = 'Only approve if this code is on the page you just opened from Claude.';
 export const NO_PENDING = 'No sign-in is waiting. When Claude asks to connect, it shows up here with a match code.';
 export const NO_GRANTS = 'Nothing is connected.';
 export const ADDRESS_HELP = 'Add this address in Claude as a custom connector (Settings › Connectors).';
+/** Where the other thing with nearly the same name is: the servers that give the ferrets more tools. */
+export const NOT_THE_SERVERS_FERRETS_USE = 'The servers your ferrets use are under MCP servers.';
 /** A machine that does not have the connector yet: the app ships before the daemon (architecture, "The app ships before the daemon"). */
-export const NEEDS_UPDATE = 'This machine needs an update to use the Claude connector.';
+export const NEEDS_UPDATE = 'This machine needs an update to be an MCP server.';
 export const LOAD_FAILURE =
   'This machine did not answer the list of connected apps. It will be tried again in a moment.';
 
@@ -83,7 +85,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
     'That sign-in is not waiting any more. Ask Claude to connect again if you still want it.',
   [CONNECTOR_REFUSAL_CODES.expired]: 'That sign-in ran out of time. Ask Claude to connect again.',
   [CONNECTOR_REFUSAL_CODES.alreadyDecided]: 'That sign-in was already answered.',
-  [CONNECTOR_REFUSAL_CODES.disabled]: 'The connector is off. Switch it on first.',
+  [CONNECTOR_REFUSAL_CODES.disabled]: 'The MCP server is off. Switch it on first.',
 };
 
 interface Refusal {

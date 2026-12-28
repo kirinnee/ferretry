@@ -34,7 +34,7 @@ describe('the Topics instructions', () => {
       'read it WHOLE, every page, and write it anew',
       '`type: status`; its first sentence (at most 90 characters) says where it stands',
       'What the owner decided, and their own words, may move but never go.',
-      'In a text `#T12`, in a command `T12`: a shell, and YAML without quotes, drops `#T12`',
+      'In a text `#T12`, in a command `T12`: a shell, and unquoted YAML, drops all from `#`',
       "only on the owner's yes",
     ])
       expect(TOPICS).toContain(word);

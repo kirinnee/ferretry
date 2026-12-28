@@ -267,7 +267,7 @@ export class ConnectorMcpEndpoint implements ConnectorHttpHandler {
       out.set('cache-control', 'no-store');
       return { status: response.status, headers: out, body };
     } catch {
-      return jsonRpcError(500, -32603, 'The connector could not answer that.');
+      return jsonRpcError(500, -32603, 'The MCP server could not answer that.');
     } finally {
       await transport.close().catch(() => undefined);
       await server.close().catch(() => undefined);

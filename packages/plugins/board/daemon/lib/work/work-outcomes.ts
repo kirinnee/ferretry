@@ -24,10 +24,12 @@ export class WorkOutcomes {
     this.rounds = new RoundOutcomeService(ports, host);
   }
 
-  /** The decision "loop or no loop" of a task: `undefined` when none was made or the file cannot be read (a review is asked for as before). */
-  private async loopOf(task: TaskId): Promise<'yes' | 'no' | undefined> {
-    const decision = await this.ports.loops?.of(task).catch(() => 'unreadable' as const);
-    return decision === undefined || decision === 'unreadable' ? undefined : decision.loop;
+  /** Read whatever the switch of Loops says: the owner's word stands. A ferret's own "no" and a file that cannot be read are no word of theirs. */
+  private async ownerSaidNoLoop(task: TaskId): Promise<string | undefined> {
+    const kept = await this.ports.loops?.kept(task);
+    return kept !== undefined && kept !== 'unreadable' && kept.loop === 'no' && kept.by === 'owner'
+      ? (kept.words ?? '')
+      : undefined;
   }
 
   /** The board port's `work` half. */
@@ -37,7 +39,7 @@ export class WorkOutcomes {
       roundPassed: async (task, pass) => await settle(async () => await this.rounds.passed(task, pass)),
       roundTripped: async (task, trip) => await settle(async () => await this.rounds.tripped(task, trip)),
       roundsRunning: async tasks => await this.rounds.running(tasks),
-      loopOf: async task => await this.loopOf(task),
+      ownerSaidNoLoop: async task => await this.ownerSaidNoLoop(task),
     };
   }
 }

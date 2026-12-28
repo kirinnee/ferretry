@@ -111,8 +111,6 @@ export function loopHandlers(deps: LoopRouteDeps): LoopHandlers {
       await rounds.submitFindings(loopCaller(call), requestId(call), params.task, body),
     submitVerdict: async ({ call, params, body }) =>
       await rounds.submitVerdict(loopCaller(call), requestId(call), params.task, body),
-    submitDesign: async ({ call, params, body }) =>
-      await rounds.submitDesign(loopCaller(call), requestId(call), params.task, body),
     rule: async ({ call, params, body }) => await roundRuns.rule(loopCaller(call), requestId(call), params.task, body),
     startRounds: async ({ call, params, body }) =>
       await roundRuns.start(loopCaller(call), requestId(call), params.task, body),

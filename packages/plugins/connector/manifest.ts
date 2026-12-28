@@ -65,7 +65,7 @@ const DELEGATED_ROUTES = [
 
 export default definePlugin({
   id: 'connector',
-  title: 'Connector',
+  title: 'MCP server',
   version: '5.0.0',
   api: 5,
   core: false,
@@ -132,29 +132,29 @@ export default definePlugin({
       }),
     ],
     cli: [
-      verb('connector', {
-        summary: 'see and approve the Claude connector that lets Claude read and drive your ferrets',
+      verb('mcp-server', {
+        summary: 'this computer as an MCP server: see and approve the AI apps that read and drive your ferrets',
         args: [],
         options: [{ flag: '--json', help: 'print the protocol document instead of the report' }],
       }),
-      verb('connector status', {
-        summary: 'show whether the connector is on, the sign-ins waiting, and the approved connections',
+      verb('mcp-server status', {
+        summary: 'show whether the MCP server is on, the sign-ins waiting, and the approved connections',
         args: [],
         options: [{ flag: '--json', help: 'print the protocol document instead of the report' }],
       }),
-      verb('connector approve', {
+      verb('mcp-server approve', {
         summary: 'approve a sign-in by its match code or id (no passkey at the machine)',
         args: [{ name: 'request', help: 'the match code (K7Q-2MF) or id (cr_…) shown on the waiting page' }],
         options: [{ flag: '--json', help: 'print the grant as JSON' }],
       }),
-      verb('connector deny', {
+      verb('mcp-server deny', {
         summary: 'turn a sign-in down by its match code or id',
         args: [{ name: 'request', help: 'the match code or id of the sign-in' }],
         options: [{ flag: '--json', help: 'print the request as JSON' }],
       }),
-      verb('connector revoke', {
+      verb('mcp-server revoke', {
         summary: "take an approved connection's access away; it is refused on its next call",
-        args: [{ name: 'grant', help: 'the grant id (cg_…) from `fy connector`' }],
+        args: [{ name: 'grant', help: 'the grant id (cg_…) from `fy mcp-server`' }],
         options: [{ flag: '--json', help: 'print the grant as JSON' }],
       }),
     ],
@@ -169,10 +169,16 @@ export default definePlugin({
   // …and the eleven tools reach exactly these routes, through the real dispatcher and Gate (the build refuses any other key).
   permissions: { publicDoor: true, delegate: DELEGATED_ROUTES },
 
-  // The Settings › Claude connector tab: next to Connection (15), in the same group, so the owner finds where Claude reaches this machine beside how their own devices do.
+  // The Settings › MCP server tab: next to Connection (15), in the same group, so the owner finds where Claude reaches this machine beside how their own devices do.
   ui: {
     settings: [
-      settingsTab('connector', { icon: 'plug-zap', group: 'devices-access', label: 'Claude connector', order: 16 }),
+      settingsTab('connector', {
+        icon: 'plug-zap',
+        group: 'devices-access',
+        label: 'MCP server',
+        order: 16,
+        keywords: ['claude', 'connector', 'connect', 'ai apps', 'mcp'],
+      }),
     ],
   },
 });

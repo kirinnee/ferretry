@@ -980,7 +980,7 @@ turning it back on from off is held for the owner); with it off the lead is only
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
 whose login runs out is moved to another login — the
-same session, the same chat, the same task and lineage; only the login changes. It is the migration `fy migrate`
+same session, the same chat, the same task and lineage; only the login changes. It is the move `fy ferret move`
 makes, through the same safety check, never with a smaller context window, and the turn the ferret is handed
 opens with why, drawn as Ferretry · Warden. A rule: no Jev, no investigation, nothing spent. (In 5.0 the section is
 spelled `autoMove`; the converter carries every key of v4's `autoMigrate` across unchanged.)

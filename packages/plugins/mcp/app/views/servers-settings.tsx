@@ -115,7 +115,8 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
     <section aria-label="MCP servers" className="flex min-w-0 flex-col gap-sm" data-settings="mcp">
       <p className="m-0 text-cell leading-base text-muted">
         An MCP server gives a ferret more tools. These are the servers any runtime on this machine sees; Check connects
-        to one the way a ferret would and lists its tools.
+        to one the way a ferret would and lists its tools. To let an app like Claude reach your ferrets, open MCP
+        server.
       </p>
       <McpStoredSection
         client={client}

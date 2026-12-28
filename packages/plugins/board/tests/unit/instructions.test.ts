@@ -25,7 +25,7 @@ describe('the Board instruction', () => {
       '### Tasks',
       'Board off (`fy board`): tasks only under yours (`--parent`); triage in your head',
       'The owner never works on the board',
-      'a task (&F<n>) asks nothing',
+      'a task (`&F12`, also where a rule says `#F12`) asks nothing',
       '### From a wish to work',
       '**Who holds the pen.**',
     ])
@@ -56,7 +56,7 @@ describe('the Board instruction', () => {
       'goes on without, never one of the four. Work nobody asked for: ask first.',
       '`fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`',
       // A cure asked for after the answer comes out of that Discovery too, so the work still says why it is done.
-      'a `--next` for each task, also later ("then fix it").',
+      'a `--next` for each task, also a later one.',
       '`fy task unknown F12 "<question>"`; it waits.',
       // Never required.
       'If it needs a design: `fy task design F12 --from <folder>`',
@@ -88,7 +88,7 @@ describe('the Board instruction', () => {
   test('speaks of tasks alone: of no loop, no agenda and no topic; a ferret may start helpers of its own', () => {
     expect(BOARD_RULE).not.toMatch(/loop|\brounds?\b|agenda|\bitems?\b|topic/iu);
     expect(`${WITH_ITEMS}${WITHOUT_ITEMS}${WITH_TOPICS}`).not.toMatch(/loop|\brounds?\b/iu);
-    expect(BOARD_RULE).toContain('You may start helpers of your own, a builder and a reviewer, each with a sub-task');
+    expect(BOARD_RULE).toContain('You may start helpers, a builder and a reviewer, each with a sub-task');
   });
 
   test('with the agenda off the Board asks for the yes, and the ferret asks nothing about it', () => {

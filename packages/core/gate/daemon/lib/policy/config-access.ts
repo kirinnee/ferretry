@@ -67,8 +67,8 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
         {
           error:
             act === 'read'
-              ? `this daemon could not check whether this caller may read ${path} on this route, which is a daemon bug (update it: fy daemon update)`
-              : `nothing was changed: this daemon could not check what this caller may do with ${path} on this route, which is a daemon bug (update it: fy daemon update); meanwhile, at the machine, fy config confirm ${path} confirms it`,
+              ? `this daemon could not check whether this caller may read ${path} on this route, which is a daemon bug (update it: fy update)`
+              : `nothing was changed: this daemon could not check what this caller may do with ${path} on this route, which is a daemon bug (update it: fy update); meanwhile, at the machine, fy config confirm ${path} confirms it`,
           code: 'forbidden',
         },
         403,

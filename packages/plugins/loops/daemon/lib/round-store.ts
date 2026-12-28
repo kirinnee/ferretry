@@ -244,7 +244,7 @@ export class RoundStore {
     /** How many bytes of an answer one page of a long list may take (a test makes it small). */
     private readonly pageBytes: number = ANSWER_PAGE_BYTES,
   ) {
-    this.designs = new DesignStore(store, db);
+    this.designs = new DesignStore(db);
   }
 
   /** The run's one design review (step back after round 3), beside the rounds it belongs to. */

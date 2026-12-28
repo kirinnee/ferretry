@@ -318,10 +318,20 @@ describe('the search over an agenda with its own index', () => {
 
   test('a bare topic is resolved against the asks store: the item’s own ferret makes the qualified key', async () => {
     seen.length = 0;
-    await indexed.routes['GET /v1/search'](get({ q: 'backend', topic: '^A12' }));
+    await indexed.routes['GET /v1/search'](get({ q: 'backend', topic: 'A12' }));
     expect(seen[0]?.query).toMatchObject({ q: 'A12', named: 'A12', state: 'all', limit: 1 });
     // The resolution only decides who may know the topic: the stores are asked the bare id, so a task naming it under another ferret's key is found.
     expect(seen[1]?.query).toMatchObject({ q: 'backend', topic: 'A12' });
+  });
+
+  test('the old sign on a topic is refused by a sentence, and no store is asked', async () => {
+    for (const topic of ['^A12', '!A12', '#T12']) {
+      seen.length = 0;
+      await expect(indexed.routes['GET /v1/search'](get({ q: 'backend', topic }))).rejects.toMatchObject({
+        status: 400,
+      });
+      expect(seen).toEqual([]);
+    }
   });
 
   test('an owner-raised item (no ferret) used as a topic host resolves to its bare key, not to a missing topic', async () => {
@@ -340,7 +350,7 @@ describe('the search over an agenda with its own index', () => {
       now: () => NOW_MS,
       warn: () => undefined,
     });
-    await owner.routes['GET /v1/search'](get({ q: 'backend', topic: '^A12' }));
+    await owner.routes['GET /v1/search'](get({ q: 'backend', topic: 'A12' }));
     expect(mine[1]).toMatchObject({ q: 'backend', topic: 'A12' });
   });
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { sayLoopsStand } from '../../../daemon/lib/work/loop-stands.ts';
+import { markLoop, sayLoopsStand } from '../../../daemon/lib/work/loop-stands.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -17,36 +17,36 @@ const machine = (tasks: readonly Task[] = [workTask({}, { id: ID, assignee: 'f1'
   const sent: { ferret: string; text: string; key: string; start: boolean }[] = [];
   const warned: string[] = [];
   const now = { noteFails: false, gone: false };
+  const get = async (id: TaskId) => (now.gone ? undefined : held.get(id));
+  const note = async (id: TaskId, text: string): Promise<void> => {
+    if (now.noteFails) throw new Error('the disk is full');
+    const task = held.get(id) as Task;
+    const event = {
+      seq: task.history.length + 1,
+      at: '2026-12-25T10:00:00.000Z',
+      actor: { kind: 'daemon' },
+      type: 'note',
+      text,
+    };
+    held.set(id, { ...task, history: [...task.history, event] } as Task);
+  };
+  const warn = (message: string): void => void warned.push(message);
+  /** Loops says whether a loop runs on the task now. */
+  const runs = async (on: boolean): Promise<void> => await markLoop({ get, note, warn }, ID, on);
   const start = async (on: boolean): Promise<void> => {
     if (decisions.mode !== 'unreadable') decisions.mode = on ? 'on' : 'off';
     await sayLoopsStand({
       loopsOn: () => on,
       atWork: async () => [...held.values()],
-      get: async id => (now.gone ? undefined : held.get(id)),
-      decisions,
-      note: async (id, text) => {
-        if (now.noteFails) throw new Error('the disk is full');
-        const task = held.get(id) as Task;
-        const event = {
-          seq: task.history.length + 1,
-          at: '2026-12-25T10:00:00.000Z',
-          actor: { kind: 'daemon' },
-          type: 'note',
-          text,
-        };
-        held.set(id, { ...task, history: [...task.history, event] } as Task);
-      },
+      ...{ get, decisions, note, warn },
       tell: async (ferret, text, key, about) => {
         sent.push({ ferret, text, key, start: about.start });
-      },
-      warn: message => {
-        warned.push(message);
       },
     });
   };
   const notes = (id: TaskId = ID) =>
     (held.get(id)?.history ?? []).flatMap(event => (event.type === 'note' ? [event.text] : []));
-  return { start, sent, warned, notes, decisions, now };
+  return { start, runs, sent, warned, notes, decisions, now };
 };
 
 describe('a task whose loop stands still', () => {
@@ -93,6 +93,41 @@ describe('a task whose loop stands still', () => {
     await gone.start(false);
     for (const each of [on, none, unasked, damaged, gone])
       expect([...each.sent, ...each.notes(), ...each.warned]).toEqual([]);
+  });
+
+  test('a loop that took the task is known by the line it left, with no answer kept, and one that ended is not', async () => {
+    const m = machine();
+    m.decisions.rows.clear();
+    await m.runs(false);
+    expect(m.notes()).toEqual([]);
+    await m.runs(true);
+    await m.runs(true);
+    expect(m.notes()).toEqual(['A loop works on this task now']);
+    await m.start(false);
+    expect(m.sent).toHaveLength(1);
+    expect(m.notes().at(-1)).toContain('Loops is off');
+
+    const ended = machine();
+    await ended.runs(true);
+    await ended.runs(false);
+    expect(ended.notes()).toEqual(['A loop works on this task now', 'The loop of this task has ended']);
+    // The answer an older build kept says yes, and the newer line is the truer one.
+    await ended.start(false);
+    expect(ended.sent).toEqual([]);
+  });
+
+  test('a line that cannot be written is warned about and written the next time', async () => {
+    const m = machine();
+    m.now.noteFails = true;
+    await m.runs(true);
+    expect(m.warned).toHaveLength(1);
+    expect(m.warned[0]).toContain('F1');
+    m.now.noteFails = false;
+    await m.runs(true);
+    expect(m.notes()).toEqual(['A loop works on this task now']);
+    m.now.gone = true;
+    await m.runs(false);
+    expect(m.warned).toHaveLength(1);
   });
 
   test('a task nobody holds keeps the line alone, and one that fails is warned about while the next is told', async () => {

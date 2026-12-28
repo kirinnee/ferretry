@@ -55,7 +55,7 @@ describe('GET /v1/board/history', () => {
   it('should answer a topic nobody runs on with an empty page', async () => {
     const { host } = await boot();
     await makeTask(host);
-    const answered = await host.request('GET', '/v1/board/history', { headers: as('owner'), query: { topic: '^A12' } });
+    const answered = await host.request('GET', '/v1/board/history', { headers: as('owner'), query: { topic: 'A12' } });
     expect(answered.status).toBe(200);
     expect(ProjectHistoryPageSchema.parse(answered.json()).entries).toEqual([]);
   });

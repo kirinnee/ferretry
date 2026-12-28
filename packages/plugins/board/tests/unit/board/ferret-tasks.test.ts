@@ -75,7 +75,6 @@ interface Options {
   /** Whether the ferret only answered a question. */
   readonly plainAnswer?: FerretTasksPorts['plainAnswer'];
   /** Whether Loops is on (absent: on). */
-  readonly loopsOn?: FerretTasksPorts['loopsOn'];
 }
 
 const build = (options: Options = {}) => {
@@ -128,7 +127,6 @@ const build = (options: Options = {}) => {
     ...(options.adoption === undefined ? {} : { adoption: options.adoption }),
     ...(options.reviews === undefined ? {} : { reviews: options.reviews }),
     ...(options.course === undefined ? {} : { course: options.course }),
-    ...(options.loopsOn === undefined ? {} : { loopsOn: options.loopsOn }),
     ...(options.plainAnswer === undefined ? {} : { plainAnswer: options.plainAnswer }),
     ...(options.unreviewed === undefined ? {} : { unreviewed: options.unreviewed }),
   };
@@ -1672,14 +1670,12 @@ describe("a ferret's done on the board", () => {
     should(stored(ports, 'F2').work.stage).equal('done');
   });
 
-  it('should name rounds as the way on only while Loops is on', async () => {
-    const said = async (loopsOn: boolean): Promise<string> => {
+  it('should name no loop as the way on', async () => {
+    const said = async (): Promise<string> => {
       const told: { ferret: string; message: string; key: string }[] = [];
       const ask = { text: 'fix the footer link', source: 'owner' };
       const { subject, focus } = build({
         told,
-        loopsOn: () => loopsOn,
-        world: { loopsOn: () => loopsOn },
         cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask })],
       });
       focus.focused.set('child', { id: 'F2' });
@@ -1687,8 +1683,7 @@ describe("a ferret's done on the board", () => {
       return told[0]?.message ?? '';
     };
 
-    should(await said(true)).containEql('otherwise its plan, a yes, and its rounds build it');
-    const off = await said(false);
+    const off = await said();
     should(off).containEql('otherwise its plan, a yes, and then build it, run its checks and finish it the same way');
     should(off).not.match(/loop|round/iu);
   });

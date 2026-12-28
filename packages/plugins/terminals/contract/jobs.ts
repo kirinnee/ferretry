@@ -195,7 +195,7 @@ export const AttachmentsStateSchema = z.object({
   entries: z.array(AttachmentEntrySchema).default([]),
   /**
    * THE COMPLETION BACKSTOP'S ONE-TIME CUT-OVER (epoch ms): written the first time the backstop ever runs and never moved. A job
-   * that ended before it is history (the hand-over and `fy job list` already show it); one that ended after it is news, however
+   * that ended before it is history (the hand-over and `fy job ls` already show it); one that ended after it is news, however
    * many times the daemon restarted since. Absent until that first run.
    */
   backstopCutOverMs: z.number().int().nonnegative().optional(),

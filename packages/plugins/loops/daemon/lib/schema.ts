@@ -282,11 +282,9 @@ export const LOOPS_SCHEMA: readonly string[] = [
      ended_at INTEGER NOT NULL,
      board_reason TEXT,
      PRIMARY KEY (task, generation)) WITHOUT ROWID`,
-  // STEP BACK AFTER ROUND 3. `round_judged`: what the judge saw OPEN when it gave a round its CHANGES verdict (issue and file of each
-  // need), written in the transaction that moves the round on; the step-back rule compares two of them. `round_designs`: the one design
-  // review of a run generation, written when the review STARTS (so the rule never fires twice, even when the review is missed) with
-  // the head and visit it was started for; `deadline` is stored when the seat is launched, `launch_failures` counts refusals to start
-  // it. Keyed (task, generation).
+  // `round_judged`: what the judge saw OPEN when it gave a round its CHANGES verdict (issue and file of each need), written in the
+  // transaction that moves the round on. `round_designs`: the design review an EARLIER build held for a run generation; nothing writes
+  // a row any more (the loop no longer steps back) and a row that is there is only read. Keyed (task, generation).
   `CREATE TABLE round_judged (
      task TEXT NOT NULL,
      generation INTEGER NOT NULL,
