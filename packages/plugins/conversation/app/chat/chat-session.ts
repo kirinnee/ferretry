@@ -15,6 +15,7 @@
  */
 
 import {
+  endedWhy,
   type FerretContext,
   type FerretSummary,
   type FerretView,
@@ -74,6 +75,8 @@ export interface ChatSession {
   readonly config: ChatSessionConfig;
   readonly state: ChatSessionState;
   readonly context?: FerretContext | undefined;
+  /** Present while the ferret stands stopped because it could not start; `why` is the machine's own sentence, when it kept one; a `helper` was started by a ferret. */
+  readonly notStarted?: { readonly why?: string; readonly helper?: true } | undefined;
   /**
    * Present only for a ferret with NO terminal pane (its runner is not tmux: dsh's agent is an ACP process): the facts the
    * Agent process card needs that the live state does not carry. Absent for a tmux ferret, so its page is unchanged.
@@ -150,10 +153,23 @@ const usageOf = (quota: FerretSummary['quota']): ChatSessionState => {
 const lastTurnOf = (summary: FerretSummary, prompt: ChatPrompt | undefined): { readonly lastTurnAt?: string } =>
   summary.state === 'stopped' && prompt?.lastTurnAt !== undefined ? { lastTurnAt: prompt.lastTurnAt } : {};
 
+/** A ferret that stands stopped because its start failed, with the machine's sentence for it (absent in a record from before it was kept). */
+const notStartedOf = (summary: FerretSummary): Pick<ChatSession, 'notStarted'> => {
+  if (summary.state !== 'stopped' || summary.cause?.kind !== 'start_failed') return {};
+  const why = endedWhy(summary.cause);
+  return {
+    notStarted: {
+      ...(why === undefined ? {} : { why }),
+      ...(summary.parent === undefined ? {} : { helper: true as const }),
+    },
+  };
+};
+
 /** Ferrets' summary of one ferret, with what the observer recorded about its turn (when that was read), as the chat draws it. */
 export const chatSessionOf = (summary: FerretSummary, prompt?: ChatPrompt): ChatSession => ({
   ...(summary.movedTo === undefined ? {} : { movedTo: summary.movedTo }),
   createdAt: summary.createdAt,
+  ...notStartedOf(summary),
   ...(summary.runner === 'tmux'
     ? {}
     : { agentProcess: { startedAt: summary.createdAt, ...lastTurnOf(summary, prompt) } }),

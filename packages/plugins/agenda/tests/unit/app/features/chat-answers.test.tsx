@@ -349,6 +349,21 @@ describe('no answers in the chat', () => {
       'an answer whose detail says that it deletes something',
       question(1, { options: [{ label: 'Tonight', description: 'The old folder is deleted.' }, { label: 'Monday' }] }),
     ],
+    [
+      'a round that says it deletes something after the answer',
+      question(1, { type: 'agenda' }),
+      roundOf({
+        agenda: {
+          ...roundOf().agenda,
+          rounds: [{ action: roundOf().action, after: 'On a yes I delete the old branch for good.' }],
+        },
+      }),
+    ],
+    [
+      'a round whose question says so, under a title that does not',
+      question(1, { type: 'agenda' }),
+      roundOf({ page: { type: 'choice', need: 'Shall I delete the old branch?' } }),
+    ],
     ['a form round', question(1, { type: 'agenda' }), roundOf({ action: { type: 'form', fields: [] } })],
     [
       'a round with four choices',

@@ -267,6 +267,9 @@ const CanonicalAnalyticsPricingRateSchema = z.strictObject({
 
 type CanonicalAnalyticsPricingRate = z.infer<typeof CanonicalAnalyticsPricingRateSchema>;
 
+/** `validFrom` of a price that has always applied: what a built-in list price carries, and an owner's price with no day chosen. */
+export const PRICE_FROM_ALWAYS = '1970-01-01T00:00:00.000Z';
+
 export const AnalyticsPricingRateSchema = CanonicalAnalyticsPricingRateSchema.superRefine((rate, context) => {
   if (rate.validThrough !== null && Date.parse(rate.validThrough) < Date.parse(rate.validFrom)) {
     context.addIssue({ code: 'custom', path: ['validThrough'], message: 'must not precede validFrom' });

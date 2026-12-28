@@ -1,5 +1,6 @@
 import { HELD_ANSWER_REFUSED, isHeldChangeRow } from './held-change.ts';
 import {
+  ANSWER_IN_APP,
   REQUEST_ENDED,
   type AgendaReplyInput,
   AgendaReplyInputSchema,
@@ -9,6 +10,7 @@ import {
   type AskRef,
   type RequestMeta,
   actorOf,
+  answeredInChat,
   answerOfReply,
   etagOf,
   isOwner,
@@ -36,6 +38,9 @@ const WORDS_ARE_NO_ANSWER = 'words do not answer this one: press one of its butt
  * agenda was read at, so a reply to a round the writer has since rewritten is refused. The answer itself is the asks service's
  * (the exactly-once path), and the checks run INSIDE its queue for this agenda, on the round the answer then applies to, so a
  * rewrite of the agenda and a reply to it can never both take effect: the one that comes second is refused.
+ *
+ * `inChat`: the reply was given in a chat outside the app (the MCP server). It answers what {@link answeredInChat} allows and nothing else,
+ * whatever the reply is, a Later included: everything else is answered in the app.
  */
 export async function answerAgenda(
   ctx: TopicsContext,
@@ -43,6 +48,7 @@ export async function answerAgenda(
   ref: AskRef,
   input: AgendaReplyInput,
   meta: RequestMeta,
+  options: { readonly inChat: boolean } = { inChat: false },
 ): Promise<{ readonly until?: string }> {
   const parsed = AgendaReplyInputSchema.parse(input);
   const version = Number(parsed.etag.slice(parsed.etag.indexOf('.v') + 2));
@@ -55,6 +61,7 @@ export async function answerAgenda(
   const check = async (row: AskDb): Promise<void> => {
     if (row.state !== 'open')
       throw new AskRefusedError(row.close_reason === 'expired' ? REQUEST_ENDED : 'that ask is closed', 'closed');
+    if (options.inChat && !(await inChatOf(ctx, row))) throw new AskForbiddenError(ANSWER_IN_APP);
     // A held change is opened, never answered: only a Later (it stays open) is taken.
     if (parsed.reply.type !== 'later' && isHeldChangeRow(row))
       throw new AskRefusedError(HELD_ANSWER_REFUSED, 'invalid');
@@ -105,6 +112,12 @@ export async function answerAgenda(
     check,
   );
   return { until: parked.until };
+}
+
+/** Whether the agenda on this row is one that may be answered in a chat ({@link answeredInChat}), by what is stored with it. */
+async function inChatOf(ctx: TopicsContext, row: AskDb): Promise<boolean> {
+  const request = (await objectOf(ctx, row.id)).request_json ?? undefined;
+  return answeredInChat({ raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key, request });
 }
 
 /** Whether a reply is a yes the Request names (a choice of one of its yes options). */

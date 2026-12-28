@@ -1721,9 +1721,9 @@ export const QuotaHistoryStateSchema = z.strictObject({
 export type QuotaHistoryState = z.infer<typeof QuotaHistoryStateSchema>;
 
 /**
- * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (Claude: points x
- * plan size / 10) or to ONE week of its own (Codex), and the logins whose size is not known (named, never guessed). The viewer's
- * hours and days are drawn from these by the viewer, in the viewer's own zone.
+ * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (points x the
+ * login's size in credits / 10; a credit is a week of Pro, for Codex a week of Plus), and, in a unit of their own, the climbs of the logins
+ * whose size is not known (named, never guessed: percent of each one's own week). The viewer's quarter hours, hours and days are drawn from these by the viewer, in the viewer's own zone.
  */
 export const LoginBurnSchema = z.strictObject({
   format: z.literal(1),
@@ -1736,10 +1736,18 @@ export const LoginBurnSchema = z.strictObject({
           .array(z.strictObject({ at: z.number().int().nonnegative(), points: z.number().positive() }))
           .max(20_000)
           .readonly(),
+        /** The logins counted in `rises` (their size is known), named: the page draws credits only where there is one. */
+        sized: z.array(NonEmpty).readonly(),
+        /** The logins whose size is not known, named; their climbs are in `apart`, never in `rises`. */
         unknownSize: z.array(NonEmpty).readonly(),
+        /** The climbs of the logins whose size is not known, in percent of EACH login's own week ("of one week"): never weighed, never guessed. */
+        apart: z
+          .array(z.strictObject({ at: z.number().int().nonnegative(), points: z.number().positive() }))
+          .max(20_000)
+          .readonly(),
         /** When this computer first read any of this maker's logins (the earliest kept reading). Before it, nothing was read. */
         since: z.number().int().nonnegative().optional(),
-        /** The weeks this maker's counted logins hold, as the unit of its bars (Claude: Ultra weeks; Codex: one each). */
+        /** The weeks this maker's counted logins hold, in Ultra weeks (ten credits each): Claude by plan size, Codex by Plus (a tenth each). */
         held: z.number().nonnegative(),
       }),
     )

@@ -516,6 +516,8 @@ export function foldState(fold: TimeFold): number {
 export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void {
   if (events.length > 0) states.set(fold, ++stateCount);
   for (const event of events) {
+    // It says what an answer cost, nothing about time: it moves no clock here.
+    if (event.kind === 'other') continue;
     if (inheritedEvent(fold, event)) {
       if (event.kind === 'turn' && event.state === 'started') fold.sawStarted = true;
       continue;

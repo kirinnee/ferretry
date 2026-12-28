@@ -447,7 +447,10 @@ test('fy start --detach: a late failure whose first stopped-record write throws 
   expect(answer).toEqual(ok(child));
   await eventually(() => said.some(entry => entry.type === 'start.failed'));
   expect(f.registry.get(child)?.state).toBe('stopped');
-  expect(f.registry.get(child)?.cause).toEqual({ kind: 'start_failed' });
+  expect(f.registry.get(child)?.cause).toEqual({
+    kind: 'start_failed',
+    explained: 'the launch failed after the start was answered',
+  });
   expect(f.tokens.holds(child)).toBe(false);
   const failed = said.find(entry => entry.type === 'start.failed');
   expect(failed?.data).toEqual({

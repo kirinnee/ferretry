@@ -7,6 +7,7 @@ import { Button, Textarea } from '@ferretry/app/ui';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import type { DesignComment, DesignUnsent } from '../../../contract/index.ts';
 import type { CommentOutcome } from '../../hooks/use-design-comments.ts';
+import { STILL_SAVING, useStillSaving } from '../../hooks/use-still-saving.ts';
 import type { CommentAct } from '../../lib/board-client.ts';
 import { commentWords, unsentOf } from '../../lib/doc-comments.ts';
 
@@ -27,16 +28,23 @@ export function CommentBox({
 }): ReactNode {
   const [words, setWords] = useState(first);
   const [busy, setBusy] = useState(false);
-  /** Somebody else's words came to stand there meanwhile: why nothing was changed. */
+  const still = useStillSaving(busy);
+  /** Somebody else's words came to stand there meanwhile, or it could not be kept: why. The box may lie over the foot that says it too. */
   const [other, setOther] = useState<string | null>(null);
   const say = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (words.trim() === '' || busy) return;
+    setOther(null);
     setBusy(true);
     const became = await onSay(words.trim());
     setBusy(false);
     if (became.kind === 'done') onClose();
-    else setOther(became.kind === 'other' ? became.why : null);
+    else
+      setOther(
+        became.kind === 'other'
+          ? `${became.why} Your words are still here: press again to put them in its place.`
+          : became.why,
+      );
   };
   return (
     <form className="fy-doc-comment__box" onSubmit={event => void say(event)}>
@@ -50,9 +58,14 @@ export function CommentBox({
       />
       {other === null ? null : (
         <p className="fy-doc-comment__lost" data-comment-other="" role="alert">
-          {other} Your words are still here: press again to put them in its place.
+          {other}
         </p>
       )}
+      {still ? (
+        <p className="fy-board-detail__quiet" role="status">
+          {STILL_SAVING}
+        </p>
+      ) : null}
       <div className="fy-doc-comment__acts">
         <Button busy={busy} size="sm" type="submit" variant="primary">
           {done}

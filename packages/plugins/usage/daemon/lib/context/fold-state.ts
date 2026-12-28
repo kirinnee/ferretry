@@ -257,6 +257,19 @@ interface BigResult {
   touched: boolean;
 }
 
+/**
+ * Whether everything a ferret asked was turned away before a model ran (`turnedAway` on the answer): only then did a conversation
+ * with no usage in it cost nothing. `some`: at least one answer was; `asking`: a question has no answer yet, by a person or by
+ * the harness; `unsure`: something else happened, so nothing is said.
+ */
+export interface TurnedAway {
+  some: boolean;
+  asking: 'person' | 'harness' | null;
+  unsure: boolean;
+}
+
+export const allTurnedAway = (seen: TurnedAway): boolean => seen.some && seen.asking === null && !seen.unsure;
+
 export interface FerretFold {
   /** Where the next read starts, which file those offsets name, and its size when last read. */
   offset: number;
@@ -274,6 +287,7 @@ export interface FerretFold {
    */
   launchesWhy: string | undefined;
   sawOwnedUsage: boolean;
+  turnedAway: TurnedAway;
   carriedCalls: number;
   hasUnnamedUsage: boolean;
   requests: Record<string, CallContribution>;
@@ -359,6 +373,7 @@ export type FoldSnapshot = {
   | 'size'
   | 'incompleteUsage'
   | 'launchesWhy'
+  | 'turnedAway'
   | 'totals'
   | 'windows'
   | 'windowsEvictedThrough'
@@ -393,6 +408,7 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     size: fold.size,
     incompleteUsage: hasIncompleteUsage(fold),
     launchesWhy: fold.launchesWhy,
+    turnedAway: fold.turnedAway,
     totals: fold.totals,
     windows: fold.windows,
     windowsEvictedThrough: fold.windowsEvictedThrough,
@@ -429,6 +445,7 @@ export const emptyFold = (): FerretFold => ({
   incompleteUsage: false,
   launchesWhy: undefined,
   sawOwnedUsage: false,
+  turnedAway: { some: false, asking: null, unsure: false },
   carriedCalls: 0,
   hasUnnamedUsage: false,
   requests: {},

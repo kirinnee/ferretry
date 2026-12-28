@@ -629,7 +629,7 @@ describe('a task’s design', () => {
 
 /** The screen as a test says it: whether the end of the open page is in sight. */
 const eyes = (() => {
-  const real = globalThis.IntersectionObserver;
+  const restore = rememberOwn(globalThis, 'IntersectionObserver');
   let watchers: { readonly tell: (seen: boolean) => void }[] = [];
   let margins: string[] = [];
   class Screen {
@@ -654,9 +654,7 @@ const eyes = (() => {
       margins = [];
       (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = Screen;
     },
-    close: () => {
-      globalThis.IntersectionObserver = real;
-    },
+    close: restore,
     watching: () => watchers.length,
     margins: (): readonly string[] => margins,
     end: async (seen: boolean, forMs = END_SEEN_MS) => {

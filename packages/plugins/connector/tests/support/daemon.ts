@@ -57,11 +57,16 @@ export interface ExtraFerret {
 /**
  * @param seed files (path under FY_HOME → text) written before the first boot.
  * @param options.ferrets more seeded ferrets (their ids only; the first boot's session credential for each stays unread).
+ * @param options.preload a module the daemon process loads first (`bun --preload`): a test's seam at the process boundary.
  * @param options.workOn start with Board and Agenda on (`config/plugins.yaml` `work: on`, off by default).
  */
 export async function bootRealDaemon(
   seed: Readonly<Record<string, string>> = {},
-  options: { readonly ferrets?: readonly ExtraFerret[]; readonly workOn?: boolean } = {},
+  options: {
+    readonly ferrets?: readonly ExtraFerret[];
+    readonly workOn?: boolean;
+    readonly preload?: string;
+  } = {},
 ): Promise<RealDaemon> {
   const root = await mkdtemp(join(tmpdir(), 'fy-connector-real-'));
   const home = join(root, 'fy-home');
@@ -165,7 +170,7 @@ export async function bootRealDaemon(
   };
   const log: string[] = [];
   // Offline, and gone when this test process is (even if it is killed before its teardown).
-  const launch = testDaemon(FYD);
+  const launch = testDaemon(FYD, options.preload === undefined ? [] : [options.preload]);
   /** Starts `fyd` on this home and waits until it is ready. */
   const start = async (): Promise<{ child: ReturnType<typeof Bun.spawn>; url: string; admin: string }> => {
     const spawned = Bun.spawn({

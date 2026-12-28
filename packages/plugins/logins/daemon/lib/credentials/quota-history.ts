@@ -83,13 +83,15 @@ export function burnOf(history: QuotaHistoryState, rows: readonly BurnRow[], now
         ...(resetsAt === 0 ? {} : { resetsAt }),
       })),
     }));
-    const { rises, unknownSize } = weightedRises(logins, now);
+    const { rises, apart, sized, unknownSize } = weightedRises(logins, now);
     const held = mine.reduce((sum, row) => sum + (row.size === undefined ? 0 : row.size / ULTRA_SIZE), 0);
     // The bars are read from the first reading this computer saw of any counted login: one added later counts from its own first one.
     const firsts = mine.flatMap(row => history.logins[row.id]?.[0]?.[0] ?? []);
     makers.push({
       kind,
       rises: rises.map(rise => ({ at: rise.at, points: rise.points })),
+      apart: apart.map(rise => ({ at: rise.at, points: rise.points })),
+      sized,
       unknownSize,
       held,
       ...(firsts.length === 0 ? {} : { since: Math.min(...firsts) }),

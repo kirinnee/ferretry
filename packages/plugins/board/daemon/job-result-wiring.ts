@@ -224,7 +224,7 @@ export function resultWiring(needs: ResultNeeds) {
           ...{ now: needs.now, own, change, warn: needs.warn, finish: tinyDone.finish, watched: tinyDone.watched },
           outgrown: tinyDone.outgrown,
           get: async id => await needs.store.get(id, { tail: HISTORY }),
-          atWork: async () => await needs.store.workAt(['work']),
+          atWork: async () => await needs.store.workAt(['work', 'stalled']),
           heldBy,
           working,
           sayNotCommitted: async (item, ferret, key) => await service.askCommit(item, ferret, key),

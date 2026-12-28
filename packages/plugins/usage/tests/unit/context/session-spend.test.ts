@@ -7,7 +7,8 @@ import { ContextAnalyzer } from '../../../daemon/lib/context/analyzer.ts';
 import { FoldReads, type FoldStore, generationKey } from '../../../daemon/lib/context/fold-reads.ts';
 import { emptyFold, type FerretFold } from '../../../daemon/lib/context/fold-state.ts';
 import { SessionSpendReader, SPEND_LIMITS } from '../../../daemon/lib/context/session-spend.ts';
-import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
+import { foldEvents } from '../../../daemon/lib/context/turn-fold.ts';
+import { call, CATALOG, compaction, message, T0, usage } from '../../support/context-fixtures.ts';
 
 const MiB = 1024 * 1024;
 const id = (name: string): FerretId => name as FerretId;
@@ -621,6 +622,53 @@ describe('session spend, read to its end for the Insights index', () => {
     expect(whole.model).toBe('claude-sonnet-5-5');
     expect(whole.toEnd).toBeUndefined();
     expect(reader.reachedEndOf('s')).toBe(true);
+  });
+
+  test('a conversation of failed answers only cost nothing, and says so only when every question was turned away at the door', async () => {
+    const asked = (seconds: number, harness = false): ContextEvent => message(seconds, 'user', 10, harness);
+    const away = (seconds: number): ContextEvent => ({ ...message(seconds, 'assistant', 10, true), turnedAway: true });
+    const told = async (events: readonly ContextEvent[], over: Partial<FerretFold> = {}, status = 'read') => {
+      const fold: FerretFold = { ...emptyFold(), ...over };
+      foldEvents(fold, events, CATALOG);
+      const reader = readerOver(() => ({ status, fold, limited: false, stalled: false }));
+      return (await reader.readWhole('s', CATALOG)).turnedAway === true;
+    };
+    expect(await told([asked(1), away(2)])).toBe(true);
+    expect(await told([asked(0, true), asked(1), away(2), asked(3), away(4)])).toBe(true);
+    // Read whole or not at all.
+    expect(await told([asked(1), away(2)], {}, 'partial')).toBe(false);
+    // Nothing failed, or nothing is there.
+    expect(await told([])).toBe(false);
+    expect(await told([asked(1)])).toBe(false);
+    // The last question has no answer, asked by a person or by the harness.
+    expect(await told([asked(1), away(2), asked(3)])).toBe(false);
+    expect(await told([asked(1), away(2), asked(3, true)])).toBe(false);
+    // Stopped by the person in the middle of an answer ("interrupted" is a second message of theirs), then the login failed.
+    expect(await told([asked(1), asked(2), asked(3), away(4)])).toBe(false);
+    expect(await told([asked(1), asked(2, true), asked(3), away(4)])).toBe(false);
+    // Any other answer, a tool call, thinking or a failed try, and a compaction.
+    expect(await told([asked(1), message(2, 'assistant', 10), asked(3), away(4)])).toBe(false);
+    expect(await told([asked(1), message(2, 'assistant', 10, true), asked(3), away(4)])).toBe(false);
+    expect(await told([asked(1), call(2, 'c-1', 'Bash'), away(4)])).toBe(false);
+    expect(await told([asked(1), { kind: 'other', offset: 2_000, length: 9 }, away(4)])).toBe(false);
+    expect(await told([asked(1), compaction(2), away(4)])).toBe(false);
+    // It went on after the login failed: its own figures stand.
+    expect(await told([asked(1), away(2), asked(3), usage(4)])).toBe(false);
+    expect(await told([asked(1), usage(2), away(3)])).toBe(false);
+    // A copied conversation: what it brought along says nothing about it, and only what it was asked itself counts.
+    expect(await told([asked(1), away(2)], { spendFromOffset: 5_000 })).toBe(false);
+    expect(await told([asked(1), message(2, 'assistant', 10), asked(6), away(7)], { spendFromOffset: 5_000 })).toBe(
+      true,
+    );
+    // Where its own part begins is not known: what came before is not left out.
+    expect(await told([asked(1), message(2, 'assistant', 10), away(4)], { spendFromOffset: undefined })).toBe(false);
+    const born = asked(5).at;
+    expect(
+      await told([asked(1), message(2, 'assistant', 10), asked(6), away(7)], {
+        spendFromOffset: undefined,
+        ...(born === undefined ? {} : { ownerCreatedAt: born }),
+      }),
+    ).toBe(false);
   });
 
   test('nothing of a counted ferret is kept: its fold is let go after the answer, also when the price list moved under it', async () => {

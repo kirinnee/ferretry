@@ -46,7 +46,8 @@ const DOOR = {
 
 /**
  * The routes the tools call, and nothing else: the kernel refuses a call to any other key and the build refuses a key it does not
- * allow. `GET /v1/machine/agenda` is listed so the machine ledger is READ; the connector sends it `resolve` and `snooze` only.
+ * allow. `GET /v1/machine/agenda` is listed so the machine ledger is READ; the connector sends it `resolve` and `snooze` only. An item of the
+ * new form is read, answered and put off by `/v1/agendas/:id` and its `answer`, and by no other route of it.
  */
 const DELEGATED_ROUTES = [
   'GET /v1/ferrets',
@@ -59,6 +60,8 @@ const DELEGATED_ROUTES = [
   'GET /v1/projects',
   'GET /v1/agenda/open',
   'POST /v1/ferrets/:ferretId/agenda',
+  'GET /v1/agendas/:id',
+  'POST /v1/agendas/:id/answer',
   'GET /v1/machine/agenda',
   'POST /v1/machine/agenda',
 ] as const;
