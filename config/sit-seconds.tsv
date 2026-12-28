@@ -90,3 +90,7 @@
 55.9	packages/plugins/runtimes/tests/sit/over-without-done.sit.test.ts
 # background-work (Codex: what still runs after a turn): the whole file alone on a test server, three times (46.3, 46.5 and 46.4 s, Dec 25): a real pinned Codex, its 4 cases one after the other. The first GitHub round replaces it.
 46.4	packages/plugins/codex/tests/sit/background-work.test.ts
+# each-message-once (each message arrives once, a deleted ferret is gone): each the whole file alone on a test server, one ended run of 3 cases (Claude 72.3 s,
+# Codex 105.9 s; Dec 28, load 10-13): one real daemon each (startFreshDaemon), two restarts, so not a sit-heavy file. The first GitHub round replaces them.
+72.3	packages/plugins/runtimes/tests/sit/each-message-once-claude.sit.test.ts
+105.9	packages/plugins/runtimes/tests/sit/each-message-once.sit.test.ts
