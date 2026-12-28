@@ -8,6 +8,7 @@ import {
   ITEM_TICKS,
   itemPageOf,
   partShown,
+  taskOfItem,
   tickItem,
   tickRefusal,
   todoReply,
@@ -154,5 +155,68 @@ describe('a tick', () => {
     expect(isStaleTick(stale)).toBe(true);
     expect(isStaleTick(new DaemonResponseError(409, 'Answered already.', 'ask_closed'))).toBe(false);
     expect(tickRefusal(stale)).toContain('This step has changed');
+  });
+});
+
+describe('the one task an item is about', () => {
+  const item = (agenda: object, page?: object) => ({
+    agenda: {
+      title: 'The pump',
+      premise: '',
+      context: '',
+      whereWeAre: '',
+      links: { tasks: [] },
+      rounds: [],
+      ...agenda,
+    },
+    ...(page === undefined ? {} : { page }),
+  });
+  const of = (agenda: object, page?: object) => taskOfItem(item(agenda, page), undefined);
+
+  it('is the one its answer is the yes to, else the only one it links, whatever its words name', () => {
+    expect(taskOfItem(item({ links: { tasks: ['F1'] } }), 'F9')).toBe('F9');
+    expect(of({ links: { tasks: ['F1'] }, title: 'The pump of &F27' })).toBe('F1');
+    expect(of({ links: { tasks: ['F1', 'F2'] }, title: 'The pump of &F27' })).toBeUndefined();
+  });
+
+  it('is, with no link, the only one its words name: in the title, in what it says or in what it asks now', () => {
+    expect(of({ premise: 'The pump of &F27 is planned.' })).toBe('F27');
+    expect(of({ title: 'The pump of &F27', whereWeAre: '&F27 waits for you; (&F27) is planned.' })).toBe('F27');
+    const action = { type: 'choice', options: [{ id: 'yes', label: 'Buy it', detail: 'It is for &C4.' }] };
+    expect(of({ rounds: [{ action: { type: 'got-it', text: '&F1' } }, { action }] })).toBe('C4');
+    expect(of({ rounds: [{ action, after: 'Then &F8 goes on.' }] })).toBeUndefined();
+    expect(of({}, { need: 'Say yes to &F27.', steps: [{ id: 'a', text: 'Read &F27.' }] })).toBe('F27');
+    // What the owner wrote moves no tab under their eyes.
+    const reply = { type: 'words', text: 'And &F28?' };
+    expect(
+      of({
+        title: 'The pump of &F27',
+        rounds: [
+          { action, reply },
+          { action: { type: 'got-it' }, reply },
+        ],
+      }),
+    ).toBe('F27');
+    // An old item without a page says it in its context; with one, that holds the text of its tabs.
+    expect(of({ context: 'About &F27.' })).toBe('F27');
+    expect(of({ context: 'About &F27.' }, { need: 'Read it.' })).toBeUndefined();
+  });
+
+  it('is none when it names two, and code, links and other signs name nothing', () => {
+    expect(of({ title: '&F27 and &F28' })).toBeUndefined();
+    for (const premise of [
+      'Run `fy task show &F27`.',
+      '```\nfy task show &F27\n```',
+      '~~~~\n~~~\n&F27',
+      '[the pump of &F27](https://example.test/pump)',
+      'https://example.test/?a=1&F27',
+      'F27, ^A27 and AT&T27',
+      // Another machine's: this one may hold another task under the same number.
+      '&F27@laptop',
+    ])
+      expect(of({ premise }), premise).toBeUndefined();
+    expect(of({ premise: '```\n&F1\n```\nIt is &F27, not `&F2`.' })).toBe('F27');
+    for (const read of [null, 'x', {}, { agenda: null }, { agenda: {} }])
+      expect(taskOfItem(read, undefined)).toBeUndefined();
   });
 });

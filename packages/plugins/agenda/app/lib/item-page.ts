@@ -9,6 +9,7 @@
  */
 
 import { z } from 'zod';
+import { findReferences } from '@ferretry/app/references/grammar';
 import { ITEM_WORK_SHOWN } from '@ferretry/core-asks/contract/v2';
 import type { TaskDocument, TaskDocumentNamed } from '../../contract/slots.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
@@ -200,15 +201,65 @@ export const tickRefusal = (failure: unknown): string =>
       ? `That tick was not kept: ${failure.message}`
       : 'No answer from the machine, so the tick may not be kept. The list is read again.';
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Every text in a value, however deep: what a round asks is another shape for each kind of answer. */
+const textsIn = (value: unknown): readonly string[] =>
+  typeof value === 'string'
+    ? [value]
+    : Array.isArray(value)
+      ? value.flatMap(textsIn)
+      : isRecord(value)
+        ? Object.values(value).flatMap(textsIn)
+        : [];
+
+/** A text without its code and its links: a task named there is an example or an address, not what the item speaks of. */
+const plainWords = (text: string): string => {
+  let fence = '';
+  const lines = text.split('\n').filter(line => {
+    const mark = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1] ?? '';
+    if (fence === '') {
+      fence = mark;
+      return mark === '';
+    }
+    if (mark.startsWith(fence)) fence = '';
+    return false;
+  });
+  return lines.join('\n').replace(/(`+)[^`\n]+?\1|\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/\S+/gu, ' ');
+};
+
+/** The tasks an item names in its own words: its title, what it says and what it asks now. Not its tabs, which may speak of anything. */
+const tasksNamed = (read: Readonly<Record<string, unknown>>, agenda: Readonly<Record<string, unknown>>) => {
+  const page = isRecord(read.page) ? read.page : undefined;
+  const round = Array.isArray(agenda.rounds) ? agenda.rounds.at(-1) : undefined;
+  const words = textsIn([
+    agenda.title,
+    agenda.premise,
+    agenda.whereWeAre,
+    // With a page this holds the text of its tabs.
+    page === undefined ? agenda.context : page.need,
+    page?.steps,
+    page?.sections,
+    ...(isRecord(round) ? [round.action, round.after] : []),
+  ]);
+  return new Set(
+    words.flatMap(text =>
+      findReferences(plainWords(text)).flatMap(({ reference }) => (reference.kind === 'task' ? [reference.id] : [])),
+    ),
+  );
+};
+
 /**
- * THE ONE TASK AN ITEM IS ABOUT, whose documents stand in it: the task its answer is the yes to, else the only task it names. An item that names several
- * shows none by itself (they stay links), because nothing says which one it asks about.
+ * THE ONE TASK AN ITEM IS ABOUT, whose documents stand in it: the task its answer is the yes to, else the only one it links, else, with no link, the
+ * only one its words name. An item that links or names several shows none by itself, because nothing says which one it asks about.
  */
 export const taskOfItem = (read: unknown, asked: string | undefined): string | undefined => {
   if (asked !== undefined) return asked;
-  const tasks = (read as { readonly agenda?: { readonly links?: { readonly tasks?: unknown } } } | null)?.agenda?.links
-    ?.tasks;
-  return Array.isArray(tasks) && tasks.length === 1 && typeof tasks[0] === 'string' ? tasks[0] : undefined;
+  if (!isRecord(read) || !isRecord(read.agenda)) return undefined;
+  const linked = isRecord(read.agenda.links) ? read.agenda.links.tasks : undefined;
+  const tasks = Array.isArray(linked) && linked.length > 0 ? linked : [...tasksNamed(read, read.agenda)];
+  return tasks.length === 1 && typeof tasks[0] === 'string' ? tasks[0] : undefined;
 };
 
 /** The tabs of a task's documents, without the ones the item shows already: the same document never stands twice. A colon keeps the id its own. */
