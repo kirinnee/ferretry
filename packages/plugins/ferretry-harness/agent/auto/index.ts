@@ -129,6 +129,9 @@ export function createAuto(options: AutoOptions): AutoLook {
     if (touches(at, strays)) return false;
     if (inMine(at, place)) return !made.strayed(at);
     if (made.covers(at, false, makes)) return true;
+    // A pattern is no name: each thing it finds has to be the ferret's, or kept by git (the repository itself never is).
+    const found = isPattern(at) ? await names(at) : undefined;
+    for (const each of found ?? []) if (each !== at && !(await isOwn(each, place, makes, strays))) return false;
     const root = folderOf(at, place);
     return root !== undefined && !(await loses(at, 'all', root, new Set()));
   };
@@ -159,7 +162,8 @@ export function createAuto(options: AutoOptions): AutoLook {
       const whole = await really(path.replace(/\/\*\*$/u, '/*'));
       if (whole === undefined) continue;
       const takes = act.startsWith('remove') || act === 'move';
-      const known = await names(whole);
+      // Most shells read two stars as one: a file that would be replaced is looked for so.
+      const known = await names(act === 'over' ? whole.replaceAll('**', '*') : whole);
       const isOurs = made.covers(whole) || (inMine(whole, place) && !made.strayed(whole));
       if (known === undefined && takes && !isOurs && !isBuilt(whole, place.folder)) {
         // What git holds everything in, at any depth; git itself says nothing of it.
@@ -221,6 +225,8 @@ export function createAuto(options: AutoOptions): AutoLook {
         continue;
       }
       if (act === 'over') {
+        // Of a pattern each name was asked about, the very name among them.
+        if (isPattern(path)) continue;
         const at = (await really(path)) ?? path;
         if (inMine(at, place) && !made.strayed(at) && !touches(at, strays)) continue;
         if (!made.covers(at) && !isBuilt(at, place.folder) && (await isThere(at))) return stops('lose-work');
