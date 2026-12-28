@@ -225,6 +225,8 @@ describe('New ferret: typing fast in the shared message box loses no letter', ()
       await tab.keyboard.press('Backspace');
       await tab.keyboard.type(AGAIN, { delay: 60 });
       await tab.waitForTimeout(500);
-      expect(await tab.inputValue(BOX)).toBe(AGAIN);
+      const got = await tab.inputValue(BOX);
+      console.log(`GOT:${JSON.stringify(got)}`);
+      expect(got).toBe(AGAIN);
     }));
 });
