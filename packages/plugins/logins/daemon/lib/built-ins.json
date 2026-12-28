@@ -2254,15 +2254,7 @@
             "reasoning": true,
             "efforts": [],
             "default": false,
-            "price": {
-              "provider": "deepseek",
-              "input": 0.3,
-              "output": 1.2,
-              "cacheRead": 0.006,
-              "cacheWrite": 0.3,
-              "source": "https://api.novita.ai/openai/v1/models",
-              "verified": "2026-12-26"
-            }
+            "noPrice": "Another maker (OpenRouter) writes this name the same way, so a price read on Novita's list is not taken for it."
           },
           {
             "id": "zai-org/glm-5.3-flash",
