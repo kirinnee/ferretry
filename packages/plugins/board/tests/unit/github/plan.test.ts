@@ -61,6 +61,9 @@ describe('what is watched', () => {
     // Act / Assert
     should(needsPollFor(at('work'), released)).be.true();
     should(needsPollFor(at('built'), released)).be.false();
+    const waits = (resumeTo: 'work' | 'spec') => boardTask({ work: { kind: 'make', stage: 'stalled', resumeTo } });
+    should(needsPollFor(waits('work'), released)).be.true();
+    should(needsPollFor(waits('spec'), released)).be.false();
     should(needsPollFor(boardTask(), released)).be.false();
     should(needsPollFor(boardTask(), pr({ state: 'open' }))).be.true();
     should(needsPollFor(at('work'), pr({ state: 'closed' }))).be.false();
