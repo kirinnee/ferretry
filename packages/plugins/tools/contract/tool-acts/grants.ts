@@ -42,7 +42,6 @@ const GrantSchema = z.strictObject({
 export type Grant = z.infer<typeof GrantSchema>;
 
 export const GrantsFileSchema = z.strictObject({ grants: z.array(GrantSchema).max(MAX_GRANTS) });
-type GrantsFile = z.infer<typeof GrantsFileSchema>;
 
 /** One command as the check settled it: who asks, for which install of which project, what it does and where. */
 export interface ToolCall {

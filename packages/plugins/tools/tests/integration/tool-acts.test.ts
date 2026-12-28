@@ -93,7 +93,7 @@ async function boot(store: StubAsksV2Store, again = false) {
         build: () => ({
           provides: {
             admission: Object.assign(
-              new StandInAdmission(request => callerStanding(request.headers.get('x-test-caller'))),
+              new StandInAdmission(request => callerStanding(request.headers.get('x-test-caller') ?? null)),
               { judgeConfigWrite: () => 'apply' as const },
             ),
           },

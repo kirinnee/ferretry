@@ -88,7 +88,7 @@ describe('the words of the question', () => {
     expect(names).toHaveLength(6);
     const named = [...raise.why.matchAll(/under the tab “([^”]+)”/gu)].map(match => match[1]);
     expect(named).toHaveLength(5);
-    for (const name of named) expect(names).toContain(name);
+    for (const name of named) expect(names).toContain(name ?? '');
   });
 
   test('files that begin alike get tabs of their own: two, five, the same file twice and two with a Secret all pass the real raise schema', () => {
@@ -117,7 +117,7 @@ describe('the words of the question', () => {
         expect(names[at + 1]?.startsWith(`${String(at + 1)}. `)).toBe(true);
         expect(names[at + 1]).toContain(file.name.slice(-12));
       }
-      for (const named of raise.why.matchAll(/under the tab “([^”]+)”/gu)) expect(names).toContain(named[1]);
+      for (const named of raise.why.matchAll(/under the tab “([^”]+)”/gu)) expect(names).toContain(named[1] ?? '');
     }
   });
 
