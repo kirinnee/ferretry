@@ -157,7 +157,14 @@ describe('the reader', () => {
 
 describe('the run of agy usage', () => {
   const kernelOf = (
-    child: { out?: string[]; bytes?: number; code?: number | null; killed?: string[]; throwKill?: boolean },
+    child: {
+      out?: string[];
+      bytes?: number;
+      code?: number | null;
+      killed?: string[];
+      throwKill?: boolean;
+      broken?: boolean;
+    },
     record: { program?: string; args?: readonly string[]; options?: unknown } = {},
     timers: (() => void)[] = [],
   ) =>
@@ -175,14 +182,16 @@ describe('the run of agy usage', () => {
             stdout: new ReadableStream<Uint8Array>({
               start: c => {
                 for (const piece of child.out ?? []) c.enqueue(new TextEncoder().encode(piece));
+                if (child.broken === true) c.error(new Error('cut'));
                 if (child.bytes !== undefined) c.enqueue(new Uint8Array(child.bytes));
-                c.close();
+                if (child.broken !== true) c.close();
               },
             }),
             stderr: new ReadableStream<Uint8Array>({
               start: c => {
                 c.enqueue(new TextEncoder().encode('noise'));
-                c.close();
+                if (child.broken === true) c.error(new Error('cut'));
+                else c.close();
               },
             }),
             kill: (signal: string) => {
@@ -214,6 +223,11 @@ describe('the run of agy usage', () => {
     const killed: string[] = [];
     expect(await runAgyUsage(kernelOf({ bytes: 300 * 1024, killed }), '/h')('/p')).toBeUndefined();
     expect(killed).toEqual(['SIGTERM']);
+  });
+
+  test('streams that break part way are no error: nothing is read, and the exit code decides', async () => {
+    expect(await runAgyUsage(kernelOf({ broken: true }), '/h')('/p')).toBe('');
+    expect(await runAgyUsage(kernelOf({ broken: true, code: 2 }), '/h')('/p')).toBeUndefined();
   });
 
   test('the time limit ends the program with a signal, and an already gone program is no error', async () => {
