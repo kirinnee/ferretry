@@ -16,12 +16,13 @@
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { parseCloudCredential } from '../shared/environment.ts';
 import type { Credential } from '../shared/credential.ts';
-import { type HarnessKind, harnessKey } from '../shared/harness.ts';
+import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import { harnessName } from '../../../contract/harness-words.ts';
 import { COPILOT_NAME } from '../shared/copilot-half.ts';
 import { OPENCODE_NAME } from '../shared/opencode-half.ts';
 import { copilotEnvIssues } from '../../../contract/copilot-provider.ts';
 import { opencodeEnvIssues, standsAtPresetAddress } from '../../../contract/opencode-provider.ts';
+import { type AddressedHalf, restingHalves } from '../../../contract/resting-halves.ts';
 import { type PresetVariable, type ProviderPreset, presetHarnesses } from './schema.ts';
 
 /** What a person sends to add a login from a preset. */
@@ -203,6 +204,29 @@ const halfEnv = (
  * login — because a provider grows variables.
  */
 export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginInput): Credential {
+  const all = everyHalf(preset, input);
+  const left = restingHalves(all);
+  if (left.length === 0) return all;
+  // Another address was typed for one tool: only the half it was typed for is made.
+  const stays = (half: AddressedHalf): boolean => all[half] !== undefined && !left.includes(half);
+  const halves = supportedKinds().filter(stays);
+  const [first] = halves;
+  const { harness: _harness, halves: _halves, copilot: _copilot, opencode: _opencode, ...rest } = input;
+  return everyHalf(preset, {
+    ...rest,
+    ...(first === undefined
+      ? {}
+      : { halves, harness: input.harness !== undefined && halves.includes(input.harness) ? input.harness : first }),
+    ...(stays('copilot') ? { copilot: first === undefined ? ('only' as const) : ('with' as const) } : {}),
+  });
+}
+
+/** The halves of the preset that another typed address leaves out of a new login: see {@link credentialFromPreset}. */
+export const halvesLeftOut = (preset: ProviderPreset, input: PresetLoginInput): readonly AddressedHalf[] =>
+  restingHalves(everyHalf(preset, input));
+
+/** Every half asked for, wherever it stands. */
+function everyHalf(preset: ProviderPreset, input: PresetLoginInput): Credential {
   const harnesses = loginHalves(preset, input.copilot === 'only' ? [] : input.halves);
   // A Copilot-only login keeps none of the CLI halves' variables, so every one the preset declares is the person's to leave out.
   const declared = loginVariables(preset, input.copilot === 'only' ? undefined : input.halves);

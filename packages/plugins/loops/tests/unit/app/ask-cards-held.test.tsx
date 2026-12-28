@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, mount, type Mounted, noteClientDaemon, ShellContext } from '@ferretry/app/testing';
 import { heldAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { fakeClient, flush, heldTask, HOLD, press, refused, typeInto } from './ask-cards-rig.ts';
@@ -37,6 +37,47 @@ describe('the stopped-loop card of ask:loops', () => {
     const choices = [...root.querySelectorAll('[data-held-choice]')].map(node => node.getAttribute('data-held-choice'));
     expect(choices).toEqual(['more-rounds', 'new-spec', 'drop']);
     expect(root.textContent).not.toMatch(/split/iu);
+  });
+
+  test('while loops are off it says so in place of More rounds and of the way to read them; New spec and Drop it stay', async () => {
+    const said = async (listed: readonly string[]) => {
+      const { client } = fakeClient({ [TASK]: () => ({ task: heldTask() }) });
+      noteClientDaemon(client, 'machine');
+      const Card = loopsAskRenderer(client);
+      const runtime = {
+        surfaces: [{ id: 'loops' }, { id: 'rounds' }],
+        listedSurfaces: () => listed.map(id => ({ id })),
+        subscribe: () => () => undefined,
+      };
+      mounted = await mount(
+        <ShellContext.Provider value={{ runtime } as never}>
+          <Card value={{ raiseKey: heldAskKey('F12', 1, 3), subject: 'A loop stopped', ask: 'A6' }} />
+        </ShellContext.Provider>,
+      );
+      await flush();
+      const root = mounted.container;
+      const seen = {
+        choices: [...root.querySelectorAll('[data-held-choice]')].map(node => node.getAttribute('data-held-choice')),
+        meanings: root.querySelectorAll('.fy-ask-card__meanings li').length,
+        off: root.querySelector('[data-loops-off]')?.textContent?.trim(),
+        way: (root.textContent ?? '').includes('fy round show'),
+      };
+      await mounted.unmount();
+      mounted = null;
+      return seen;
+    };
+    expect(await said(['loops'])).toEqual({
+      choices: ['new-spec', 'drop'],
+      meanings: 2,
+      off: 'Loops are off, so no more rounds can run. Turn them on in Settings, Plugins.',
+      way: false,
+    });
+    expect(await said(['loops', 'rounds'])).toEqual({
+      choices: ['more-rounds', 'new-spec', 'drop'],
+      meanings: 3,
+      off: undefined,
+      way: true,
+    });
   });
 
   test('More rounds and New spec each call the hold route with the hold key, the choice and his words', async () => {

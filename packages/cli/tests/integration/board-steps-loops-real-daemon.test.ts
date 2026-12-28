@@ -33,7 +33,7 @@ const TWO_RUNTIMES = {
 describe('the Loops words of the Board instruction, with the real CLI and a real daemon', () => {
   it('Loops on: the words parse and reach their check', async () => {
     const daemon = await bootRealDaemon([{ id: 'fx-lead', mode: 'auto' }], TWO_RUNTIMES, {
-      workOn: 'work: on\nplugins:\n  loops: on\n',
+      workOn: 'work: on\nplugins:\n  rounds: on\n',
     });
     try {
       // The ferret's folder is the one beside the daemon's home: rounds need a repository there.

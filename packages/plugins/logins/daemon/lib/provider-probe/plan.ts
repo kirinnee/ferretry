@@ -28,11 +28,11 @@ import { isLoopbackHost } from '../shared/address.ts';
 import {
   type KeyRoute,
   keyMayGoTo,
-  loginAddressHosts,
   makerHostsOf,
   plainValuesOf,
   standsAtMaker,
 } from '../../../contract/maker-address.ts';
+import { loginAddressHosts } from '../../../contract/maker-hosts.ts';
 import { SECRET_REFERENCE_SOURCE, type SecretName, secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { LoginEnvironmentVariable } from '../../../contract/index.ts';
 import type { CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
@@ -219,7 +219,11 @@ export function planProviderProbe(
   const route: KeyRoute = {
     builtIn: preset.origin === 'built-in',
     makerHosts: presetMakerHosts(preset, plainValuesOf(rows)),
-    addresses: loginAddressHosts(rows, credentialCodexProvider(credential)?.baseUrl),
+    addresses: loginAddressHosts(
+      rows,
+      credentialCodexProvider(credential)?.baseUrl,
+      preset.origin === 'built-in' ? preset.id : undefined,
+    ),
     ownHosts: loginHosts(env),
   };
   const allowed = keyMayGoTo(host, route);

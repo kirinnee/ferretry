@@ -255,6 +255,29 @@ describe('BoardTurnCheck', () => {
     should(await new BoardTurnCheck(gone.ports, 'zz').check('s-1')).be.true();
   });
 
+  it('should say nothing of the work of a task that ended in this very turn, or of the commit of a finished one', async () => {
+    const at = (hour: number) => `2026-10-30T${String(hour)}:00:00.000Z`;
+    const ended =
+      (over: object = {}) =>
+      async () => {
+        const task = boardTask({ laneId: 'closed' });
+        const staged = { ...task.history[0], seq: 2, at: at(12), type: 'staged', from: 'work', to: 'done' };
+        return response({ laneId: 'closed', history: [...task.history, staged], ...over } as never);
+      };
+    const asked = (hour: number) => ({ ...owner('commit it'), timestamp: at(hour) }) as TranscriptEvent;
+    const commit = call('Bash', { command: 'git commit -m x' });
+    const nudged = async (events: readonly TranscriptEvent[], over?: object) =>
+      await new BoardTurnCheck(harness({ events, focus: { id: 'F1' }, card: ended(over) }).ports, 'zz').check('s-1');
+
+    // It edits, commits and sets its task to done, all in one turn.
+    should(await nudged([asked(11), call('Edit', {}), commit])).be.false();
+    // He pressed "Commit it" on a finished one.
+    should(await nudged([asked(13), commit])).be.false();
+    // A new change after it is work without a task, and so is work on a task that was dropped.
+    should(await nudged([asked(13), call('Edit', {}), commit])).be.true();
+    should(await nudged([asked(11), commit], { dropped: { reason: 'superseded', at: at(12) } })).be.true();
+  });
+
   it('should throw, and send nothing, when the card cannot be read for any other reason', async () => {
     // Arrange
     const h = harness({

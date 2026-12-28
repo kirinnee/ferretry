@@ -15,7 +15,7 @@ setDefaultTimeout(120_000);
 let daemon: RealDaemon;
 beforeAll(async () => {
   // The words read here are those of a machine with Loops on, which its owner turned on.
-  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {}, { workOn: 'work: on\nplugins:\n  loops: on\n' });
+  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {}, { workOn: 'work: on\nplugins:\n  rounds: on\n' });
 });
 afterAll(async () => await daemon?.dispose());
 

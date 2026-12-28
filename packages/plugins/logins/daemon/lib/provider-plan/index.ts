@@ -15,6 +15,7 @@ import { byRecordedHarness } from '@ferretry/core-ferrets/contract';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import type { ProviderPlan } from '../../../contract/provider-plan.ts';
+import { withoutRestingHalves } from '../../../contract/resting-halves.ts';
 import { templatePlaceholders } from '../shared/environment.ts';
 import {
   type CredentialHalf,
@@ -131,9 +132,11 @@ export function planProvider(id: string, file: PlannableLogin): Result<ProviderP
       id,
       'reaches its models through a cloud credential, not an API key, so the built-in agent cannot spend it',
     );
-  const claude = credentialHalf(file, 'claude');
+  // A half that rests gives the built-in agent nothing either: the one that was typed is planned.
+  const started = withoutRestingHalves(file);
+  const claude = credentialHalf(started, 'claude');
   if (claude !== undefined) return claudePlan(id, claude);
-  const codex = credentialHalf(file, 'codex');
+  const codex = credentialHalf(started, 'codex');
   return codex === undefined ? refuse(id, 'has nothing the built-in agent can spend') : codexPlan(id, codex);
 }
 

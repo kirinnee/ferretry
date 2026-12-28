@@ -28,6 +28,7 @@ const INITIALS_ONLY: readonly string[] = [
   'plugin-host',
   'proxies',
   'registry-mcp',
+  'rounds',
   'tools',
 ];
 

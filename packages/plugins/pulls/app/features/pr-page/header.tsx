@@ -67,7 +67,8 @@ export function PullHeaderCompact({
         >
           <ArrowLeft aria-hidden="true" size={16} />
         </button>
-        <h2 className="m-0 min-w-0 flex-1 break-words py-1 text-ui font-semibold leading-snug">
+        {/* Its first line stands level with the buttons beside it, whose height is the theme's and the pointer's. */}
+        <h2 className="m-0 min-w-0 flex-1 break-words py-[calc((var(--control-h)_-_1lh)/2)] text-ui font-semibold leading-snug">
           <VisibleText text={pull.title} />
         </h2>
         <div>

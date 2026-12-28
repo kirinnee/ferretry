@@ -56,6 +56,30 @@ export const requireThread = async (
  */
 export const putOnTopicAt = (task: Pick<Task, 'facts'>): string | undefined => factsOf(task).topicAt;
 
+/**
+ * Whether the owner named the topic of this TOP task and has said yes to no plan of it yet. What he said on that topic (its "keep going on its own", an idea he
+ * pinned) was said to the ferret that raised it and about its work, so until his first yes here every plan of this task comes to him.
+ */
+export const waitsForHisFirstYes = (top: Pick<Task, 'facts' | 'work' | 'history'>): boolean =>
+  factsOf(top).topicNamed === true &&
+  top.work.spec?.approved?.via !== 'owner' &&
+  !top.history.some(event => event.type === 'spec-approved' && event.via === 'owner');
+
+/** Whether the task stands on a topic its ferret did not raise: there only an item that NAMES the task is about it. */
+export const isOnNamedTopic = (task: Pick<Task, 'facts'>): boolean => factsOf(task).topicNamed === true;
+
+/** Whether the owner's own message names an open topic a ferret did not raise. */
+export interface NamedTopics {
+  /** The topic as a task keeps it, when it is the one that is named; else why not, in words the ferret reads. Throws when it cannot be read. */
+  named(ferret: string, task: Task, topic: string): Promise<{ readonly ref: AskRef } | { readonly why: string }>;
+}
+
+/** The topic of a triage, and whether it is one the owner named. */
+export interface TriageTopic {
+  readonly ref: AskRef;
+  readonly named: boolean;
+}
+
 /** Why `task` can be put on no topic (`fy task triage --topic`), or nothing: it stands on none and is under no other task. */
 export const topicTaken = (task: Task, wanted: string): string | undefined => {
   if (task.parent !== null)
@@ -65,32 +89,45 @@ export const topicTaken = (task: Task, wanted: string): string | undefined => {
   return `${formatTaskRef(task)} is on ${topicReference(stands)} already: leave --topic out (\`fy topic move ${topicReference(stands).replace(/^#/u, '')} ${task.id} --to ${topicReference(wanted).replace(/^#/u, '')}\` moves it)`;
 };
 
+const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 /**
- * The topic a triage puts the task on: an open one the ferret raised itself, as `--thread` takes it. Throws the refusal, which says the way on: the whole
- * triage is refused with it, and "for the topic X" often names one that is older than the ferret.
+ * The topic a triage puts the task on: an open one the ferret raised itself, as `--thread` takes it, or one that is there already and that the owner's own message
+ * names. Throws the refusal, which says the way on: the whole triage is refused with it.
  */
 export const requireTopic = async (
   threads: BoardThreads | undefined,
   caller: BoardCaller,
   task: Task,
   named: string | undefined,
-): Promise<AskRef | undefined> => {
+  older?: NamedTopics,
+): Promise<TriageTopic | undefined> => {
   if (named === undefined) return undefined;
   const taken = topicTaken(task, named);
   if (taken !== undefined) throw new BoardError('invalid', taken);
   if ((task.work.topic ?? task.topic)?.id === named) return undefined;
   if (caller.kind === 'ferret') {
-    const item = await threads?.open(caller.ferret, named).catch(() => undefined);
-    if (item === undefined || item.raisedBy !== 'ferret' || item.raisedByFerret !== caller.ferret)
+    // Not read is not "there is none": the same command may be right in a moment.
+    const notRead = (error: unknown): never => {
+      throw new BoardError(
+        'blocked-by',
+        `whether ${formatTaskRef(task)} belongs on ${topicReference(named)} cannot be read right now (${said(error)}): run the same command again in a moment, or triage without --topic and ask in your item`,
+      );
+    };
+    const item = await threads?.open(caller.ferret, named).catch(notRead);
+    if (item === undefined || item.raisedBy !== 'ferret' || item.raisedByFerret !== caller.ferret) {
+      const found = item?.topic === true ? await older?.named(caller.ferret, task, named).catch(notRead) : undefined;
+      if (found !== undefined && 'ref' in found) return { ref: found.ref, named: true };
       throw new BoardError(
         'invalid',
-        `${topicReference(named)} is not an open topic you raised: triage without --topic, and ask in your item whether ${formatTaskRef(task)} belongs there`,
+        `${found?.why ?? `${topicReference(named)} is not an open topic you raised`}: triage without --topic, and ask in your item whether ${formatTaskRef(task)} belongs there`,
       );
+    }
   }
   const claim = await requireThread(threads, caller, named, '--topic');
   if (claim?.topic?.id !== named)
     throw new BoardError('invalid', `${ASK_REFERENCE_SIGIL}${named} is no topic (see \`fy topic ls\`)`);
-  return claim.topic;
+  return { ref: claim.topic, named: false };
 };
 
 /**
