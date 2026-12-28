@@ -248,7 +248,10 @@ describe('an item that closes while it is open', () => {
       [newer],
       each => handed.push(each),
     );
+    // The item has its own card, which says "Closed" in its own name: the sentence stands once, under it, and never as a second "Closed".
+    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Closed');
     expect(root.querySelector('[data-ask-closed]')?.textContent).toBe(sentence);
+    expect(root.textContent?.split(sentence).length).toBe(2);
     await click(root, '[data-ask-successor]');
     expect((handed[0] as { id: string }).id).toBe('A2');
   });
@@ -260,7 +263,9 @@ describe('an item that closes while it is open', () => {
       () => {},
     );
     expect(root.querySelector('[data-ask-successor]')).toBeNull();
-    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Closed');
+    // Its card says "Closed" once and nothing of the ferret's own reason is drawn beside it.
+    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Closed');
+    expect(root.querySelector('[data-ask-closed]')).toBeNull();
     expect(root.textContent).not.toContain('go on with the merge');
   });
 
@@ -272,6 +277,24 @@ describe('an item that closes while it is open', () => {
     );
     expect(root.querySelector('[data-ask-closed]')?.textContent).toBe(sentence);
     expect(root.querySelector('[data-ask-successor]')).toBeNull();
+  });
+
+  it('says the sentence at once when the item closes under an open page, with no reload', async () => {
+    const world = askWorld({ '': page([newer]) });
+    world.daemon.asks.A1 = watch(1);
+    const table = tableOf(world);
+    const handed: unknown[] = [];
+    mounted = await mountShell(
+      <AskPage ask="A1" onBack={() => {}} onItem={each => handed.push(each)} runtime={table.runtime} />,
+    );
+    await spin();
+    expect(mounted.container.querySelector('[data-ask-closed]')).toBeNull();
+    expect(mounted.container.querySelector('[data-ask-successor]')).toBeNull();
+    world.daemon.asks.A1 = watch(1, { state: 'dismissed', closeReason: 'superseded', closeNote: sentence });
+    // Asks says the item changed: the page reads it again and says why, with no reload.
+    await interact(() => world.changed());
+    await spin(30);
+    expect(mounted.container.querySelector('[data-ask-closed]')?.textContent).toBe(sentence);
   });
 });
 

@@ -57,7 +57,7 @@ import type { PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteApproved, noteLater } from '../../lib/answered-notice.ts';
-import { closedLine } from '../../lib/closed-words.ts';
+import { closedLine, closedWord } from '../../lib/closed-words.ts';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
@@ -1698,7 +1698,8 @@ export function AskPage({
               {who}
             </p>
           ) : null}
-          {!open && (!yours || approvedStays !== null) ? (
+          {/* An item that gave way to a new one says why even where the owner's card above already says "Closed" (a card with its own part). */}
+          {!open && (!yours || approvedStays !== null || closedLine(subject) !== closedWord(subject)) ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
               {approvedStays === null ? closedLine(subject) : `Approved: ${approvedStays}`}
             </p>
