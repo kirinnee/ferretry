@@ -9,7 +9,7 @@ import {
   type UpdateHostPort,
   parseBody,
 } from '@ferretry/kernel/contract';
-import { claimOwnerOnly, isFerretCall } from '@ferretry/core-gate/contract';
+import { claimOwnerOnly, isFerretCall, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import {
   DaemonUpdateSettingsPatchSchema,
   DaemonUpdateStartRequestSchema,
@@ -140,7 +140,7 @@ export function copiesRoutes(
 
     'POST /v1/daemon/update/copies/delete': async (call: CallContext) => {
       const { stamps } = await parseBody(call.request, DeleteUpdateCopiesRequestSchema, COPIES_LIMIT);
-      const refused = claimOwnerOnly(call, 'delete older copies of the data');
+      const refused = claimOwnerOnly(call, 'delete the older copies of your data', STEP_UP_ACTS.deleteOlderCopies);
       if (refused !== undefined) return refused;
       if (!(await hostReady())) return hostUnavailable();
       if ((await host.previewRun())?.alive === true)

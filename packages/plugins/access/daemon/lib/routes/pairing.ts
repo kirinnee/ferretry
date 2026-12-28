@@ -43,6 +43,7 @@
  * code, or lists, revokes and re-grants devices.
  */
 
+import { type PairingMintBlock, mintBlockSentence } from '../pairing/mint-block.ts';
 import {
   type CapabilityGrants,
   DAEMON_CAPABILITIES,
@@ -95,6 +96,8 @@ export interface PairingSubsystem {
   readonly daemonId: DaemonId;
   /** A live code, replacing any code still outstanding, for a device that will hold `grants` and be `form` — or, for a `worker`, none and no form. */
   mint(grants: PairingGrantSet, form: DeviceForm, kind?: PairingKind): PairingCodeMintResponse;
+  /** Why a code made now could not be redeemed, said to the person making it before it is made; undefined when one could. */
+  mintBlock(): Promise<PairingMintBlock | undefined>;
   status(pairingId: PairingId): PairingCodeStatusResponse | undefined;
   /** Ends a minted code early. `undefined` when this daemon never minted that id. */
   revoke(pairingId: PairingId): PairingCodeStatusResponse | undefined;
@@ -265,6 +268,10 @@ export function pairingRoutes(
       handle: async context => {
         const body = await parseOptionalBody(context.request, PairingCodeMintRequestSchema);
         const grantSet = body?.grants ?? 'full';
+        // BEFORE a code is made and before a passkey proof is spent: the redeemer is told nothing (the same answer as a wrong
+        // code), so the person making the code is the only one who can be told why none would work.
+        const block = await subsystem.mintBlock();
+        if (block !== undefined) return errorResponse(409, mintBlockSentence(block), 'pairing_not_possible');
         // A WORKER CODE IS MINTED FROM THE APP, AND ONLY THERE: by a paired device, behind a passkey proved for THIS act
         // (`register-worker`, never the `add-device` proof — one confirmation cannot buy the other kind). The machine's
         // own admin token is refused outright with the way forward, because the owner's passkey once is the whole
