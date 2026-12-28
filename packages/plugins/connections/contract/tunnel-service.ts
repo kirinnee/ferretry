@@ -235,7 +235,7 @@ export const TUNNEL_OFF_SENTENCE = 'Tunnel: off (opt-in) — turn on with fy tun
 /** The file a tunnel switch is written to, which is what an owner confirms. */
 export const TUNNEL_CONFIG_FILE = 'connections.yaml';
 /** The headline when turning the tunnel on waits for the owner: a held edit is a pending approval, not a failure. */
-export const TUNNEL_HELD_TITLE = 'Waiting for your OK';
+const TUNNEL_HELD_TITLE = 'Waiting for your OK';
 /** Said under {@link TUNNEL_HELD_TITLE}. */
 export const TUNNEL_HELD_DETAIL =
   'Not an error. Turning the tunnel on changes how this machine can be reached, so nothing has changed yet.';

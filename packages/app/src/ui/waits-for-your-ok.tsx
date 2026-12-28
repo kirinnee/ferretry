@@ -10,7 +10,7 @@ import { useViewPlace } from '../shell/view-place.tsx';
 import { HELD_DECIDE_WORDS, HeldDecideLine } from './held-decide-line.tsx';
 
 /** Said on a device that may not answer it: the machine would refuse the press, so there is none. */
-export const HELD_ELSEWHERE_WORDS = 'Waiting for an OK';
+const HELD_ELSEWHERE_WORDS = 'Waiting for an OK';
 
 /** The held files the page is about, by the Request that decides them; `undefined` when what waits is not known. */
 const byRequest = (held: HeldFiles | undefined, file: string): ReadonlyMap<string, readonly string[]> | undefined => {

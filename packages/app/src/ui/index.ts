@@ -114,7 +114,7 @@ export * from './fold-model.ts';
 export { forgetFoldStores } from './fold-store.ts';
 export { useButtonSettle } from '../compose/use-press-settle.ts';
 export { HELD_DECIDE_WORDS, HeldDecideLine } from './held-decide-line.tsx';
-export { HELD_ELSEWHERE_WORDS, WaitsForYourOk } from './waits-for-your-ok.tsx';
+export { WaitsForYourOk } from './waits-for-your-ok.tsx';
 export { type OpenedWindow, SignInLine, type SignInLineProps, type WindowOpener } from './sign-in-line.tsx';
 export { type OneCode, SignInCode, type SignInCodeProps, useOneCode } from './one-code.tsx';
 export type { PasteKind } from './paste-judge.ts';
