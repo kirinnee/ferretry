@@ -15,7 +15,7 @@ import { isQuick } from './quick-path.ts';
 const LATER_KEPT = 5;
 
 /** The words of a done or a move as an answer; nothing when there are none. */
-export const answerOf = (words: string | null | undefined, now: string, by: string): WorkAnswer | undefined => {
+const answerOf = (words: string | null | undefined, now: string, by: string): WorkAnswer | undefined => {
   const text = (words ?? '').trim().slice(0, MAX_ANSWER_LENGTH);
   return text === '' ? undefined : ({ text, at: now, by } as WorkAnswer);
 };
@@ -28,7 +28,7 @@ export const withAnswer = (work: WorkBlock, words: string | null | undefined, no
 };
 
 /** Whether a person ended it (they said yes to its design, or moved it themselves): the text they read then stands. */
-export const endedByPerson = (task: Pick<Task, 'work' | 'history'>): boolean =>
+const endedByPerson = (task: Pick<Task, 'work' | 'history'>): boolean =>
   task.work.stage === 'done' &&
   task.history.findLast(event => event.type === 'staged' && event.to === 'done')?.actor.kind === 'owner';
 
