@@ -1,4 +1,4 @@
-import type { FerretSummary, FyEvent } from '../../../contract/index.ts';
+import { type FerretSummary, type FyEvent, isOpenWait } from '../../../contract/index.ts';
 
 /**
  * What `fy wait` decides on every poll, as a pure function of the ferret's summary (today's `reads/wait.ts`, over
@@ -121,6 +121,9 @@ const declaredWaitNote = (ferret: FerretSummary): string => {
   // Still `starting` with a wait: it is in the machine's start line, not parked by anything it declared.
   if (ferret.state === 'starting' && wait?.condition !== undefined)
     return `the ferret is in line (${wait.condition}); this keeps waiting until it starts and finishes`;
+  // A helper's wait that names nothing ends this one: said beforehand, so the end does not come as a surprise.
+  if (wait !== undefined && ferret.parent !== undefined && ferret.mode === 'auto' && isOpenWait(wait, ferret.parent))
+    return 'the ferret waits and does not say for what; unless something of its own still runs, this ends in some seconds with its last words';
   const on = wait?.condition === undefined ? '' : ` on ${wait.condition}`;
   const until = wait?.until === undefined ? ' (open-ended)' : ` until ${wait.until}`;
   return `the ferret declared a wait${on}${until}; the daemon will wake it, so this keeps waiting`;
