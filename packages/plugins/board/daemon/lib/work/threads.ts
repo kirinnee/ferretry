@@ -7,7 +7,7 @@
  * it: the new task carries the topic itself (`task.topic`), and its Work block is put on it at triage.
  */
 import { ASK_REFERENCE_SIGIL, topicReference } from '@ferretry/core-asks/contract/v2';
-import { type AskRef, type Task, type TaskRef, formatTaskRef } from '../../../contract/index.ts';
+import { type AskRef, type Task, type TaskRef, factsOf, formatTaskRef } from '../../../contract/index.ts';
 import type { BoardCaller } from '../board/authority.ts';
 import { BoardError } from '../board/errors.ts';
 import type { BoardThreads } from '../board/ports.ts';
@@ -50,18 +50,11 @@ export const requireThread = async (
   };
 };
 
-const PUT_ON = 'put on the topic ';
-/** The line in the story of a task that was put on a topic at its triage. */
-export const putOnNote = (topic: AskRef): string => `${PUT_ON}${topicReference(topic.id)} at its triage`;
-
 /**
  * From when on what the owner said on the task's topic is about this task too, when it was put there at its triage. What he said there before was about
- * something else, so only an item that NAMES the task counts from before. `undefined`: it was made on its topic.
+ * something else, so only an item that NAMES the task counts from before. `undefined`: it was made on its topic. A fact of the task, never read off its story.
  */
-export const putOnTopicAt = (task: Pick<Task, 'history'>): string | undefined =>
-  task.history.findLast(
-    event => event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(PUT_ON),
-  )?.at;
+export const putOnTopicAt = (task: Pick<Task, 'facts'>): string | undefined => factsOf(task).topicAt;
 
 /** Why `task` can be put on no topic (`fy task triage --topic`), or nothing: it stands on none and is under no other task. */
 export const topicTaken = (task: Task, wanted: string): string | undefined => {
