@@ -36,6 +36,22 @@ const durianStyles = async (page: Page) => {
     document.head.prepend(sheet);
   }, css);
 };
+/** Durian's DIFF stylesheet (the second name, `durian-diff`), made by its own script and laid under `.fy-dh12` as the app's build does (`vite-durian-diff.ts`). */
+const durianDiffStyles = async (page: Page) => {
+  const owner = resolve(import.meta.dir, '../../../plugins/conversation');
+  const root = dirname(Bun.resolveSync('durian-diff/package.json', owner));
+  const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
+  const css = execFileSync(process.execPath, ['--eval', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '' },
+    maxBuffer: 16 * 1024 * 1024,
+  }).replace(/\.dh-doc(?![\w-])/gu, '.fy-dh12 .dh-doc');
+  await page.evaluate(text => {
+    const sheet = document.createElement('style');
+    sheet.textContent = text;
+    document.head.prepend(sheet);
+  }, css);
+};
 const look = (scheme: string) => `github=1&theme=watercolour-${scheme}&style=paint&mode=${scheme}`;
 const CHAT = '/d/ws/ferrets/zoe/chat';
 
@@ -261,6 +277,7 @@ describe('the text of a pull request and of an issue', () => {
         page.on('request', request => asked.push(request.url()));
         await open(page, run.goto, CHAT, scheme);
         await durianStyles(page);
+        await durianDiffStyles(page);
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
         await page.locator('[data-pull-tab="files"]').first().click();
         const file = page.locator('[data-diff-file="docs/beds.md"]').first();

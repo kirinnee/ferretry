@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -37,7 +37,7 @@ const PACKAGE = 'durian-diff';
 const STYLES = `${PACKAGE}/styles.css`;
 const STYLES_ID = `\0${STYLES}`;
 /** The class of the box the viewer draws inside: every rule of the sheet is prefixed with it. */
-export const DIFF_SCOPE = 'fy-dh12';
+const DIFF_SCOPE = 'fy-dh12';
 const NO_PARTS = fileURLToPath(new URL('./hypermedia/durian-diff-shims/no-parts.ts', import.meta.url));
 
 interface Installed {
@@ -59,21 +59,35 @@ function installedPackage(): Installed {
   return installed;
 }
 
-/** The sheet's own `.dh-doc` rules, under the viewer's box: a rule that named `.dh-doc` now names `.fy-dh12 .dh-doc`. */
-export const scopedStyles = (css: string): string => css.replace(/\.dh-doc(?![\w-])/gu, `.${DIFF_SCOPE} .dh-doc`);
-
-/** `true` for a source file of the package (an importer Vite resolved to its real path). */
-export const insidePackage = (importer: string | undefined, root: string): boolean =>
-  importer !== undefined && importer.startsWith(root + sep);
+/**
+ * The sheet's own `.dh-doc` rules, under the viewer's box: a rule that named `.dh-doc` now names `.fy-dh12 .dh-doc`. And its animations under
+ * names of their own: `@keyframes` names are the whole page's, and six of them (`blink`, `cw-in`, `dh-spin`, `fade-in`, `fx-in`, `type`) are the
+ * chat's sheet's too, so the later sheet would silently redraw the other's animation.
+ */
+export const scopedStyles = (css: string): string => {
+  const names = [...new Set([...css.matchAll(/@keyframes\s+([\w-]+)/gu)].map(hit => hit[1] ?? ''))].filter(Boolean);
+  const renamed = names.reduce(
+    (text, name) =>
+      text
+        .replace(new RegExp(`@keyframes\\s+${name}(?![\\w-])`, 'gu'), `@keyframes fy12-${name}`)
+        .replace(
+          /(animation(?:-name)?\s*:)([^;}]*)/gu,
+          (_all, head: string, value: string) =>
+            `${head}${value.replace(new RegExp(`(?<![\\w-])${name}(?![\\w-])`, 'gu'), `fy12-${name}`)}`,
+        ),
+    css,
+  );
+  return renamed.replace(/\.dh-doc(?![\w-])/gu, `.${DIFF_SCOPE} .dh-doc`);
+};
 
 /** The import of the view's parts: the one line that is replaced. */
-export function redirectedDiffImport(source: string, importer: string | undefined, root: string): string | null {
+function redirectedDiffImport(source: string, importer: string | undefined, root: string): string | null {
   if (importer === join(root, 'src/diff/view.tsx') && source === '../react/index') return NO_PARTS;
   return null;
 }
 
 /** What the stylesheet child may see of the build's environment: `PATH` and nothing else. */
-export const diffStyleEnvironment = (env: NodeJS.ProcessEnv): Record<string, string> =>
+const diffStyleEnvironment = (env: NodeJS.ProcessEnv): Record<string, string> =>
   env.PATH === undefined ? {} : { PATH: env.PATH };
 
 function runStyleBuild(root: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -106,6 +120,9 @@ const plugin = {
   resolveId(source: string, importer?: string): string | null {
     if (source === STYLES) return STYLES_ID;
     const { root, exports } = installedPackage();
+    // The view's own file, not its index: the index also exports the HTML-string route (`renderDiffHtml`, which brings `react-dom/server`) and the
+    // script-free hydrate; we draw a React tree and never use either, so neither is bundled.
+    if (source === `${PACKAGE}/diff/view`) return join(root, 'src/diff/view.tsx');
     const redirected = redirectedDiffImport(source, importer, root);
     if (redirected !== null) return redirected;
     if (source.startsWith(`${PACKAGE}/`)) {
