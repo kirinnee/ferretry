@@ -30,6 +30,7 @@ import {
 import { olderDesignWords } from '../../../app/views/detail/older-design.tsx';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { itemWork } from '../../../app/views/item-work.tsx';
+import { COMING_MS } from '../../../app/views/detail/read-count.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from '../../../app/views/spec-document.tsx';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { boardTask, fakeEnvironment, fakePort, flush } from './board-support.ts';
@@ -344,18 +345,27 @@ describe('a task’s design', () => {
     w.hold = true;
     await show(w, { onDesign: each => seen.push(each) });
     expect(yes(3).disabled).toBe(true);
+    // The first page stands there; the second is on its way and may still fail.
     await w.release();
     await settle();
-    expect(yes(3).disabled).toBe(false);
-    expect(seen.at(-1)?.whole).toBe(true);
-    await press(find('[data-step="Next"]'));
+    expect(find('[data-shown-whole]').dataset.shownWhole).toBe('page');
     expect(yes(3).disabled).toBe(true);
     expect(seen.at(-1)?.whole).toBe(false);
+    expect(document.querySelector('[data-pages-coming]')).toBeNull();
+    await interact(() => clock.advance(COMING_MS));
+    expect(find('[data-pages-coming]').textContent).toContain('still loading');
     await press(yes(3));
     expect(w.approved).toEqual([]);
     await w.release();
     await settle();
+    expect(document.querySelector('[data-pages-coming]')).toBeNull();
     expect(yes(3).disabled).toBe(false);
+    expect(seen.at(-1)?.whole).toBe(true);
+    // Between two pages the look before says nothing about the one after.
+    const before = seen.length;
+    await press(find('[data-step="Next"]'));
+    expect(seen.slice(before).map(each => each?.whole)).toEqual([false, true]);
+    expect(find('[data-read-count]').textContent).toBe('You have read 0 of 2 pages.');
     await press(yes(3));
     expect(w.approved).toEqual([3]);
   });
@@ -395,7 +405,7 @@ describe('a task’s design', () => {
       'The page “Page b” could not be read, so you cannot approve yet.',
     );
     // The item that draws the button itself is told the same.
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: false, whole: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: false, whole: false });
     w.broken.clear();
     await press(must(button('Try again'), 'try again'));
     expect(document.querySelector('[data-approve-held]')).toBeNull();

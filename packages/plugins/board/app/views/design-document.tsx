@@ -30,7 +30,7 @@ import type { DaemonConnection } from '../lib/machine.ts';
 import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
 import { OlderDesign } from './detail/older-design.tsx';
-import { PagesMissing, ReadCount } from './detail/read-count.tsx';
+import { PagesComing, PagesMissing, ReadCount } from './detail/read-count.tsx';
 import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
@@ -243,11 +243,14 @@ function DesignReading({
   // A version that waits is newer than the one on screen: a yes would say something about pages nobody opened.
   // And a page nobody could read is no part of a yes: its own sentence and Try again stand in its place.
   const missing = pages.filter(page => page.failed !== undefined);
+  const coming = pages.filter(page => page.failed === undefined && page.markdown === undefined).length;
   const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
   // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
   const [looked, setLooked] = useState<PageShown | null>(null);
   const onScreen = (all.find(page => page.id === open) ?? all[0])?.id;
-  const whole = looked?.whole === true && looked.page === onScreen && looked.version === version;
+  const stands = looked?.whole === true && looked.page === onScreen && looked.version === version;
+  // The one rule for this view's own yes and for an item's: the page on screen stands there whole, and every page is here and could be read.
+  const whole = stands && missing.length === 0 && coming === 0;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
@@ -292,7 +295,10 @@ function DesignReading({
     !counted ? null : missing.length > 0 ? (
       <PagesMissing onRetry={retry} pages={missing} />
     ) : (
-      <ReadCount onOpen={go} total={pages.length} unread={unread} />
+      <>
+        <ReadCount onOpen={go} total={pages.length} unread={unread} />
+        {coming === 0 ? null : <PagesComing />}
+      </>
     );
   return (
     <div className="fy-item-work" data-design={design.state} data-task={task.id}>
