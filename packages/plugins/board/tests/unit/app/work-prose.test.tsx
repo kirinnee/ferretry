@@ -122,9 +122,9 @@ describe('TaskReferences', () => {
     const links = [...root.querySelectorAll('a[data-fy-reference]')];
     expect(links.map(link => link.textContent)).toEqual(['&F12']);
     // A real address on the machine this is drawn for, so a new tab or a middle click opens the task itself.
-    expect(links[0]?.getAttribute('href')).toBe('/d/d1/board/F12');
+    expect(links[0]?.getAttribute('href')).toBe('/d/d1/task/F12');
     await interact(() => (links[0] as HTMLElement).click());
-    expect(opened).toEqual(['/d/d1/board/F12']);
+    expect(opened).toEqual(['/d/d1/task/F12']);
   });
 
   it('gives a proved task link the address of the machine it is drawn for, whatever the address bar says', async () => {
@@ -137,7 +137,7 @@ describe('TaskReferences', () => {
         'other machine',
       ),
     );
-    expect(root.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/other%20machine/board/F4');
+    expect(root.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/other%20machine/task/F4');
   });
 });
 
@@ -193,9 +193,7 @@ describe('the task detail and the progress panel', () => {
           now={0}
           onClose={() => undefined}
           onNavigate={() => undefined}
-          phone
           projectName={id => id}
-          siblings={[]}
           store={store}
           taskId="F1"
         />,

@@ -114,6 +114,38 @@ describe('the answers on the chat’s message box', () => {
       expect(await words(page)).toBe(WORDS);
     }));
 
+  for (const [height, kind, typed] of [
+    [480, 'tonight-long', ''],
+    [
+      420,
+      'tonight',
+      `${WORDS}, and the beans, and the peas behind the shed, and then close the door of the invented greenhouse`,
+    ],
+  ] as const)
+    it(`390 x ${height}, ${kind}, a file in the box: Send stays on the screen, the answers fold and come back`, () =>
+      scene.open({ width: 390, height, scheme: 'dark' }, async (page, run) => {
+        await open(page, run, kind, 'dark');
+        const folded = page.locator('.fy-chat-answers__part[data-folded]');
+        expect(await folded.count(), 'an empty box and the answers fit').toBe(0);
+        await page
+          .locator('.fy-composer input[type="file"]')
+          .first()
+          .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('made-up notes') });
+        await field(page).click();
+        await page.keyboard.type(typed);
+        await folded.waitFor({ state: 'attached' });
+        await settled(page, { within: 30_000 });
+        await run.shot(page, `390-dark-5-file-${height}`);
+        const send = await page.locator('[data-composer-send]').boundingBox();
+        expect((send?.y ?? height) + (send?.height ?? 0), 'Send is whole on the screen').toBeLessThanOrEqual(height);
+        expect(await page.locator('[data-chat-answers] [data-answer]').first().isVisible()).toBe(false);
+        expect(await page.locator('[data-chat-answers-details]').innerText()).toBe('Answer');
+        // The keyboard closes: there is room for both.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await folded.waitFor({ state: 'detached' });
+        expect(await page.locator('[data-chat-answers] [data-answer]').first().isVisible()).toBe(true);
+      }));
+
   it('Agenda switched off while the page is open: the answers go, and the box stays', () =>
     scene.open({ ...SIZES[0], scheme: 'dark' }, async (page, run) => {
       await open(page, run, 'tonight', 'dark');

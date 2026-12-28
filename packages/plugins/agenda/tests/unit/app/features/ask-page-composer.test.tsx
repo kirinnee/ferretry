@@ -326,12 +326,13 @@ describe('the composer under an open ask', () => {
       { name: 'Links', body: '- [The seed list](<https://example.test/seeds>): What we grow' },
     ]);
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
+    // The need's card stands first, its answers under the last top card (here the message box takes them: only the words of the choices stand).
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
-      'need',
       'choices',
       'about',
       'background',
       'where',
+      'need',
       'links',
       'tab',
       'option',
@@ -382,7 +383,7 @@ describe('the composer under an open ask', () => {
 
   it('a choice has its "What I need from you" card with a visible name, has no Ask beside its parts, and keeps its Skip', async () => {
     const { root } = await open(CHOICE);
-    expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
+    expect(root.querySelector('[data-seg="need"]')?.getAttribute('aria-label')).toBe('What I need from you');
     for (const words of [/^What (you wanted|this is about)$/u, /^What I need from you$/u])
       expect([...root.querySelectorAll('h2')].find(each => words.test(each.textContent ?? ''))?.className).toBe(
         'fy-ask-part__label',

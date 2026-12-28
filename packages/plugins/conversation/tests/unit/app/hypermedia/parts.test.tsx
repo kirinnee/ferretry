@@ -176,3 +176,44 @@ describe('only the strict entry of Durian reaches the app', () => {
     expect(bad).toEqual([]);
   });
 });
+
+// The page guide (`fy agenda guide`) says a topic page or agenda tab shows these as plain text: Work text lends no door
+// (`WorkProse` removes `fences`), so this is the surface it draws with. The sentence in the guide stands on these rows.
+describe('a surface with no door draws no diagram, chart, picture or HTML', () => {
+  const noDoor = (): ReferenceSurface => {
+    const { fences: _door, ...rest } = surfaceWith([]);
+    return rest;
+  };
+
+  it('shows a mermaid fence as its source, never as a diagram', async () => {
+    const { container, unmount } = await draw(fence('mermaid', 'flowchart LR', '  A --> B'), noDoor());
+    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
+    expect(must(container.querySelector('.fy-hm-mermaid-source code'), 'the source').textContent).toContain('A --> B');
+    await unmount();
+  });
+
+  it('shows an fy-render chart, a chart fence and an animation fence as code', async () => {
+    const text = [
+      fence('fy-render', 'type: chart', 'alt: costs', '---', '{kind: bar}'),
+      fence('chart', 'kind: bar'),
+      fence('animation', 'box a "a"', '@step One', '@step Two'),
+    ].join('\n\n');
+    const { container, unmount } = await draw(text, noDoor());
+    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
+    expect(container.querySelector('canvas, svg[data-chart]')).toBeNull();
+    expect(container.textContent).toContain('type: chart');
+    expect(container.textContent).toContain('kind: bar');
+    await unmount();
+  });
+
+  it('shows a Markdown image as its words and raw HTML as text', async () => {
+    const { container, unmount } = await draw(
+      '![a pie](https://example.com/p.png)\n\n<b>bold</b> <script>1</script>',
+      noDoor(),
+    );
+    expect(container.querySelector('img, b, script')).toBeNull();
+    expect(container.textContent).toContain('a pie');
+    expect(container.textContent).toContain('<b>');
+    await unmount();
+  });
+});
