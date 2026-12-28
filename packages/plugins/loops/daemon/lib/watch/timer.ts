@@ -66,14 +66,16 @@ export interface TimerDeps {
 
 /**
  * The finding of an owed wake: what follows "This one:" in the wake line WITHOUT the measured value ("p99 820 ms, over 500" and "p99 831 ms, over 500" are one
- * finding: the rule that was passed). A text that starts with "probe" (a probe that did not run) stays whole. The line does not say WHAT a text rule found,
+ * finding: the rule that was passed). An exit code is the finding itself and has no comma behind it, so it stays. A text that starts with "probe" (a probe that did not run) stays whole. The line does not say WHAT a text rule found,
  * so two phrases look alike: the sentence on the message therefore claims no more than that they found something.
  */
-const findingOf = (message: string): string => {
+const findingOf = ({ task, message }: Pick<UnsentWake, 'task' | 'message'>): string => {
   const marker = ' This one: ';
-  const at = message.indexOf(marker);
-  if (at < 0) return message;
-  const tail = message.slice(at + marker.length);
+  // The sentence kept behind a rule's finding says nothing of it, and has a comma of its own: "exit code 1" and "exit code 2" would be cut to the same words.
+  const line = message.replace(` ${once(task)}`, '');
+  const at = line.indexOf(marker);
+  if (at < 0) return line;
+  const tail = line.slice(at + marker.length);
   if (tail.startsWith('probe')) return tail;
   const comma = tail.indexOf(', ');
   return comma < 0 ? tail : tail.slice(comma + 2);
@@ -206,7 +208,7 @@ export class WatchTimer {
     // for a group, directly before its send (not once for every wake, long before the sends).
     const owed = new Map<string, UnsentWake[]>();
     for (const wake of waiting) {
-      const key = `${wake.task}\u0000${findingOf(wake.message)}`;
+      const key = `${wake.task}\u0000${findingOf(wake)}`;
       owed.set(key, [...(owed.get(key) ?? []), wake]);
     }
     for (const same of owed.values()) {
