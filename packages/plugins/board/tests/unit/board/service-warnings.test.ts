@@ -13,7 +13,7 @@ const DIRECTORY = {
   addressOf: async (name: string) => (name === 'lead' ? 'lizzette' : name),
 };
 
-/** A task the lead holds that nobody triaged: claiming it takes the quick path, which moves its lane. */
+/** A part of a triaged task, held by the lead: claiming it takes the quick path, which moves its lane. */
 const untriaged = () => boardTask({ owner: 'lead', ask: AGENT_ASK });
 
 /** One the lead already triaged, waiting for a worker: claiming it only assigns it. */
@@ -42,7 +42,7 @@ describe('what follows a write that landed', () => {
   it('should say so and carry on when the announcement of a lane change throws', async () => {
     // Arrange
     const ports = world({
-      store: new MemoryBoardStore([untriaged()]),
+      store: MemoryBoardStore.ofParts([untriaged()]),
       parents: new FakeParents(PARENTS),
       helpers: DIRECTORY,
       moved: () => {

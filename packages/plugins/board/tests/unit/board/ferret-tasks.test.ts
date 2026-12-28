@@ -78,7 +78,7 @@ const build = (options: Options = {}) => {
   const projectsSource = new FakeProjects(new Map(Object.entries(options.projects ?? {})));
   const focus = new FakeFocus();
   const ports = world({
-    store: new MemoryBoardStore(
+    store: MemoryBoardStore.ofParts(
       (options.cards ?? []).map(card => (card.ask.text === 'build the board' ? { ...card, ask: AGENT_ASK } : card)),
     ),
     projects: projectsSource,
@@ -230,7 +230,7 @@ describe('a session started with a brief', () => {
       // The title is the brief's own, never the ferret's name (the start's `name` is its callsign).
       title: 'Move the Theme Switch',
       brief: 'Move the theme switch',
-      ask: { text: 'Move the theme switch', source: 'owner' },
+      ask: { text: 'Move the theme switch', source: 'owner (first message)' },
       owner: 'worker',
       assignee: null,
       parent: null,
@@ -313,7 +313,7 @@ describe('a session started with a brief', () => {
       await subject.open({ ferret: 'worker', brief: OWNER_MESSAGE });
 
       // Assert
-      should(stored(ports, 'F1').ask.source).equal('owner');
+      should(stored(ports, 'F1').ask.source).equal('owner (first message)');
       should(stored(ports, 'F1')).match({ askedBy: 'person', visibility: 'public' });
     });
   });

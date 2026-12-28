@@ -1115,6 +1115,9 @@ export class BoardService {
       ...(handsDown ? { handsDown } : {}),
       index,
       loops: this.ports.loopsOn?.() ?? true,
+      helper:
+        caller.kind === 'ferret' &&
+        (await this.ports.helpers?.leadOf(caller.ferret).catch(() => undefined)) !== undefined,
     };
   }
 

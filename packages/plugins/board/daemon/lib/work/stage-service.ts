@@ -52,7 +52,7 @@ import { queueMoved } from '../board/queue-view.ts';
 import { type FollowUps, heldThenFollowed } from '../board/section-followups.ts';
 import { type BoardServiceDependencies, DEPENDENCY_SECTION } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
-import { askedAtNote, askedLater, type HisMessage, isHeldReady } from '../board/held-ready.ts';
+import { askedAtNote, askedLater, FIRST_MESSAGE, type HisMessage, isHeldReady } from '../board/held-ready.ts';
 import { MAX_ASK_LENGTH } from '../board/ferret-tasks.ts';
 import { isBornTitle } from '../board/task-title.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
@@ -77,7 +77,8 @@ import {
   holdSentence,
   type PartOf,
   partOf,
-  freeAbove,
+  readyForTriage,
+  heldAbove,
   isTinyReady,
   tinyPromotion,
   waitsSentence,
@@ -294,8 +295,8 @@ export class WorkService {
     const planned = await this.orTwin(stamp, async () => {
       const stood = await this.requireTask(id);
       await this.requireMayMove(caller, stood);
-      const words = (await this.ports.laterWords?.(stood).catch(() => [])) ?? [];
-      const task = askedLater(stood, words, MAX_ASK_LENGTH);
+      const words = await this.laterWordsOf(stood);
+      const task = readyForTriage(askedLater(stood, words, MAX_ASK_LENGTH));
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
@@ -337,7 +338,8 @@ export class WorkService {
       this.host.write(
         id,
         async (current, reserved) => {
-          const held = askedLater(this.requireCard(current, id), words, MAX_ASK_LENGTH);
+          const read = this.requireCard(current, id);
+          const held = readyForTriage(askedLater(read, words, MAX_ASK_LENGTH));
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
           await this.requireMayMove(caller, held);
           const decided = await this.triagedOf(held, record, caller);
@@ -374,14 +376,29 @@ export class WorkService {
           const promotion =
             discoveryPromotion(begins, decided.value, now, waiting) ??
             (looped ? null : tinyPromotion(begins, decided.value, now, waiting, above));
+          const holder = heldAbove(above);
           const waitsAbove =
-            promotion === null && !looped && !freeAbove(above) && isTinyReady({ ...held, work: decided.value.work });
+            promotion === null && !looped && holder !== undefined && isTinyReady({ ...held, work: decided.value.work });
           if (promotion !== null) await this.ports.designGo?.(held, 'work', false);
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
+          const back =
+            read.work.stage === held.work.stage
+              ? named
+              : withEvent(
+                  named,
+                  {
+                    type: 'staged',
+                    from: read.work.stage,
+                    to: 'triage',
+                    reason: 'it had no triage: it gets one now',
+                    lane,
+                  },
+                  { now, actor },
+                );
           const titled =
-            named === held ? held : withEvent(named, { type: 'field-edited', field: 'title' }, { now, actor });
+            named === held ? back : withEvent(back, { type: 'field-edited', field: 'title' }, { now, actor });
           // What they wrote for the question before is no word for this work (`onHisWord`).
           const newest = words.at(-1);
           const since =
@@ -434,7 +451,7 @@ export class WorkService {
             ...this.stillOnRounds(held, loop?.decision),
             ...(waitsAbove
               ? {
-                  next: `${formatTaskRef(held)} is tiny and waits in New: ${above[0] === undefined ? 'the task above it' : formatTaskRef(above[0])} is not at work yet. After that: fy task stage ${held.id} work`,
+                  next: `${formatTaskRef(held)} is tiny and waits in New: ${holder === undefined ? 'the task above it' : formatTaskRef(holder)} is not at work yet. After that: fy task stage ${held.id} work`,
                 }
               : {}),
           });
@@ -455,6 +472,20 @@ export class WorkService {
     return done.response;
   }
 
+  /** What the owner wrote since the task of a first message was made. It is part of the ask, so words that cannot be read refuse the triage. */
+  private async laterWordsOf(task: Task): Promise<readonly HisMessage[]> {
+    try {
+      return (await this.ports.laterWords?.(task)) ?? [];
+    } catch (error) {
+      if (task.ask.source !== FIRST_MESSAGE) return [];
+      const why = error instanceof Error ? error.message : String(error);
+      throw new BoardError(
+        'blocked-by',
+        `what the owner wrote after ${formatTaskRef(task)} was made cannot be read right now (${why}): run the same command again in a moment`,
+      );
+    }
+  }
+
   /** {@link withBeside} for a ferret that calls the task tiny: words that cannot be read refuse it, for nobody can say that they ask for nothing big. */
   private async withBesideOf(task: Task, record: TriageRecord, since?: string) {
     if (record.size !== 'tiny' || !heldToTheFour(task, record)) return await withBeside(task, this.ports);
@@ -469,11 +500,12 @@ export class WorkService {
    * A task nobody triaged is not a ferret's to begin: the triage says out loud how big it is. A part of a triaged task is let by, and so is a task that
    * was at work before a triage was asked of everything (parked or stalled since). Answers the triaged task it is a part of.
    */
-  private async requireTriaged(task: Task): Promise<PartOf | undefined> {
+  private async requireTriaged(task: Task, ferret: string): Promise<PartOf | undefined> {
     if (rank(standsAt(task)) >= rank('work')) return undefined;
     const asNew: Task = { ...task, work: { ...task.work, stage: 'triage' }, dropped: null };
     const chain = [asNew, ...(await this.chainOf(task)).slice(1)];
-    const held = holdSentence(asNew, chain, this.ports.loops?.asked() === true);
+    const helper = (await this.ports.helpers?.leadOf(ferret).catch(() => undefined)) !== undefined;
+    const held = holdSentence(asNew, chain, this.ports.loops?.asked() === true, helper);
     if (held !== undefined) throw new BoardError('invalid', held);
     return partOf(chain);
   }
@@ -823,8 +855,8 @@ export class WorkService {
         next: `The owner accepted the same work before, so ${formatTaskRef(moved)} is ${request.stage} on that yes.`,
       });
     const part =
-      ferret && request.stage === 'work' && standing.work.triage === undefined
-        ? await this.requireTriaged(standing)
+      caller.kind === 'ferret' && request.stage === 'work' && standing.work.triage === undefined
+        ? await this.requireTriaged(standing, caller.ferret)
         : undefined;
     if (ferret && request.stage === 'done' && changedUnasked(standing))
       throw new BoardError('blocked-by', changedUnaskedSentence(standing));
@@ -832,15 +864,18 @@ export class WorkService {
     // Tiny, and triaged while the task above it was not at work: it needs no plan, and it begins when that one is.
     const above =
       ferret && request.stage === 'work' && isTinyReady(standing) ? (await this.chainOf(standing)).slice(1) : undefined;
+    const holder = above === undefined ? undefined : heldAbove(above);
     const looped = above === undefined ? undefined : await this.ports.loops?.of(id);
-    const tinyNow =
-      above !== undefined &&
-      (looped === undefined || looped === 'unreadable' || looped.loop === 'no') &&
-      freeAbove(above);
-    if (above !== undefined && !freeAbove(above) && onHisWord === undefined)
+    if (looped === 'unreadable')
       throw new BoardError(
         'blocked-by',
-        `${formatTaskRef(standing)} is tiny and waits in New: ${above[0] === undefined ? 'the task above it' : formatTaskRef(above[0])} is not at work yet, and nothing under it changes anything before that`,
+        `whether ${formatTaskRef(standing)} takes a loop cannot be read right now, so it does not begin: run the same command again in a moment`,
+      );
+    const tinyNow = above !== undefined && (looped === undefined || looped.loop === 'no') && holder === undefined;
+    if (holder !== undefined && onHisWord === undefined)
+      throw new BoardError(
+        'blocked-by',
+        `${formatTaskRef(standing)} is tiny and waits in New: ${formatTaskRef(holder)} is not at work yet, and nothing under it changes anything before that`,
       );
     const askAgain = ferret ? await this.planLeft(standing, request, caller) : undefined;
     let queued = false;

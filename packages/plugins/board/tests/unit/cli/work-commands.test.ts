@@ -28,19 +28,32 @@ const moveOf = (work: unknown, extra: Partial<WorkMoveResponse> = {}): WorkMoveR
 class FakeWork {
   readonly triages: { id: string; request: WorkTriageRequestInput }[] = [];
   readonly stages: { id: string; request: WorkStageRequestInput }[] = [];
-  answer: WorkMoveResponse = moveOf({ kind: 'make', stage: 'triage' }, { route: 'spec' });
+  reply: WorkMoveResponse = moveOf({ kind: 'make', stage: 'triage' }, { route: 'spec' });
   failure: Error | undefined;
 
   async triage(id: string, request: WorkTriageRequestInput) {
     this.triages.push({ id, request });
     if (this.failure !== undefined) throw this.failure;
-    return this.answer;
+    return this.reply;
+  }
+
+  readonly answers: { id: string; request: unknown }[] = [];
+  readonly unknowns: { id: string; request: unknown }[] = [];
+
+  async answer(id: string, request: unknown) {
+    this.answers.push({ id, request });
+    return this.reply;
+  }
+
+  async unknown(id: string, request: unknown) {
+    this.unknowns.push({ id, request });
+    return this.reply;
   }
 
   async stage(id: string, request: WorkStageRequestInput) {
     this.stages.push({ id, request });
     if (this.failure !== undefined) throw this.failure;
-    return this.answer;
+    return this.reply;
   }
 }
 
@@ -78,7 +91,7 @@ describe('WorkController.triage', () => {
   it('should build every flag into the record and say where the task goes next', async () => {
     // Arrange
     const { gateway, output, work } = controller();
-    gateway.answer = moveOf({ kind: 'make', stage: 'triage' }, { route: 'discovery', made: [{ id: 'F8' }] });
+    gateway.reply = moveOf({ kind: 'make', stage: 'triage' }, { route: 'discovery', made: [{ id: 'F8' }] });
 
     // Act
     await work.triage('&f7', {
@@ -129,7 +142,7 @@ describe('WorkController.triage', () => {
     const said = async (work: object, card: object = {}, extra: Partial<WorkMoveResponse> = {}, flags: object = {}) => {
       const { gateway, output, work: commands } = controller();
       const answer = moveOf({ kind: 'make', stage: 'triage', ...work }, { route: 'spec', ...extra });
-      gateway.answer = { ...answer, card: { ...answer.card, askedBy: 'person', parent: null, ...card } };
+      gateway.reply = { ...answer, card: { ...answer.card, askedBy: 'person', parent: null, ...card } };
       await commands.triage('F7', { ...FLAGS, ...flags });
       return output.lines.join('\n');
     };
@@ -168,7 +181,7 @@ describe('WorkController.triage', () => {
 
   it('should say what is still open after a move, and cut a reason that is too long instead of refusing it', async () => {
     const { gateway, output, work } = controller();
-    gateway.answer = { ...moveOf({ kind: 'make', stage: 'work' }), next: 'Still open: it still waits on &F9.' };
+    gateway.reply = { ...moveOf({ kind: 'make', stage: 'work' }), next: 'Still open: it still waits on &F9.' };
     await work.stage('F7', 'work', { ...STAGE_FLAGS, reason: 'x'.repeat(5_000) });
     should(output.lines.join('\n')).match(
       /&F7 is at work.*\nStill open: it still waits on &F9\.\nYour reason was longer than/u,
@@ -215,7 +228,7 @@ describe('WorkController.triage', () => {
   it('should say a tiny ask went to work, not "next: spec", when the answer stands at work', async () => {
     // Arrange
     const { gateway, output, work } = controller();
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
 
     // Act
     await work.triage('F7', { ...FLAGS, size: 'tiny' });
@@ -233,7 +246,7 @@ describe('WorkController.triage', () => {
 
   it('should say no word of an agenda or an item there while the Agenda is off: the result goes in the last message', async () => {
     const { gateway, output, work } = controller({}, false, true);
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
 
     await work.triage('F7', { ...FLAGS, size: 'tiny' });
 
@@ -247,7 +260,7 @@ describe('WorkController.triage', () => {
 
   it('should say no word of a loop there while Loops is off', async () => {
     const { gateway, output, work } = controller({}, true);
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
 
     await work.triage('F7', { ...FLAGS, size: 'tiny' });
 
@@ -293,7 +306,7 @@ describe('WorkController.triage', () => {
       ['triage', 'Wrong note count', undefined],
     ] as const) {
       const { gateway, output, work } = controller();
-      gateway.answer = {
+      gateway.reply = {
         ...taskResponse(boardTask({ id: 'F7', title, work: { kind: 'make', stage } as never })),
         made: [],
         route: 'spec',
@@ -332,7 +345,7 @@ describe('WorkController.triage', () => {
   it('should print the open work after the triage line when the answer carries it, and nothing more when it does not', async () => {
     // Arrange
     const { gateway, output, work } = controller();
-    gateway.answer = moveOf(
+    gateway.reply = moveOf(
       { kind: 'make', stage: 'triage' },
       {
         route: 'spec',
@@ -379,7 +392,7 @@ describe('WorkController.triage', () => {
   it('should fall back to the spec route in its words when the daemon names none', async () => {
     // Arrange
     const { gateway, output, work } = controller();
-    gateway.answer = moveOf({ kind: 'make', stage: 'triage' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'triage' });
 
     // Act
     await work.triage('F7', FLAGS);
@@ -494,7 +507,7 @@ describe('WorkController.loop', () => {
 
   it('should end well and say what is left when the answer is written and the plan has to be written again', async () => {
     const { gateway, output, work } = controller();
-    gateway.answer = moveOf(
+    gateway.reply = moveOf(
       { kind: 'make', stage: 'spec' },
       { next: 'The answer is written, but write the plan again.' },
     );
@@ -506,13 +519,13 @@ describe('WorkController.loop', () => {
 
   it('should say how to end the rounds that still run, with the real id, and nothing when none does', async () => {
     const { gateway, output, work } = controller();
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'running' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'running' });
     await work.loop('F7', 'no', { why: 'he said so', said: 'no loop' });
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'not-known' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'not-known' });
     await work.loop('F7', 'no', { why: 'one wording' });
-    gateway.answer = moveOf({ kind: 'make', stage: 'spec' }, { route: 'spec', rounds: 'running' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'spec' }, { route: 'spec', rounds: 'running' });
     await work.triage('F7', { ...FLAGS, loop: 'no', loopWhy: 'one wording' });
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' });
     await work.loop('F7', 'no', { why: 'one wording' });
 
     const end = 'them now with `fy round stop F7`, then build it yourself.';
@@ -545,7 +558,7 @@ describe('WorkController.stage', () => {
   it('should send the stage, trimmed, with why, and say where the task is and in which lane', async () => {
     // Arrange
     const { gateway, output, work } = controller();
-    gateway.answer = moveOf({ kind: 'make', stage: 'spec' });
+    gateway.reply = moveOf({ kind: 'make', stage: 'spec' });
 
     // Act
     await work.stage('F7', ' spec ', { ...STAGE_FLAGS, reason: 'clear' });

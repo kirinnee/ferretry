@@ -3,6 +3,7 @@
  * a CLOSED list of plain reading commands. Everything else, and everything nobody can judge (another tool, a program outside the list, two commands on one
  * line, a redirect), is work: then the task is seen. Never the other way round. Pure and total.
  */
+import type { TranscriptEvent } from './transcript-events.ts';
 import { commandOf, type Turn } from './turn-check.ts';
 
 const READING_TOOLS: ReadonlySet<string> = new Set([
@@ -13,6 +14,8 @@ const SHELLS: ReadonlySet<string> = new Set(['Bash', 'shell', 'local_shell', 'sh
 
 const PLAIN: ReadonlySet<string> = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'pwd']);
 const GIT: ReadonlySet<string> = new Set(['status', 'log', 'diff', 'show']);
+/** What `fy` can be asked about; a word that starts, sends or stops something is none of them ("fy new list"). */
+const FY_NOUNS: ReadonlySet<string> = new Set(['task', 'topic', 'agenda', 'project', 'board', 'loop', 'round']);
 const FY_READS: ReadonlySet<string> = new Set(['show', 'ls', 'list', 'search', 'status']);
 /** The verbs of a ferret's own item: the answer to a question stands in the chat and in one small item. */
 const FY_ITEM: ReadonlySet<string> = new Set(['add', 'edit', 'patch', 'again', 'done', 'template']);
@@ -61,7 +64,11 @@ const reads = ([program = '', ...words]: readonly string[]): boolean => {
     );
   if (program !== 'fy') return false;
   const [noun = '', verb = ''] = words;
-  return FY_READS.has(verb) || (noun === 'agenda' && FY_ITEM.has(verb)) || (noun === 'signal' && verb === 'done');
+  return (
+    (FY_NOUNS.has(noun) && FY_READS.has(verb)) ||
+    (noun === 'agenda' && FY_ITEM.has(verb)) ||
+    (noun === 'signal' && verb === 'done')
+  );
 };
 
 /** What only silences a stream changes nothing. */
@@ -85,6 +92,22 @@ const plainly = (typed: string, items: string): boolean => {
 /** A temporary file that a `fy agenda` command of the same turn takes: the text of the item, and no change of anything. */
 const isItemFile = (path: string, items: string): boolean =>
   path.startsWith('/tmp/') && !path.includes('..') && items.includes(path);
+
+/**
+ * Everything a ferret did since `from`, as one turn: a message in the middle of a turn, or the notice of a finished command, begins no new one, so work before
+ * it still counts. When what was read does not reach back to `from` there may be more, so its beginning is not known.
+ */
+export const sinceThen = (events: readonly TranscriptEvent[], from: string, limit: number): Turn => {
+  const start = Date.parse(from);
+  const at = (event: TranscriptEvent): number => Date.parse(event.timestamp ?? '');
+  const whole = events.length < limit || events.some(event => at(event) < start);
+  const first = events.findIndex(event => at(event) >= start);
+  const own = first < 0 ? [] : events.slice(first);
+  const opener = own.find(event => event.kind === 'message' && event.role === 'user');
+  return whole && opener?.kind === 'message'
+    ? { opener: opener.text, startedAt: from, events: own }
+    : { opener: '', startedAt: undefined, events: own };
+};
 
 /** What a turn came to: it only read and answered, it read and nothing was said, or it did something. */
 export type TurnCameTo = 'answered' | 'silent' | 'worked';
