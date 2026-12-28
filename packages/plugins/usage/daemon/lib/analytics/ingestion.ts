@@ -486,11 +486,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
       .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
       .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true, lacksTokens: true } : row));
-    const made = { rows, atMs };
-    this.finished = made;
-    // Nothing is held for a page nobody looks at.
+    this.finished = { rows, atMs };
+    // Nothing is held for a page nobody looks at. The timer remembers the moment, never the rows: a copy thrown away earlier is free at once.
     this.parts.trigger?.after?.(SHARED_ROWS_MS, () => {
-      if (this.finished === made) this.finished = undefined;
+      if (this.finished?.atMs === atMs) this.finished = undefined;
     });
     return rows;
   }
