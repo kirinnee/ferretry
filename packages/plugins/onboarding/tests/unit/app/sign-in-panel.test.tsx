@@ -51,6 +51,9 @@ describe('the sign-in panel of the setup', () => {
     const Panel = createSignInPanel(client);
     view = await mount(<Panel step={step} {...({} as never)} />);
     await settle();
+    // A keys-only tool opens its row on one quiet press, "Add a key"; the keys panel is what that press shows.
+    await interact(() => view?.container.querySelector<HTMLElement>('[data-sign-in-way="key"]')?.click());
+    await settle();
     const keys = view.container.querySelector('[data-sign-in-keys="kiro"]');
     expect(keys).not.toBeNull();
   });
