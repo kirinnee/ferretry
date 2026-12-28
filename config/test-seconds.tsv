@@ -6518,7 +6518,7 @@ int	0.5	packages/app/tests/integration/real-registry/device-refused-page.test.ts
 int	0.8	packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx
 int	0.2	packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx
 int	16.2	packages/app/tests/integration/real-registry/paired-device-opens.test.ts
-int	11.7	packages/app/tests/integration/release-reload.test.ts
+int	8.5	packages/app/tests/integration/release-reload.test.ts
 int	0.5	packages/app/tests/integration/retry-press.visual.test.ts
 int	0.2	packages/app/tests/integration/select-box.visual.test.ts
 int	7.2	packages/app/tests/integration/settings-forms.visual.test.ts
@@ -6591,7 +6591,7 @@ int	0.0	packages/core/asks/tests/integration/daemon/topics-closed-at.test.ts
 int	0.0	packages/core/asks/tests/integration/daemon/topics-previous-routes.test.ts
 int	0.1	packages/core/ferrets/tests/integration/acp-harnesses.test.ts
 int	0.5	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
-int	15.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
+int	11.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
 int	1.0	packages/core/ferrets/tests/integration/app/start-here.visual.test.ts
 int	0.2	packages/core/ferrets/tests/integration/cli/events-stream-daemon.test.ts
 int	0.0	packages/core/ferrets/tests/integration/cli/history/history-claim-verb.test.ts
@@ -7255,7 +7255,7 @@ int	4.9	packages/plugins/browsers/tests/integration/worker/agent-browser-stealth
 int	1.6	packages/plugins/browsers/tests/integration/worker/agent-browser-webrtc-proxy.test.ts
 int	1.2	packages/plugins/browsers/tests/integration/worker/agent-browser-window.test.ts
 int	12.7	packages/plugins/browsers/tests/integration/worker/captcha-solver-chrome.test.ts
-int	15.9	packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts
+int	10.0	packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts
 int	1.1	packages/plugins/browsers/tests/integration/worker/capture-frame-time-chrome.test.ts
 int	18.0	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
 int	3.2	packages/plugins/browsers/tests/integration/worker/client.test.ts
