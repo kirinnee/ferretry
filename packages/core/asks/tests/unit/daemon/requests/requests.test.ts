@@ -430,7 +430,36 @@ describe('expiry', () => {
       r.tick = 0;
       const notes = await r.rig.service().closeNotes([Number(made.id.slice(1))]);
       expect(JSON.stringify([...notes])).toContain('expired: park was used');
+      // The one ask read as a whole carries the same words, for a page to say beside "Closed".
+      expect((await r.rig.service().show(made.id))?.closeNote).toContain('expired: park was used');
       r.at -= minutes(11);
+    });
+
+    test('a closed ask of the Warden has a note of its own in history but none in what the page reads', async () => {
+      const made = await r.requests.raise(
+        'warden',
+        {
+          title: 'Allow npm publish?',
+          premise: 'A ferret wants to run npm publish.',
+          round: CHOICE,
+          request: { expiresAt: r.iso(minutes(10)), default: 'park', problemKey: 'k-warden-note', yes: ['allow'] },
+        } as never,
+        { requestId: 'warden-note-1' },
+      );
+      // Its raiser takes it back with words of its own: they are in history, and the one-ask read leaves them out.
+      await r.rig
+        .service()
+        .close(
+          'warden',
+          made.id as never,
+          { reason: 'withdrawn', note: 'warden-private: a reason for a log' },
+          { requestId: 'warden-note-close' },
+        );
+      const notes = await r.rig.service().closeNotes([Number(made.id.slice(1))]);
+      expect(JSON.stringify([...notes])).toContain('warden-private');
+      const shown = await r.rig.service().show(made.id);
+      expect(shown?.closeReason).toBe('withdrawn');
+      expect(shown?.closeNote).toBeUndefined();
     });
 
     test('an old one whose answer is still with its raiser is left until that is settled, and holds up no other', async () => {
