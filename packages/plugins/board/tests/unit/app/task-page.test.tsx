@@ -1,6 +1,6 @@
 /** THE PAGE OF A TASK: a short top that is always there, and a tab for each thing the task has. Every word is invented. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { ReactNode } from 'react';
+import type { ReactElement } from 'react';
 import { ensureDom, interact, type Mounted, mount, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -29,9 +29,9 @@ afterEach(async () => {
 const PLANS = '# Kettle\n\n## Goal\n\nHot water.\n\n## Plans\n\n- the lid\n- the handle\n';
 const spec = { version: 2, bytes: new TextEncoder().encode(PLANS).length, markdown: PLANS };
 
-const bareShell = (page: ReactNode): ReactNode => page;
+const bareShell = (page: ReactElement): ReactElement => page;
 const open = async (...tasks: readonly TaskView[]) => await openIn(bareShell, ...tasks);
-const openIn = async (around: (page: ReactNode) => ReactNode, ...tasks: readonly TaskView[]) => {
+const openIn = async (around: (page: ReactElement) => ReactElement, ...tasks: readonly TaskView[]) => {
   const served = new Map(tasks.map(task => [task.id, task] as const));
   const went: string[] = [];
   const store = new DaemonBoardStore(
