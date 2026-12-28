@@ -93,6 +93,16 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   const spec = await fy('owner', ['task', 'spec', id, '--file', file]);
   expect(spec.code, spec.err).toBe(0);
 
+  // The first command of all: a wish gets its task and its triage in one step, and its line names the task. The board is on, as the text says.
+  const on = await fy('owner', ['board', 'on', '--project', 'unfiled']);
+  expect(on.code, on.err).toBe(0);
+  const born = await fy('fx-lead', [
+    ...['task', 'triage', '--new', '--kind', 'discovery', '--size', 'small', '--risk', 'low'],
+    ...['--title', 'Slow Badge', '--ask', 'why is the badge so slow'],
+  ]);
+  expect(born.code, born.err).toBe(0);
+  expect(born.out).toMatch(/&F\d+/u);
+
   // A wish whose title the Board cut from its first words: the lead names it with the triage, and the owner's item says that name.
   const wish = await fy('owner', [
     'task',
@@ -114,7 +124,6 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   const named = await fy('fx-lead', ['task', 'triage', wishId, ...sized, '--title', 'Search finds counts']);
   expect(named.code, named.err).toBe(0);
   expect(named.out).not.toContain('The title stays');
-  expect((await fy('fx-lead', ['task', 'stage', wishId, 'spec', '--reason', 'triaged'])).code).toBe(0);
   const planned = await fy('fx-lead', ['task', 'spec', wishId, '--file', file]);
   expect(planned.code, planned.err).toBe(0);
   // The wish came with no topic, so the Board put it on one of its own: the item is there, not in the ferret's list.

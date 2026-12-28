@@ -1503,3 +1503,4 @@ export class FakeRuntimeStart implements RuntimeStartSource {
     return { ok: false, sentence: `no runtime ${runtime} on this fixture` };
   }
 }
+export { HAND_OVER_COMMANDS, PASSING_COMMANDS } from './hand-over-commands.ts';

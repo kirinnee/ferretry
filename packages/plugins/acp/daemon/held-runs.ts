@@ -152,6 +152,8 @@ export function liveOfRun(
     scrub: scrubber(secrets),
     correlateTool,
     queue: [...run.queue],
+    refused: undefined,
+    told: false,
     sending: undefined,
     replaying: false,
     replayed: 0,
