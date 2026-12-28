@@ -3,6 +3,7 @@ import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { daemonOptionsExemption } from './daemon-options-exemption.ts';
 import { heldWholeSaveExemption } from './held-whole-save-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
@@ -459,6 +460,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
+  ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
 ];
 
