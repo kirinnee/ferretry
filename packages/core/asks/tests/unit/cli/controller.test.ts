@@ -553,6 +553,34 @@ describe('asks controller show --json', () => {
   });
 });
 
+describe('asks controller show — an item the board lists do not hold', () => {
+  it('reads an open item of its own by its number, as show --yaml does, and still says "no agenda item" for one that is nowhere', async () => {
+    // Arrange: the lists say nothing of A6, the machine knows it
+    const item = humanItem('A6', 'pick a relay');
+    class ReadsById extends RecordingAgendaGateway {
+      override snapshot(sessionId: string) {
+        this.read.push(sessionId);
+        return Promise.resolve(snapshot([]));
+      }
+      override readItem(sessionId: string, id: string) {
+        this.read.push(sessionId);
+        return id === 'A6' ? Promise.resolve(item as never) : Promise.reject(new Error('no such item'));
+      }
+    }
+    const gateway = new ReadsById(snapshot([]));
+    const out = new CapturingOutput();
+    const controller = new AsksController(gateway, out, SESSION);
+
+    // Act
+    await controller.show('A6', { json: true });
+    const missing = await controller.show('A7', {}).catch((error: unknown) => error);
+
+    // Assert
+    should(JSON.parse(out.messages[0] ?? '')).deepEqual(item);
+    should((missing as Error).message).match(/^no agenda item A7 in /u);
+  });
+});
+
 describe('asks controller answer', () => {
   it('has no answer verb any more: the answer travels in the item file', () => {
     should((AsksController.prototype as unknown as { answer?: unknown }).answer).be.undefined();

@@ -79,8 +79,11 @@ export class AsksController {
     const open = snapshot.items.find(item => item.id === id);
     const resolved = snapshot.resolved.find(item => item.id === id);
     const listed = open ?? resolved;
+    // The lists are a window on the board (the open and the resolved ones it holds); an item that is not in them is asked for by its number: the same read `show --yaml` does.
     const found =
-      listed !== undefined && isAgendaHeader(listed) ? await this.gateway.readItem?.(sessionId, id) : listed;
+      listed === undefined || isAgendaHeader(listed)
+        ? await this.gateway.readItem?.(sessionId, id).catch(() => undefined)
+        : listed;
     if (found === undefined) throw new Error(`no agenda item ${agendaReference(id)} in ${sessionId}`);
     if (options.tab !== undefined) {
       this.out.success(tabText(found, options.tab));
