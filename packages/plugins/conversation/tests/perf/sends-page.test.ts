@@ -36,7 +36,7 @@ function writeLedger(): number {
     const settled = n >= SENDS;
     const fate = !settled ? 'accepted' : (n % SENDS) % 500 === 7 ? 'timed_out' : 'delivered';
     const line = JSON.stringify({
-      format: 1,
+      format: 2,
       sendId: id,
       acceptedAt,
       acceptedTurn: n % 50,

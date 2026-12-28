@@ -5,6 +5,10 @@ import { FinderFileSchema, LinksFileSchema } from './wire-link.ts';
 import { QuestionSchema } from './wire-question.ts';
 import { PromptWaitRecordSchema } from './wire-prompt.ts';
 import { SegmentMessageSchema } from '@ferretry/core-mailbox/contract';
+import { keepQueueLine } from './queue.upgrade.ts';
+import { keepSendLine } from './sends.upgrade.ts';
+import { keepShardBody } from './queue-shard.upgrade.ts';
+import { keepCarryBody } from './queue-carry.upgrade.ts';
 import { ATTACHMENT_LARGE_STATE, ATTACHMENT_UPLOAD_STATE, RELAY_DAY_STATE } from './wire-uploads.ts';
 
 /** An opaque or secret file is bytes the kernel never parses: the schema types the port, it checks nothing. */
@@ -17,7 +21,14 @@ const BYTES = z.instanceof(Uint8Array);
  * are dropped and rebuilt (a cache rule).
  */
 /** Lines are the queue's own events (`QueueEventSchema`), parsed at the boundary; the fold is `QueuedMessageSchema`. */
-export const QUEUE_STATE = defineState({ name: 'queue', path: '*/queue.jsonl', store: 'jsonl', format: 1 });
+export const QUEUE_STATE = defineState({
+  name: 'queue',
+  path: '*/queue.jsonl',
+  store: 'jsonl',
+  format: 2,
+  // Format 1 held no `attachmentNames`; it only widens a line, so the step hands each line on (docs/upgrade-step.md).
+  upgrade: { from: 1, run: keepQueueLine },
+});
 /**
  * Where the text of a BIG queued message lives: a message whose text would not fit a 1 MiB record is written once as its
  * own file (`queue-blobs/<ferret>~<id>`) and the queue holds this reference and a short preview in its place. `size` is the
@@ -49,7 +60,7 @@ export const QUEUE_BLOB_STATE = defineState({
  * that did not finish, and the next rotation rewrites or removes it.
  */
 export const QueueShardSchema = z.strictObject({
-  format: z.literal(1),
+  format: z.literal(2),
   through: z.number().int().positive(),
   messages: z.array(SegmentMessageSchema),
 });
@@ -58,7 +69,8 @@ export const QUEUE_SHARD_STATE = defineState({
   name: 'queue-shard',
   path: 'queue-shards/*.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: keepShardBody },
   schema: QueueShardSchema,
 });
 /**
@@ -69,7 +81,7 @@ export const QUEUE_SHARD_STATE = defineState({
  * is not the live file's is a rotation that did not finish (or one that has been replaced) and is ignored, then removed.
  */
 export const QueueCarrySchema = z.strictObject({
-  format: z.literal(1),
+  format: z.literal(2),
   base: z.number().int().positive(),
   messages: z.array(SegmentMessageSchema.extend({ blob: QueueBlobRefSchema.optional() })),
 });
@@ -78,11 +90,19 @@ export const QUEUE_CARRY_STATE = defineState({
   name: 'queue-carry',
   path: 'queue-carry/*.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: keepCarryBody },
   schema: QueueCarrySchema,
 });
 /** Lines are the ledger's own records (`SendLineSchema`), last write per send id wins; `SendRecordSchema` is the wire view of one. */
-export const SENDS_STATE = defineState({ name: 'sends', path: '*/sends.jsonl', store: 'jsonl', format: 1 });
+export const SENDS_STATE = defineState({
+  name: 'sends',
+  path: '*/sends.jsonl',
+  store: 'jsonl',
+  format: 2,
+  // As the queue: `attachmentNames` only widens a line.
+  upgrade: { from: 1, run: keepSendLine },
+});
 /** What reached a ferret (`InboxLineSchema`), and what it sent (`OutboxLineSchema`). */
 export const INBOX_STATE = defineState({ name: 'inbox', path: '*/inbox.jsonl', store: 'jsonl', format: 1 });
 export const OUTBOX_STATE = defineState({ name: 'outbox', path: '*/outbox.jsonl', store: 'jsonl', format: 1 });
