@@ -145,6 +145,7 @@ export class FakeDaemon {
     const harnesses = [
       { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
       { key: 'codex', label: 'Codex', install: { found: true, version: '0.71.0' } },
+      { key: 'kiro', label: 'Kiro', install: { found: true, version: '1.0.0' }, accepts: ['api-key'] },
     ];
     // A machine is set up once it has a runtime: a fresh one has none, so a pairing opens its setup flow.
     return {
