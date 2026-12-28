@@ -536,3 +536,32 @@ test('A STOP MUST STOP: a browser whose command cannot be read is taken for the 
   await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
   expect(w.signals).toEqual(['SIGTERM:10']);
 });
+
+test('A STOP MUST STOP: the words of a driven browser count as whole words, and never make a stranger ours', async () => {
+  const browser = 'app-browser-11.scope';
+  for (const argv of [
+    'browser https://example.invalid/?q=--headless',
+    'browser --headless-looking',
+    'browser x--enable-automation',
+  ]) {
+    const w = world([row(10, 1), { ...inGroup(11, 10, browser), argv }], [11]);
+    await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
+    expect(w.signals).toEqual(['SIGTERM:10']);
+  }
+  // Started from the desktop with a debugging port: below no pane of ours and in no group of ours, so it is not even looked at.
+  const w = world([
+    row(10, 1),
+    { ...inGroup(50, 5, 'app-browser-50.scope'), argv: 'browser --remote-debugging-port=9222' },
+  ]);
+  await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
+  expect(w.signals).toEqual(['SIGTERM:10']);
+});
+
+test('A STOP MUST STOP: a helper is looked at once more right before its signal: its browser took the desktop’s group meanwhile', async () => {
+  const w = world([row(10, 1), row(11), row(12, 11)], [11, 12]);
+  const named = await nameDoomed(w.host, [10], owned, 'own');
+  w.live.set(11, inGroup(11, 10, 'app-browser-11.scope'));
+  await patient(w, named);
+  expect(w.signals).toEqual(['SIGTERM:10']);
+  expect([...w.live.keys()]).toEqual([11, 12]);
+});

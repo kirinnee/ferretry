@@ -31,7 +31,7 @@ const alive = async (pid: number): Promise<boolean> => {
   return stat !== '' && !/\) [ZX] /u.test(stat);
 };
 
-async function world(apart: boolean, own = false) {
+async function world(apart: boolean, own = false, browser = false) {
   const root = await mkdtemp(join(tmpdir(), 'fy-nogroup-'));
   const environment: Record<string, string> = {
     PATH: process.env['PATH'] ?? '/usr/bin:/bin',
@@ -68,7 +68,9 @@ async function world(apart: boolean, own = false) {
     await tmux.execute(['kill-server']);
     await rm(root, { recursive: true, force: true });
   });
+  const said: string[] = [];
   const runner = new TmuxRunner({
+    log: { warn: (text: string) => void said.push(text) } as never,
     tmux,
     spawn,
     socketPath: socket,
@@ -92,12 +94,19 @@ async function world(apart: boolean, own = false) {
             `systemd-run --user --scope --quiet sh -c 'trap "" HUP INT TERM; echo $$ > "${root}/server-$1"; while :; do sleep 0.2; done' sh "$1" &`,
           ]
         : []),
+      // As Chrome does it: a helper first, then the main program takes a desktop's group and leaves the helper where it was.
+      ...(browser
+        ? [
+            `[ -e "${root}/browser" ] || sh -c 'trap "" HUP INT TERM; sleep 300 & echo $! > "${root}/browser-helper"; echo $$ > "${root}/browser"; exec systemd-run --user --scope --quiet --unit="app-fytest-$$.scope" sleep 300' &`,
+          ]
+        : []),
       `echo $$ > "${root}/agent-$1"`,
       'while :; do sleep 0.2; done',
     ].join('\n'),
   );
   await chmod(script, 0o755);
   const launch = async (name: string) => {
+    for (const file of ['agent', 'helper', 'server']) await rm(join(root, `${file}-${name}`), { force: true });
     const started = await runner.start({
       ferret: ferretId(name),
       command: ['sh', script, name],
@@ -119,7 +128,17 @@ async function world(apart: boolean, own = false) {
     pids.push(...pidsOf);
     return { handle: started.value.handle, own: pidsOf };
   };
-  return { launch, runner };
+  const browserOf = async () => {
+    const read = async (file: string) => Number((await readFile(join(root, file), 'utf8').catch(() => '')).trim());
+    await waitFor(
+      async () => (await groupOf(await read('browser'))).includes('app-fytest-'),
+      'the browser in its own group',
+    );
+    const both = [await read('browser'), await read('browser-helper')];
+    pids.push(...both);
+    return both;
+  };
+  return { launch, runner, said, browserOf };
 }
 const groupOf = async (pid: number) => await readFile(`/proc/${String(pid)}/cgroup`, 'utf8').catch(() => 'no procfs');
 const living = async (pids: readonly number[]) => (await Promise.all(pids.map(alive))).filter(Boolean).length;
@@ -128,6 +147,26 @@ const living = async (pids: readonly number[]) => (await Promise.all(pids.map(al
 const manager = Bun.spawnSync(['sh', '-c', 'systemd-run --user --scope --quiet true']).exitCode === 0;
 
 describe('TmuxRunner stop of a ferret without a group of its own', () => {
+  it.skipIf(!manager)(
+    'should leave the browser a person got from the ferret, with its helper, through a stop, a new start and a stop',
+    async () => {
+      const { launch, runner, said, browserOf } = await world(true, false, true);
+      const first = await launch('abcd');
+      const browser = await browserOf();
+      expect(await groupOf(browser[1] ?? 0)).toBe(await groupOf(first.own[0] ?? 0));
+
+      await runner.stop(first.handle, 'now', ferretId('abcd'));
+      expect([await living(first.own), await living(browser)]).toEqual([0, 2]);
+
+      const second = await launch('abcd');
+      await runner.stop(second.handle, 'polite', ferretId('abcd'));
+      expect([await living(second.own), await living(browser)]).toEqual([0, 2]);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(`pid ${String(browser[0])} looks like a browser of your own`);
+    },
+    60_000,
+  );
+
   it.skipIf(!manager)(
     'should end a program that had put itself in a group of its own',
     async () => {

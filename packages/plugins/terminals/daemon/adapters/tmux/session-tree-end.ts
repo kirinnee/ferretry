@@ -76,7 +76,7 @@ const unitOf = (group: string): string => group.split('/').at(-1) ?? '';
 /** The group a desktop gives a program, and which Chrome takes by itself, with a window or without: `app-<name>-<number>.scope`. */
 const APP_GROUP = /^app-.+\.scope$/u;
 /** A browser that a program drives, not a person: a test or a tool started it, and it goes with the ferret. */
-const DRIVEN = /\s--(?:headless|remote-debugging-(?:port|pipe)|enable-automation)\b/u;
+const DRIVEN = /(?:^|\s)--(?:headless|remote-debugging-(?:port|pipe)|enable-automation)(?=[=\s]|$)/u;
 /**
  * Another ferret's group, by its unit and by the slice around it (two ids can share a unit's spelling). Without the ferret's id only
  * the group it was named in can say whose is whose.
@@ -263,6 +263,7 @@ async function walkUp(
   let current = await read(target.pid);
   if (current === undefined) return 'not-known';
   if (current.ppid === chain[0]) return 'protected';
+  const { scope } = current;
   for (let depth = 0; current.pid !== target.root && current.ppid > 1; depth += 1) {
     if (current.ppid === chain[0]) return 'protected';
     // More parents than any real chain has: nothing was proved, so nothing is signalled and nothing is called gone.
@@ -273,6 +274,9 @@ async function walkUp(
     const parent = await read(current.ppid);
     // The parent ended between the two reads, most often because this very stop ended it: its child has a new one by now.
     if (parent === undefined) return 'not-known';
+    // A helper the person's browser left in the ferret's group. In one and the same group the browser's mark says nothing of the child.
+    if (parent.pid !== target.root && parent.scope !== scope && (await isPersons(host, parent.pid, parent.scope)))
+      return 'protected';
     current = parent;
   }
   return 'clear';

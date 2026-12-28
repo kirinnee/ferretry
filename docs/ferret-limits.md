@@ -591,6 +591,7 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 - **A Stop leaves the person's own browser running.** When a ferret opened a page and no browser ran, the browser stands below the ferret. A program
   there that took a desktop's group (`app-….scope`, as Chrome does) is left with all it started, and the daemon's log names it. A browser that a
   test or a tool drives (`--headless`, `--remote-debugging-…`, `--enable-automation`) and one that takes no such group are ended with the ferret.
+  Of a driven browser whose starter had ended before the Stop, only what still stands in the ferret's group is found.
 - **What a Stop could not end is remembered until the daemon restarts.** A Stop says which program still runs, and pressed again it begins
   with that one. After a restart a program outside the ferret's group is no longer known to it.
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several
