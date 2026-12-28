@@ -91,10 +91,14 @@ export const actEnd = (act: ItemAct): string | undefined => {
 
 /**
  * What can be done with an act by what of it stands on the screen. `read`: open its tab first. `changed`: the text here is another version than the one asked
- * about. `no`: its owner takes no yes for it now. `press`: this very version was shown whole.
+ * about. `newer`: the one asked about came while an older one is read, and the Board's view offers it. `no`: its owner takes no yes for it now. `press`: this very version was shown whole.
  */
-export const actStands = (act: ItemAct, seen: SpecSeen | null | undefined): 'read' | 'changed' | 'no' | 'press' => {
+export const actStands = (
+  act: ItemAct,
+  seen: SpecSeen | null | undefined,
+): 'read' | 'changed' | 'newer' | 'no' | 'press' => {
   if (seen === null || seen === undefined) return 'read';
+  if (seen.newest === act.version && seen.version < act.version) return 'newer';
   if (seen.newest > act.version || seen.version !== act.version) return 'changed';
   if (!seen.whole) return 'read';
   return seen.canApprove ? 'press' : 'no';

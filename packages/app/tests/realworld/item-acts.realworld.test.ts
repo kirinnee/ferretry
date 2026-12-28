@@ -323,12 +323,15 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   );
   // The spec is written anew under the finger: the old yes is gone, the new one asks to be read.
   await writeSpec(id, 'Empty the cache at night');
-  await phone
-    .locator('[data-answer="act:yes"]')
-    .waitFor({ state: 'detached', timeout: 60_000 })
-    .catch(() => undefined);
   await until('version 2 waits', async () => (await actsOn(item)).some(act => act.state !== 'ended'));
-  await readToTheEnd(phone, phone.locator('[data-answer="act:yes"]'), '9-new-version');
+  // The text under his eyes stays until he asks for the new one; until then nothing can be approved.
+  const newYes = phone.locator('[data-answer="act:yes"]');
+  await phone.locator('[data-newer] button').waitFor({ timeout: 60_000 });
+  await newYes.filter({ hasText: 'Read version 2 first' }).waitFor({ timeout: 60_000 });
+  expect(await newYes.isDisabled()).toBe(true);
+  await shot(phone, '9-new-version');
+  await phone.locator('[data-newer] button').click();
+  await readToTheEnd(phone, newYes, '9-new-version-read');
   await phone.locator('[data-answer="act:yes"]').click();
   await phone.locator('[data-act-ended="yes"]').waitFor({ timeout: 60_000 });
   await shot(phone, '10-done');

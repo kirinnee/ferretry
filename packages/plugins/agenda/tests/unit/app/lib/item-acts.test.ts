@@ -105,6 +105,8 @@ describe('the acts of an item', () => {
     expect(actStands(one, { ...seen, newest: 2 })).toBe('changed');
     expect(actStands(one, { ...seen, version: 2, newest: 2 })).toBe('changed');
     expect(actStands(one, { ...seen, canApprove: false })).toBe('no');
+    // The version he is asked about came while he read the one before.
+    expect(actStands(act('F1', { version: 2 }) as never, { ...seen, newest: 2 })).toBe('newer');
     expect(actStands(one, seen)).toBe('press');
   });
   it('leads to the tab that shows it', () => {

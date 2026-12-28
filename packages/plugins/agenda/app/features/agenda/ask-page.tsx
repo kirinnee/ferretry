@@ -593,10 +593,14 @@ export function AskPage({
   const act =
     round.kind !== 'ready'
       ? undefined
-      : bottomAct(acts, each => {
-          const tab = itemActTab(round.round, each);
-          if (tab !== undefined) goTo(tab);
-        });
+      : bottomAct(
+          acts,
+          each => {
+            const tab = itemActTab(round.round, each);
+            if (tab !== undefined) goTo(tab);
+          },
+          each => itemTab !== '' && itemActTab(round.round, each) === itemTab,
+        );
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
   const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
   /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */

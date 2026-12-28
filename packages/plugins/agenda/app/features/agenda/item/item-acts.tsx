@@ -4,7 +4,7 @@
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import type { SpecSeen } from '../../../../contract/slots.ts';
-import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
+import type { ActState, ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { actEnd, actName, actNoun, type ItemAct } from '../../../lib/item-acts.ts';
 import { Button } from '../../../shell.ts';
@@ -112,8 +112,9 @@ export function ActNote({
   );
 }
 
-/** The words of a button that waits for the end of the text. */
-const TO_THE_END = 'Read to the end first';
+/** What the yes is called: while it is off for a text that was not read yet, it says what to read. */
+const yesWords = (act: ItemAct, stands: ActState['stands'], words: string): string =>
+  stands === 'end' ? 'Read to the end first' : stands === 'newer' ? `Read version ${String(act.version)} first` : words;
 
 /**
  * The end of the document of an act: its yes waits until this came into sight. It stands right under the last line, over the foot of the tab. A text that
@@ -171,7 +172,7 @@ export function ActFoot({ act, acts }: { readonly act: ItemAct; readonly acts: A
             type="button"
             variant="primary"
           >
-            {stands === 'end' ? TO_THE_END : `Approve this ${actNoun(act)}`}
+            {yesWords(act, stands, `Approve this ${actNoun(act)}`)}
           </Button>
           <Button
             busy={pressing === 'not-now'}
@@ -247,6 +248,8 @@ export const actsLeft = (acts: Pick<ActsOnPage, 'each'>): number =>
 export function bottomAct(
   acts: ActsOnPage,
   onOpen: OpenAct,
+  /** Whether its document stands open: then no button leads there. */
+  isOpen: (act: ItemAct) => boolean,
 ): { readonly choices: readonly AskChoice[]; readonly pressed: string | null; readonly line: ReactNode } | undefined {
   const [act] = acts.each;
   if (act === undefined || acts.several) return undefined;
@@ -263,10 +266,10 @@ export function bottomAct(
     line,
     pressed: pressing === undefined ? null : pressing === 'not-now' ? 'act:no' : 'act:yes',
     choices: [
-      stands === 'press' || stands === 'no' || stands === 'end'
+      stands === 'press' || stands === 'no' || stands === 'end' || (stands !== 'read' && isOpen(act))
         ? {
             key: 'act:yes',
-            label: stands === 'end' ? TO_THE_END : `Approve the ${actNoun(act)}`,
+            label: yesWords(act, stands, `Approve the ${actNoun(act)}`),
             held: !ready,
             onPress: () => acts.press(act, 'approve'),
           }

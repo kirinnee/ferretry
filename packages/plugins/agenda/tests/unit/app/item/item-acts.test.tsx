@@ -343,8 +343,15 @@ describe('one act: the bottom button', () => {
     const page = await open(['F1'], [act('F1')], { says: { newest: 2 } });
     await click(page.root, '[data-answer="act:read"]');
     await page.ripen();
-    expect(page.find('[data-answer="act:yes"]')).toBeNull();
+    expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
     expect(page.find('[data-act-line="F1"]')?.textContent).toContain('is being rewritten');
+  });
+  it('the version he is asked about came while he read the one before: the yes says which to read', async () => {
+    const page = await open(['F1'], [act('F1', { version: 2 })], { says: { newest: 2 } });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const yes = page.find('[data-answer="act:yes"]');
+    expect([yes?.textContent, yes?.disabled]).toEqual(['Read version 2 first', true]);
   });
   it('its owner takes no yes now: the button is off and says so', async () => {
     const page = await open(['F1'], [act('F1')], { says: { canApprove: false } });
