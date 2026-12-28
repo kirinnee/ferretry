@@ -1,28 +1,20 @@
 /**
- * A job's log: read when the job is opened, its steps in a monospace viewer, THE END FIRST (that is where a job says what went wrong). The
- * step the job failed in is open; with none, the last one is. Search runs over the whole log and opens the step a line is in. Lines are
- * numbered inside each step, a button copies a step or all of it, and a long line scrolls sideways inside its own box so a phone's page
- * never does. The text is drawn as text, never as markup, and only the rows near the viewport are ever in the page.
+ * A job's log: how it is read, and one step's lines in a monospace viewer, THE END FIRST (that is where a job says what went wrong). Lines
+ * are numbered inside each step, and a long line scrolls sideways inside its own box so a phone's page never does. The text is drawn as
+ * text, never as markup, and only the rows near the viewport are ever in the page. Whose lines they are is `ci-steps.tsx`'s: the log of a
+ * step folds open under that step's own row.
  */
-import { browserClipboardWriter, CopyButton, Loading } from '@ferretry/app/ui';
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
-import { type KeyboardEvent, useDeferredValue, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
-import type { CiJobLog, CiLogStep } from '../../../contract/job-log.ts';
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
+import type { CiJobLog } from '../../../contract/job-log.ts';
 import { type PullsClient, pullsApi, repoParams } from '../../lib/client.ts';
 import { type CiFailure, type CiScope, failureOf } from './ci-api.ts';
-import { cutAt, searchLog } from './log-search.ts';
+import { cutAt } from './log-search.ts';
 
-type Load =
+type LogLoad =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly log: CiJobLog }
   | { readonly kind: 'failed'; readonly failure: CiFailure };
-
-/** The failed steps first, then the others in the order they ran. */
-const failedFirst = (steps: readonly CiLogStep[]): readonly CiLogStep[] => [
-  ...steps.filter(step => step.failed),
-  ...steps.filter(step => !step.failed),
-];
 
 /** Every row is this tall, so which rows are on screen is arithmetic: only those (and a few more) are ever mounted. */
 const ROW_REM = 1.25;
@@ -46,7 +38,7 @@ const readRem = (): number =>
  * row, or the line a search found.
  */
 /** Where a step's lines stand: at the end, or at one line. `ask` moves when it is asked for again. */
-interface LogGoal {
+export interface LogGoal {
   readonly line: number | 'end';
   readonly ask: number;
 }
@@ -149,18 +141,19 @@ function LogPage({
 const linkButton = 'justify-self-start text-meta text-accent underline-offset-2 hover:underline disabled:text-faint';
 
 /** A step's lines, a page at a time (Previous, Next, Go to the end) when there are more than a page of them. */
-function LogLines({
-  lines,
+export function LogLines({
+  text,
   label,
   words,
   asked,
 }: {
-  readonly lines: readonly string[];
+  readonly text: string;
   readonly label: string;
   readonly words: string;
   /** The line a search stands at. */
   readonly asked: LogGoal | null;
 }) {
+  const lines = useMemo(() => text.split('\n'), [text]);
   const pages = Math.max(1, Math.ceil(lines.length / LOG_PAGE_LINES));
   const pageOf = (goal: LogGoal): number =>
     goal.line === 'end' ? pages - 1 : Math.min(pages - 1, Math.floor(goal.line / LOG_PAGE_LINES));
@@ -235,62 +228,8 @@ function LogLines({
   );
 }
 
-function LogStep({
-  step,
-  jobName,
-  first,
-  words,
-  asked,
-}: {
-  readonly step: CiLogStep;
-  readonly jobName: string;
-  /** Open from the start. */
-  readonly first: boolean;
-  readonly words: string;
-  /** The line of this step a search stands at: the step opens there. */
-  readonly asked: LogGoal | null;
-}) {
-  const [open, setOpen] = useState(first);
-  const [seen, setSeen] = useState<LogGoal | null>(null);
-  if (seen !== asked) {
-    setSeen(asked);
-    if (asked !== null) setOpen(true);
-  }
-  const lines = useMemo(() => (open ? step.text.split('\n') : []), [open, step.text]);
-  return (
-    <section data-ci-log-step={step.number ?? step.name} data-ci-log-failed={step.failed ? 'true' : undefined}>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(previous => !previous)}
-          className="flex min-h-control min-w-0 flex-1 items-center gap-1.5 bg-transparent py-1 text-left"
-        >
-          <ChevronRight
-            aria-hidden="true"
-            size={14}
-            className={`shrink-0 text-muted transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
-          />
-          <span
-            className={`min-w-0 text-cell [overflow-wrap:anywhere] ${step.failed ? 'font-medium text-err' : 'text-fg'}`}
-          >
-            {step.name}
-          </span>
-          {step.failed && <span className="shrink-0 text-meta text-err">failed</span>}
-        </button>
-        <CopyButton
-          text={step.text}
-          label={`Copy the log of ${step.name} in ${jobName}`}
-          write={browserClipboardWriter()}
-        />
-      </div>
-      {open && <LogLines asked={asked} label={`Log of ${step.name} in ${jobName}`} lines={lines} words={words} />}
-    </section>
-  );
-}
-
 /** What the person is told when the log is not whole: the front was cut, or the end was never read. */
-function cutNote(log: CiJobLog): string | undefined {
+export function cutNote(log: CiJobLog): string | undefined {
   const mib = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(0);
   if (log.endMissing)
     return `The log is too large to read to its end, so this is the last part of the first ${mib(log.totalBytes)} MiB we could read. Its real end, and any failure there, is on GitHub.`;
@@ -298,123 +237,31 @@ function cutNote(log: CiJobLog): string | undefined {
   return undefined;
 }
 
-const allText = (steps: readonly CiLogStep[]): string => steps.map(step => `${step.name}\n${step.text}`).join('\n\n');
-
-/** The log's steps with a search over all of them. */
-function LogBody({ log, jobName }: { readonly log: CiJobLog; readonly jobName: string }) {
-  const steps = useMemo(() => failedFirst(log.steps), [log.steps]);
-  const [typed, setTyped] = useState('');
-  // A long log is searched after the letter is on screen, never before it.
-  const words = useDeferredValue(typed);
-  const matches = useMemo(() => searchLog(steps, words), [steps, words]);
-  const [stand, setStand] = useState<{ readonly words: string; readonly at: number; readonly ask: number } | null>(
-    null,
-  );
-  const total = matches.found.length;
-  const at = stand !== null && stand.words === words && stand.at < total ? stand.at : undefined;
-  const here = at === undefined ? undefined : matches.found[at];
-  const goal = useMemo<LogGoal | null>(
-    () => (here === undefined || stand === null ? null : { line: here.line, ask: stand.ask }),
-    [here, stand],
-  );
-  const move = (by: 1 | -1, asked = typed): void => {
-    // Enter pressed right behind the last letter: the search on screen is still the one before it, so this one is made for what the box holds.
-    const settled = asked === words;
-    const count = settled ? total : searchLog(steps, asked).found.length;
-    if (count === 0) return;
-    const from = settled ? at : undefined;
-    const next = from === undefined ? (by === 1 ? 0 : count - 1) : (from + by + count) % count;
-    setStand({ words: asked, at: next, ask: (stand?.ask ?? 0) + 1 });
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    move(event.shiftKey ? -1 : 1, event.currentTarget.value);
-  };
-  const whole = useMemo(() => allText(log.steps), [log.steps]);
-  // The failed steps are open; with none, the last one that says anything.
-  const last = log.steps.findLast(step => step.text !== '');
-  const opens = (step: CiLogStep): boolean => step.failed || (steps[0]?.failed !== true && step === last);
-  const count = `${String(total)}${matches.more ? '+' : ''}`;
-  return (
-    <>
-      <search className="flex min-w-0 flex-wrap items-center gap-1">
-        <input
-          aria-label={`Search the log of ${jobName}`}
-          className="kt-input min-w-0 flex-[1_1_10rem]"
-          data-ci-log-search=""
-          onChange={event => setTyped(event.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder="Search the log"
-          type="search"
-          value={typed}
-        />
-        <button
-          aria-label="Line before"
-          className="kt-btn kt-btn--sm"
-          disabled={total === 0}
-          onClick={() => move(-1)}
-          type="button"
-        >
-          <ChevronUp aria-hidden="true" size={14} />
-        </button>
-        <button
-          aria-label="Next line"
-          className="kt-btn kt-btn--sm"
-          disabled={total === 0}
-          onClick={() => move(1)}
-          type="button"
-        >
-          <ChevronDown aria-hidden="true" size={14} />
-        </button>
-        <span aria-live="polite" className="text-meta tabular-nums text-muted" data-ci-log-found={count}>
-          {words.trim() === ''
-            ? ''
-            : total === 0
-              ? 'No line has it'
-              : `${at === undefined ? '' : `${String(at + 1)} of `}${count} ${total === 1 ? 'line' : 'lines'}`}
-        </span>
-        <CopyButton label={`Copy the whole log of ${jobName}`} text={whole} write={browserClipboardWriter()} />
-      </search>
-      {steps.map((step, index) => (
-        <LogStep
-          asked={here?.step === index ? goal : null}
-          first={opens(step)}
-          jobName={jobName}
-          key={`${step.number ?? 'x'}-${step.name}`}
-          step={step}
-          words={words}
-        />
-      ))}
-    </>
-  );
-}
-
-export interface JobLogProps {
+export interface JobLogSource {
   readonly client: PullsClient;
   readonly scope: CiScope;
-  readonly jobId: number;
-  readonly jobName: string;
-  /** Reads it as soon as it is drawn. False: on a press ("Show log"). */
-  readonly read: boolean;
-  /** Has the job ended? GitHub gives a log only then. */
-  readonly ended: boolean;
 }
 
-export function JobLogView({ client, scope, jobId, jobName, read, ended }: JobLogProps) {
-  const [load, setLoad] = useState<Load>({ kind: 'idle' });
+/** A job's log, read once `wanted`; `read` asks for it, and again after a refusal. */
+export function useJobLog(
+  source: JobLogSource | undefined,
+  jobId: number,
+  wanted: boolean,
+): { readonly load: LogLoad; readonly read: () => void } {
+  const [load, setLoad] = useState<LogLoad>({ kind: 'idle' });
   const [round, setRound] = useState(0);
-  const wanted = ended && (read || round > 0);
+  const go = source !== undefined && (wanted || round > 0);
   // The page's own client and scope stay put; only a press (`round`) or another job re-reads.
-  const reading = useRef({ client, scope });
-  reading.current = { client, scope };
+  const reading = useRef(source);
+  reading.current = source;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a press (`round`) reads again
   useEffect(() => {
-    if (!wanted) return undefined;
+    const from = reading.current;
+    if (!go || from === undefined) return undefined;
     const abort = new AbortController();
     setLoad({ kind: 'loading' });
-    pullsApi(reading.current.client)
-      .jobLog({ params: { ...repoParams(reading.current.scope), jobId: String(jobId) }, signal: abort.signal })
+    pullsApi(from.client)
+      .jobLog({ params: { ...repoParams(from.scope), jobId: String(jobId) }, signal: abort.signal })
       .then(
         log => {
           if (!abort.signal.aborted) setLoad({ kind: 'ready', log });
@@ -424,44 +271,6 @@ export function JobLogView({ client, scope, jobId, jobName, read, ended }: JobLo
         },
       );
     return () => abort.abort();
-  }, [wanted, round, jobId]);
-  if (!ended)
-    return (
-      <p className="m-0 py-1 text-meta text-muted" data-ci-log="not-yet">
-        GitHub gives this job’s log when the job has ended. Its steps are below.
-      </p>
-    );
-  return (
-    <div className="grid gap-1 pt-1" data-ci-log={jobId}>
-      {load.kind === 'idle' && !read && (
-        <button type="button" className="kt-btn kt-btn--sm justify-self-start" onClick={() => setRound(1)}>
-          Show log<span className="sr-only"> for {jobName}</span>
-        </button>
-      )}
-      {load.kind === 'loading' && <Loading compact kind="panel" label="Reading the log…" />}
-      {load.kind === 'failed' && (
-        <p className="m-0 text-meta text-warn" role="alert" data-ci-log-failed-read="">
-          {load.failure.message}{' '}
-          <button
-            type="button"
-            className="text-accent underline-offset-2 hover:underline"
-            onClick={() => setRound(previous => previous + 1)}
-          >
-            Try again
-          </button>
-        </p>
-      )}
-      {load.kind === 'ready' && (
-        <div className="grid gap-0.5" data-ci-log-ready="">
-          {cutNote(load.log) !== undefined && (
-            <p className="m-0 text-meta text-muted" data-ci-log-cut={load.log.endMissing ? 'end' : 'start'}>
-              {cutNote(load.log)}
-            </p>
-          )}
-          {load.log.steps.length === 0 && <p className="m-0 text-meta text-muted">The log is empty.</p>}
-          {load.log.steps.length > 0 && <LogBody jobName={jobName} log={load.log} />}
-        </div>
-      )}
-    </div>
-  );
+  }, [go, round, jobId]);
+  return { load, read: useCallback(() => setRound(previous => previous + 1), []) };
 }
