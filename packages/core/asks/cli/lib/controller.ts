@@ -44,6 +44,12 @@ const requireBrief = (request: Extract<AgendaActionRequest, { action: 'add' }>):
   );
 };
 
+/** The HTTP status a refusal carried, when it carried one. */
+const statusOf = (error: unknown): number | undefined =>
+  typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number'
+    ? error.status
+    : undefined;
+
 /**
  * Drives `fy agenda …` (and the deprecated `fy attention …`).
  *
@@ -51,12 +57,6 @@ const requireBrief = (request: Extract<AgendaActionRequest, { action: 'add' }>):
  * needs no id; `--session` targets another board for a human working the fleet. The daemon still
  * decides who may mutate what — this default is a convenience, not authority.
  */
-/** The HTTP status a refusal carried, when it carried one. */
-const statusOf = (error: unknown): number | undefined =>
-  typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number'
-    ? error.status
-    : undefined;
-
 export class AsksController {
   constructor(
     private readonly gateway: IAgendaGateway,
