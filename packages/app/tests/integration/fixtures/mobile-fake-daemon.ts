@@ -708,8 +708,35 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
   },
   action: CARD_SPEC_ACTION,
 });
+/** `?cards=tonight|tonight-long|tonight-refused`: the ferret asks "Tonight or Monday?", for the answers on the chat's own message box. */
+let tonightAnswered = false;
+const tonightRoutes = (): Record<string, (request: TransportRequest) => unknown> => ({
+  'GET /v1/agenda/asks/A1': () => ({
+    ...CARD_ASK,
+    title: 'Shall the invented greenhouse be moved tonight or on Monday?',
+    recommendation: 'Monday — nobody waits for it.',
+    options:
+      CARD_KIND === 'tonight-long'
+        ? [
+            { label: 'Tonight, while nobody is there and the invented lamps are still off' },
+            { label: 'Monday' },
+            { label: 'Not at all: leave the greenhouse where it stands until the spring' },
+          ]
+        : [{ label: 'Tonight' }, { label: 'Monday' }],
+  }),
+  // Without this route the machine refuses the answer.
+  ...(CARD_KIND === 'tonight-refused'
+    ? {}
+    : {
+        'POST /v1/ferrets/zoe/agenda': () => {
+          tonightAnswered = true;
+          return { ok: true };
+        },
+      }),
+});
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return {};
+  if (CARD_KIND.startsWith('tonight')) return tonightRoutes();
   const ask: Record<string, unknown> =
     CARD_KIND === 'permission' || CARD_KIND === 'closed-permission'
       ? {
@@ -2222,7 +2249,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/agenda/asks': (request: TransportRequest) => ({
     v: 1,
     entity: 'ask',
-    rows: request.query?.cursor === undefined ? ASK_ROWS : [],
+    rows: request.query?.cursor === undefined && !tonightAnswered ? ASK_ROWS : [],
     next: null,
     version: 1,
     indexedAt: ago(1),

@@ -3,9 +3,11 @@
  * item's own page and for the chat, so the two never disagree about what is safe to press away from the item's words.
  */
 
-import type { AskFull } from '../../contract/index.ts';
+import { givesRight } from '@ferretry/core-asks/contract/v2';
+import type { AskFull, AskRow } from '../../contract/index.ts';
 import { type AgendaRound, roundMatch } from './agenda-round.ts';
 import { asksForWords } from './change-words.ts';
+import { groupAsks } from './group-asks.ts';
 import { itemPageOf } from './item-page.ts';
 
 /** How many answers still stand side by side over the box. */
@@ -47,3 +49,16 @@ export const plainAnswers = ({
   choices.length <= MOST_IN_DOCK &&
   !wordy &&
   !choices.some(choice => asksForWords(subject, choice.key));
+
+/**
+ * Whether an item may be answered in its ferret's chat WITHOUT being opened: only what the ferret asks for itself. What a part of the program asks
+ * (a merge, a GitHub command, a held setting, a Request) and what gives a right (Asks' own list) is read in its item first.
+ */
+export const answeredInChat = (ask: Pick<AskFull, 'raisedBy' | 'raiser' | 'raiseKey' | 'request'>): boolean =>
+  ask.raisedBy === 'agent' && ask.request === undefined && !givesRight(ask);
+
+/** The ONE item of these that needs the owner; nothing when none does, or two: a chat then shows no answers, so nobody answers the wrong one. */
+export const onlyWaiting = (rows: readonly AskRow[]): AskRow | undefined => {
+  const waiting = groupAsks(rows).find(group => group.id === 'needs-you')?.rows ?? [];
+  return waiting.length === 1 ? waiting[0] : undefined;
+};

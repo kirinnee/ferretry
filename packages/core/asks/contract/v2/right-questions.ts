@@ -29,6 +29,15 @@ export const ANSWER_IN_APP = 'Answer this one in the Ferretry app.';
 /** Whether an act came from a paired device: the name Gate gives a device's own credential, and nothing else. */
 export const isDevice = (by: string): boolean => /^device:./u.test(by);
 
+const rightOf = (question: {
+  readonly raiser?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+}): RightQuestion | undefined =>
+  RIGHT_QUESTIONS.find(each => each.raiser === question.raiser && question.raiseKey?.startsWith(each.key) === true);
+
+/** Whether a yes to this question gives a right: it is then answered only where its whole item is read, never by a short way past it. */
+export const givesRight = (question: Parameters<typeof rightOf>[0]): boolean => rightOf(question) !== undefined;
+
 /** Refuses an answer that would give a right and is no device's. Asked before anything of the answer is stored, whichever door it came by. */
 export function requireDeviceForRight(
   by: string,
@@ -36,9 +45,7 @@ export function requireDeviceForRight(
   answer: Pick<AnswerInput, 'effect' | 'choice'>,
 ): void {
   if (isDevice(by)) return;
-  const right = RIGHT_QUESTIONS.find(
-    each => each.raiser === question.raiser && question.raiseKey?.startsWith(each.key) === true,
-  );
+  const right = rightOf(question);
   if (right === undefined) return;
   // A question asked back and a dismissal answer nothing.
   if (answer.effect === 'reject' || answer.effect === 'needs-info' || answer.effect === 'dismiss') return;

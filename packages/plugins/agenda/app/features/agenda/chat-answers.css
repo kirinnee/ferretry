@@ -1,0 +1,89 @@
+/* THE ANSWERS ON THE CHAT'S MESSAGE BOX (chat-answers.tsx): the question in one line, then the same row of answers as in the item
+   (dock-answers.css), as wide as the box under it. The buttons stand nearest the box, so nothing said over them ever moves them. */
+.fy-chat-answers {
+  --ask-dock-gutter: 0px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: var(--gap-xs);
+}
+.fy-chat-answers__ask {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-weight: var(--weight-strong);
+  text-align: start;
+  cursor: pointer;
+}
+.fy-chat-answers__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-chat-answers__ask > svg {
+  flex: none;
+  color: var(--muted);
+}
+.fy-chat-answers__ask:hover {
+  background: var(--hover-fill);
+}
+.fy-chat-answers__ask:focus-visible,
+.fy-chat-answers__refused > button:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
+  outline-offset: -2px;
+}
+.fy-chat-answers__stays {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-chat-answers__refused {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gap-sm);
+  margin: 0;
+  padding: var(--gap-xs) 4px;
+  color: var(--err);
+  font-size: var(--text-sm);
+}
+.fy-chat-answers__refused > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-chat-answers__refused > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .fy-chat-answers__ask {
+    min-height: 44px;
+  }
+  .fy-chat-answers__refused > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

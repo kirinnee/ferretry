@@ -1,0 +1,257 @@
+/**
+ * THE ANSWERS OF THE ONE ITEM THAT WAITS, RIGHT ON THE CHAT'S MESSAGE BOX (Kirin, point 50: "a ferret asks 'Tonight or Monday?': two buttons lie on
+ * the message box, and one press answers"), without opening the item. Over the buttons stands its question in one line; a press on it opens the item.
+ *
+ * - Only while EXACTLY ONE item of this ferret needs the owner (`onlyWaiting`), only what the ferret asks for itself (`answeredInChat`), and only
+ *   one to three plain answers (`plainAnswers`, the rule of the item's own page).
+ * - A press goes out the item page's own way (`use-give-answer.ts`), under the version that was drawn. A question that changed meanwhile is refused by
+ *   the machine and stands here anew; nothing is sent a second time by itself.
+ * - THE BOX IS NOT PART OF IT: words, files and a place in it are a message to the ferret. They never go with an answer, and stay where they are.
+ *   The buttons take neither the focus nor the caret from it, and there is no key and no swipe that answers.
+ */
+
+import { ChevronRight, X } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import type { AskRow } from '../../../contract/index.ts';
+import { useAsk } from '../../hooks/use-ask.ts';
+import { useFresh } from '../../hooks/use-fresh.ts';
+import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
+import { askAnswers } from '../../lib/ask-answer.ts';
+import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
+import { answeredInChat, plainAnswers } from '../../lib/plain-answers.ts';
+import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
+import { roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
+import type { AskChoice } from './ask-need.tsx';
+import { DockAnswers } from './dock-answers.tsx';
+
+/** An answer the machine did not take, in words, until the owner has seen it. */
+interface Refused {
+  readonly title: string;
+  readonly message: string;
+}
+
+/** What stands in the chat's message box while the answers stand on it. */
+type InBox = 'words' | 'more' | undefined;
+
+/** Looks into the chat's box whenever its foot changes; the box itself is never touched. */
+function useInBox(at: { readonly current: HTMLElement | null }, daemon: string, ferret: string): InBox {
+  const [inBox, setInBox] = useState<InBox>(undefined);
+  useEffect(() => {
+    const look = (): void => {
+      const box = composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferret));
+      setInBox((box?.draft().trim() ?? '') !== '' ? 'words' : box?.holdsMore?.() === true ? 'more' : undefined);
+    };
+    look();
+    const foot = at.current?.closest('.fy-chat-input') ?? null;
+    if (foot === null) return undefined;
+    // The box has the letter only after its own redraw.
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const typed = (): void => {
+      clearTimeout(soon);
+      soon = setTimeout(look, 0);
+    };
+    foot.addEventListener('input', typed);
+    // Words that came without typing (a quote, a sent message, another device): the field's height is measured again, or its lines change.
+    const watch = new MutationObserver(look);
+    watch.observe(foot, {
+      attributes: true,
+      attributeFilter: ['style'],
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    return () => {
+      clearTimeout(soon);
+      foot.removeEventListener('input', typed);
+      watch.disconnect();
+    };
+  }, [at, daemon, ferret]);
+  return inBox;
+}
+
+/** Too new to touch for half a second, so a press that was meant for what stood here before answers nothing. */
+function Rested({ children }: { readonly children: ReactNode }) {
+  const [fresh] = useFresh(() => true);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it takes no press of its own; the caret stays in the message box
+    <div data-fresh={fresh ? '' : undefined} inert={fresh} onMouseDown={event => event.preventDefault()}>
+      {children}
+    </div>
+  );
+}
+
+const STAYS: Readonly<Record<Exclude<InBox, undefined>, string>> = {
+  words: 'What you typed stays in the box.',
+  more: 'What is in the box stays there.',
+};
+
+function Answers({
+  runtime,
+  ferret,
+  row,
+  onOpen,
+  onBusy,
+  onRefused,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly ferret: string;
+  readonly row: AskRow;
+  readonly onOpen: (row: AskRow) => void;
+  /** A press is not on this device yet: the item has left its list, and the buttons stay until it is known how the press ended. */
+  readonly onBusy: (busy: boolean) => void;
+  readonly onRefused: (refused: Refused) => void;
+}) {
+  const { read, reload } = useAsk(runtime, row.id);
+  const shown = read.kind === 'ready' ? read.ask : undefined;
+  const agenda = row.type === 'agenda';
+  const [turn, setTurn] = useState(0);
+  const round = useAgendaRound(runtime, row.id, agenda, `${turn}:${shown?.version ?? 0}`);
+  useEffect(() => runtime.onBack?.(() => setTurn(last => last + 1)), [runtime]);
+  const ready = agenda && round.kind === 'ready' ? round.round : undefined;
+  const { phase, pressed, sending, away, giving, act, reply } = useGiveAnswer({
+    runtime,
+    id: row.id,
+    subject: shown,
+    roundEtag: ready?.state === 'open' ? ready.etag : undefined,
+    // The chat stays: there is nowhere to go on to.
+    leaving: () => undefined,
+    readAgain: () => {
+      reload();
+      setTurn(last => last + 1);
+    },
+    inSight: !usePageCovered(),
+  });
+  const wrong = phase.kind === 'refused' ? phase.message : phase.kind === 'sent' && phase.maybe ? NOT_SURE : undefined;
+  const title = plainTitle(shown?.title ?? row.title);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told once per refusal, under the title it was pressed with
+  useEffect(() => {
+    if (wrong !== undefined) onRefused({ title, message: wrong });
+  }, [wrong]);
+  const at = useRef<HTMLElement | null>(null);
+
+  const press = (send: () => Promise<void>): void => {
+    if (giving.current) return;
+    onBusy(true);
+    void send().finally(() => onBusy(false));
+  };
+  const answers = shown === undefined || agenda ? [] : askAnswers(shown);
+  const recommended = recommendedOf(
+    shown?.recommendation,
+    answers.map(answer => answer.label),
+  );
+  const choices: readonly AskChoice[] =
+    ready === undefined
+      ? answers.map(answer => ({
+          key: answer.key,
+          label: answer.label,
+          recommended: answer.label === recommended.label,
+          onPress: () => press(() => act(answer.key, answer.body(''), {}, choiceSent(answer.label))),
+        }))
+      : roundChoices(ready, picked => press(() => reply(ready, picked, {})));
+  if (
+    shown === undefined ||
+    shown.state !== 'open' ||
+    phase.kind === 'sent' ||
+    (away && !sending) ||
+    (agenda && (ready === undefined || !roundIsOpen(ready))) ||
+    !answeredInChat(shown) ||
+    !plainAnswers({
+      subject: shown,
+      type: shown.type,
+      round: ready,
+      choices,
+      wordy: answers.some(answer => answer.needsText),
+    })
+  )
+    return null;
+  return (
+    <section aria-label="A question for you" className="fy-chat-answers" data-chat-answers={row.id} ref={at}>
+      <button
+        className="fy-chat-answers__ask"
+        data-chat-answers-open=""
+        onClick={event => {
+          // Safari does not focus a pressed button; the item gives the focus back to whatever had it.
+          event.currentTarget.focus();
+          onOpen(row);
+        }}
+        type="button"
+      >
+        <span className="fy-chat-answers__title">{title}</span>
+        <ChevronRight aria-hidden="true" size={16} />
+        <span className="sr-only">, open it</span>
+      </button>
+      <Stays at={at} daemon={runtime.connection.daemonId} ferret={ferret} />
+      <Rested key={`${shown.version}:${ready?.etag ?? ''}`}>
+        <DockAnswers choices={choices} disabled={sending} pressed={sending ? pressed : null} />
+      </Rested>
+    </section>
+  );
+}
+
+function Stays({
+  at,
+  daemon,
+  ferret,
+}: {
+  readonly at: { readonly current: HTMLElement | null };
+  readonly daemon: string;
+  readonly ferret: string;
+}) {
+  const inBox = useInBox(at, daemon, ferret);
+  return inBox === undefined ? null : (
+    <p className="fy-chat-answers__stays" data-box-stays={inBox}>
+      {STAYS[inBox]}
+    </p>
+  );
+}
+
+export function ChatAnswers({
+  runtime,
+  ferret,
+  row,
+  onOpen,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly ferret: string;
+  /** The one item that waits; `undefined` while there is none, or while it is not known to be the only one. */
+  readonly row: AskRow | undefined;
+  readonly onOpen: (row: AskRow) => void;
+}) {
+  const [busy, setBusy] = useState<AskRow>();
+  const [refused, setRefused] = useState<Refused>();
+  const item = busy ?? row;
+  const onBusy = useCallback(
+    (on: boolean): void => {
+      setBusy(on ? item : undefined);
+      // A new press: why the last one was not taken has been read.
+      if (on) setRefused(undefined);
+    },
+    [item],
+  );
+  return (
+    <>
+      {/* It stands although the item is gone (closed or answered elsewhere meanwhile), until he has seen it. */}
+      {refused === undefined ? null : (
+        <p className="fy-chat-answers__refused" data-chat-answers-refused="" role="alert">
+          <span>{refusedLine(refused.title, refused.message)}</span>
+          <button aria-label="Close" onClick={() => setRefused(undefined)} type="button">
+            <X aria-hidden="true" size={16} />
+          </button>
+        </p>
+      )}
+      {item === undefined ? null : (
+        <Answers
+          ferret={ferret}
+          key={item.id}
+          onBusy={onBusy}
+          onOpen={onOpen}
+          onRefused={setRefused}
+          row={item}
+          runtime={runtime}
+        />
+      )}
+    </>
+  );
+}
