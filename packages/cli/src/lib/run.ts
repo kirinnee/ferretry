@@ -383,9 +383,10 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   }
   const kept = leaveOut(entry, invocation, off);
   for (const plugin of new Set(kept.left.map(each => each.plugin))) {
+    const { spokenAsMany } = await import('@ferretry/kernel/contract');
     const names = kept.left.filter(each => each.plugin === plugin).map(each => `--${each.name}`);
     io.err(
-      `${surfaces.titles[plugin] ?? plugin} is off, so ${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} left out.\n`,
+      `${surfaces.titles[plugin] ?? plugin} ${spokenAsMany(plugin) ? 'are' : 'is'} off, so ${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} left out.\n`,
     );
   }
   invocation = kept.invocation;

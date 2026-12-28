@@ -361,7 +361,8 @@ describe('BoardFilePanel', () => {
 describe('the Settings screen', () => {
   type Stand = 'allowed' | 'unread' | 'missing' | 'off';
   const screen = (stands: Readonly<Record<string, Stand>>) => {
-    const all = ['loops', 'tools', 'pulls', 'board'].map(id => ({ id }));
+    // `loops` alone would offer nothing: it is the watches.
+    const all = ['loops', 'rounds', 'tools', 'pulls', 'board'].map(id => ({ id }));
     const runtime = {
       surfaces: all,
       listedSurfaces: () => all.filter(entry => stands[entry.id] !== 'off'),
@@ -396,7 +397,7 @@ describe('the Settings screen', () => {
   const panels = (c: HTMLElement) =>
     [...c.querySelectorAll('[data-settings-section]')].map(node => node.getAttribute('data-settings-section'));
   const all: Readonly<Record<string, Stand>> = {
-    loops: 'allowed',
+    rounds: 'allowed',
     tools: 'allowed',
     pulls: 'allowed',
     board: 'allowed',
@@ -426,8 +427,8 @@ describe('the Settings screen', () => {
       files: [{ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }],
     };
     const runtime = {
-      surfaces: ['loops'].map(id => ({ id })),
-      listedSurfaces: () => [{ id: 'loops' }],
+      surfaces: ['rounds'].map(id => ({ id })),
+      listedSurfaces: () => [{ id: 'rounds' }],
       standing: () => ({ state: 'allowed' }),
       subscribe: () => () => undefined,
       version: () => 0,
@@ -473,7 +474,7 @@ describe('the Settings screen', () => {
   });
 
   it('hides a domain this daemon turned off, and one its inventory does not hold at all', async () => {
-    const mounted = await mount(screen({ ...all, loops: 'off', tools: 'missing', board: 'missing' }));
+    const mounted = await mount(screen({ ...all, rounds: 'off', tools: 'missing', board: 'missing' }));
     const c = mounted.container;
     await settleUntil(() => c.querySelector('[data-domain-panel="pulls"]') !== null, 'pulls panel', interact);
     expect(panels(c)).toContain('pulls');
