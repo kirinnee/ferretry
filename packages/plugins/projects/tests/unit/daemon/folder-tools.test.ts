@@ -75,6 +75,22 @@ describe('what a ferret is told about the tools of its folder', () => {
     expect(await textsAt('/work/lantern-wt', false)).toEqual([]);
   });
 
+  test('a project that is a repository is told nothing when Git cannot answer for its folder', async () => {
+    const blind = folderToolsParts({
+      projects: async () => [MEADOWS, LANTERN],
+      commonDirectoryOf: async () => undefined,
+      linkedWorktree: async () => false,
+      direnvPresent: async () => true,
+    });
+    expect(await blind.parts({ folder: '/work/lantern' } as never)).toEqual([]);
+    expect(await blind.parts({ folder: '/work/lantern/src' } as never)).toEqual([]);
+    expect(await blind.parts({ folder: '/work/meadows' } as never)).toHaveLength(1);
+  });
+
+  test('a worktree is told direnv only if it has an .envrc', () => {
+    expect(WORKTREE_DIRENV_WORDS).toContain('if it has an .envrc');
+  });
+
   test('a folder no project holds is told nothing', async () => {
     expect(await textsAt('/elsewhere/docs', true)).toEqual([]);
   });

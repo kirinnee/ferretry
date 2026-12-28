@@ -13,7 +13,7 @@ export const PROJECT_FOLDER_WORDS = `This folder is a project, not a repository,
 export const PROJECT_FOLDER_DIRENV_WORDS = `This folder is a project, not a repository, so no repository's tools are loaded here. Run a repository's commands with its tools: direnv exec <repository folder> <command>, if it has an .envrc; otherwise go into the repository's folder first. If direnv says the folder is blocked, do not allow it yourself: ask the person. ${FOOT}`;
 
 /** A linked worktree is a new folder: direnv has to be told once that it may be loaded. Said only where direnv is. */
-export const WORKTREE_DIRENV_WORDS = `A worktree is a new folder, so direnv needs the person's yes once for it. If a command says the .envrc is blocked, ask the person; do not run direnv allow yourself. ${FOOT}`;
+export const WORKTREE_DIRENV_WORDS = `A worktree is a new folder: if it has an .envrc, direnv needs the person's yes once for it. If a command says the .envrc is blocked, ask the person; do not run direnv allow yourself. ${FOOT}`;
 
 /** What the instruction says, from three facts. `undefined` = nothing to say (a repository alone, or a folder no project holds). */
 export function folderToolsWords(facts: {
@@ -56,5 +56,7 @@ export const folderToolsParts = (deps: FolderToolsDeps): LaunchPartSource => ({
 
 async function inProject(deps: FolderToolsDeps, folder: string): Promise<'project-folder' | 'other'> {
   const at = await deps.home?.().catch(() => undefined);
-  return projectOwningFolder(await deps.projects(), folder, undefined, at) === undefined ? 'other' : 'project-folder';
+  const owner = projectOwningFolder(await deps.projects(), folder, undefined, at);
+  // A project that holds a repository of its own is no "project, not a repository", even when Git could not answer here (missing, or a folder of another owner).
+  return owner === undefined || owner.git !== undefined ? 'other' : 'project-folder';
 }
