@@ -1,0 +1,346 @@
+/**
+ * THE DESIGN OF A TASK ON SCREEN (`views/design-document.tsx`): what the Discovery found and the pages of one version; the yes names the version
+ * drawn and exists only when the daemon would take it; a newer version is announced and never swapped in; the open page is fetched first and a
+ * page is fetched once; a design that cannot be read is a sentence. A task without a design has none of it. Every name is invented.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  WithViewPlace,
+} from '@ferretry/app/testing';
+import type { FunctionComponent } from 'react';
+import type { DesignPart, DesignView, TaskView } from '../../../contract/index.ts';
+import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
+import { THIS_MACHINE } from '../../../app/lib/machine.ts';
+import {
+  DesignDocument,
+  type DesignDocumentProps,
+  designWords,
+  otherVersion,
+} from '../../../app/views/design-document.tsx';
+import { itemWork } from '../../../app/views/item-work.tsx';
+import { APPROVE_SETTLE_MS, type SpecSeen } from '../../../app/views/spec-document.tsx';
+import { ferretNamer } from '../../../app/lib/board-present.ts';
+import { boardTask, fakeEnvironment, fakePort, flush } from './board-support.ts';
+
+ensureDom();
+let view: Mounted | null = null;
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+  clock.restore();
+  window.history.replaceState(null, '', '/');
+});
+
+const sha = (seed: string): string => seed.padEnd(64, '0').slice(0, 64);
+/** A version whose pages are `id: text`; the checksum stands for the text. */
+const design = (
+  version: number,
+  pages: Readonly<Record<string, string>>,
+  over: Partial<DesignView> = {},
+): DesignView => ({
+  task: 'F1',
+  version,
+  state: 'waits',
+  at: '2026-08-01T09:00:00.000Z',
+  pages: Object.entries(pages).map(([id, text]) => ({ id, title: `Page ${id}`, sha: sha(text), bytes: text.length })),
+  pictures: [],
+  newest: version,
+  inForce: null,
+  approver: 'owner',
+  canApprove: true,
+  reasons: [],
+  ...over,
+});
+
+interface World {
+  readonly store: DaemonBoardStore;
+  readonly parts: string[];
+  readonly approved: number[];
+  now: DesignView | null | Error;
+  /** Parts are answered at once, or by `release`. */
+  hold: boolean;
+  readonly release: () => Promise<void>;
+  broken: Set<string>;
+  refuse: boolean;
+  readonly versions: Map<number, DesignView>;
+}
+
+const world = (now: World['now'], texts: readonly string[]): World => {
+  const parts: string[] = [];
+  const approved: number[] = [];
+  const waiting: (() => void)[] = [];
+  const known = new Map(texts.map(text => [sha(text), text]));
+  const own: World = {
+    parts,
+    approved,
+    now,
+    hold: false,
+    broken: new Set(),
+    refuse: false,
+    versions: new Map(),
+    release: async () =>
+      await interact(async () => {
+        for (const go of waiting.splice(0)) go();
+        await flush();
+      }),
+    store: new DaemonBoardStore(
+      fakePort({
+        card: async () => ({ card: task }),
+        designOf: async (_daemon, _id, version) => {
+          if (version !== undefined) return own.versions.get(version) ?? null;
+          if (own.now instanceof Error) throw own.now;
+          return own.now;
+        },
+        designPart: async (_daemon, _id, wanted): Promise<DesignPart> => {
+          const text = known.get(wanted) ?? '';
+          parts.push(text);
+          if (own.hold) await new Promise<void>(resolve => waiting.push(resolve));
+          if (own.broken.has(text)) throw new Error('the page is damaged');
+          return { kind: 'page', text };
+        },
+        approveDesign: async (_daemon, _id, version) => {
+          approved.push(version);
+          return own.refuse
+            ? {
+                ok: false,
+                error: { status: 409, message: 'F1 holds version 4, not 3: read it again', boardCode: null },
+              }
+            : { ok: true, value: { design: design(version, {}, { state: 'approved', canApprove: false }) } };
+        },
+      }),
+      fakeEnvironment(),
+    ),
+  };
+  return own;
+};
+
+const task: TaskView = boardTask('F1');
+const element = (w: World, props: Partial<DesignDocumentProps> = {}) => (
+  <WithViewPlace place={{ daemon: 'daemon/laptop', machine: 'Durian' } as never}>
+    <RouterProvider>
+      <div data-scroller="" style={{ overflowY: 'auto' }}>
+        <DesignDocument
+          machine={THIS_MACHINE}
+          none={<p data-none="">no design</p>}
+          store={w.store}
+          task={task}
+          {...props}
+        />
+      </div>
+    </RouterProvider>
+  </WithViewPlace>
+);
+const settle = async (): Promise<void> =>
+  await interact(async () => {
+    for (let turn = 0; turn < 6; turn += 1) await flush();
+  });
+const show = async (w: World, props?: Partial<DesignDocumentProps>): Promise<HTMLElement> => {
+  view = await mount(element(w, props));
+  await settle();
+  return view.container;
+};
+const again = async (w: World, props: Partial<DesignDocumentProps>): Promise<void> => {
+  await must(view, 'a view').render(element(w, props));
+  await settle();
+};
+const find = (selector: string): HTMLElement => must(document.querySelector<HTMLElement>(selector), selector);
+const press = async (element_: HTMLElement): Promise<void> => {
+  await interact(() => element_.click());
+  await settle();
+};
+const button = (words: string): HTMLElement | undefined =>
+  [...document.querySelectorAll('button')].find(each => each.textContent?.trim() === words);
+
+describe('a task’s design', () => {
+  it('is nothing at all for a task that has none, and says so to the host', async () => {
+    const seen: (SpecSeen | null)[] = [];
+    const root = await show(world(null, []), { onDesign: each => seen.push(each) });
+    expect(root.querySelector('[data-none]')).not.toBeNull();
+    expect(root.querySelector('.fy-work-doc')).toBeNull();
+    expect(seen).toEqual([null]);
+  });
+
+  it('is read by its version, its pages in order, with the yes for exactly that version', async () => {
+    const w = world(design(3, { rain: 'about rain', dry: 'about dry' }), ['about rain', 'about dry']);
+    const root = await show(w);
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
+    expect(root.textContent).toContain('about rain');
+    expect(find('.fy-work-doc__head').textContent).toBe('version 3 of &F1: waiting for your yes');
+    await press(must(button('Approve version 3'), 'the yes'));
+    expect(w.approved).toEqual([3]);
+  });
+
+  it('cannot be read: a sentence and Try again, never “no design”, and no yes', async () => {
+    const seen: (SpecSeen | null)[] = [];
+    const w = world(new Error('the designs of this machine are damaged'), ['a']);
+    const root = await show(w, { onDesign: each => seen.push(each) });
+    expect(find('[role="alert"]').textContent).toContain(
+      'The design of &F1 could not be read: the designs of this machine are damaged',
+    );
+    expect(root.querySelector('[data-none], .fy-work-approve')).toBeNull();
+    expect(seen).toEqual([null]);
+    w.now = design(1, { a: 'a' });
+    await press(must(button('Try again'), 'try again'));
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('1');
+  });
+
+  it('has no yes for a draft, for a caller whose yes would not count, and none of its own when the host says it', async () => {
+    await show(world(design(1, { a: 'a' }, { state: 'draft', approver: null, canApprove: false }), ['a']));
+    expect(find('.fy-work-doc__head').textContent).toContain('Its ferret has not asked for your yes yet.');
+    expect(document.querySelector('.fy-work-approve')).toBeNull();
+    await view?.unmount();
+    const seen: (SpecSeen | null)[] = [];
+    await show(world(design(1, { a: 'a' }), ['a']), { approve: 'host', onDesign: each => seen.push(each) });
+    expect(document.querySelector('.fy-work-approve')).toBeNull();
+    expect(find('.fy-work-doc__head').textContent).toBe('version 1 of &F1');
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true });
+  });
+
+  it('announces a newer version and never swaps it in; its pages come only when it is asked for, and its yes a moment later', async () => {
+    const w = world(design(3, { a: 'old words', b: 'same' }), ['old words', 'same', 'new words']);
+    const seen: (SpecSeen | null)[] = [];
+    const root = await show(w, { onDesign: each => seen.push(each) });
+    w.now = design(4, { a: 'new words', b: 'same' });
+    await again(w, { stamp: 's2', onDesign: each => seen.push(each) });
+    expect(root.textContent).toContain('old words');
+    expect(w.parts).toEqual(['old words', 'same']);
+    expect(document.querySelector('.fy-work-approve')).toBeNull();
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 4, canApprove: false });
+    expect(find('[data-newer]').textContent).toContain('Version 4 came while you read version 3.');
+    await press(must(button('Read version 4'), 'read it'));
+    expect(root.textContent).toContain('new words');
+    // The page that is the same in both is not fetched a second time.
+    expect(w.parts).toEqual(['old words', 'same', 'new words']);
+    expect(document.activeElement).toBe(find('.fy-work-doc__head'));
+    expect(document.querySelector('[data-approve-waits]')).not.toBeNull();
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
+    await settle();
+    expect(button('Approve version 4')).toBeDefined();
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 4, newest: 4, canApprove: true });
+  });
+
+  it('offers a newer draft beside the version in force, and says when it cannot be read', async () => {
+    const w = world(design(3, { a: 'a' }, { state: 'approved', canApprove: false, newest: 4, inForce: 3 }), ['a', 'd']);
+    await show(w);
+    expect(find('[data-newer]').textContent).toContain('Version 4 is a draft.');
+    await press(must(button('Read version 4'), 'read it'));
+    expect(find('[data-newer]').textContent).toContain('It could not be read: it is not there any more.');
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
+    w.versions.set(4, design(4, { a: 'd' }, { state: 'draft', canApprove: false, approver: null, inForce: 3 }));
+    await press(must(button('Read version 4'), 'read it'));
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('4');
+    expect(document.querySelector('.fy-work-approve')).toBeNull();
+    // And from the draft back to the version that counts.
+    expect(find('[data-newer]').textContent).toContain('Version 3 is the one that counts.');
+    await press(must(button('Read version 3'), 'read it'));
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
+  });
+
+  it('reads the version again after a yes was refused', async () => {
+    const w = world(design(3, { a: 'a' }), ['a', 'b']);
+    w.refuse = true;
+    await show(w);
+    w.now = design(4, { a: 'b' });
+    await press(must(button('Approve version 3'), 'the yes'));
+    expect(find('[data-newer]').dataset.newer).toBe('4');
+    expect(button('Approve version 3')).toBeUndefined();
+  });
+
+  it('fetches the open page first and alone, then the others two at a time, each once', async () => {
+    const texts = ['a', 'b', 'c', 'd', 'e'];
+    const w = world(design(1, Object.fromEntries(texts.map(text => [text, text]))), texts);
+    w.hold = true;
+    await show(w);
+    expect(w.parts).toEqual(['a']);
+    await w.release();
+    await settle();
+    expect(w.parts).toEqual(['a', 'b', 'c']);
+    // The page a person asks for does not wait for the two that are on their way.
+    await press(find('[data-page="e"]'));
+    expect(w.parts).toEqual(['a', 'b', 'c', 'e']);
+    expect(find('.fy-work-doc__text').textContent).toContain('Reading Page e…');
+    for (let turn = 0; turn < 4; turn += 1) {
+      await w.release();
+      await settle();
+    }
+    expect([...w.parts].sort()).toEqual(texts);
+  });
+
+  it('says why one page could not be read, and tries it again', async () => {
+    const w = world(design(1, { a: 'a', b: 'b' }), ['a', 'b']);
+    w.broken.add('a');
+    await show(w);
+    expect(find('.fy-work-doc__text').textContent).toContain('This page could not be read: the page is damaged');
+    w.broken.clear();
+    await press(must(button('Try again'), 'try again'));
+    expect(find('.fy-work-doc__text').textContent).toContain('a');
+    expect(document.querySelector('.fy-work-doc__text [role="alert"]')).toBeNull();
+  });
+
+  it('keeps the open page in the address on a screen of its own', async () => {
+    window.history.replaceState(null, '', '/d/garden/task/F1?tab=design');
+    const w = world(design(1, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w, { inAddress: true });
+    const steps = window.history.length;
+    await press(find('nav [data-page="b"]'));
+    expect(window.location.search).toBe('?tab=design&page=b');
+    expect(window.history.length).toBe(steps + 1);
+    expect(find('.fy-work-doc').dataset.docPage).toBe('b');
+    expect(document.querySelector('.fy-work-doc__back')).toBeNull();
+    await view?.unmount();
+    await show(w, { inAddress: true });
+    expect(find('.fy-work-doc').dataset.docPage).toBe('b');
+  });
+
+  it('is the panel an item shows for kind “design”, and says when the task has none', async () => {
+    const w = world(design(2, { a: 'the words' }), ['the words']);
+    const Panel = itemWork({ store: w.store } as never, () =>
+      ferretNamer(new Map()),
+    ) as never as FunctionComponent<object>;
+    const slot = (kind: string) => (
+      <WithViewPlace place={{ daemon: 'daemon/laptop', machine: 'Durian' } as never}>
+        <Panel {...{ subject: 'A1', item: 'A1', task: 'F1', kind, stamp: 's1', approve: 'host' }} />
+      </WithViewPlace>
+    );
+    view = await mount(slot('design'));
+    await settle();
+    expect(view.container.textContent).toContain('the words');
+    await view.unmount();
+    w.now = null;
+    view = await mount(slot('design'));
+    await settle();
+    expect(view.container.textContent).toBe('&F1 has no design yet.');
+  });
+});
+
+describe('the words of a design', () => {
+  it('say where its yes stands, and what was written about it', () => {
+    const words = (state: DesignView['state'], over: Partial<DesignView> = {}) =>
+      designWords(design(1, {}, { state, ...over }));
+    expect(words('waits', { approver: 'none' })).toBe('it needs no yes');
+    expect(words('approved')).toBe('approved');
+    expect(words('changes', { words: 'Noon is too hot' })).toBe('you asked for a change: “Noon is too hot”');
+    expect(words('withdrawn', { words: 'a page is missing' })).toBe('its ferret took it back: “a page is missing”');
+    expect(words('older')).toBe('a later version took its place');
+  });
+
+  it('offer the version that counts, or where that one is read a newer draft', () => {
+    const at = (version: number, newest = version) => design(version, {}, { newest });
+    expect(otherVersion(at(3), at(3))).toBeNull();
+    expect(otherVersion(at(3), at(4, 5))).toBe(4);
+    expect(otherVersion(at(3), at(3, 5))).toBe(5);
+    expect(otherVersion(at(5), at(3, 5))).toBe(3);
+  });
+});

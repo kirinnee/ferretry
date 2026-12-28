@@ -147,7 +147,7 @@ export const showTaskHere = (at: { readonly daemon: string; readonly task: strin
   offered({ daemon: at.daemon, panel: panelKey(TASKS_PANEL), page: at.task, action: 'show-task' });
 
 /** A task's page of its own. */
-export const taskPageAddress = (daemon: string, task: string): string =>
+const taskPageAddress = (daemon: string, task: string): string =>
   `${daemonHomeHref(daemon)}/task/${encodeURIComponent(task)}`;
 
 /** Where a task is, for a wide page that is not a chat (the Board): the chat of its ferret with the task open beside it. */

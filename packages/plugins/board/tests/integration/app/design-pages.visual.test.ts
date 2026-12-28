@@ -1,0 +1,63 @@
+/** A design's pages in a real browser: the list as a panel from the left where the view is narrow, a column where it is wide. */
+import { describe, expect, it } from 'bun:test';
+import { settled, visualScene } from '@ferretry/app/testing/browser';
+
+const scene = visualScene({ entry: 'fixtures/design-pages-scene.tsx', from: import.meta.dir, shots: 'DESIGN' });
+const VIEWS = [
+  { name: '390', width: 390, query: '' },
+  { name: 'panel-1280', width: 1280, query: '&panel=1' },
+  { name: 'full-1280', width: 1280, query: '' },
+] as const;
+
+describe('a document of several pages', () => {
+  it('reads, lists and searches its pages at every width', async () => {
+    for (const view of VIEWS)
+      for (const mode of ['light', 'dark'] as const)
+        await scene.open({ width: view.width, scheme: mode }, async (page, run) => {
+          const narrow = view.name !== 'full-1280';
+          await run.goto(`/?theme=watercolour-${mode}&style=paint&open=when${view.query}`);
+          await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
+          await settled(page);
+          await run.shot(page, `page-${view.name}-${mode}`);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          const list = narrow ? page.locator('[role="dialog"]') : page.locator('nav.fy-work-doc__pages');
+          expect(await page.locator('nav.fy-work-doc__pages').isVisible()).toBe(!narrow);
+          const menu = page.locator('.fy-work-doc__menu');
+          if (narrow) {
+            const box = await menu.boundingBox();
+            expect([box?.width, box?.height]).toEqual([44, 44]);
+            await menu.click();
+            await settled(page);
+            const [panel, reading] = await Promise.all([
+              list.boundingBox(),
+              page.locator('[data-reading]').boundingBox(),
+            ]);
+            expect(panel?.x, 'the panel stands at the left edge of the view').toBe(reading?.x ?? -1);
+            expect((panel?.width ?? 0) < (reading?.width ?? 0)).toBe(true);
+            await run.shot(page, `list-${view.name}-${mode}`);
+          }
+          await list.locator('input').fill('LIKELY');
+          await list.locator('.fy-doc-hit').first().waitFor();
+          await run.shot(page, `search-${view.name}-${mode}`);
+          await list.locator('input').fill('snow');
+          await list.getByText('Nothing here says “snow”.').waitFor();
+          await run.shot(page, `search-none-${view.name}-${mode}`);
+          await list.locator('input').fill('two forecasts');
+          await list.getByText('1 place').waitFor();
+          await list.locator('.fy-doc-hit').first().click();
+          await page.waitForSelector('[data-doc-page="rain"] .fy-hm h2');
+          await settled(page);
+          expect(await page.locator('[role="dialog"]').count()).toBe(0);
+          await run.shot(page, `found-${view.name}-${mode}`);
+          // Back to the page before, then the link in its text: it opens the page at the heading it names.
+          await page.getByRole('button', { name: 'Back to When it waters' }).click();
+          await page.locator('[data-doc-page="when"] a.fy-page-link', { hasText: 'Rain' }).click();
+          const heading = page.locator('[data-doc-page="rain"] h2', { hasText: 'How we know' });
+          await heading.waitFor();
+          await settled(page);
+          const top = (await heading.boundingBox())?.y ?? -1;
+          expect(top >= 0 && top < 844, `the heading is on screen, at ${top}`).toBe(true);
+          expect(run.errors).toEqual([]);
+        });
+  });
+});
