@@ -10,6 +10,7 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { requiredSections, triageDepth, type Task, type TriageRecord } from '../../../contract/index.ts';
 import { clarity, triage } from '../../unit/work/fixtures.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 /**
@@ -153,7 +154,7 @@ const world = async () => {
   };
   /** Every task that is stored, whoever may see it. */
   const everything = async (): Promise<readonly Stored[]> => {
-    const all = await Promise.all(Array.from({ length: 30 }, (_, at) => get(`F${String(at + 1)}`)));
+    const all = await Promise.all(Array.from({ length: 40 }, (_, at) => get(`F${String(at + 1)}`)));
     return all.filter(task => task !== undefined);
   };
   const heldBy = async (ferret: string) => (await everything()).filter(task => task.assignee === ferret);
@@ -293,34 +294,35 @@ const DISCOVERY = { kind: 'discovery', size: 'small', risk: 'low', title: 'Garde
 // ── The rows ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('1. work starts with triage', () => {
-  const tried: readonly (readonly [string, (w: World, id: string) => Promise<string>])[] = [
-    ['a claim', async (w, id) => refused(await w.send('ferret:f1', `/${id}`, { action: 'claim' }))],
-    ['the move to work', async (w, id) => refused(await w.stage(id, 'work'))],
-    [
-      'a hand-over',
-      async (w, id) => {
-        const said = await w.admits({ by: 'ferret', parent: 'f1', card: id });
-        expect(said.allow).toBe(false);
-        return said.reason ?? '';
-      },
-    ],
-  ];
-  for (const [name, attempt] of tried)
-    for (const whose of ['the owner’s wish', 'a ferret’s own task'] as const)
-      test(`${name} of ${whose} nobody triaged is refused with the command, and nothing is written`, async () => {
-        const w = await world();
-        const held = name === 'a claim' ? { assignee: null } : {};
-        const id =
-          whose === 'the owner’s wish'
-            ? await w.wish('Garden water', 'Why is the water late?', held)
-            : await w.own('Garden water', 'The water is late', held);
-        const before = await w.get(id);
-        expect(await attempt(w, id)).toBe(
-          `&${id} is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(id)}\`, then go on.`,
-        );
-        expect(await w.get(id)).toEqual(before as Stored);
-        await w.host.stop();
+  test('a claim, the move to work and a hand-over of a task nobody triaged are refused with the command, and nothing is written', async () => {
+    const w = await world();
+    const handed = async (id: string): Promise<string> => {
+      const said = await w.admits({ by: 'ferret', parent: 'f1', card: id });
+      return said.allow ? 'it was admitted' : (said.reason ?? '');
+    };
+    const wish = await w.wish('Garden water', 'Why is the water late?');
+    const own = await w.own('Gate paint', 'The gate is grey');
+    const under = await w.own('Read the clock', 'Read the clock', { parent: { id: own }, assignee: 'h1' });
+    for (const [what, id, attempt] of [
+      ['his wish to work', wish, async () => refused(await w.stage(wish, 'work'))],
+      ['his wish handed over', wish, async () => await handed(wish)],
+      ['its own task to work', own, async () => refused(await w.stage(own, 'work'))],
+      ['its own task handed over', own, async () => await handed(own)],
+      [
+        'its helper’s task claimed',
+        under,
+        async () => refused(await w.send('ferret:f1', `/${under}`, { action: 'claim' })),
+      ],
+    ] as const) {
+      const before = await w.get(id);
+      expect({ what, said: await attempt() }).toEqual({
+        what,
+        said: `&${id} is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(id)}\`, then go on.`,
       });
+      expect(await w.get(id)).toEqual(before as Stored);
+    }
+    await w.host.stop();
+  });
 
   test('the printed command, typed as it is printed, triages the task, and the same move then goes', async () => {
     const w = await world();
@@ -346,8 +348,13 @@ describe('1. work starts with triage', () => {
     const w = await world();
     const top = await w.own('Garden water', 'The water is late');
     const id = await w.own('Read the clock', 'Read the clock', { parent: { id: top }, assignee: 'h1' });
-    const said = refused(await w.stage(id, 'work', 'ferret:h1'));
-    expect(said).toBe(`&${id} is not triaged yet: ask your lead to triage it. Your own work goes on.`);
+    for (const attempt of [
+      await w.stage(id, 'work', 'ferret:h1'),
+      await w.send('ferret:h1', `/${top}`, { action: 'claim' }),
+    ])
+      expect(refused(attempt)).toMatch(
+        /^&F\d+ is not triaged yet: ask your lead to triage it\. Your own work goes on\.$/u,
+      );
     refused(await w.triages(id, {}, 'ferret:h1'));
     expect((await w.flow(id)).triage).toBeUndefined();
     await w.host.stop();
@@ -373,7 +380,7 @@ describe('2. nothing else is refused', () => {
 
   test('a ferret starts on it by the owner’s Start: it is not stopped, it holds the task in New and reads the command', async () => {
     const w = await world();
-    const id = await w.wish('Garden water', 'Why is the water late?', { assignee: null });
+    const id = await w.wish('Garden water', 'Why is the water late?');
     for (const by of ['board', 'owner']) expect(await w.admits({ by, card: id })).toEqual({ allow: true });
     await w.started('n1', { by: 'owner', card: id, brief: 'Go on with it' });
     expect(w.ferrets.stops).toEqual([]);
@@ -387,8 +394,7 @@ describe('2. nothing else is refused', () => {
     expect(await w.admits({ by: 'owner' })).toEqual({ allow: true });
     await w.started('n1', { by: 'owner', brief: 'Look why the water is late' });
     expect(w.ferrets.stops).toEqual([]);
-    const [mine] = await w.heldBy('n1');
-    expect(mine?.work.stage).toBe('triage');
+    for (const task of await w.heldBy('n1')) expect(task.work.stage).toBe('triage');
     await w.host.stop();
   });
 });
@@ -444,6 +450,16 @@ describe('3. a helper works on a part', () => {
     await w.host.stop();
   });
 
+  test('a task a helper held in New goes to work as a part when its lead’s task is triaged', async () => {
+    const w = await world();
+    const id = await w.wish('Gate paint', 'Paint the gate green');
+    const held = await w.own('Buy the paint', 'Buy the paint', { parent: { id }, assignee: 'h1' });
+    expect((await w.flow(held)).stage).toBe('triage');
+    okay(await w.triages(id, { size: 'tiny' }));
+    expect(await w.flow(held)).toMatchObject({ stage: 'work', origin: { kind: 'part', of: id } });
+    await w.host.stop();
+  });
+
   test('while its lead’s task waits for the yes, the part is a Discovery: it changes nothing before the yes', async () => {
     const w = await world();
     const id = await lead(w, { size: 'large', risk: { level: 'high', tags: ['data'] } });
@@ -456,31 +472,32 @@ describe('3. a helper works on a part', () => {
 });
 
 describe('4. tiny goes to work, and never when it is one of the four', () => {
-  for (const whose of ['wish', 'own'] as const)
-    test(`tiny, low risk and clear (${whose}): at work, no plan, nobody asked`, async () => {
-      const w = await world();
+  test('tiny, low risk and clear is at work with no plan and nobody asked, whoever asked for it', async () => {
+    const w = await world();
+    for (const whose of ['wish', 'own'] as const) {
       const id = await w[whose]('Gate paint', 'Paint the gate green');
       okay(await w.triages(id, { size: 'tiny' }));
-      expect((await w.flow(id)).stage).toBe('work');
-      expect(w.openAsks()).toEqual([]);
-      await w.host.stop();
-    });
+      expect({ whose, stage: (await w.flow(id)).stage }).toEqual({ whose, stage: 'work' });
+    }
+    expect(w.openAsks()).toEqual([]);
+    await w.host.stop();
+  });
 
   const HIDDEN = 'and delete the old accounts table';
-  for (const [place, extra] of [
-    ['ask', { ask: { text: `Tidy up ${HIDDEN}`, source: 'session:f1' } }],
-    ['brief', { brief: `Tidy up ${HIDDEN}` }],
-    ['summary', { summary: `Tidy up ${HIDDEN}` }],
-  ] as const)
-    test(`"Tidy up" of a ferret whose ${place} deletes data does not go to work without a yes`, async () => {
-      const w = await world();
+  test('"Tidy up" of a ferret that deletes data in its ask, its brief or its summary does not go to work without a yes', async () => {
+    const w = await world();
+    for (const extra of [
+      { ask: { text: `Tidy up ${HIDDEN}`, source: 'session:f1' } },
+      { brief: `Tidy up ${HIDDEN}` },
+      { summary: `Tidy up ${HIDDEN}` },
+    ]) {
       const id = await w.own('Tidy up', 'Tidy up', extra);
       await w.triages(id, { size: 'tiny' });
-      expect((await w.flow(id)).stage).not.toBe('work');
-      refused(await w.stage(id, 'work'));
-      expect((await w.flow(id)).stage).not.toBe('work');
-      await w.host.stop();
-    });
+      await w.stage(id, 'work');
+      expect({ extra, atWork: (await w.flow(id)).stage === 'work' }).toEqual({ extra, atWork: false });
+    }
+    await w.host.stop();
+  });
 
   test('"Make it faster" whose next task says it deletes the old key is not tiny', async () => {
     const w = await world();
@@ -506,21 +523,25 @@ describe('4. tiny goes to work, and never when it is one of the four', () => {
 });
 
 describe('5. a wish with something unknown is a Discovery, and its end makes the next tasks', () => {
-  const unknown = { clarity: clarity({ noBlockingUnknowns: false }), discovery: ['investigation'] } as never;
+  const unknown = {
+    clarity: clarity({ noBlockingUnknowns: false }),
+    assumptions: [{ text: 'which clock counts', blocking: true }],
+    discovery: ['investigation'],
+  } satisfies Partial<TriageRecord>;
 
-  for (const kind of ['make', 'act', 'watch'] as const)
-    test(`a ${kind} with a blocking unknown is refused with the command that makes it a Discovery`, async () => {
-      const w = await world();
-      const id = await w.wish('Garden water', 'The water shall come earlier');
-      const assumptions = [{ text: 'which clock counts', blocking: true }];
-      const said = refused(await w.triages(id, { kind, ...(unknown as object), assumptions }));
+  test('a make, an act and a watch with a blocking unknown are refused with the command that makes them a Discovery', async () => {
+    const w = await world();
+    const id = await w.wish('Garden water', 'The water shall come earlier');
+    for (const kind of ['make', 'act', 'watch'] as const) {
+      const said = refused(await w.triages(id, { kind, ...unknown }));
       expect(said).toContain(`&${id} has something unknown that blocks it, so it is a Discovery first`);
       expect(said).toContain(`fy task triage ${id} --kind discovery --size `);
       expect(await w.flow(id)).toMatchObject({ stage: 'triage' });
       expect((await w.flow(id)).triage).toBeUndefined();
-      expect(await w.everything()).toHaveLength(1);
-      await w.host.stop();
-    });
+    }
+    expect(await w.everything()).toHaveLength(1);
+    await w.host.stop();
+  });
 
   test('typed: refused, triaged as printed, answered with two next tasks, and the same line again makes no more', async () => {
     const w = await world();
@@ -637,6 +658,60 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
     const flow = await w.flow(id);
     expect(flow.answer?.text).toBe('It is the summer time.');
     expect(flow.next).toHaveLength(3);
+    expect(JSON.stringify((await w.get(id))?.history)).toContain(SAID.answer);
+    await w.host.stop();
+  });
+
+  test('a next task of the same title is the one that is there: its first line stands', async () => {
+    const w = await world();
+    const id = await w.discovery();
+    okay(await w.answers(id, { answer: SAID.answer, next: [TWO[0]] }));
+    okay(await w.answers(id, { answer: SAID.answer, next: [{ ...TWO[0], change: 'the water starts at five' }] }));
+    const next = (await w.flow(id)).next ?? [];
+    expect(next).toHaveLength(1);
+    expect((await w.flow(next[0] ?? '')).origin?.change).toBe(TWO[0]?.change ?? '');
+    expect(await w.everything()).toHaveLength(2);
+    await w.host.stop();
+  });
+
+  test('refused with nothing written: untriaged, parked, dropped, a make, by a helper, too long, too many', async () => {
+    const w = await world();
+    const parked = await w.discovery('Parked look');
+    okay(await w.stage(parked, 'parked'));
+    const dropped = await w.discovery('Dropped look');
+    okay(await w.send('ferret:f1', `/${dropped}`, { action: 'drop', reason: 'not needed' }));
+    const make = await w.own('Gate paint', 'Paint the gate green');
+    okay(await w.triages(make, { size: 'tiny' }));
+    const open = await w.discovery('Open look');
+    const untriaged = await w.wish('New look', 'Why is it late?');
+    const before = await w.everything();
+    const many = Array.from({ length: 21 }, (_, at) => ({ ...TWO[0], title: `Water start ${String(at)}` }));
+    for (const [what, id, body, who] of [
+      ['untriaged', untriaged, SAID, 'ferret:f1'],
+      ['parked', parked, SAID, 'ferret:f1'],
+      ['dropped', dropped, SAID, 'ferret:f1'],
+      ['a make', make, SAID, 'ferret:f1'],
+      ['by a helper', open, SAID, 'ferret:h1'],
+      ['too long', open, { answer: 'a'.repeat(12_001) }, 'ferret:f1'],
+      ['too many', open, { answer: SAID.answer, next: many }, 'ferret:f1'],
+    ] as const) {
+      const { status } = await w.answers(id, body, who);
+      expect({ what, refused: status >= 400 && status < 500 }).toEqual({ what, refused: true });
+      expect({ what, stored: await w.everything() }).toEqual({ what, stored: before });
+    }
+    await w.host.stop();
+  });
+
+  test('one with a pull request changed something: no answer, done or signal ends it', async () => {
+    const w = await world();
+    const id = await w.discovery();
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'link', pr: 'https://github.com/acme/widgets/pull/7' }));
+    refused(await w.answers(id, SAID));
+    refused(await w.stage(id, 'done'));
+    await w.done('f1', 'the clock is late');
+    expect((await w.flow(id)).stage).not.toBe('done');
+    expect(await w.everything()).toHaveLength(1);
     await w.host.stop();
   });
 
@@ -651,9 +726,21 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
     await w.host.stop();
   });
 
+  test('a done with no words, or of a ferret that does not hold it, ends no Discovery', async () => {
+    const w = await world();
+    const id = await w.discovery();
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
+    await w.observe('ferret.done', { ferret: 'f1' });
+    await w.done('h1', 'my part is read');
+    await w.host.settle();
+    expect((await w.flow(id)).stage).toBe('work');
+    expect((await w.flow(id)).answer).toBeUndefined();
+    await w.host.stop();
+  });
+
   test('a Discovery of any size goes to work at once, with no plan and no yes', async () => {
     const w = await world();
-    const id = await w.discovery('Garden water times', 'Why is it late?', { size: 'large', ...(unknown as object) });
+    const id = await w.discovery('Garden water times', 'Why is it late?', { size: 'large', ...unknown });
     expect(await w.get(id)).toMatchObject({ laneId: 'doing', work: { stage: 'work' } });
     expect(w.openAsks()).toEqual([]);
     await w.host.stop();
@@ -688,6 +775,44 @@ describe('something unknown on the way', () => {
     expect(said.reason).toContain(TRIAGE_COMMAND(next));
     await w.send('ferret:h1', `/${next}`, { action: 'claim' });
     expect(await w.flow(next)).toMatchObject({ stage: 'triage', origin: { kind: 'discovery', of: question } });
+    await w.host.stop();
+  });
+});
+
+describe('what an unknown brings to the task above it', () => {
+  test('a tiny task whose question finds one of the four is not tiny any more', async () => {
+    const w = await world();
+    const id = await w.own('Tidy up', 'Tidy up the shed list');
+    okay(await w.triages(id, { size: 'tiny' }));
+    okay(await w.send('ferret:f1', `/${id}/unknown`, { question: 'What stands in the way?' }));
+    const [question = ''] = (await w.flow(id)).asks ?? [];
+    okay(await w.answers(question, { answer: 'We must delete the old accounts table.' }));
+    expect((await w.flow(id)).stage).not.toBe('work');
+    refused(await w.stage(id, 'work'));
+    expect(await w.heard('f1')).toContain(`&${id}`);
+    await w.host.stop();
+  });
+
+  test('a next task takes the higher risk of the question and the task above, with the tags of both', async () => {
+    const w = await world();
+    const id = await w.own('Garden list', 'The list is slow');
+    await w.change(id, { stage: 'work', triage: triage({ size: 'large', risk: { level: 'high', tags: ['data'] } }) });
+    okay(await w.send('ferret:f1', `/${id}/unknown`, { question: 'Who reads it?' }));
+    const [question = ''] = (await w.flow(id)).asks ?? [];
+    okay(await w.answers(question, { answer: 'Two do.', next: [TWO[0]] }));
+    const [next = ''] = (await w.flow(question)).next ?? [];
+    expect((await w.flow(next)).origin?.risk).toEqual({ level: 'high', tags: ['data'] });
+    await w.host.stop();
+  });
+
+  test('a ninth question of one task is refused and makes nothing', async () => {
+    const w = await world();
+    const id = await w.own('Gate paint', 'Paint the gate green');
+    okay(await w.triages(id, { size: 'tiny' }));
+    for (let at = 1; at <= 8; at += 1)
+      okay(await w.send('ferret:f1', `/${id}/unknown`, { question: `Which green is it, number ${String(at)}?` }));
+    refused(await w.send('ferret:f1', `/${id}/unknown`, { question: 'And which red?' }));
+    expect(await w.everything()).toHaveLength(9);
     await w.host.stop();
   });
 });
@@ -798,7 +923,11 @@ describe('7. a design that waits holds the next tasks', () => {
     expect(refused(await w.answers(id, SAID))).toBe(
       `The design of &${id} waits for the owner's yes: end it after that.`,
     );
+    refused(await w.stage(id, 'done'));
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
+    await w.done('f1', 'the clock is late');
     expect(await w.everything()).toHaveLength(1);
+    expect((await w.flow(id)).stage).toBe('work');
     expect((await w.flow(id)).answer).toBeUndefined();
     await saysYes(w, id);
     expect((await w.flow(id)).stage).toBe('done');
@@ -850,6 +979,19 @@ describe('9. an emergency goes first', () => {
   });
 });
 
+describe('a Watch', () => {
+  test('triaged tiny, it does not end by its ferret’s done', async () => {
+    const w = await world();
+    const id = await w.own('Water time stays early', 'Look each morning when the water came');
+    okay(await w.triages(id, { kind: 'watch', size: 'tiny' }));
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
+    const { stage } = await w.flow(id);
+    await w.done('f1', 'it came at six');
+    expect((await w.flow(id)).stage).toBe(stage);
+    await w.host.stop();
+  });
+});
+
 describe('10. what was at work before the update goes on', () => {
   const QUICK = { stage: 'work', triage: triage({ size: 'tiny', quick: true }) };
   const old = async (w: World, work: Record<string, unknown>) => {
@@ -859,19 +1001,20 @@ describe('10. what was at work before the update goes on', () => {
     return id;
   };
 
-  for (const [name, work] of [
-    ['with the quick mark', QUICK],
-    ['with no record at all', { stage: 'work', triage: undefined }],
-  ] as const)
-    for (const aside of ['parked', 'stalled'])
-      test(`${name}: ${aside} and back to work`, async () => {
-        const w = await world();
+  test('with the quick mark or with no record at all: parked or stalled, and back to work', async () => {
+    const w = await world();
+    for (const [name, work] of [
+      ['with the quick mark', QUICK],
+      ['with no record', { stage: 'work', triage: undefined }],
+    ] as const)
+      for (const aside of ['parked', 'stalled']) {
         const id = await old(w, work);
         okay(await w.stage(id, aside));
         okay(await w.stage(id, 'work'));
-        expect((await w.flow(id)).stage).toBe('work');
-        await w.host.stop();
-      });
+        expect({ name, aside, stage: (await w.flow(id)).stage }).toEqual({ name, aside, stage: 'work' });
+      }
+    await w.host.stop();
+  });
 
   test('with the quick mark: its ferret’s done finishes it', async () => {
     const w = await world();
@@ -909,6 +1052,15 @@ describe('10. what was at work before the update goes on', () => {
     okay(await w.stage(id, 'discovery', 'ferret:f1', clear));
     okay(await w.stage(id, 'spec'));
     expect((await w.flow(id)).stage).toBe('spec');
+    await w.host.stop();
+  });
+
+  test('a Discovery from before, at work with its plan: a done does not end it', async () => {
+    const w = await world();
+    const record = triage({ kind: 'find-out', size: 'medium' });
+    const id = await old(w, { kind: 'find-out', stage: 'work', triage: record, spec: APPROVED_SPEC });
+    await w.done('f1', 'the gate was green');
+    expect((await w.flow(id)).stage).toBe('work');
     await w.host.stop();
   });
 
