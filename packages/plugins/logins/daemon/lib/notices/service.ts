@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ENDED_BLOCKING_URGENCY, ENDED_QUIET_URGENCY } from '../../../contract/ended-urgency.ts';
 import {
   type AsksApiV2,
   type AskId,
@@ -42,8 +43,9 @@ const KEY_NAMESPACE = 'logins.';
 const ENDED_PREFIX = `${KEY_NAMESPACE}login-ended:`;
 const SUBSCRIPTION_PREFIX = `${KEY_NAMESPACE}reminder.sub:`;
 const TOKEN_PREFIX = `${KEY_NAMESPACE}reminder.token:`;
-/** The urgency from which an ask blocks its ferret now (v2 has no `blocking` flag; 2 is "soon", 3 "now"). */
-const BLOCKING_URGENCY = 2;
+/** A login that ended with no ferret waiting is quiet (`contract/ended-urgency.ts`): the Requests window draws only what blocks a ferret. */
+const endedUrgency = (row: Pick<LoginNoticeRow, 'waiting'>): number =>
+  row.waiting !== undefined && row.waiting > 0 ? ENDED_BLOCKING_URGENCY : ENDED_QUIET_URGENCY;
 /** Where every item lands: the machine's own ledger, so no pass reads a ferret's board. */
 const ABOUT = { kind: 'machine' } as const;
 
@@ -290,7 +292,7 @@ export class LoginNotices {
         key,
         latest,
         { subject: endedSubject(row), why: endedWhy(row), context: endedContext(row, reason) },
-        BLOCKING_URGENCY,
+        endedUrgency(row),
         endedHowTo(row),
       );
     });

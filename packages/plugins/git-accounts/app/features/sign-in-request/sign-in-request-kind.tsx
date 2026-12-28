@@ -1,0 +1,150 @@
+/**
+ * GIT ACCOUNTS' REQUEST KIND: how "GitHub @<login> needs signing in" joins the one Requests modal Asks owns (owner, 28 Dec 2026: "its login
+ * AND perms -- all are requests"). Ferrets cannot push or open pull requests with an account GitHub no longer accepts, so the owner is told
+ * in the window, not only on the first page.
+ *
+ * This is the ONE card that draws this key: the Agenda's own kind for a right question leaves a notice of this plugin out (it is a notice,
+ * and its yes gives no right), so nothing else lists it.
+ *
+ * THE CARD DRAWS NOTHING TO TYPE. It says in the daemon's own words which account and what to do, and has ONE button that opens the page
+ * where the sign-in already is (Settings › GitHub). The device flow, its short code and the consent words stay on that page; no code, token
+ * or address is drawn, read or kept here. The daemon closes the notice when the account is signed in again, so an answer on one device is
+ * gone on every device. The words are the daemon's (`raisedBy: daemon` is part of what makes the row a Request), never a ferret's.
+ *
+ * With Agenda off its list is not served: no card, and the first page's own line plus the machine's "Waiting on you" page still say it.
+ */
+import {
+  type BackgroundViewProps,
+  daemonSettingsHref,
+  type RequestCard,
+  type RequestKind,
+  useOptionalRouter,
+  useRegisterRequestKind,
+} from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { useMemo } from 'react';
+import { z } from 'zod';
+
+/** The Agenda's machine-wide list and one whole ask, called by route key (the half declares no route of another plugin). */
+export const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
+export const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
+
+/** Who raises the notice, and how its key starts (`git-accounts.signed-out:<accountId>:<ms>`). */
+export const GIT_ACCOUNTS_RAISER = 'git-accounts';
+export const SIGNED_OUT_KEY_PREFIX = 'git-accounts.signed-out:';
+
+/** Only the Requests of this machine that are open. */
+export const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
+
+/** After a code and a right question: pushes wait on it, but nothing runs out. */
+const SIGNED_OUT_RANK = 0.9;
+
+const RowSchema = z.looseObject({
+  id: z.string().regex(/^A[1-9][0-9]*$/u),
+  raiser: z.string().optional(),
+  at: z.string(),
+});
+const WholeSchema = z.looseObject({
+  title: z.string(),
+  why: z.string(),
+  raiseKey: z.string().optional(),
+  state: z.string(),
+  version: z.number(),
+});
+
+/** The listed rows this plugin raised; a row this build cannot read is skipped, never fatal. */
+export function gitAccountRows(page: unknown): readonly { readonly id: string; readonly at: string }[] {
+  const rows = z.looseObject({ rows: z.array(z.unknown()) }).parse(page).rows;
+  return rows.flatMap(each => {
+    const row = RowSchema.safeParse(each);
+    return row.success && row.data.raiser === GIT_ACCOUNTS_RAISER ? [{ id: row.data.id, at: row.data.at }] : [];
+  });
+}
+
+/** The card one signed-out account draws: the daemon's title and first line, and where the sign-in is done. */
+export function SignedOutRequestCard({
+  title,
+  why,
+  onOpen,
+}: {
+  readonly title: string;
+  readonly why: string;
+  readonly onOpen: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-git-signed-out-request="">
+      <p className="m-0 min-w-0 break-words text-ui" data-git-signed-out-title="">
+        {title}
+      </p>
+      <p className="m-0 min-w-0 break-words text-cell text-muted" data-git-signed-out-why="">
+        {why}
+      </p>
+      <Button data-git-signed-out-open="" onClick={onOpen} type="button">
+        Open GitHub sign-in
+      </Button>
+    </div>
+  );
+}
+
+type KindClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
+
+/** The kind over one machine's client. `open` goes to Settings › GitHub, where the account is signed in again. */
+export function gitSignedOutKind(client: KindClient, open: () => void): RequestKind {
+  return {
+    list: async () => {
+      let page: unknown;
+      try {
+        page = await client.call(ASK_LIST_ROUTE, { query: SIGN_IN_LIST_QUERY, quiet: true });
+      } catch {
+        return [];
+      }
+      const read = await Promise.allSettled(
+        gitAccountRows(page).map(async row => ({
+          row,
+          whole: WholeSchema.parse(await client.call(ASK_ONE_ROUTE, { params: { ask: row.id }, quiet: true })),
+        })),
+      );
+      return read.flatMap((each): RequestCard[] => {
+        if (each.status !== 'fulfilled') return [];
+        const { row, whole } = each.value;
+        if (whole.state !== 'open' || whole.raiseKey?.startsWith(SIGNED_OUT_KEY_PREFIX) !== true) return [];
+        return [
+          {
+            key: row.id,
+            ask: row.id,
+            pending: true,
+            raisedAsNotice: true,
+            rank: SIGNED_OUT_RANK,
+            raisedAt: row.at,
+            version: String(whole.version),
+            title: whole.title,
+            render: hooks => (
+              <SignedOutRequestCard
+                onOpen={() => {
+                  open();
+                  hooks.onDone();
+                }}
+                title={whole.title}
+                why={whole.why}
+              />
+            ),
+          },
+        ];
+      });
+    },
+    subscribe: changed => client.subscribe?.(AsksChangedV2, changed) ?? (() => undefined),
+  };
+}
+
+/** Mounted once per paired machine (`shell.background`): gives that machine's signed-out accounts to the window. Draws nothing. */
+export function GitSignedOutRequestSource({ daemon, client }: BackgroundViewProps) {
+  const router = useOptionalRouter();
+  const kind = useMemo(
+    () => gitSignedOutKind(client, () => router?.navigate(daemonSettingsHref(daemon, 'git-accounts', 'accounts'))),
+    [client, daemon, router],
+  );
+  useRegisterRequestKind(daemon, 'git-accounts.signed-out', kind);
+  return null;
+}

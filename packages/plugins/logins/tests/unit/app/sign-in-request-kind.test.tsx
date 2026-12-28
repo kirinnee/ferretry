@@ -1,0 +1,114 @@
+/**
+ * An ended login in the Requests window: Logins' kind draws an ended login only while a ferret waits for it (the daemon raises a quiet one
+ * below the blocking urgency), and the "sign-ins end soon" request (no key); every card is the daemon's words and ONE button that opens
+ * Settings › Logins, at the login when the key names it, and never a field to type into.
+ */
+import { describe, expect, it } from 'bun:test';
+import type { RequestCard } from '@ferretry/app';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReactElement } from 'react';
+import {
+  loginCardOf,
+  loginRows,
+  loginSignInKind,
+} from '../../../app/features/sign-in-request/sign-in-request-kind.tsx';
+import { ENDED_BLOCKING_URGENCY, ENDED_QUIET_URGENCY } from '../../../contract/ended-urgency.ts';
+
+const AT = '2026-12-28T20:00:00.000Z';
+const ENDED = 'logins.login-ended:claude-4:3';
+
+const whole = (over: Record<string, unknown> = {}) => ({
+  title: 'claude-4 needs signing in again',
+  why: 'Sign it in again in Settings › Logins. 2 ferrets are waiting for it.',
+  raiseKey: ENDED,
+  state: 'open',
+  version: 2,
+  ...over,
+});
+
+const client = (rows: readonly object[], wholes: Record<string, object>, down = false) => ({
+  call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
+    if (route === 'GET /v1/agenda/asks') {
+      if (down) throw new Error('plugin paused');
+      return { rows };
+    }
+    const found = wholes[init?.params?.ask ?? ''];
+    if (found === undefined) throw new Error('not found');
+    return found;
+  },
+});
+
+const row = (id: string, urgency: number, over: Record<string, unknown> = {}) => ({
+  id,
+  raiser: 'logins',
+  urgency,
+  at: AT,
+  ...over,
+});
+
+const cards = async (c: ReturnType<typeof client>, open: (login: string | undefined) => void = () => undefined) =>
+  await loginSignInKind(c, open).list();
+
+describe('login Requests in the window', () => {
+  it('an ended login that blocks a ferret is a card; one nobody waits for is quiet and draws none', async () => {
+    const list = await cards(
+      client([row('A1', ENDED_BLOCKING_URGENCY), row('A2', ENDED_QUIET_URGENCY)], {
+        A1: whole(),
+        A2: whole({ raiseKey: 'logins.login-ended:codex-2:1', title: 'codex-2 needs signing in again' }),
+      }),
+    );
+    expect(list.map(card => card.ask)).toEqual(['A1']);
+    expect(list[0]).toMatchObject({ pending: true, raisedAsNotice: true, title: 'claude-4 needs signing in again' });
+  });
+
+  it('the sign-ins-end-soon request (no key) is a card whatever its urgency; reminders and other raisers are none', async () => {
+    const list = await cards(
+      client([row('A1', 3), row('A2', 2), row('A3', 3, { raiser: 'accounts' })], {
+        A1: whole({ title: 'Sign-ins end soon', raiseKey: undefined }),
+        A2: whole({ raiseKey: 'logins.reminder.token:claude-4:1' }),
+        A3: whole({ raiseKey: undefined }),
+      }),
+    );
+    expect(list.map(card => card.ask)).toEqual(['A1']);
+    expect(list[0]?.raisedAsNotice).toBeUndefined();
+  });
+
+  it('reads the login out of the key (the last colon splits it) and the quiet rule out of the urgency', () => {
+    expect(loginCardOf({ urgency: 2 }, 'logins.login-ended:claude-4:3')).toEqual({ kind: 'ended', login: 'claude-4' });
+    expect(loginCardOf({ urgency: 1 }, 'logins.login-ended:claude-4:3')).toBeUndefined();
+    expect(loginCardOf({ urgency: 3 }, 'logins.login-ended::3')).toBeUndefined();
+    expect(loginCardOf({ urgency: 1 }, undefined)).toEqual({ kind: 'soon' });
+  });
+
+  it('skips a row it cannot read', () => {
+    expect(loginRows({ rows: [row('A1', 2), { nonsense: 1 }, row('A2', 2, { raiser: 'mcp' })] })).toHaveLength(1);
+  });
+
+  it('draws the daemon words and one button, and nothing to type', async () => {
+    const [card] = await cards(client([row('A1', 2)], { A1: whole() }));
+    const html = renderToStaticMarkup(card?.render({ onDone: () => undefined, onRefresh: () => undefined }) as never);
+    expect(html).toContain('claude-4 needs signing in again');
+    expect(html).toContain('2 ferrets are waiting');
+    expect(html.match(/<button/gu)).toHaveLength(1);
+    expect(html).not.toMatch(/<(input|textarea|select)/u);
+  });
+
+  it('the button opens the login named by the key, the soon request opens the list, and each leaves the card', async () => {
+    const calls: (string | undefined)[] = [];
+    const list: readonly RequestCard[] = await cards(
+      client([row('A1', 2), row('A2', 3)], { A1: whole(), A2: whole({ raiseKey: undefined }) }),
+      login => calls.push(login),
+    );
+    for (const card of list) {
+      const element = card.render({ onDone: () => calls.push('done'), onRefresh: () => undefined }) as ReactElement<{
+        onOpen: () => void;
+      }>;
+      element.props.onOpen();
+    }
+    expect(calls).toEqual(['claude-4', 'done', undefined, 'done']);
+  });
+
+  it('lists nothing when Agenda is off', async () => {
+    expect(await cards(client([], {}, true))).toEqual([]);
+  });
+});
