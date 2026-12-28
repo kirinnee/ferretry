@@ -177,7 +177,7 @@ opencode: # what OpenCode is given
   environment and its Claude, Codex and Copilot halves, and the base of its Codex provider (inside the Codex half, or at the top of a
   login made for Codex alone) — is absent or the same whole origin (scheme, host and port; case and a trailing slash do not count) as the
   maker's own, each asked by itself, one pure function (`standsAtPresetAddress`); an address that cannot be read is another address. The
-  makers and their own hosts are one table beside it (`MAKER_ADDRESS`), and a test walks the presets so none is left out. A login of no
+  makers and their own hosts are one table beside it (`contract/maker-hosts.ts`), and a test walks the presets so none is left out. A login of no
   preset, or of a gateway preset, is not in it and is handed what it always was. The
   launch, the model list, the environment and the key rule read one answer (`opencodeKeyAnswer`: key / no key / other address), and a
   launch on another address says "OpenCode uses ‹maker›'s own address, this login uses another one. To use OpenCode anyway, give its part
@@ -189,7 +189,10 @@ opencode: # what OpenCode is given
   the Claude, Codex or Copilot half nobody typed an address for _rests_ (`restingHalves`, `contract/resting-halves.ts`): the file is not
   changed, the half is not started and no wrapper is made with its key, and the start, the login's page and `fy login` say "Codex uses
   ‹maker›'s own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own." A key of
-  its own is a secret no other tool of the login names. A half with no address written is judged at the address its tool then uses.
+  its own is a secret no other tool of the login sends. A half with no address written is judged at the address its tool then uses. An address counts by its
+  name: at a maker only one that begins with a tool's word (`ANTHROPIC_`, `OPENAI_`, `COPILOT_`) or the maker's own (`DEEPSEEK_`) does, so
+  a `DATABASE_URL` or a `JIRA_BASE_URL` beside the key, for the commands a ferret runs, changes nothing; the Test and the quota ask the
+  same function (`holdsAddress`).
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.

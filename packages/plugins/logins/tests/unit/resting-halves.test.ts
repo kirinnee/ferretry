@@ -153,10 +153,74 @@ describe('which half rests', () => {
     expect(resting(codexWith('${secret:MY_OWN_KEY}'))).toEqual([]);
     expect(resting(codexWith('${secret:MY_OWN_KEY}${secret:DEEPSEEK_API_KEY}'))).toEqual(['codex']);
     expect(resting(codexWith(''))).toEqual([]);
-    // A key on top belongs to every tool.
-    expect(resting({ ...codexWith('${secret:MY_OWN_KEY}'), env: { OTHER: '${secret:MY_OWN_KEY}' } })).toEqual([
-      'codex',
-    ]);
+    // A token on top for the commands a ferret runs is no tool's key: the way out stays open.
+    const top = { GITHUB_TOKEN: '${secret:GITHUB_TOKEN}', DATABASE_URL: '${secret:DATABASE_URL}' };
+    expect(resting({ ...codexWith('${secret:MY_OWN_KEY}'), env: top })).toEqual([]);
+    expect(resting({ ...codexWith('${secret:DEEPSEEK_API_KEY}'), env: top })).toEqual(['codex']);
+    // The key two tools share, which never went to the third one's address, is no reason either.
+    const zai = made('zai-glm');
+    const third = {
+      env: {
+        ...zai.copilot.env,
+        COPILOT_PROVIDER_BASE_URL: GATEWAY,
+        COPILOT_PROVIDER_API_KEY: '${secret:MY_OWN_KEY}',
+      },
+    };
+    expect(resting({ ...made('deepseek'), copilot: third })).toEqual([]);
+  });
+
+  test('only a name a tool or the maker reads is an address of the login', () => {
+    for (const id of [...TWO, 'zai-glm']) {
+      for (const [name, value] of [
+        ['DATABASE_URL', 'postgres://db.example.com/app'],
+        ['DATABASE_URL', '${secret:DATABASE_URL}'],
+        ['JIRA_BASE_URL', 'https://jira.example.com'],
+        ['JIRA_BASE_URL', '${secret:JIRA}'],
+        ['GITHUB_API_BASE', 'https://github.example.com/api'],
+        ['SENTRY_URL', 'https://sentry.example.com'],
+      ] as const) {
+        const file = made(id);
+        expect(resting({ ...file, env: { [name]: value } }), `${id} ${name} on top`).toEqual([]);
+        const inHalf = { ...file, claude: { env: { ...file.claude.env, [name]: value } } };
+        expect(resting(inHalf), `${id} ${name} in the half`).toEqual([]);
+      }
+    }
+    // The maker's own name on top speaks for every tool that shares the key, never for a key of its own.
+    const own = { ...made('deepseek'), env: { DEEPSEEK_BASE_URL: GATEWAY } };
+    expect(resting(own)).toEqual(['claude', 'codex']);
+    expect(resting({ ...own, codex: { ...own.codex, env: { DEEPSEEK_API_KEY: '${secret:MY_OWN_KEY}' } } })).toEqual([]);
+  });
+
+  test('Codex with a provider’s address reads no other one', () => {
+    const file = made('deepseek');
+    const typed = { ...file, codex: { ...file.codex, env: { ...file.codex.env, OPENAI_BASE_URL: GATEWAY } } };
+    expect(resting(typed)).toEqual([]);
+    expect(resting({ ...file, env: { OPENAI_BASE_URL: GATEWAY } })).toEqual([]);
+    expect(resting(codexAt(typed, GATEWAY))).toEqual(['claude']);
+  });
+
+  test('Claude Code with a cloud’s switch goes to that cloud, not to its default', () => {
+    const key = '${secret:AWS_BEARER_TOKEN_BEDROCK}';
+    const bedrock = {
+      preset: 'amazon-bedrock-api-key',
+      env: { AWS_BEARER_TOKEN_BEDROCK: key },
+      claude: { env: { CLAUDE_CODE_USE_BEDROCK: '1' } },
+      codex: {
+        env: { OPENAI_API_KEY: key },
+        codexProvider: { id: 'x', baseUrl: 'https://bedrock-runtime.us-west-2.amazonaws.com/v1' },
+      },
+    };
+    expect(resting(bedrock)).toEqual([]);
+    // An empty switch is off: Claude Code would ask Anthropic.
+    expect(resting({ ...bedrock, claude: { env: { CLAUDE_CODE_USE_BEDROCK: '' } } })).toEqual(['claude']);
+    const gateway = { ANTHROPIC_BEDROCK_BASE_URL: GATEWAY, CLAUDE_CODE_USE_BEDROCK: '1' };
+    expect(
+      resting({
+        ...bedrock,
+        codex: { env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: bedrock.codex.codexProvider.baseUrl } },
+        claude: { env: gateway },
+      }),
+    ).toEqual(['codex']);
   });
 
   test('a login of no preset, or of a preset that is no maker, is as before', () => {
@@ -193,7 +257,15 @@ describe('what a half that rests is given', () => {
     expect(templateOf({ ...moved, env: { SHARED_API_KEY: '${secret:DEEPSEEK_API_KEY}' } })).toMatchObject({
       codex: { env: { DEEPSEEK_API_KEY: '', SHARED_API_KEY: '' } },
     });
-    expect(templateOf(claudeAt(made('zai-glm'), GATEWAY))).not.toHaveProperty('copilot');
+    // The variables of other programs stay as they are; a tool half that does not start is not in it.
+    const command = { DATABASE_URL: '${secret:DATABASE_URL}' };
+    expect(templateOf({ ...moved, env: command })).toMatchObject({
+      env: command,
+      codex: { env: { DEEPSEEK_API_KEY: '' } },
+    });
+    const zai = templateOf(claudeAt(made('zai-glm'), GATEWAY));
+    expect(zai).not.toHaveProperty('copilot');
+    expect(zai).not.toHaveProperty('opencode');
     // Nothing rests: the very same login.
     const own = made('deepseek');
     expect(withRestingKeysTakenOut(own)).toBe(own);

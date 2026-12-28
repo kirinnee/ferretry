@@ -2,12 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import {
   hostOfAddress,
   keyMayGoTo,
-  loginAddressHosts,
   makerHostsOf,
   plainValuesOf,
   sameDomain,
   standsAtMaker,
 } from '../../../contract/maker-address.ts';
+import { loginAddressHosts } from '../../../contract/maker-hosts.ts';
 import type { LoginEnvironmentVariable } from '../../../contract/index.ts';
 
 const plain = (name: string, value: string): LoginEnvironmentVariable => ({ name, kind: 'plain', value });

@@ -54,6 +54,19 @@ describe('the traps: a wrong "no" is as bad as a wrong "yes"', () => {
     expect(hostOf(asked('deepseek', { ANTHROPIC_AUTH_TOKEN: KEY }, 'https://api.deepseek.com/'))).toBeDefined();
     expect(hostOf(asked('deepseek', { ANTHROPIC_AUTH_TOKEN: KEY }, 'https://gateway.example.com/v1'))).toBeUndefined();
   });
+  it('an address of another program is none of the login’s: the quota is read as without it', () => {
+    for (const other of [
+      { DATABASE_URL: 'postgres://db.example.com/app' },
+      { DATABASE_URL: '${secret:DATABASE_URL}' },
+      { JIRA_BASE_URL: 'https://jira.example.com' },
+    ])
+      for (const [id, own] of Object.entries(OWN).filter(([maker]) => maker !== 'vercel-ai-gateway')) {
+        const env = { ANTHROPIC_BASE_URL: own, [preset(id).keyVariable ?? 'ANTHROPIC_AUTH_TOKEN']: KEY };
+        expect(hostOf(asked(id, { ...env, ...other })), id).toBe(hostOf(asked(id, env)) as string);
+      }
+    const env = { ANTHROPIC_AUTH_TOKEN: KEY, DEEPSEEK_BASE_URL: OTHER };
+    expect(hostOf(asked('deepseek', env))).toBeUndefined();
+  });
   it('an address that is a secret reference cannot be read: it is another address', () => {
     expect(
       hostOf(asked('deepseek', { ANTHROPIC_BASE_URL: '${secret:WHERE}', ANTHROPIC_AUTH_TOKEN: KEY })),
