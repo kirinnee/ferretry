@@ -94,6 +94,21 @@ describe('devicePreference', () => {
   });
 });
 
+describe('devicePreference.subscribe', () => {
+  it('should call a listener that is not a component when this tab writes, and stop when told to', () => {
+    const preference = devicePreference(KEY, VALUES, 'a');
+    let heard = 0;
+    const stop = preference.subscribe(() => {
+      heard += 1;
+    });
+    preference.write('b');
+    expect(heard).toBe(1);
+    stop();
+    preference.write('a');
+    expect(heard).toBe(1);
+  });
+});
+
 describe('devicePreference.use', () => {
   function Probe({ preference, seen }: { preference: ReturnType<typeof devicePreference<'a' | 'b'>>; seen: string[] }) {
     seen.push(preference.use());
