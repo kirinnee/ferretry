@@ -46,6 +46,20 @@ const FILE_LINES = 5;
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
+/** A long path cut in the MIDDLE, so the file's own name stays at its end. */
+function middle(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const head = Math.max(1, Math.floor((room - 1) / 3));
+  return `${text.slice(0, head)}…${text.slice(-(room - 1 - head))}`;
+}
+
+/** A tab's name for file number `n`: unique by its number (two files may begin alike), the file's own name kept, at most 40 characters. */
+function fileTab(n: number, name: string, tail: string): string {
+  const front = `${String(n)}. `;
+  const back = `, ${tail}`;
+  return `${front}${middle(name, 40 - front.length - back.length)}${back}`;
+}
+
 /** The cluster's address and the namespace, each whole. */
 function whereWords(target: string | undefined, cluster?: string): string {
   if (target === undefined && cluster !== undefined)
@@ -67,7 +81,7 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
   ];
   const tabs: { name: string; body: string }[] = [{ name: 'Exact command', body: block(command) }];
   const fileLines: string[] = [];
-  for (const file of facts.files.slice(0, FILE_LINES)) {
+  for (const [index, file] of facts.files.slice(0, FILE_LINES).entries()) {
     if (!file.bound || file.text === undefined) {
       fileLines.push(
         `- ${code(clip(file.name, 60))}: ${file.secret === true ? 'it holds a Secret, so its content is not shown' : 'its content is not shown (a folder, an address, or too large)'}. This yes is for once only.`,
@@ -79,7 +93,7 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
         `- ${code(clip(file.name, 60))}: it holds a Secret: only its names are shown, every value and note is hidden. A yes counts for the whole real file.`,
       );
       if (tabs.length <= FILE_TABS)
-        tabs.push({ name: clip(`What is shown of ${file.name}`, 40), body: block(file.text) });
+        tabs.push({ name: fileTab(index + 1, file.name, 'names only'), body: block(file.text) });
       continue;
     }
     const split = file.text.split('\n');
@@ -87,7 +101,7 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
     const all = split.length > 1 && split[split.length - 1] === '' ? split.slice(0, -1) : split;
     const bytes = new TextEncoder().encode(file.text).length;
     // ONE name for the line that names the tab and for the tab itself (a long file name is cut once, the same way).
-    const tabName = clip(`Show all ${all.length} lines of ${file.name}`, 40);
+    const tabName = fileTab(index + 1, file.name, `${all.length} lines`);
     fileLines.push(
       `- ${code(clip(file.name, 60))}: ${all.length} lines, ${bytes} bytes, whole under the tab “${tabName}”. A yes counts for this content only.`,
     );

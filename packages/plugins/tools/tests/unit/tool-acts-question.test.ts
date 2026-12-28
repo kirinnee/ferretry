@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import type { OwnerAnswer, OwnerQuestion, OwnerQuestions } from '@ferretry/core-asks/contract/v2';
+import {
+  type OwnerAnswer,
+  type OwnerQuestion,
+  type OwnerQuestions,
+  RaiseInputSchema,
+} from '@ferretry/core-asks/contract/v2';
 import { longerChoices } from '../../contract/tool-acts/choices.ts';
 import { raiseOf } from '../../contract/tool-acts/question-text.ts';
 import { ToolAsk } from '../../daemon/lib/tool-acts/ask.ts';
@@ -50,7 +55,7 @@ describe('the words of the question', () => {
         ],
       }),
     );
-    expect(raise.tabs?.map(tab => tab.name)).toEqual(['Exact command', 'Show all 3 lines of a.yaml']);
+    expect(raise.tabs?.map(tab => tab.name)).toEqual(['Exact command', '1. a.yaml, 3 lines']);
     expect(raise.tabs?.[1]?.body).toContain('three');
     expect(raise.why).toContain('3 lines');
     expect(raise.why).toContain('its content is not shown');
@@ -69,7 +74,7 @@ describe('the words of the question', () => {
     expect(raise.why).not.toContain('e15da84c');
     expect(raise.why).toContain('Allowing this lets the ferret change something.');
     expect(raise.why).toContain('2 lines');
-    expect(raise.tabs?.map(tab => tab.name)).toContain('Show all 2 lines of a.yaml');
+    expect(raise.tabs?.map(tab => tab.name)).toContain('1. a.yaml, 2 lines');
   });
 
   test('five files and the command are six tabs: every file line that names a tab has that tab, by its exact name', () => {
@@ -84,6 +89,35 @@ describe('the words of the question', () => {
     const named = [...raise.why.matchAll(/under the tab “([^”]+)”/gu)].map(match => match[1]);
     expect(named).toHaveLength(5);
     for (const name of named) expect(names).toContain(name);
+  });
+
+  test('files that begin alike get tabs of their own: two, five, the same file twice and two with a Secret all pass the real raise schema', () => {
+    const folder = 'deploy/production/a-very-long-folder-name-for-the-rows';
+    const yaml = (name: string, over: { readonly secret?: boolean } = {}) => ({
+      name: `${folder}/${name}`,
+      bound: true,
+      text: Array.from({ length: 30 }, (_, line) => `line-${String(line)}`).join('\n'),
+      ...over,
+    });
+    const cases = [
+      [yaml('api.yaml'), yaml('web.yaml')],
+      ['a', 'b', 'c', 'd', 'e'].map(letter => yaml(`${letter}.yaml`)),
+      [yaml('api.yaml'), yaml('api.yaml')],
+      [yaml('api.yaml', { secret: true }), yaml('web.yaml', { secret: true })],
+    ];
+    for (const files of cases) {
+      const raise = raiseOf(facts({ longer: undefined, files }));
+      const names = (raise.tabs ?? []).map(tab => tab.name);
+      expect(new Set(names).size).toBe(names.length);
+      expect(names.every(name => name.length <= 40)).toBe(true);
+      expect(RaiseInputSchema.safeParse(raise).success).toBe(true);
+      for (const [at, file] of files.entries()) {
+        // The file's own name stays at the end of its tab, whatever is cut from the middle of the path.
+        expect(names[at + 1]?.startsWith(`${String(at + 1)}. `)).toBe(true);
+        expect(names[at + 1]).toContain(file.name.slice(-12));
+      }
+      for (const named of raise.why.matchAll(/under the tab “([^”]+)”/gu)) expect(names).toContain(named[1]);
+    }
   });
 
   test('where it acts could not be read: the question says so', () => {
