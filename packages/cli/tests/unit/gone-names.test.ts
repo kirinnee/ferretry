@@ -14,6 +14,11 @@ const table = buildVerbTable(registry);
 const TYPED: readonly (readonly [readonly string[], string])[] = [
   [['card', 'show', 'F12'], 'fy task show F12'],
   [['card', 'note', 'F12', "it's done; next: the door"], `fy task note F12 'it'\\''s done; next: the door'`],
+  [['card', 'ls'], 'fy board'],
+  [['card', 'ls', '--mine'], 'fy board --mine'],
+  [['--as-owner', 'card', 'ls'], 'fy board'],
+  [['card'], 'fy task --help'],
+  [['card', 'frobnicate', 'F12'], 'fy task --help'],
   [['card', 'create', '--title', 'Mend the gate'], "fy task new --title 'Mend the gate'"],
   [['task', 'create', '--kind', 'chore'], 'fy task new --kind chore'],
   [['daemon', 'update', '--check', '--json'], 'fy update --check --json'],
@@ -30,8 +35,13 @@ const TYPED: readonly (readonly [readonly string[], string])[] = [
   [['credentials'], 'fy login ls'],
   [['logins', '--json'], 'fy login ls --json'],
   [['credential', 'signin', 'work'], 'fy login signin work'],
+  [['credential', 'remove', 'work'], 'fy login rm work'],
+  [['credential', 'show', 'work'], 'fy login ls'],
+  [['credential'], 'fy login ls'],
   [['fleet', 'recommend', 'mend the gate'], "fy recommend 'mend the gate'"],
   [['fleet', 'health'], 'fy runtime ls'],
+  [['harness', 'status', 'codex'], 'fy harness codex status'],
+  [['harness', 'status', 'claude-code', '--json'], 'fy harness claude-code status --json'],
   [['harness', 'status', '--json'], 'fy harness claude-code status --json'],
   [['harness', 'update', 'claude', '--to', 'verified'], 'fy harness claude-code update --to verified'],
   [['harness', 'update', 'codex'], 'fy harness codex update'],
@@ -60,16 +70,43 @@ describe('a verb that got another name', () => {
       should(transport.sent).be.empty();
     });
 
-  it('should name, for each of them, a verb this program has', () => {
-    for (const { words } of GONE_NAMES) {
-      const said = goneWord('fy', words) ?? '';
-      const line = said.slice(said.indexOf('Type: fy ') + 'Type: fy '.length);
-      const named = line.split(' ');
-      const found = resolveVerb(table, named);
-      should(line).not.match(/[<>|&;$`]/u);
-      should([words.join(' '), found.kind === 'unknown' ? found.kind : 'a verb']).eql([words.join(' '), 'a verb']);
-    }
-    should(GONE_NAMES.length).be.aboveOrEqual(16);
+  /** Whether the command an old line is answered with runs as it stands, to its LAST word: no second refusal. */
+  const runs = (typed: readonly string[]): boolean => {
+    const said = goneWord('fy', typed) ?? '';
+    const line = said.slice(said.indexOf('Type: fy ') + 'Type: fy '.length);
+    should(line).not.match(/[<>|&;$`]/u);
+    const found = resolveVerb(table, line.replace(/ --help$/u, '').split(' '));
+    // A family alone (`fy task`) runs nothing: only its help does.
+    if (line.endsWith(' --help')) return found.kind === 'subverb' && found.word === undefined;
+    return (
+      found.kind === 'verb' && ((found.entry.args ?? []).length > 0 || found.rest.every(word => word.startsWith('-')))
+    );
+  };
+  const refusedTwice = (lines: readonly (readonly string[])[]): readonly string[] =>
+    lines.filter(line => !runs(line)).map(line => line.join(' '));
+
+  it('should name, for each of them, a command this program runs', () => {
+    should(refusedTwice(GONE_NAMES.map(({ words }) => words))).eql([]);
+    should(GONE_NAMES.length).be.aboveOrEqual(50);
+  });
+
+  it('should name a command it runs also with the words that stood under the old name, and with any other word', () => {
+    // Every word that stands second in a verb today, and some that never did.
+    const second = [
+      ...new Set(table.entries.flatMap(entry => entry.words.slice(1, 2))),
+      'ls',
+      'show',
+      'resolve',
+      'F12',
+    ];
+    should(second.length).be.above(150);
+    should(refusedTwice(['card', 'credential', 'fleet'].flatMap(name => second.map(word => [name, word])))).eql([]);
+    const lines = [
+      ...['status', 'approve K7Q-2MF', 'deny K7Q-2MF', 'revoke cg_abcdefghij'].map(words => `connector ${words}`),
+      ...['on', 'off', 'status'].map(word => `daemon tunnel ${word}`),
+      ...['claude', 'claude-code', 'codex'].flatMap(name => [`harness status ${name}`, `harness update ${name}`]),
+    ];
+    should(refusedTwice(lines.map(line => line.split(' ')))).eql([]);
   });
 
   it('should take none of them as a verb, nor list one in the help', async () => {
