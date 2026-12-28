@@ -593,26 +593,6 @@
     ]
   },
   {
-    "id": "google-gemini",
-    "label": "Google Gemini (AI Studio)"
-  },
-  {
-    "id": "github-copilot",
-    "label": "GitHub Copilot"
-  },
-  {
-    "id": "kiro",
-    "label": "Kiro"
-  },
-  {
-    "id": "xai",
-    "label": "xAI"
-  },
-  {
-    "id": "mistral",
-    "label": "Mistral"
-  },
-  {
     "id": "baseten",
     "label": "Baseten",
     "claude": [
@@ -953,5 +933,25 @@
         "context": 1048575
       }
     ]
+  },
+  {
+    "id": "google-gemini",
+    "label": "Google Gemini (AI Studio)"
+  },
+  {
+    "id": "github-copilot",
+    "label": "GitHub Copilot"
+  },
+  {
+    "id": "kiro",
+    "label": "Kiro"
+  },
+  {
+    "id": "xai",
+    "label": "xAI"
+  },
+  {
+    "id": "mistral",
+    "label": "Mistral"
   }
 ]
