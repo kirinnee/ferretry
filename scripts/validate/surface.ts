@@ -174,10 +174,7 @@ export const printsLine = (printed: string, now: string): boolean => {
     .trim()
     .replace(/^fy\s+/u, '')
     .split(/\s+/u)
-    .filter(
-      word =>
-        word !== '' && !word.startsWith('<') && !word.startsWith('[') && !word.includes('<<') && !word.includes('|'),
-    )
+    .filter(word => word !== '' && !word.includes('<') && !word.includes('[') && !word.includes('|'))
     .every(word => seen.has(word.replace(/^['"`(]+|['"`),.;:]+$/gu, '')));
 };
 
@@ -229,7 +226,8 @@ export const judge = (
       .split(/\s+/u)
       .filter(word => !word.startsWith('<') && !word.startsWith('[') && !word.startsWith('-'));
     const resolved = resolveVerb(table, words);
-    if (resolved.kind !== 'verb')
+    const group = resolved.kind === 'subverb' && resolved.parent.words.join(' ') === words.join(' ');
+    if (resolved.kind !== 'verb' && !group)
       found.push(
         `${row.kind} "${row.id}": the new command "${row.now}" is not a command of this program (a ferret told to type it would fail)`,
       );

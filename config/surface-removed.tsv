@@ -3,3 +3,56 @@
 # or "nothing: <one sentence why>" when something goes with nothing in its place. The sentence must stand in the program (not a test, not a doc),
 # and every removed verb and flag is typed through the real parser of fy: it must end not 0 and print it (scripts/validate/surface.test.ts).
 kind	id	now
+flag	agenda add --ask	fy agenda add --file -
+flag	agenda add --blocking	fy agenda add --file -
+flag	agenda add --body-file	fy agenda add --file -
+flag	agenda add --by	fy agenda add --file -
+flag	agenda add --context	fy agenda add --file -
+flag	agenda add --decided	fy agenda add --file -
+flag	agenda add --field	fy agenda add --file -
+flag	agenda add --impact	fy agenda add --file -
+flag	agenda add --json-file	fy agenda add --file -
+flag	agenda add --kind	fy agenda add --file -
+flag	agenda add --link	fy agenda add --file -
+flag	agenda add --offer-close	fy agenda add --file -
+flag	agenda add --option	fy agenda add --file -
+flag	agenda add --premise	fy agenda add --file -
+flag	agenda add --question	fy agenda add --file -
+flag	agenda add --recommend	fy agenda add --file -
+flag	agenda add --resolve	fy agenda add --file -
+flag	agenda add --session	fy agenda add --file -
+flag	agenda add --stage	fy agenda add --file -
+flag	agenda add --step	fy agenda add --file -
+flag	agenda add --still-open	fy agenda add --file -
+flag	agenda add --tab-file	fy agenda add --file -
+flag	agenda add --task	fy agenda add --file -
+flag	agenda add --term	fy agenda add --file -
+flag	agenda add --title	fy agenda add --file -
+flag	agenda add --todo	fy agenda add --file -
+flag	agenda add --where-file	fy agenda add --file -
+flag	agenda add --why	fy agenda add --file -
+flag	agenda add -c	fy agenda add --file -
+flag	agenda add -k	fy agenda add --file -
+flag	agenda add -l	fy agenda add --file -
+flag	agenda add -o	fy agenda add --file -
+flag	agenda add -q	fy agenda add --file -
+flag	agenda add -r	fy agenda add --file -
+flag	agenda add -s	fy agenda add --file -
+flag	agenda add -t	fy agenda add --file -
+flag	agenda add -w	fy agenda add --file -
+flag	round start --fixer	fy round start <task> --folder <path> --builder <runtime> --reviewer <runtime>
+flag	round start --verifier	fy round start <task> --folder <path> --builder <runtime> --reviewer <runtime>
+flag	task triage --loop	fy task triage <task>
+flag	task triage --loop-said	fy task triage <task>
+flag	task triage --loop-why	fy task triage <task>
+verb	card	fy task
+verb	connector	fy mcp-server
+verb	connector approve	fy mcp-server approve
+verb	connector deny	fy mcp-server deny
+verb	connector revoke	fy mcp-server revoke
+verb	connector status	fy mcp-server status
+verb	daemon import	fy runtime link
+verb	daemon tunnel	fy tunnel
+verb	daemon update	fy update
+verb	round design	fy task note <task> '<opinion>'
+verb	task loop	fy task show <task>

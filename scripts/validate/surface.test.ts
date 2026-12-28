@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { registry } from '../../packages/cli/src/generated/commands.ts';
 import { runFy } from '../../packages/cli/src/lib/run.ts';
-import { type VerbTable, verbWords } from '../../packages/cli/src/lib/verbs.ts';
+import type { VerbTable } from '../../packages/cli/src/lib/verbs.ts';
 import { fakeWorld } from '../../packages/cli/tests/unit/fakes.ts';
 import {
   type Removed,
@@ -249,13 +249,37 @@ describe('a verb that goes takes its flags along, and a refusal built from what 
   });
 });
 
+/**
+ * What a person who still knows the old word types: the old words, a task where the new command wants one, every flag the new command
+ * names with a value, and (for a flag row) the gone flag with a value. A refusal is built from what was typed, so only these words can come back.
+ */
+const typedFor = (row: Removed, words: readonly string[]): readonly string[] => {
+  const tokens = row.now
+    .trim()
+    .replace(/^fy\s+/u, '')
+    .split(/\s+/u);
+  const placeholder = (token: string): boolean => token.includes('<') || token.includes('[');
+  const flags: string[] = [];
+  let positionals = 0;
+  tokens.forEach((token, index) => {
+    if (token.startsWith('-')) {
+      const value = tokens[index + 1];
+      flags.push(token, value === undefined || value.startsWith('-') || placeholder(value) ? 'x' : value);
+    } else if (placeholder(token) && !(tokens[index - 1] ?? '').startsWith('-')) positionals += 1;
+  });
+  const old = row.kind === 'verb' ? words : words.slice(0, -1);
+  const gone = row.kind === 'verb' ? [] : [words.at(-1) ?? '', 'x'];
+  const given = Array.from({ length: positionals }, (_, index) => (index === 0 ? 'F12' : 'x'));
+  return [...old, ...given, ...flags, ...gone];
+};
+
 describe('the refusal itself: every removed verb and flag, typed through the real parser of fy', () => {
   test('each ends not 0 and prints what its line says', async () => {
     const failures: string[] = [];
     for (const row of readRemoved(root)) {
       if (row.kind === 'route' || carriedByVerb(readRemoved(root), row)) continue;
       const words = row.id.split(' ');
-      const argv = row.kind === 'verb' ? words : [...words.slice(0, -1), words.at(-1) ?? '', 'x'];
+      const argv = typedFor(row, words);
       const { world, io } = fakeWorld({ registry });
       const code = await runFy(argv, world);
       const said = `${io.stdout()}${io.stderr()}`;
@@ -265,13 +289,6 @@ describe('the refusal itself: every removed verb and flag, typed through the rea
         failures.push(`${row.kind} "${row.id}" is refused but does not print "${sentenceOf(row.now)}"`);
     }
     expect(failures).toEqual([]);
-  });
-
-  test('the parser itself: a renamed verb of today prints its new way and ends not 0 (the shape the row above reads)', async () => {
-    const { world, io } = fakeWorld({ registry });
-    expect(await runFy(['migrate', 'wren'], world)).not.toBe(0);
-    expect(`${io.stdout()}${io.stderr()}`).toContain('ferret move <id>');
-    expect(verbWords('ferret move <id>')).toEqual(['ferret', 'move']);
   });
 });
 
