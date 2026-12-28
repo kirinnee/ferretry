@@ -9,6 +9,9 @@
     [
       {
         "available": true
+        "beside":
+          "leftOut": []
+          "place": "signed-in"
         "defaultModel": "claude-opus-5-5"
         "displayName": "claude-golden"
         "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
@@ -175,8 +178,13 @@
           }
         ]
       "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "claude"
+        "place": "signed-in"
       "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json"
       "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
     }
     {
       "format": "json"

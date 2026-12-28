@@ -25,9 +25,10 @@ import {
   type HooksItem,
   type SettingsItem,
 } from '../../../contract/index.ts';
+import { itemsBeside } from '../../lib/one-pair.ts';
 import { CodexRollouts } from '../../adapters/rollouts.ts';
 import type { HarnessLocation, HarnessProbe, HarnessUpdateSubsystem } from '../../lib/update/index.ts';
-import type { CodexLoginProvider } from '@ferretry/plugin-logins/contract';
+import type { CodexLoginProvider, LoginStanding } from '@ferretry/plugin-logins/contract';
 import type { CodexProtocolThreads } from '../../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../lib/app-server/events.ts';
 import type { CodexView } from '../../lib/app-server/view.ts';
@@ -98,6 +99,14 @@ export interface CodexHarnessOptions {
     runtime: string | undefined,
   ) => Promise<CodexLoginProvider | undefined>;
   /**
+   * Where the launch's login sends its key by itself, read fresh at every launch: what of the profile does not count beside it is left
+   * out of the home and the command line (`lib/one-pair.ts`). Absent: nobody says, and nothing is left out.
+   */
+  readonly loginStanding?: (launch: {
+    readonly login: string | undefined;
+    readonly runtime: string | undefined;
+  }) => Promise<LoginStanding>;
+  /**
    * Whether the owner said yes to Ferretry's own report hooks (`lib/signal-hook.ts`), asked at every launch. Only a yes adds
    * them, together with the trust entry of exactly those four: Codex stops at "Hooks need review" on a hook nobody trusted,
    * before it takes the ferret's task, and hook trust is the owner's to give (docs/harness-dialogs.md). Absent: no yes is
@@ -121,8 +130,8 @@ export interface HarnessContext {
   /** The login each ferret's link was made from, as this daemon placed it (empty after a restart; a stop still clears). */
   readonly linked: Map<string, string | undefined>;
   readonly permissionModeNow: () => HarnessConfig['permissionMode'];
-  /** The settings items (`config/codex/settings/`) the runtime's profile selects, now: what a home written now would merge. */
-  readonly settingsNow: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>;
+  /** The settings items (`config/codex/settings/`) the runtime's profile selects, now, without what does not count beside the login: what a home written now would merge. */
+  readonly settingsNow: (runtime: string | undefined, login?: string) => Promise<ReadonlyMap<string, SettingsItem>>;
   /** Whether the owner's own `~/.codex` history may be read now: asked live, an unreadable setting counts as off. */
   readonly hostHistoryNow: () => boolean;
   /**
@@ -154,12 +163,16 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
   const { kernel, locate, probe, update } = options;
   const linked = new Map<string, string | undefined>();
   const permissionModeNow = (): HarnessConfig['permissionMode'] => options.permissionMode?.() ?? 'skip';
-  const settingsNow = async (runtime: string | undefined): Promise<ReadonlyMap<string, SettingsItem>> => {
+  const settingsNow = async (
+    runtime: string | undefined,
+    login?: string,
+  ): Promise<ReadonlyMap<string, SettingsItem>> => {
     const all =
       (kernel.config?.collection(CODEX_SETTINGS as never) as ReadonlyMap<string, SettingsItem> | undefined) ??
       new Map();
     const { settings } = await options.selected(runtime);
-    return new Map([...all].filter(([name]) => settings.has(name)));
+    const chosen = new Map([...all].filter(([name]) => settings.has(name)));
+    return itemsBeside(chosen, (await options.loginStanding?.({ login, runtime })) ?? { place: 'open' });
   };
   const hooksNow = async (runtime: string | undefined): Promise<readonly (readonly [string, HooksItem])[]> => {
     const all =

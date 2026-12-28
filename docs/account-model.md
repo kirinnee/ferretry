@@ -63,6 +63,30 @@ drives, and every place that picks a login for one CLI offers only logins with a
 fits a Claude-only and a Codex-only profile alike: the runtime runs the CLI the profile is scoped to. See
 [provider-presets.md](provider-presets.md).
 
+### The address belongs to the login
+
+One runtime goes to one place, and the login says which:
+
+- **A signed-in login** (`store: host` or `ferretry`, or a one-year token) goes to its maker. To send it to a gateway, set
+  **Address** on the login's page (`address: https://…` in its file). The sign-in itself is then sent there, so the page says
+  so before Save. Written by anyone but the owner, a new, a changed and a removed address waits for the owner, in a new file too. The free read of what is left, a check and a
+  renewal go to the maker as before. An address is `https` (plain `http` only on this computer), with no name, password, query or
+  `${secret:…}` in it. A login whose variables name an address has none beside them.
+- **A login with an address of its own** (a preset, or a base URL among its variables) goes there.
+- **A login with only a key** goes where the profile says, or to the maker when it says nothing.
+
+What a profile's Settings say about an address or a key is not used beside the first two. The one exception is a profile that
+brings a whole pair, an address AND the key for it, beside a signed-in login: then the login is not sent, only that key is.
+The runtime's page and New ferret name what is not used, by name and never by value. The profile's file is never changed, and
+a line such a runtime's own settings file still holds from before is taken out of it and named on the page. When Ferretry cannot
+prove that it wrote the line, the file goes aside first, as it was: `settings.json.before-<time>` beside it (`config.toml.before-…`
+for Codex), readable by its owner only, never replaced; the page and the daemon's log say where, and it is yours to delete. A line
+nobody can account for beside a login with only a key stays, and is named there too. Claude Code's `--settings` flag brings a whole
+settings document, so beside the first two it is not used at all. A project's own settings are the project's
+([secrets.md](secrets.md)). A ferret takes a changed address when it is started again. A tool a person started in a terminal reads its
+settings while it runs, so it may send to a new address with its next message, and go on to one that was taken away until it is
+started again.
+
 ## Where state lives
 
 The configuration is **one human-editable YAML file per building block** under `<FY_HOME>/config/` —

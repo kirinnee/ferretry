@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, type SettingsItem } from '../../contract/index.ts';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import {
@@ -32,7 +33,7 @@ test('a fresh harness recovers omitted names from the launch record and keeps mi
   const bind = (id?: string) =>
     folder.plant(CODEX_ROLLOUTS, JSON.stringify({ ...BINDING, ...(id === undefined ? {} : { launchId: id }) }), 'f1');
   const record = {
-    format: 1,
+    format: 2,
     launchId,
     sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
   };
@@ -70,6 +71,22 @@ test('a fresh harness recovers omitted names from the launch record and keeps mi
   // A launch in this daemon has authoritative evidence, even before its record can be written.
   await settingsForLaunch(owner, { ferret: 'f1', parts: [] } as unknown as LaunchSpec);
   expect(await settingsOmittedNames(harness, 'f1')).toEqual(new Set());
+});
+
+test('a record the release before wrote (tests/fixtures/upgrade/launchSettings.v1.json) opens whole and still speaks for its launch', async () => {
+  const folder = new MemoryStateFolder();
+  const state = folder.port([CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS]);
+  const old = readFileSync(new URL('../fixtures/upgrade/launchSettings.v1.json', import.meta.url), 'utf8');
+  const { format: _one, ...body } = JSON.parse(old) as { format: number; launchId: string };
+  folder.plant(CODEX_LAUNCH_SETTINGS, old, 'f1');
+  folder.plant(CODEX_ROLLOUTS, JSON.stringify({ ...BINDING, launchId: body.launchId }), 'f1');
+  const harness = {};
+  bindLaunchSettings(harness, {
+    settingsNow: async () => new Map<string, SettingsItem>(),
+    kernel: { state, log: { warn: () => {} } },
+  });
+  expect(await settingsOmittedNames(harness, 'f1')).toEqual(new Set(['garden']));
+  expect(await state.read(CODEX_LAUNCH_SETTINGS, 'f1')).toEqual({ ok: true, value: { format: 2, ...body } as never });
 });
 
 test('settings snapshots isolate concurrent launches, survive copied specs and log an omission only once even when logging throws', async () => {

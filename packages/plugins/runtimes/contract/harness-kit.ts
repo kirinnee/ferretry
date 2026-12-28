@@ -12,6 +12,7 @@
 
 import type { DownloadProgress, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { ProcessesPort, RootHandle } from '@ferretry/kernel/contract';
+import type { GivenByLogin, LoginPlace } from '@ferretry/plugin-logins/contract';
 
 import type {
   KitHostLogin,
@@ -345,6 +346,28 @@ export interface KitAsset {
 }
 
 /** What a harness plugin hands Runtimes for the harness it owns. Every member is optional; see the file comment. */
+/** A settings document and the launch flags that go with it. */
+export interface KitPairItem {
+  readonly settings: KitSettingsObject;
+  readonly flags?: string[] | undefined;
+}
+
+/**
+ * One address, one key: what of a profile does not count beside a login. The harness owns which of its names are a place or a key;
+ * Runtimes writes a home and a launch file without them. Names and pure functions only.
+ */
+export interface KitOnePair {
+  /** Where a login of variables sends its key by itself. */
+  place(given: GivenByLogin): LoginPlace;
+  /** The names of the document and its flags that do not count beside a login of this place, in name order. */
+  leftOut(item: KitPairItem, place: LoginPlace): readonly string[];
+  without(item: KitPairItem, names: readonly string[]): KitPairItem;
+  /** The settings that send a signed-in login to an address it names itself. */
+  goTo(address: string): KitSettingsObject;
+  /** The document's lines that name a place or bring a key, by name. */
+  lines(settings: KitSettingsObject): Readonly<Record<string, unknown>>;
+}
+
 export interface RuntimesHarnessKit {
   // Words.
   /** The command that starts the harness: `claude`, `codex`. */
@@ -402,6 +425,9 @@ export interface RuntimesHarnessKit {
   readonly assets?: readonly KitAsset[];
   /** Whether the harness offers fast mode on a model, from the id alone. Claude's is a rule on the id; Codex's is the live account's to say. */
   fastSupport?(model: string): boolean;
+
+  /** What of a profile does not count beside a login. Absent: the harness takes no address from a profile. */
+  readonly onePair?: KitOnePair;
 
   // The layer every launched agent gets last, and the mode it is built for: `permissionMode` in the harness's own file, read live (none: skip).
   fixedLayer?(input: KitFixedLayerInput): KitFixedLayerResult;

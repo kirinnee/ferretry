@@ -9,6 +9,9 @@
     [
       {
         "available": false
+        "beside":
+          "leftOut": []
+          "place": "own-address"
         "defaultModel": null
         "displayName": "claude-golden"
         "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
@@ -156,8 +159,13 @@
           }
         ]
       "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "claude"
+        "place": "own-address"
       "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json"
       "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
     }
     {
       "format": "json"

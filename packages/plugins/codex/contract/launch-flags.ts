@@ -73,6 +73,8 @@ const PERMISSION_FLAGS: ReadonlySet<string> = new Set([
 interface FlagItem {
   readonly name: string;
   readonly value: string | undefined;
+  /** Where its words stand in the list: the flag, and the plain word after it that is its value. */
+  readonly at: readonly number[];
 }
 
 /** A flag-shaped word split into its name and the value written into it: `--a=b` is `--a`+`b`, `-sb` is `-s`+`b`. */
@@ -103,12 +105,13 @@ function readWords(words: readonly string[]): {
       continue;
     }
     let value = flag.attached;
+    const first = at;
     const next = words[at + 1];
     if (value === undefined && next !== undefined && next !== '--' && flagWord(next) === undefined) {
       value = next;
       at++;
     }
-    items.push({ name: flag.name, value });
+    items.push({ name: flag.name, value, at: first === at ? [at] : [first, at] });
   }
   return { items, refused };
 }
@@ -160,6 +163,16 @@ export function launchFlagsLoosen(before: readonly string[], after: readonly str
   return [...switchesOf(after)]
     .filter(name => !had.has(name))
     .map(name => `the launch flag ${name} is not used: Ferretry drops it at every start`);
+}
+
+/** The item's words without the `-c` / `--config` assignments `leaves` names; every other word stays as it is written. */
+export function withoutAssignments(words: readonly string[], leaves: (key: string) => boolean): readonly string[] {
+  const gone = new Set(
+    flagItems(words).flatMap(({ name, value, at }) =>
+      OWNED.get(name) === 'config' && value !== undefined && leaves(configKeyOf(value)) ? at : [],
+    ),
+  );
+  return words.filter((_word, index) => !gone.has(index));
 }
 
 /** The `key=value` words of the item's `-c` / `--config` flags, as written (a key's quotes and blanks are the reader's to take out). */
