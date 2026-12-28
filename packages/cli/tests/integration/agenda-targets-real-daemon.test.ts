@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { type Board, bootAgendaDaemon, boardReader, type Item, raise } from './support/agenda-daemon.ts';
+import { type Board, bootAgendaDaemon, boardReader, type Item, olderItem } from './support/agenda-daemon.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
 
 /** The second half of agenda-real-daemon.test.ts (its header says why): clear, a target before the verb, show and put. */
@@ -19,7 +19,7 @@ const { boardOf, openIds } = boardReader(() => daemon);
 
 describe('fy agenda clear --agents: it clears what the dry run listed, or says it did not', () => {
   it('V-0033: should dismiss the open ask of an autonomous lead, count it, and leave the board empty', async () => {
-    const f2 = await daemon.fy('f7', raise('Backlog'));
+    const f2 = await olderItem(daemon, 'f7', 'Backlog');
     expect(f2.code, f2.err).toBe(0);
     const listed = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--dry-run']);
     expect(listed.code, listed.err).toBe(0);
@@ -34,10 +34,10 @@ describe('fy agenda clear --agents: it clears what the dry run listed, or says i
   });
 
   it('V-0033: should leave the item of a ferret a person started, also one that works on its own, and count it nowhere', async () => {
-    const agent = await daemon.fy('f7', raise('Second backlog'));
+    const agent = await olderItem(daemon, 'f7', 'Second backlog');
     expect(agent.code, agent.err).toBe(0);
     const before = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--dry-run']);
-    const his = await daemon.fy('f6', raise('Started by a person'));
+    const his = await olderItem(daemon, 'f6', 'Started by a person');
     expect(his.code, his.err).toBe(0);
     const listed = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--dry-run']);
     should(listed.out).equal(before.out);
@@ -48,7 +48,7 @@ describe('fy agenda clear --agents: it clears what the dry run listed, or says i
   });
 
   it('V-0033: should never read an interactive ferret’s board', async () => {
-    const own = await daemon.fy('i1', raise('Interactive ask'));
+    const own = await olderItem(daemon, 'i1', 'Interactive ask');
     expect(own.code, own.err).toBe(0);
     const ran = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--yes', '--json']);
     should(ran.code).equal(0);
@@ -61,7 +61,7 @@ describe('fy agenda: a target said before the sub-verb is the target, never the 
   // closes its items and the daemon brings them back to the owner as cards a few seconds later, sooner or later by machine
   // load), so a read of f1 before the `ls` and the `ls` itself could differ with nothing written by it (run 48249982976).
   beforeAll(async () => {
-    const raised = await daemon.fy('f9', raise('Target board'));
+    const raised = await olderItem(daemon, 'f9', 'Target board');
     expect(raised.code, raised.err).toBe(0);
   });
   const forms: readonly (readonly [string, readonly string[]])[] = [
@@ -80,9 +80,9 @@ describe('fy agenda: a target said before the sub-verb is the target, never the 
     });
 
   it('V-0035: should dismiss the ask on the board named "done", not resolve the one on the board named "dismiss"', async () => {
-    const target = await daemon.fy('done', raise('Target board'));
+    const target = await olderItem(daemon, 'done', 'Target board');
     expect(target.code, target.err).toBe(0);
-    const bystander = await daemon.fy('dismiss', raise('Bystander board'));
+    const bystander = await olderItem(daemon, 'dismiss', 'Bystander board');
     expect(bystander.code, bystander.err).toBe(0);
     const [targetItem] = (await boardOf('done')).items as readonly [Item];
     const [bystanderItem] = (await boardOf('dismiss')).items as readonly [Item];
@@ -109,7 +109,7 @@ describe('fy agenda: a target said before the sub-verb is the target, never the 
     // f8 is this test's own board. f1's is not stable: an earlier `agenda clear --agents` closes its items, the daemon
     // cannot type that into a ferret with no live agent, and a few seconds later (sooner or later by machine load) it
     // brings them back to the owner as cards — so two reads of f1 around the refusal can differ with nothing written by it.
-    const raised = await daemon.fy('f8', raise('Refusal board'));
+    const raised = await olderItem(daemon, 'f8', 'Refusal board');
     expect(raised.code, raised.err).toBe(0);
     const before = await openIds('f8');
     should(before).have.length(1);
@@ -124,8 +124,8 @@ describe('fy agenda show --yaml and patch: the item is one file the raiser edits
   it('V-0060: should round-trip the file untouched, apply an edit, refuse the old file as stale, and merge with done --reason', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'fy-agenda-patch-'));
     try {
-      expect((await daemon.fy('p1', raise('Patch me'))).code).toBe(0);
-      expect((await daemon.fy('p1', raise('Merge target'))).code).toBe(0);
+      expect((await olderItem(daemon, 'p1', 'Patch me')).code).toBe(0);
+      expect((await olderItem(daemon, 'p1', 'Merge target')).code).toBe(0);
       const [item, target] = (await boardOf('p1')).items as readonly [Item, Item];
       const shown = await daemon.fy('p1', ['agenda', 'show', item.id, '--yaml']);
       expect(shown.code, shown.err).toBe(0);

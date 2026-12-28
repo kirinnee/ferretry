@@ -117,7 +117,7 @@ export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   return { about, basis, around, idea: words.idea, need, where, background, inTitle, needStands };
 };
 
-/** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them (`fy agenda add`'s default). */
+/** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them. */
 export const aboutOf = (ask: Pick<AskFull, 'title' | 'why' | 'howToResolve'>): string | undefined =>
   repeats(ask.why, [ask.title, ask.howToResolve]) ? undefined : ask.why;
 

@@ -846,8 +846,8 @@ to search before it files (the board and agenda sections end their opening with 
 (`POST /v1/search/related`): a strong match refuses the create unless `--new` (or `--related <id>`) says what to
 do instead. `fy task create` also lists
 weaker related tasks and refuses an umbrella task
-([board.md § One task, one outcome](board.md#one-task-one-outcome)). `fy agenda add` runs no search: it opens the item and
-warns when the ask looks like two decisions ([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)). A
+([board.md § One task, one outcome](board.md#one-task-one-outcome)). `fy agenda add` runs no search: it refuses only what repeats an open
+item ([agenda.md § Near items](agenda.md#near-items-are-refused)). A
 daemon without `work.search.1` answers 404 and the create goes ahead with one dim line.
 
 **After the machine is updated, the line is handed to a fresh server.** A ferret keeps one `fy mcp serve` for its whole life,
