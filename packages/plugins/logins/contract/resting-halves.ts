@@ -32,6 +32,13 @@ const TOOL: Readonly<Record<AddressedHalf, string>> = {
   copilot: 'GitHub Copilot',
 };
 
+/** The plugin key of the harness each half starts. */
+const HARNESS_OF: Readonly<Record<AddressedHalf, string>> = {
+  claude: 'claude-code',
+  codex: 'codex',
+  copilot: 'copilot',
+};
+
 /** Where each tool sends its key when its half writes no address. */
 const DEFAULT_ADDRESS: Readonly<Record<AddressedHalf, string>> = {
   claude: 'https://api.anthropic.com',
@@ -57,7 +64,7 @@ type Env = Readonly<Record<string, string>>;
 
 /** The half a harness (its plugin key) is started from; `undefined` for a tool with no half of its own address. */
 export const halfOfHarness = (harness: string): AddressedHalf | undefined =>
-  harness === 'claude-code' ? 'claude' : harness === 'codex' ? 'codex' : harness === 'copilot' ? 'copilot' : undefined;
+  HALVES.find(half => HARNESS_OF[half] === harness);
 
 /** The switches with which Claude Code goes to a cloud's own address instead of one a variable names. */
 const CLOUD_SWITCH = /^CLAUDE_CODE_USE_/u;

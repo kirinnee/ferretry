@@ -16,7 +16,7 @@
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { parseCloudCredential } from '../shared/environment.ts';
 import type { Credential } from '../shared/credential.ts';
-import { type HarnessKind, harnessKey } from '../shared/harness.ts';
+import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import { harnessName } from '../../../contract/harness-words.ts';
 import { COPILOT_NAME } from '../shared/copilot-half.ts';
 import { OPENCODE_NAME } from '../shared/opencode-half.ts';
@@ -209,7 +209,7 @@ export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginI
   if (left.length === 0) return all;
   // Another address was typed for one tool: only the half it was typed for is made.
   const stays = (half: AddressedHalf): boolean => all[half] !== undefined && !left.includes(half);
-  const halves = (['claude', 'codex'] as const).filter(stays);
+  const halves = supportedKinds().filter(stays);
   const [first] = halves;
   const { harness: _harness, halves: _halves, copilot: _copilot, opencode: _opencode, ...rest } = input;
   return everyHalf(preset, {
