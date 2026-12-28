@@ -371,7 +371,7 @@ describe('S-0138 LinksSection', () => {
       'acme/app#7 · Not polled yet',
     ]);
     expect(root.querySelector('a')?.getAttribute('href')).toBe('https://github.com/acme/app/pull/1');
-    expect(root.querySelector('a')?.getAttribute('rel')).toBe('noreferrer');
+    expect(root.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer');
     expect(root.querySelector('li')?.getAttribute('data-tone')).toBe('quiet');
   });
 

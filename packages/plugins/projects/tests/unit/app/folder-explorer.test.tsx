@@ -798,7 +798,7 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
-  it('another name of the open broad folder goes on with the first press', async () => {
+  it('another name of the open broad folder warns on the first press too (nothing was shown before it), then goes on', async () => {
     const chosen: string[] = [];
     const mounted = await open(
       [],
@@ -813,6 +813,17 @@ describe('FolderExplorer bar', () => {
     await toText(mounted);
     await type(mounted, '/links/home');
     await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen).toEqual([]);
+    expect(mounted.container.querySelector('[data-explorer-broad]')).not.toBeNull();
+    const realNow = Date.now;
+    Date.now = () => realNow() + 1_000;
+    try {
+      await press(button(mounted, 'Use this folder'));
+    } finally {
+      Date.now = realNow;
+    }
     await settle();
     await settle();
     expect(chosen).toEqual(['/home/k']);
@@ -937,11 +948,22 @@ describe('FolderExplorer bar', () => {
 describe('FolderExplorer: the broad-root warning (F6061 U4)', () => {
   const broadListing = (call: Call) => ({ ...listingFor(call), broad: true as const });
 
-  it('warns when the open folder is a broad root, with the one shared sentence, and not for an ordinary folder', async () => {
+  it('warns when a broad root is CHOSEN (not on arrival), with the one shared sentence, and not for an ordinary folder', async () => {
     explorerViewPreference.write('auto');
-    const mounted = await open([], {
-      [LIST]: (call: Call) => ((call.query?.path ?? '/home/k') === '/home/k' ? broadListing(call) : listingFor(call)),
-    });
+    const chosen: string[] = [];
+    const mounted = await open(
+      [],
+      {
+        [LIST]: (call: Call) => ((call.query?.path ?? '/home/k') === '/home/k' ? broadListing(call) : listingFor(call)),
+      },
+      path => chosen.push(path),
+    );
+    // The window opens on the home folder, where everybody starts: no amber warning before anything was chosen.
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen, 'the first press only warns').toEqual([]);
     expect(must(mounted.container.querySelector('[data-explorer-broad]'), 'the warning').textContent).toContain(
       BROAD_ROOT_WARNING,
     );

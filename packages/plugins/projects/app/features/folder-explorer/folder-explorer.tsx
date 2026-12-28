@@ -97,6 +97,10 @@ export function FolderExplorer(props: FolderExplorerProps) {
   const epoch = useRef(0);
   const reading = useRef(false);
   const latchedUntil = useRef(0);
+  // The broad-root warning stands for the folder the person PRESSED "choose" on, never on arrival: a first window that opens on the
+  // home folder (where everybody starts) must not open with an amber warning before anything was chosen.
+  const [warnedPath, setWarnedPath] = useState<string | null>(null);
+  const warned = useRef<string | null>(null);
   const [committing, setCommitting] = useState(false);
   // The press is held back at once, but the button only shows its wait mark after 300 ms: a fast read changes nothing to the eye.
   const [showWait, setShowWait] = useState(false);
@@ -111,6 +115,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
   }, [waiting]);
   const { onResolveTyped, commitRef, onCommitBusyChange } = props;
   const openPath = listing?.path ?? null;
+  const openBroad = listing?.broad === true;
   const openSpelled = listing === null ? '' : displayPath(listing);
   const changedMind = useCallback(() => {
     epoch.current += 1;
@@ -159,9 +164,12 @@ export function FolderExplorer(props: FolderExplorerProps) {
         }
         setCommitRefusal(null);
         if (typed !== null) onOpen(answer.path);
-        // A broad root (the whole home) is opened and STAYS with its warning; the next press goes on.
-        // Unless it IS the open folder already: its warning is on screen, so this press goes on.
-        if (mode === 'choose' && answer.broad === true && props.warnBroad !== false && answer.path !== openPath) {
+        // A broad root (the whole home) that is CHOSEN shows its warning and STAYS with it; the next press goes on.
+        // (A press on the open folder itself carries no verdict of its own: the listing's is the one that counts.)
+        const broadRoot = answer.broad === true || (typed === null && openBroad);
+        if (mode === 'choose' && broadRoot && props.warnBroad !== false && warned.current !== answer.path) {
+          warned.current = answer.path;
+          setWarnedPath(answer.path);
           // A quick second click must not go past the warning that has just opened.
           latchedUntil.current = Date.now() + 700;
           return stale;
@@ -174,7 +182,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
       }
     },
     // biome-ignore lint/correctness/useExhaustiveDependencies: props.warnBroad is read at the press
-    [openPath, openSpelled, onResolveTyped, onOpen, loading, props.warnBroad],
+    [openPath, openBroad, openSpelled, onResolveTyped, onOpen, loading, props.warnBroad],
   );
   const commit = useCallback((): Promise<CommitResult> => run(pending, 'choose'), [run, pending]);
   const go = useCallback(
@@ -309,7 +317,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
         </p>
       )}
 
-      {listing.broad === true && props.warnBroad !== false && (
+      {listing.broad === true && props.warnBroad !== false && warnedPath === listing.path && (
         <p
           className="m-0 flex items-start gap-xs text-meta leading-base text-warn"
           role="status"

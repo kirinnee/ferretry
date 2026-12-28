@@ -51,6 +51,22 @@ describe('which tools get a row', () => {
     expect(tickedKeys({ agentsOn: '' }, TOOLS)).toEqual([]);
   });
 
+  it('a tool on this computer that takes a key of its own (Kiro) gets a row that offers the key, not a Sign in', () => {
+    const kiro: HarnessView = {
+      key: 'kiro',
+      label: 'Kiro',
+      install: { found: true, version: '1.0.0' },
+      accepts: ['api-key'],
+    };
+    expect(tickedKeys({ agentsOn: 'kiro' }, [...TOOLS, kiro])).toEqual(['kiro']);
+    const [row] = rowsOf([kiro], { agentsOn: 'kiro' }, list());
+    expect(row?.key).toBe('kiro');
+    expect(row?.keysOnly).toBe(true);
+    expect(row?.state.kind).toBe('needs-sign-in');
+    // Not on this computer yet: its card installs it first, as for any ticked tool.
+    expect(tickedKeys({ agentsOn: 'kiro' }, [{ ...kiro, install: { found: false, reason: 'no' } }])).toEqual(['kiro']);
+  });
+
   it('with no memory (a reload), every installed tool counts as ticked', () => {
     expect(tickedKeys({}, [CLAUDE, { key: 'codex', label: 'Codex', install: { found: false, reason: 'no' } }])).toEqual(
       ['claude-code'],
