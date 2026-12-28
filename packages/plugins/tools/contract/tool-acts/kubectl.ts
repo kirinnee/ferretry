@@ -403,18 +403,21 @@ export function kubectlVerdict(args: readonly string[]): ActVerdict {
     kinds.add(own);
   }
   if (p.unknownFlag) kinds.add('unknown');
-  if (kinds.size > 1) kinds.delete('look');
 
   const ordered = ACT_KINDS.filter(kind => kinds.has(kind));
   const kind = ordered.reduce<ActKind>((all, each) => strictest(all, each), 'look');
-  const words = ordered.map(each => KIND_WORDS[each]).join(' and ');
+  // A look beside a key or a delete (`get secret`) is named by the stricter words only; its row still counts.
+  const words = ordered
+    .filter(each => each !== 'look' || ordered.length === 1)
+    .map(each => KIND_WORDS[each])
+    .join(' and ');
   return {
     kind,
     kinds: ordered,
     words,
     files,
     scope: scopeOf(p.words, files),
-    programs: runsPrograms(p.words),
+    onceOnly: onceOnlyWords(p.words),
     ...(p.namespace === undefined ? {} : { namespace: p.namespace }),
   };
 }
@@ -534,7 +537,7 @@ const NAMESPACED_KINDS: ReadonlySet<string> = new Set([
   'all',
 ]);
 /** Verbs whose first word is a pod (or `kind/name`), not a kind. */
-const POD_FIRST: ReadonlySet<string> = new Set(['exec', 'cp', 'attach', 'debug', 'port-forward', 'logs', 'top']);
+const POD_FIRST: ReadonlySet<string> = new Set(['exec', 'cp', 'attach', 'debug', 'port-forward', 'logs']);
 /** Verbs that START a program inside, or open a way in for one: a yes for them is once only, never "the next 3". */
 const RUNS_PROGRAMS: ReadonlySet<string> = new Set(['exec', 'cp', 'attach', 'debug', 'run', 'port-forward']);
 const SUB_VERB: ReadonlySet<string> = new Set(['rollout', 'set', 'auth']);
@@ -542,25 +545,43 @@ const SUB_VERB: ReadonlySet<string> = new Set(['rollout', 'set', 'auth']);
 /** Where a command acts: in a namespace, in the whole cluster, or not surely either (a file, a custom kind, nothing named). */
 export type ActScope = 'namespace' | 'cluster' | 'unsure';
 
-function scopeOf(words: readonly string[], files: readonly string[]): ActScope {
-  if (files.length > 0) return 'unsure';
+/** Kinds that GIVE rights: a yes for "the next 3 changes" must never cover one, so they are once only, like a program inside. */
+const RIGHTS_KINDS: ReadonlySet<string> = new Set([
+  'role',
+  'roles',
+  'rolebinding',
+  'rolebindings',
+  'clusterrole',
+  'clusterroles',
+  'clusterrolebinding',
+  'clusterrolebindings',
+]);
+
+/** The kind words of a command: the first word after the verb (a list such as `pods,nodes` is several), and every `kind/name` word. */
+function kindParts(words: readonly string[]): string[] {
   const verb = words[0];
-  if (verb === undefined) return 'unsure';
+  if (verb === undefined) return [];
   const rest = words.slice(SUB_VERB.has(verb) ? 2 : 1);
-  const first = rest[0];
-  if (first === undefined) return 'unsure';
-  const bases = (word: string): string[] =>
-    word
-      .toLowerCase()
-      .split(',')
-      .map(part => part.split('/')[0] as string);
-  if (
-    rest.some(word => bases(word).some(base => CLUSTER_KINDS.has(base)) && (word.includes('/') || !POD_FIRST.has(verb)))
-  )
-    return 'cluster';
-  if (POD_FIRST.has(verb)) return 'namespace';
-  return bases(first).every(base => NAMESPACED_KINDS.has(base)) ? 'namespace' : 'unsure';
+  const first = POD_FIRST.has(verb) ? [] : rest.slice(0, 1).flatMap(word => word.toLowerCase().split(','));
+  const slashed = rest.filter(word => word.includes('/')).flatMap(word => word.toLowerCase().split(','));
+  return [...first, ...slashed].map(part => part.split('/')[0] as string);
 }
 
-/** Whether the command starts a program inside or opens a way in for one. */
-const runsPrograms = (words: readonly string[]): boolean => words[0] !== undefined && RUNS_PROGRAMS.has(words[0]);
+function scopeOf(words: readonly string[], files: readonly string[]): ActScope {
+  if (files.length > 0 || words[0] === undefined) return 'unsure';
+  const parts = kindParts(words);
+  if (parts.length === 0) return POD_FIRST.has(words[0]) ? 'namespace' : 'unsure';
+  const cluster = parts.filter(part => CLUSTER_KINDS.has(part));
+  if (cluster.length === parts.length) return 'cluster';
+  // A mix of the whole cluster's things and a namespace's is not surely either.
+  if (cluster.length > 0) return 'unsure';
+  return parts.every(part => NAMESPACED_KINDS.has(part)) ? 'namespace' : 'unsure';
+}
+
+/** Whether a yes for this command is once only: it starts a program inside (or opens a way in for one), or it gives rights. */
+function onceOnlyWords(words: readonly string[]): boolean {
+  const verb = words[0];
+  if (verb === undefined) return false;
+  if (RUNS_PROGRAMS.has(verb)) return true;
+  return CHANGE_VERBS.has(verb) && kindParts(words).some(part => RIGHTS_KINDS.has(part));
+}

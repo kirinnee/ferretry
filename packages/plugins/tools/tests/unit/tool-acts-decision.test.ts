@@ -98,3 +98,30 @@ describe('what a check says about a command', () => {
     expect(mayLast(exec, `${CLUSTER}/garden`)).toBe(false);
   });
 });
+
+describe('three small ones from the readers', () => {
+  test('a mix of the cluster’s things and a namespace’s is not surely either, so the yes is for once', () => {
+    expect(targetOf('label', 'pods,nodes', '--all', 'a=b')).toBeUndefined();
+    expect(targetOf('label', 'nodes', '--all', 'a=b')).toBe(`${CLUSTER}/(cluster-wide)`);
+    expect(targetOf('delete', 'pod/x', 'node/y')).toBeUndefined();
+    expect(targetOf('top', 'nodes')).toBe(`${CLUSTER}/(cluster-wide)`);
+    expect(targetOf('top', 'pod')).toBe(`${CLUSTER}/garden`);
+  });
+
+  test('giving rights is once only, like a program inside', () => {
+    for (const args of [
+      ['create', 'rolebinding', 'x', '--clusterrole=admin', '--user=bob'],
+      ['create', 'clusterrolebinding', 'x', '--clusterrole=admin', '--group=g'],
+      ['create', 'role', 'x', '--verb=get', '--resource=pods'],
+      ['apply', 'role/x'],
+    ])
+      expect(outcome(args)).toMatchObject({ ask: { longer: false } });
+    expect(outcome(['scale', 'deploy/x'])).toMatchObject({ ask: { longer: true } });
+  });
+
+  test('an Off on Look says no to "get secret" too, not only an Off on keys', () => {
+    expect(outcome(['get', 'secret', 'db'], { look: 'off' })).toHaveProperty('refuse');
+    expect(outcome(['get', 'secret', 'db'], { keys: 'off' })).toHaveProperty('refuse');
+    expect(outcome(['get', 'secret', 'db'])).toMatchObject({ ask: { kind: 'keys', longer: false } });
+  });
+});

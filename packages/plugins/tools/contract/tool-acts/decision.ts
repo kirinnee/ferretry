@@ -38,7 +38,7 @@ export function kubectlTarget(
 
 /** Whether a yes may last for this command: every kind may, it starts no program inside, and where it acts was read. */
 export const mayLast = (verdict: Acting, target: string | undefined): boolean =>
-  target !== undefined && !verdict.programs && verdict.kinds.every(canBeLonger);
+  target !== undefined && !verdict.onceOnly && verdict.kinds.every(canBeLonger);
 
 /**
  * Settles one command: the table's word, the person's rows, and the yes that still lasts. A command is every kind it is, and a row that is

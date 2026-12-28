@@ -176,7 +176,7 @@ describe('kubectl table: the second round of holes (destany, cornelius)', () => 
     expect(kindsOf('apply', '-f', 'a.yaml', '--server-side')).toEqual(['change']);
     expect(kindsOf('apply', '-f', 'a.yaml', '--brand-new')).toEqual(['change', 'unknown']);
     expect(kindsOf('apply', '-f', 'a.yaml', '--force')).toEqual(['change', 'delete']);
-    expect(kindsOf('get', 'secret', 'db', 'delete')).toEqual(['keys', 'delete']);
+    expect(kindsOf('get', 'secret', 'db', 'delete')).toEqual(['look', 'keys', 'delete']);
     expect(kindsOf('get', 'pods')).toEqual(['look']);
   });
 

@@ -28,8 +28,8 @@ export type ActVerdict =
       readonly kinds: readonly ActKind[];
       /** Where it acts: a namespace, the whole cluster, or not surely either. A yes that lasts needs the first or the second, read, never the third. */
       readonly scope: 'namespace' | 'cluster' | 'unsure';
-      /** It starts a program inside, or opens a way in for one (exec, cp, attach, debug, run, port-forward): once only, never "the next 3". */
-      readonly programs: boolean;
+      /** It starts a program inside, opens a way in for one (exec, cp, attach, debug, run, port-forward) or gives rights (a role, a binding): once only, never "the next 3". */
+      readonly onceOnly: boolean;
       /** The act in words a person reads: "look at things", "change things", … (the question's title). */
       readonly words: string;
       /** The namespace the command names, `'*'` for all of them, absent when it names none (the context's own applies). */
