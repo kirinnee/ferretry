@@ -28,6 +28,7 @@ export interface SpentTodayRequest {
  * `micros` is what is KNOWN to be spent, so it is a lower bound while either of these stands:
  * - `unpriced` counts the matched sessions whose cost nobody can bound: a model of theirs has no price, or some of their use could not be read.
  *   `noPrice` names the first of them. One that seems never to have been asked anything is counted too: nothing tells it from one that could not be read.
+ *   `onlyPricesMissing` stands when a price for its model is all that EVERY one of them lacks, so prices typed in by the owner end it.
  * - `uncertain` counts the ones known only as "at least" whose HIGHEST possible cost can be stated; `highestMicros` is the day with each
  *   of them at that highest cost. Both are absent when every known cost is exact (`micros` is then the whole of it).
  */
@@ -40,6 +41,7 @@ export const SpentTodaySchema = z.union([
         .array(z.object({ session: z.string().min(1), model: z.string().min(1).optional() }).strict())
         .max(SPENT_TODAY_MAX_NAMED)
         .optional(),
+      onlyPricesMissing: z.literal(true).optional(),
       highestMicros: z.number().int().nonnegative().optional(),
       uncertain: z.number().int().positive().optional(),
     })

@@ -47,6 +47,13 @@ const NO_LIST_PRICE = 'no_list_price|';
  */
 export const noListPriceGap = (model: string, why: string): string => `${NO_LIST_PRICE}${model}|${why}`;
 
+/**
+ * Whether a price typed in by the owner is all a session with this gap lacks: its model is on no list, its maker says why there is no
+ * price, or two lists disagree (the owner's own price stands before every list). Any other gap is about the session's tokens.
+ */
+export const isPriceAllThatIsMissing = (gap: string | null | undefined): boolean =>
+  gap === 'unknown_pricing_model' || gap === 'conflicting_list_prices' || gap?.startsWith(NO_LIST_PRICE) === true;
+
 /** The sentence for a gap `reason`, with `about` naming the model and the agent. Never empty. */
 export function costGapSentence(reason: string, about: CostGapAbout = {}): string {
   if (reason.startsWith(NO_LIST_PRICE)) {

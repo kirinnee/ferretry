@@ -6,6 +6,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   type AnalyticsRawSession,
+  noListPriceGap,
   SPENT_TODAY_MAX_FOLDERS,
   SPENT_TODAY_MAX_NAMED,
   type SpentToday,
@@ -175,6 +176,40 @@ describe('what was spent today in some folders', () => {
     ])
       for (const turns of [0, 1, null])
         should((beside({ ...silent, costGap, turns }, null) as { unpriced: number }).unpriced).equal(1);
+  });
+
+  describe('whether prices are all that is missing', () => {
+    const only = (over: Partial<AnalyticsRawSession>): boolean =>
+      'onlyPricesMissing' in SpentTodaySchema.parse(beside(over, null));
+    const none = { equivalentApiCostUsdMicros: null };
+
+    it('should say so for a model on no list, one whose maker states no price, and one two lists disagree on', () => {
+      should(only({ ...none, costGap: 'unknown_pricing_model' })).equal(true);
+      should(only({ ...none, costGap: noListPriceGap('invented-1', 'Runs on your own computer') })).equal(true);
+      // The owner's own price stands before every list, so it settles two that disagree.
+      should(only({ ...none, costGap: 'conflicting_list_prices' })).equal(true);
+      should(only({ atLeast: true, unpricedModel: 'invented-1' })).equal(true);
+    });
+
+    it('should not for a ferret that tells no tokens (Kiro), one nobody wrote to, or one whose use could not be read', () => {
+      const silent = { ...none, tokens: null };
+      should(only({ ...silent, harness: 'kiro', costGap: 'no_usage_evidence' })).equal(false);
+      should(only({ ...silent, turns: 0, costGap: 'transcript_unreadable' })).equal(false);
+      should(only({ ...silent, costGap: null })).equal(false);
+      should(only({ atLeast: true, unpricedModel: 'invented-1', lacksTokens: true })).equal(false);
+      should(only({ ...none, costGap: 'unknown_pricing_model', countedOldWay: true })).equal(false);
+      should(only({ atLeast: true, pricingModel: null })).equal(false);
+    });
+
+    it('should not when one of them lacks more, also one past the ferrets that are named, and say nothing when all are priced', () => {
+      const missing = (id: string, costGap: string) => ({ ...session(id, '/w', null), costGap });
+      const many = Array.from({ length: SPENT_TODAY_MAX_NAMED + 1 }, (_, n) =>
+        missing(`n${n}`, 'unknown_pricing_model'),
+      );
+      should(ask(many)).have.property('onlyPricesMissing', true);
+      should(ask([...many, missing('last', 'no_usage_evidence')])).not.have.property('onlyPricesMissing');
+      should(ask([session('a', '/w', 1)])).eql({ micros: 1, unpriced: 0 });
+    });
   });
 
   it('should name at most the bound and count them all', () => {

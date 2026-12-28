@@ -23,7 +23,12 @@ const NOON = new Date(2026, 10, 6, 12, 0).toISOString();
 
 const LOST = '6f2c2f1e-0000-4000-8000-0000000000ff';
 const EXACT = { micros: 1_000_000, unpriced: 0 };
-const ONE = { micros: 1_000_000, unpriced: 1, noPrice: [{ session: 'amber', model: 'invented-1' }] };
+const ONE = {
+  micros: 1_000_000,
+  unpriced: 1,
+  noPrice: [{ session: 'amber', model: 'invented-1' }],
+  onlyPricesMissing: true as const,
+};
 const TWO = {
   micros: 1_000_000,
   unpriced: 2,
@@ -169,7 +174,10 @@ describe('a day limit and a ferret with no known price', () => {
     const [item] = w.items();
     expect(item?.title).toBe('1 ferret has no known price: go on today?');
     expect(item?.why).toContain('1 ferret has no known price, so the limit cannot be checked.');
-    expect(item?.context).toBe('- Amber, on the model invented-1');
+    expect(item?.context?.split('\n')).toEqual([
+      '- Amber, on the model invented-1',
+      '- To stop this question, set a price for that model under Settings › Model pricing.',
+    ]);
     expect(w.started()).toBe(0);
   });
 

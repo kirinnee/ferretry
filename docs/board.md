@@ -1979,7 +1979,7 @@ spend limit cannot be checked today` (code `no-price`), and `fy board plan` says
   figures is taken as free, also not a ferret nobody seems to have written to: it cannot be told from one whose conversation could not be read.
 
 The owner is asked **once a day**, on the agenda, when a task waits only for that and the price has been missing for five minutes (a ferret that has just
-ended is often still being counted). The item names the first ferrets and their models. **"Go on for today"** starts the work again until midnight in the
+ended is often still being counted). The item names at most ten ferrets and their models, says how many more there are, and says where to set a price when prices are all that is missing (never for a ferret that tells no tokens or whose use could not be read). **"Go on for today"** starts the work again until midnight in the
 machine's zone, also when another ferret has no price later that day; the known costs still count, and a limit they reach is reached. "Wait until tomorrow", or
 putting the item away, starts nothing more that day and asks no second time. **The answer is kept in the item** (raise key `board.day-limit:<day>:n<k>`), so a
 restart neither forgets it nor asks again; an agenda that cannot be read is a no. The Board takes an open question back when every price is known again or its day

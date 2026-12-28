@@ -40,6 +40,8 @@ export type WorkPlanWire = z.infer<typeof WorkPlanSchema>;
 export const NoPriceTodaySchema = z.strictObject({
   count: z.number().int().positive(),
   ferrets: z.array(z.strictObject({ ferret: z.string().min(1), model: z.string().min(1).optional() })),
+  /** A price for its model is all that every one of them lacks: prices typed in by the owner end it. */
+  onlyPricesMissing: z.literal(true).optional(),
   /** How many others are known only as "at least" and count as the most they can be. */
   uncertain: z.number().int().nonnegative(),
 });

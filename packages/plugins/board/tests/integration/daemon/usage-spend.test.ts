@@ -68,6 +68,22 @@ describe('what was spent today', () => {
     });
   });
 
+  it('should carry that prices are all that is missing, in its own scope', async () => {
+    const noPrice = [{ session: 'amber', model: 'invented-1' }];
+    const { spend } = adapter(
+      {
+        '/work/p': { micros: 1, unpriced: 1, noPrice, onlyPricesMissing: true },
+        '*': { micros: 6, unpriced: 2, noPrice: [...noPrice, { session: 'birch' }] },
+      },
+      { [P]: '/work/p' },
+    );
+
+    const { doubt } = await spend.spent({ machine: true, projects: [P] });
+
+    should(doubt?.projects.get(P)?.onlyPricesMissing).equal(true);
+    should(doubt?.machine).not.have.property('onlyPricesMissing');
+  });
+
   it('should ask Usage nothing for a scope with no limit', async () => {
     const { spend, asked } = adapter({});
 
