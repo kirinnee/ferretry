@@ -267,7 +267,7 @@ export function ItemParts({
           {...(tabs.length < 2 ? {} : { 'aria-labelledby': pageTabId(base, selected), role: 'tabpanel' })}
         >
           {tab === undefined ? null : tab.kind === 'own' ? (
-            <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+            <WorkProse illustrations docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
           ) : tab.kind === 'unknown' ? (
             <p className="fy-item__line" data-item-unknown="" role="status">
               Update the app to see this page.

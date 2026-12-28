@@ -72,10 +72,11 @@ Pick the form that is quickest to read. A page is Durian Markdown: headings, lis
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
-- Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
+- Who talks to whom, what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
+- Numbers over time or across things: an \`fy-render\` block of type \`chart\`. Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
 - One fact: a sentence. No picture, no table.
 
-A page shows only those two fences and \`tierlist\`, \`alignment\` and \`editor\`. \`fy-render\` blocks, \`mermaid\`, \`chart\`, \`animation\`, \`:::tabs\`, raw HTML and images stay plain text there, so a flow is a numbered list. How to write a fence: \`fy render guide <name>\`.
+A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` blocks of type \`svg\`, \`lottie\`, an inline \`image\` and a static \`html\` fragment. It does not draw a picture or video named by \`src:\`, a \`map\`, \`html\` with script, a \`task\` pointer, \`animation\`, \`:::tabs\`, a Markdown image or raw HTML: they show as plain text. How to write a fence: \`fy render guide <name>\`.
 
 ## Tabs and subtabs
 
