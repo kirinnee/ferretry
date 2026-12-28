@@ -199,10 +199,12 @@ const NoticePage = ({ runtime, id }: { readonly runtime: AgendaRuntime; readonly
 
 describe('a page that has waited too long', () => {
   it('shows the chat for good when the machine’s own list comes after three seconds, and the item is not opened under the reader', async () => {
-    const { world } = await draw([mine(1)], { refused: true });
-    const now = performance.now();
-    const clock = spyOn(performance, 'now').mockImplementation(() => now + 3_500);
+    // The page's own clock, set by the test from the first drawing on.
+    let shown = 1_000;
+    const clock = spyOn(performance, 'now').mockImplementation(() => shown);
     try {
+      const { world } = await draw([mine(1)], { refused: true });
+      shown += 3_500;
       world.daemon.refuse = undefined;
       world.changed();
       await spin();
