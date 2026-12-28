@@ -381,7 +381,7 @@ export function WorkDocument({
             </Dialog>
           </>
         ) : null}
-        <div className="fy-work-doc__main">
+        <div className="fy-work-doc__main" data-beside={beside === undefined || beside === null ? undefined : ''}>
           {before === undefined && (tools === undefined || tools === null) ? null : (
             <div className="fy-work-doc__line">
               {before === undefined ? null : (

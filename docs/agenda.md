@@ -1132,8 +1132,8 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The Board draws them
   in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`). A build from before a name was known shows
   that one tab as "Update the app to see this page." and the rest of the item as it is.
-- **What a task has to read stands in its item by itself.** An item about ONE task (the one its answer is the yes to, else the only one it links or
-  names) shows a tab for each document that task has: From discovery, Discovery, Design, Spec, Plans, in that order, around the one the yes is for,
+- **What a task has to read stands in its item by itself.** An item about ONE task (the one its answer is the yes to, else the only one it links, else,
+  with no link, the only one its title, its words and what it asks name as `&F12`; not in code, a link or a tab) shows a tab for each document that task has: From discovery, Discovery, Design, Spec, Plans, in that order, around the one the yes is for,
   and after the tabs of a ferret's own item. A design made in the Discovery a task came from is shown too. No ferret adds them and nothing is
   copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
   document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own

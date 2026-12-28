@@ -96,6 +96,7 @@ const open = async (
     /** The Board's own item for the yes to version 4 is open, as A10. */
     readonly asking?: boolean;
     /** The links of the item, when it is not about F12 alone. */
+    readonly premise?: string;
     readonly links?: { readonly tasks: readonly string[]; readonly artifacts: readonly unknown[] };
     /** The plan of another task waits too, as A11. */
     readonly other?: boolean;
@@ -134,7 +135,10 @@ const open = async (
     world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
   }
   if (options.links !== undefined)
-    Object.assign((world.daemon.agendas.A9 as { agenda: Record<string, unknown> }).agenda, { links: options.links });
+    Object.assign((world.daemon.agendas.A9 as { agenda: Record<string, unknown> }).agenda, {
+      links: options.links,
+      ...(options.premise === undefined ? {} : { premise: options.premise }),
+    });
   if (options.asking === true) {
     const { raiseKey, ...listed } = item;
     world.daemon.pages[''] = page([row(10, { ...listed, title: 'Approve the spec: The shed' } as never)]);
@@ -652,6 +656,22 @@ describe('the documents of the task an item is about', () => {
     const many = await open({ over: OWN, documents: ALL, tabs: [COST], links });
     expect(many.tabs()).toEqual(['> Overview', 'Cost', 'More']);
     expect(many.root.querySelector('[data-item-documents]')).toBeNull();
+  });
+
+  it('stand in an item that names its task only in its words; one that is not there has no tab and no error', async () => {
+    const words = { tasks: [], artifacts: [] };
+    const named = await open({ over: OWN, documents: ALL.slice(3), tabs: [COST], links: words, premise: 'For &F12.' });
+    expect(named.tabs()).toEqual(['> Cost', 'Spec', 'Plans']);
+    // A name in a sentence is no yes: the spec is only read here, and the item that asks is one press away.
+    await click(named.root, '[data-item-tab="work:F12:spec"]');
+    await settle();
+    expect(named.given.at(-1)).toMatchObject({ kind: 'spec', task: 'F12', approve: 'host' });
+    expect(named.given.at(-1)?.onActions).toBeUndefined();
+    expect(named.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('waits for your yes');
+    await named.hear(null);
+    expect(named.tabs()).toEqual([]);
+    expect(named.root.textContent).toContain('Two pots of paint.');
+    expect(named.root.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('stand in an old item that has no page of its own', async () => {
