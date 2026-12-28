@@ -275,7 +275,31 @@ export const AnalyticsRawSessionSchema = z.object({
    */
   costFloor: AnalyticsCostFloorSchema.optional(),
   /**
-   * `true` when this row keeps the figures (and the price) it was stored with because its conversation can no longer be read: a
+   * `true` when this row's figures were counted by the OLD rules (before 2026-12-28: for a Claude session about 1.8 times too
+   * many tokens and dollars, no cache-write split, no price) and the session is not counted again yet. Absent when the row is
+   * counted by the rules of this build, and from a daemon older than the field. Such a figure is never to be added up as right.
+   */
+  countedOldWay: z.boolean().optional(),
+  /**
+   * `true` when this row's figures are a FLOOR ("at least"): the session was read to its end but part of it could not be counted exactly
+   * (a cache write with no split by lifetime, a record that could not be read, an earlier conversation not counted, a tool that reports
+   * no prompts). Its tokens and the dollars that ARE known stand; the true figure is higher. Absent on an exact row and from a daemon
+   * older than the field.
+   */
+  atLeast: z.boolean().optional(),
+  /**
+   * `true` beside `atLeast` when some of the session's TOKENS may be missing too (a record that could not be read, an earlier
+   * conversation not counted, more spent after the row was made), so nobody can say what it cost at most. Absent when every token is
+   * there and only the price of some is in doubt, on an exact row, and from a daemon older than the field.
+   */
+  lacksTokens: z.boolean().optional(),
+  /**
+   * The model of this session that has no price: beside `atLeast` the one whose part the dollars leave out, with no cost at all the one
+   * `costGap` speaks of. Absent when every model has a price, when the gap is not a missing price, and from an older daemon.
+   */
+  unpricedModel: z.string().optional(),
+  /**
+   * `true` when this row keeps the figures (and the price) it was stored with because its conversation cannot be read (it is gone, or only partly readable): a
    * price edit or a new rule sent it to be read again, the read was refused, and a stored number is never dropped because its
    * source is gone. Absent otherwise, and from a daemon older than the field. A different reason from `countedOldWay`.
    */
@@ -310,6 +334,12 @@ export const AnalyticsIndexStatusSchema = z.object({
    * one lineage (a ferret's), where they could only say something about sessions outside it.
    */
   pendingTranscriptSources: NonNegativeIntegerSchema.optional(),
+  /**
+   * Sessions whose stored row was counted by the OLD rules (before 2026-12-23) and is not counted again yet: the figure shown
+   * for each is its old one, marked as such, until the next read replaces it (or, when its transcript is gone, for good). Whole
+   * fleet, so absent in a lineage-narrowed answer. Zero when every row is counted by the rules of this build.
+   */
+  notCountedAgain: NonNegativeIntegerSchema.optional(),
   sourceErrors: NonNegativeIntegerSchema.optional(),
   refreshing: z.boolean().optional(),
   lastTokenRefreshAt: InstantSchema.optional(),
@@ -354,8 +384,24 @@ const AnalyticsResponseBaseShape = {
     indexed: NonNegativeIntegerSchema,
     matched: NonNegativeIntegerSchema,
     /**
+     * How many of the `matched` sessions (the asked period and filters, not the whole index) hold figures counted by the OLD
+     * rules and not counted again yet. Every total in the answer includes them at their old value; a reader says so next to the
+     * total. Zero when none; absent from a daemon older than the field ("not reported", never zero).
+     */
+    countedOldWay: NonNegativeIntegerSchema.optional(),
+    /**
+     * How many of `countedOldWay` were read again and could NOT be counted (their conversation is gone or cannot be read now, or a model of
+     * theirs has no price any more, so a new count would drop dollars): they keep the older count, so a reader does not say that they still wait. Zero when none; absent from a daemon older than the field.
+     */
+    oldWayKept: NonNegativeIntegerSchema.optional(),
+    /**
+     * How many of the `matched` sessions hold figures that are a floor ("at least"). A reader shows "~at least" beside the total when it
+     * is above zero. Zero when none; absent from a daemon older than the field ("not reported", never zero).
+     */
+    atLeast: NonNegativeIntegerSchema.optional(),
+    /**
      * How many of the `matched` sessions (the asked period and filters) keep their stored figures and price because their
-     * conversation can no longer be read: `keepsOldPrice` rows. Zero when none; absent from a daemon older than the field.
+     * conversation cannot be read (gone, or only partly readable): `keepsOldPrice` rows. Zero when none; absent from a daemon older than the field.
      */
     keepsOldPrice: NonNegativeIntegerSchema.optional(),
     /**

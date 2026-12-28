@@ -36,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
+import { isTinyAtWork, stillTinySentence } from './outgrown.ts';
 import { hasProvenCheck } from './spec-facts.ts';
 import { isCut, isPhase, rank } from './step-back.ts';
 
@@ -98,7 +99,7 @@ const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof:
  * The block a triage record gives a task (its kind, stage `triage`, the record, discovery's tracked list started from
  * triage's assumptions). A task is born at stage `triage` with a bare block. A task already triaged is
  * triaged again only while it still stands at `triage` and triage made nothing under it: past that, a change of mind is
- * a new spec, not a new record.
+ * a new spec, not a new record. A tiny task at work that grew stands at `triage` again when it comes here (`outgrown.ts`).
  */
 export const triagedWork = (
   task: Task,
@@ -111,7 +112,9 @@ export const triagedWork = (
   const late = task.work.triage === undefined && (task.work.stage === 'discovery' || task.work.stage === 'spec');
   if (task.work.stage !== 'triage' && !late)
     return refuse(
-      `&${task.id} is at ${task.work.stage}: triage is written while a task stands at triage; a change of mind is a new spec version`,
+      isTinyAtWork(task)
+        ? stillTinySentence(task)
+        : `&${task.id} is at ${task.work.stage}: triage is written while a task stands at triage; a change of mind is a new spec version`,
     );
   if (task.work.triage !== undefined && facts.hasChildren)
     return refuse(

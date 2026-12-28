@@ -7,6 +7,7 @@ import {
   type WorkApproval,
   type WorkBlock,
   livePrs,
+  namedOnNote,
   requiredSections,
   triageDepth,
   workSpecOf,
@@ -15,7 +16,7 @@ import { type BoardCaller, BoardError, BoardUnavailableError } from '../../../da
 import { needsRounds } from '../../../daemon/lib/work/needs-rounds.ts';
 import type { HisPress } from '../../../daemon/lib/work/his-press.ts';
 import { specEntry } from '../../../daemon/lib/work/spec-service.ts';
-import { boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, MACHINE, NOW, withHistory } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -168,6 +169,31 @@ describe('SpecService.write', () => {
     should(world.raised.autonomy).have.length(0);
   });
 
+  it('should bring the first plans of a task to him on a topic he only named, whatever he said there, and follow the topic after his yes', async () => {
+    const record = triage();
+    const pinned = [{ id: 'p1', text: 'something said' }];
+    const made = atSpec(record, { askedBy: 'agent' }, { topic: TOPIC });
+    const put = withHistory(made, [
+      ...made.history,
+      { seq: made.history.length + 1, at: NOW, type: 'note', text: namedOnNote('#T7'), actor: { kind: 'daemon' } },
+    ] as never);
+    const asked = async (pins: typeof pinned) => {
+      const world = workWorld([put], { topics: { A7: { autonomy: 'own', pinned: pins } } });
+      const { approval } = await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+      should(approval).containEql({ state: 'waiting-owner', approver: 'owner' });
+      should(approval.reasons.map(reason => reason.code)).deepEqual(['topic-asks']);
+      return world;
+    };
+    // An idea pinned there was about the other work, so it does not make this one his idea.
+    await asked(pinned);
+
+    const world = await asked([]);
+    await world.spec.approve(F1, {}, OWNER);
+    await world.spec.supersede(F1, { markdown: spec(record, { Goal: 'a little more' }), words: 'a little more' }, LEAD);
+    should(stored(world, F1).work.spec?.version).equal(2);
+    should(stored(world, F1).work.spec?.approved).containEql({ via: 'none' });
+  });
+
   it('should bring an act of the four to the owner on a topic left to run on its own, and leave any other act alone', async () => {
     const record = triage({ kind: 'act', size: 'small', risk: { level: 'medium', tags: [] } });
     const steps = spec(record, { Steps: '1. Move them out.\n   Undo: Move them back.' });
@@ -256,6 +282,25 @@ describe('SpecService.write', () => {
     should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['topic-asks']);
     should(world.raised.autonomy).have.length(0);
     should(world.raised.approvals).have.length(1);
+  });
+
+  it('should say that the first yes is missing, not that the topic asks, where a topic the owner named says to go on', async () => {
+    const record = triage();
+    const why = async (autonomy: 'own' | 'ask', facts: object) => {
+      const task = atSpec(record, { askedBy: 'agent', facts } as Partial<Task>, { topic: TOPIC });
+      const world = workWorld([task], { topics: { A7: { autonomy, pinned: [] } } });
+      return (await world.spec.write(F1, { markdown: spec(record) }, LEAD)).approval.reasons[0];
+    };
+    const asks = 'the topic says ask every time: an agent’s spec comes to the owner';
+    should(await why('own', { topicNamed: true })).deepEqual({
+      code: 'topic-asks',
+      text: 'the owner has not said yes to a plan of this task yet',
+    });
+    // The topic does say it: that is the reason, before the first yes and after it.
+    should((await why('ask', { topicNamed: true }))?.text).equal(asks);
+    should((await why('ask', {}))?.text).equal(asks);
+    // The ferret's own topic, left to run: nobody is asked.
+    should((await why('own', {}))?.code).equal('agent-idea');
   });
 
   it('should read a spec that names a pinned suggestion as a mix, and a child task as the agent’s idea', async () => {

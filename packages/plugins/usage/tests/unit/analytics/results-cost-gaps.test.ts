@@ -159,6 +159,15 @@ describe('a group with some sessions unpriced', () => {
     should(row!.equivalentApiCostUsdMicros).deepEqual({ value: null, known: 4, total: 5, knownSum: 4_000 });
   });
 
+  it('should count a session whose whole count is a floor beside the price floors, once each', () => {
+    const [row] = aggregate(
+      [session('a', { atLeast: true }), session('b', { atLeast: true, costFloor: 'long_prompt' }), session('c')],
+      'sum by (model)',
+    );
+    should(row!.costFloors).deepEqual({ counted_at_least: 1, long_prompt: 1 });
+    should(row!.equivalentApiCostUsdMicros).deepEqual({ value: 3_000, known: 3, total: 3 });
+  });
+
   it('should state no floors when every cost is exact', () => {
     const [row] = aggregate([session('a'), session('b')], 'sum by (model)');
     should(row!.costFloors).be.undefined();

@@ -266,7 +266,7 @@ const endRoundsLine = ({ card, rounds }: WorkMoveResponse): string =>
  * "small", never with "tiny"), and the owner was then asked for a yes to work already done. The size stays the ferret's word: when it is
  * only minutes of work, the line names the command that says so. No `&` in a command: a shell cuts the line there.
  */
-const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, binary: string): string => {
+const planFirst = ({ card, route, made, grew }: WorkMoveResponse, looped: boolean, binary: string): string => {
   const { kind, triage } = card.work;
   // Whatever the kind: a fast ferret sized a change of files "act" and built it with no plan at all.
   if (triage === undefined || (route ?? 'spec') !== 'spec') return '';
@@ -274,6 +274,7 @@ const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, bin
   // command drops nothing the ferret said: the second record takes the place of the first.
   const { clarity, risk, assumptions, discovery, performance } = triage;
   const again =
+    grew !== true &&
     kind === 'make' &&
     triage.size !== 'tiny' &&
     !looped &&
@@ -288,7 +289,11 @@ const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, bin
   // The plan is written NOW, in this very turn, with the whole commands: a ferret told only "the plan comes first" ended its turn with nothing written.
   const file = `/tmp/plan-${card.id}.md`;
   const now = `Write the plan now, in this same turn: \`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.`;
-  return `Change no file yet. ${now}${again ? `\nOr, if it is only minutes of work, triage it again as tiny and do it: \`${binary} task triage ${card.id} --kind make --size tiny --risk low\`` : ''}\n`;
+  const first =
+    grew === true
+      ? 'It is not tiny any more, so it gets a plan. What you changed stays: leave it where it is, change no file more, and say in the plan what is there already.'
+      : 'Change no file yet.';
+  return `${first} ${now}${again ? `\nOr, if it is only minutes of work, triage it again as tiny and do it: \`${binary} task triage ${card.id} --kind make --size tiny --risk low\`` : ''}\n`;
 };
 
 /**

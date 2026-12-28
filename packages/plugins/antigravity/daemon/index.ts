@@ -47,6 +47,7 @@ export default implementDaemon(manifest, {
       spawn: async (binary, onOutput) => spawnSignInChild(ctx.kernel, ctx.kernel.paths.home())(binary, onOutput),
       nowMs: () => ctx.kernel.clock.nowMs(),
       after: (ms, run) => ctx.kernel.clock.after(milliseconds(ms), run),
+      onSignedIn: () => left.reader?.forget(),
     });
     ctx.kernel.lifecycle.onStop(async () => signIn.shutdown());
     // What is left: agy's own `usage` command, run with the same machine sign-in home (it spends nothing).

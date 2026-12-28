@@ -8,6 +8,7 @@
 import { Fragment, type ReactNode, useId } from 'react';
 import { repeats } from '../../lib/ask-view.ts';
 import { Button, SegmentSign, segmentById } from '../../shell.ts';
+import { useAnswersWatched } from './answers-below.tsx';
 
 /** One answer the owner can press. */
 export interface AskChoice {
@@ -42,15 +43,17 @@ export function AskChoices({
   listed = choices.length > 3 || choices.some(choice => choice.label.length > SHORT),
   confirm,
   words,
-}: Pick<AskNeedProps, 'choices' | 'pressed' | 'disabled' | 'confirm'> & {
+  onBelow,
+}: Pick<AskNeedProps, 'choices' | 'pressed' | 'disabled' | 'confirm' | 'onBelow'> & {
   /** One under the other, each the whole width. */
   readonly listed?: boolean;
   /** What stands under the label inside the button. */
   readonly words?: (choice: AskChoice) => ReactNode;
 }) {
   const confirmField = useId();
+  const watched = useAnswersWatched(choices.length > 1 ? choices.map(choice => choice.key).join('\n') : '', onBelow);
   return (
-    <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined}>
+    <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined} ref={watched}>
       {choices.map(choice => (
         <Fragment key={choice.key}>
           {confirm?.key !== choice.key ? null : (
@@ -162,6 +165,8 @@ export interface AskNeedProps {
   readonly afterInside?: boolean;
   /** "Because" stands before the reason of a pick only where a FERRET gave it as a reason; a program's sentence is no reason and stands as written. */
   readonly becausePrefix?: boolean;
+  /** Told how many of several answers end below the edge of the page (`AnswersBelow` then says so). */
+  readonly onBelow?: ((below: number | undefined) => void) | undefined;
 }
 
 /** The card of what follows the answer ("What happens after your answer"), right under the question and its answers: they belong together (the owner's side, 2026-12-26). */
@@ -244,6 +249,7 @@ export function AskNeed({
   below,
   afterInside = false,
   becausePrefix = true,
+  onBelow,
 }: AskNeedProps) {
   /** The small print of an answer, unless it only says the label again. */
   const detailOf = (choice: AskChoice): string | undefined =>
@@ -294,6 +300,7 @@ export function AskNeed({
           confirm={confirm}
           disabled={disabled}
           listed={listed}
+          onBelow={onBelow}
           pressed={pressed}
           words={choice => (
             <>

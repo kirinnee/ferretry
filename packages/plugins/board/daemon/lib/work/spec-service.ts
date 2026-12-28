@@ -24,6 +24,7 @@ import {
   type Autonomy,
   type AskRef,
   type BoardProjectId,
+  type PrLink,
   type Task,
   type TaskId,
   type TreeNode,
@@ -40,6 +41,7 @@ import {
   approvalInputOf,
   boundMoved,
   formatTaskRef,
+  livePrs,
   specPhaseFacts,
   supersede as planSupersede,
   tinyAndClear,
@@ -68,6 +70,7 @@ import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.
 import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
 import { isBeingBuilt, isFinished } from './fits-judge.ts';
+import { NO_FIRST_YES, waitsForHisFirstYes } from './threads.ts';
 import {
   decidedOnTheWay,
   type HisPress,
@@ -141,7 +144,15 @@ export interface SpecApprovalDraft {
   readonly after?: string;
   /** What became of a design the owner was asked about and never said yes to; absent when there was none. */
   readonly design?: string;
+  /** The task's pull requests that are open already (a tiny task that grew has them before its plan); absent: none. */
+  readonly pulls?: readonly Pick<PrLink, 'url' | 'number'>[];
 }
+
+/** Its pull requests that are neither merged nor closed. */
+const openPulls = (task: Task): Pick<SpecApprovalDraft, 'pulls'> => {
+  const pulls = livePrs(task).filter(pr => pr.state !== 'merged' && pr.state !== 'closed');
+  return pulls.length === 0 ? {} : { pulls: pulls.map(({ url, number }) => ({ url, number })) };
+};
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
 export interface AutonomyDraft {
@@ -1010,8 +1021,11 @@ export class SpecService {
     const work = task.work as WorkBlock;
     const top = await this.topTask(task);
     const topic = top.work?.topic;
-    const fields =
+    const read =
       topic === undefined ? undefined : await this.topics.fieldsOf(topic, [top.owner, task.assignee ?? task.owner]);
+    // On a topic he named, what he said there before is no word for this task until he said yes to a plan of it.
+    const waits = read !== undefined && waitsForHisFirstYes(top);
+    const fields: TopicFields | undefined = waits ? { ...read, autonomy: 'ask', pinned: [] } : read;
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
     // And a task about one of the four always comes to the owner, whoever had the idea and whatever the topic says. Two do not ask: what stops the
@@ -1027,7 +1041,9 @@ export class SpecService {
       whole?.work.spec?.approved?.via === 'owner' && deed !== undefined && neverTiny(whole)?.what === deed.what;
     const always = saidYes ? undefined : deed;
     const asks = always !== undefined || (topic !== undefined && isStandingTopic(topic));
-    return { topic, fields, always, word: asks ? ('ask' as const) : fields?.autonomy };
+    // The topic itself says to go on: what asks is the missing first yes, and the ferret is told that, not a word the topic never said.
+    const noYesYet = waits && read.autonomy === 'own';
+    return { topic, fields, always, noYesYet, word: asks ? ('ask' as const) : fields?.autonomy };
   }
 
   /**
@@ -1039,7 +1055,7 @@ export class SpecService {
     texts: AsyncIterable<string>,
     newDecisions: boolean,
   ): Promise<{ readonly approver: 'owner' | 'none'; readonly reasons: Decided['reasons'] }> {
-    const { fields, always, word } = await this.wordOf(task);
+    const { fields, always, noYesYet, word } = await this.wordOf(task);
     let idea = ideaOf(task, '', fields);
     for await (const text of texts) if (idea === 'agent') idea = ideaOf(task, text, fields);
     const result = whoApproves({
@@ -1062,9 +1078,11 @@ export class SpecService {
           : {
               code,
               text:
-                always === undefined
-                  ? 'nobody said that this topic may go on by itself: a ferret’s design comes to the owner'
-                  : `it is about ${always.what}: such a task always comes to the owner`,
+                always !== undefined
+                  ? `it is about ${always.what}: such a task always comes to the owner`
+                  : noYesYet
+                    ? NO_FIRST_YES
+                    : 'nobody said that this topic may go on by itself: a ferret’s design comes to the owner',
             },
       ),
     };
@@ -1104,7 +1122,7 @@ export class SpecService {
   /** Who approves this spec, derived from the stored task, its topic and the spec text. Nothing here is the caller's claim. */
   private async decide(task: Task, markdown: string): Promise<Decided> {
     const work = task.work as WorkBlock;
-    const { topic, fields, always, word } = await this.wordOf(task);
+    const { topic, fields, always, noYesYet, word } = await this.wordOf(task);
     const unsettled = await this.unsettledDesign(task.id);
     const input = approvalInputOf(
       {
@@ -1131,9 +1149,11 @@ export class SpecService {
         ? { ...reason, text: `it is about ${always.what}: such a task always comes to the owner` }
         : reason.code === 'topic-asks' && this.topics.off()
           ? { ...reason, text: AGENT_PLAN_ASKS }
-          : off && reason.code === 'tiny-with-loop'
-            ? { ...reason, text: TINY_PLAN_TAKEN }
-            : reason,
+          : noYesYet && reason.code === 'topic-asks'
+            ? { ...reason, text: NO_FIRST_YES }
+            : off && reason.code === 'tiny-with-loop'
+              ? { ...reason, text: TINY_PLAN_TAKEN }
+              : reason,
     );
     if (unsettled === undefined) return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
     const asked = { code: 'design-unsettled', text: unsettled.reason };
@@ -1289,6 +1309,7 @@ export class SpecService {
           ...(again === undefined ? {} : { after: again.after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
           ...(decided.design === undefined ? {} : { design: decided.design }),
+          ...openPulls(task),
         });
         return true;
       }

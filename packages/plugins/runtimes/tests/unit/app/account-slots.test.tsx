@@ -5,6 +5,7 @@ import {
   type ChosenFerretAccount,
   NEW_FERRET_ACCOUNT_SLOT,
 } from '@ferretry/core-ferrets/contract';
+import { ARRIVING, arrived } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ComponentType, Suspense, useState } from 'react';
 import half from '../../../app/index.ts';
@@ -90,16 +91,17 @@ const props = (page: Page, extra: Record<string, unknown> = {}) => ({
 const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Record<string, unknown> = {}) => {
   const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
   const element = (
-    <Suspense fallback={null}>
+    <Suspense fallback={ARRIVING}>
       <Panel {...props(page, extra)} />
     </Suspense>
   );
   const view = await mount(element);
   mounted.push(view);
+  await arrived(view, 'the account panel');
   await settle();
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(
-    <Suspense fallback={null}>
+    <Suspense fallback={ARRIVING}>
       <Panel {...props(page, extra)} />
     </Suspense>,
   );
@@ -289,11 +291,12 @@ describe('the new-ferret account slot, Usage on', () => {
   it('draws nothing for props that are not the slot’s, rather than a half-wired picker', async () => {
     const Panel = panelFor(NEW_FERRET_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={null}>
+      <Suspense fallback={ARRIVING}>
         <Panel subject="f1" />
       </Suspense>,
     );
     mounted.push(view);
+    await arrived(view, 'the account panel');
     await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
@@ -434,11 +437,12 @@ describe('the move account slot', () => {
   it('draws nothing without the harness the move page owes it', async () => {
     const Panel = panelFor(MOVE_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={null}>
+      <Suspense fallback={ARRIVING}>
         <Panel {...props({ value: '', chosen: undefined })} />
       </Suspense>,
     );
     mounted.push(view);
+    await arrived(view, 'the account panel');
     await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
@@ -457,7 +461,7 @@ describe('the move account slot on a page that keeps the chosen account in state
       const [, setChosen] = useState<ChosenFerretAccount | null>(null);
       renders += 1;
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={ARRIVING}>
           <Panel
             fallbackId="agent-fallback"
             fallbackPlaceholder="runtime"
@@ -478,6 +482,7 @@ describe('the move account slot on a page that keeps the chosen account in state
     // Act: a render loop throws React's "maximum update depth" out of the act scope
     const view = await mount(<Page />);
     mounted.push(view);
+    await arrived(view, 'the account panel');
     await settle();
 
     // Assert

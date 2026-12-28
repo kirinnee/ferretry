@@ -33,7 +33,7 @@ import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import { entryOfKey, AsksTaskAskReader, AsksOptIn, AsksThreads, isBoardKey } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
-import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
+import { assembleTopics, type BoardTopics, namedTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { KernelLoopDecisions } from './adapters/store/loop-decisions.ts';
@@ -103,6 +103,7 @@ import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { AnswerService } from './lib/work/answer-service.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
+import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
@@ -110,6 +111,7 @@ import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { unseenRead } from './lib/work/unseen.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
+import { outgrownWiring } from './outgrown-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
@@ -156,6 +158,8 @@ export interface BoardWiringNeeds {
   readonly workOn?: (ferret: string) => Promise<boolean>;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
+  /** The IANA zone the owner's day is read in. */
+  readonly zone: string;
   /** Whether rounds are in use (Loops is on): a make spec the rounds cannot read is then refused when it is written. Absent: off. */
   readonly rounds?: import('./lib/work/spec-service.ts').SpecRounds;
 }
@@ -182,6 +186,7 @@ export interface BoardWorld {
   readonly designComments: ReturnType<typeof designWiring>['comments'];
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
+  readonly dayLimit: DayLimitWiring;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
@@ -454,6 +459,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     rounds,
     loops,
     threads,
+    olderTopics: namedTopics(cardsDb, store, {
+      asks,
+      ownerFor: async (ferret, task) => await builtFirst.ledger.ownerFor(ferret, task),
+      projectOf: async ferret => await projectBoards.projectOf(ferret),
+    }),
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     note: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     warn: (message: string) => diagnostics.warn(message),
@@ -549,6 +559,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     note,
     send: tellFerret,
     warn: diagnostics.warn,
+  });
+  // A day limit nobody can check, because a ferret has no known price: the day's one question and the owner's answer to it.
+  const dayLimit = dayLimitWiring({
+    ...{ kernel, asks, names, zone: needs.zone, warn: diagnostics.warn },
+    kick: () => needs.onChanged?.(),
   });
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
@@ -706,6 +721,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   );
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
+  const outgrown = outgrownWiring({
+    ...{ kernel, ferrets, store, note, heldBy, find: asks, tell: tellFerret, warn: diagnostics.warn },
+    focusOf: async ferret => await focus.focusOf(ferret),
+    loops: () => loops.asked(),
+  });
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
     ...{ kernel, asks, ferrets, store, machineId, focus, heldBy, boardOn, note },
@@ -721,7 +741,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       },
       warn: diagnostics.warn,
     },
-    unreviewed,
+    ...{ unreviewed, outgrown },
     standing: async task => await reviewStandingOf(task, reviews),
     resultTold: async id => {
       if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
@@ -793,6 +813,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     loopsOn,
     plainAnswer: async ferret => await heldReady.isPlainAnswer(ferret),
     unreviewed: unreviewed.afterDone,
+    outgrown,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 
@@ -809,7 +830,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
     // A spec's yes or a topic's word (E3'), or work no review can run for: its own entries, answered by its own service.
-    for (const part of [specs, designs, unreviewed, builtFirst]) {
+    for (const part of [specs, designs, unreviewed, builtFirst, dayLimit]) {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
@@ -901,6 +922,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     designs: designs.service,
     designComments: designs.comments,
     leadLines,
+    dayLimit,
     outcomes,
     find,
     counts,

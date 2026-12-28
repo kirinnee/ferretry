@@ -3,6 +3,7 @@ import {
   FERRET_WAKE_KEY,
   type FerretId,
   FerretWake,
+  isOpenWait,
   type RunnerHandle,
   QUESTION_OPEN_KEY,
   QuestionOpen,
@@ -13,7 +14,6 @@ import {
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import { liveHelpers } from '../lib/over/helpers.ts';
-import { isOpenWait } from '../lib/over/open-wait.ts';
 import { endBounded, fitted, newestAgentText } from '../lib/over/last-words.ts';
 import { readScreen } from '../lib/over/screen.ts';
 import { askedStore } from '../lib/over/asked-store.ts';

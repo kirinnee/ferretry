@@ -20,6 +20,7 @@ import { instantFromEpochMs } from '@ferretry/std';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import usage from '../../daemon/index.ts';
+import { hoursPass } from './support/days-pass.ts';
 
 // docs/session-archive.md ("Analytics"): an autonomous ferret leaves the live list 72 h after it ended, and the rows
 // Insights ingested when it ended must stay. Over the REAL Ferrets (its archive path and lineage index) and the real
@@ -125,7 +126,7 @@ const rows = async (h: TestHost, id: string): Promise<number> => {
 const archivedLater = async (h: TestHost, name: string, ingestFirst: boolean): Promise<FerretId> => {
   const id = await endedFerret(h, name);
   if (ingestFirst) expect(await rows(h, id)).toBe(1);
-  await h.clock.advance(73 * HOUR_MS);
+  await hoursPass(h, 73);
   await archiveOlderThan(h, 72);
   expect((await h.request('GET', '/v1/archived-sessions')).json<{ count: number }>().count).toBe(1);
   return id;
@@ -177,7 +178,7 @@ describe('Insights keep an archived ferret', () => {
     const live = await timeline(id);
     expect(live).toMatchObject({ transcripts: 1 });
 
-    await h.clock.advance(73 * HOUR_MS);
+    await hoursPass(h, 73);
     await archiveOlderThan(h, 72);
     expect(await timeline(id)).toEqual(live);
     expect(await timeline('mw0-unknown')).toBeUndefined();

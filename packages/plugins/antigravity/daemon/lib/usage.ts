@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AntigravityUsage, AntigravityUsageWindow } from '../../contract/index.ts';
+import type { AntigravityLeft, AntigravityUsage, AntigravityUsageWindow } from '../../contract/index.ts';
 
 /**
  * WHAT IS LEFT ON THE MACHINE'S ANTIGRAVITY SIGN-IN: the wire contract is `contract/usage.ts`.
@@ -79,19 +79,66 @@ const KEEP_FAILURE_MS = 10_000;
 export class AntigravityUsageReader {
   private kept: { readonly until: number; readonly answer: AntigravityUsage } | undefined;
   private running: Promise<AntigravityUsage> | undefined;
+  /** The last numbers, for the lists; they outlive the minute, because they are shown with their time. */
+  private last: AntigravityLeft['last'];
+  /** The newest try: when it ended and, where it brought no numbers, why. */
+  private tried: { readonly at: number; readonly reason?: string } | undefined;
+  /** Which sign-in the numbers are of: a look that began under an earlier one keeps nothing. */
+  private account = 0;
 
   constructor(private readonly deps: AntigravityUsageDeps) {}
 
   read(): Promise<AntigravityUsage> {
     if (this.kept !== undefined && this.kept.until > this.deps.nowMs()) return Promise.resolve(this.kept.answer);
-    this.running ??= this.look().finally(() => {
-      this.running = undefined;
-    });
+    if (this.running === undefined) {
+      const look = this.look().finally(() => {
+        // Only its own place: after `forget` a newer look may stand there.
+        if (this.running === look) this.running = undefined;
+      });
+      this.running = look;
+    }
     return this.running;
   }
 
+  /** A new sign-in ended well: the numbers and the reason so far may be another account's, so nothing of them is said again. */
+  forget(): void {
+    this.account += 1;
+    this.kept = undefined;
+    this.last = undefined;
+    this.tried = undefined;
+    this.running = undefined;
+  }
+
+  /** What a list may say at once: it starts nothing. */
+  held(): AntigravityLeft {
+    // Never any numbers: nobody can say that this machine is signed in, so there is nothing to say, not even why.
+    if (this.last === undefined) return {};
+    const now = this.deps.nowMs();
+    const groups = this.last.groups.flatMap(group => {
+      const windows = group.windows.filter(each => each.resetAt === undefined || each.resetAt > now);
+      return windows.length === 0 ? [] : [{ ...group, windows }];
+    });
+    const reason = this.tried?.reason;
+    return {
+      ...(groups.length === 0 ? {} : { last: { at: this.last.at, groups } }),
+      ...(reason === undefined ? {} : { reason }),
+    };
+  }
+
+  /** The same after a new look, unless one ended less than a minute ago: opening lists never asks agy more often, a failure included. */
+  async left(): Promise<AntigravityLeft> {
+    if (this.tried === undefined || this.deps.nowMs() - this.tried.at >= KEEP_MS) await this.read();
+    return this.held();
+  }
+
   private async look(): Promise<AntigravityUsage> {
+    const account = this.account;
     const answer = await this.ask();
+    // Somebody signed in while agy was asked: whose numbers these are nobody can say. Who waits for them gets the new look's.
+    if (account !== this.account) return await this.read();
+    const at = this.deps.nowMs();
+    this.tried = { at, ...(answer.state === 'read' ? {} : { reason: answer.reason }) };
+    if (answer.state === 'read') this.last = { at, groups: answer.groups };
     this.kept = { until: this.deps.nowMs() + (answer.state === 'read' ? KEEP_MS : KEEP_FAILURE_MS), answer };
     return answer;
   }

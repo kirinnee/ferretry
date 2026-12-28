@@ -29,6 +29,7 @@ import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { HIDDEN, mcpDef, VALUE } from './masked-support.ts';
+import { unwatched } from '../host/no-watcher.ts';
 import { noWorkers } from '../host/no-workers.ts';
 
 const roots: string[] = [];
@@ -112,7 +113,7 @@ async function boot(text = SECRET_FILE) {
     home,
     version: '5.0.0',
     adapters: {
-      ...realAdapters(home, () => {}, { binary: 'fy' }),
+      ...unwatched(realAdapters(home, () => {}, { binary: 'fy' })),
       workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
