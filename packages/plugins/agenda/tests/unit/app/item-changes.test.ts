@@ -107,28 +107,29 @@ describe('what changed on an item names the first part as the page does, and mis
     ...extra,
   });
 
-  it('calls it the ferret’s own idea when it is one, and never what you wanted', () => {
+  it('shows the line over the tabs by its own label, "My idea" for the ferret’s own, never "You wanted" for one', () => {
     const a = plain({ premise: 'Old.' }, { page: page({ idea: true }) });
     const b = plain({ premise: 'New.' }, { page: page({ idea: true }) });
     expect(itemChanges(a, b)).toEqual([
-      { key: 'premise', label: 'The ferret’s own idea', before: 'Old.', after: 'New.' },
+      { key: 'overview', label: 'Over the tabs', before: '**My idea** Old.', after: '**My idea** New.' },
     ]);
-    const asked = plain({ premise: 'Not asked by you: a tidy-up.' }, { page: page() });
-    expect(
-      itemChanges(asked, plain({ premise: 'Not asked by you: a bigger tidy-up.' }, { page: page() }))[0]?.label,
-    ).toBe('The ferret’s own idea');
   });
 
   it('calls it what this is about for an item with no page and for a request', () => {
     expect(itemChanges(plain({ premise: 'A' }), plain({ premise: 'B' }))[0]?.label).toBe('What this is about');
     const ask = (premise: string) => plain({ premise }, { page: page(), request: {} });
-    expect(itemChanges(ask('A'), ask('B'))[0]?.label).toBe('What this is about');
+    expect(itemChanges(ask('A'), ask('B'))[0]?.label).toBe('Over the tabs');
   });
 
-  it('says when an idea became a wish', () => {
+  it('says when an idea became a wish: the label of the line over the tabs changes', () => {
     const changes = itemChanges(plain({}, { page: page({ idea: true }) }), plain({}, { page: page() }));
     expect(changes).toEqual([
-      { key: 'whose', label: 'Whose idea', before: 'The ferret’s own idea', after: 'What you wanted' },
+      {
+        key: 'overview',
+        label: 'Over the tabs',
+        before: '**My idea** You asked for it.',
+        after: '**You wanted** You asked for it.',
+      },
     ]);
   });
 
@@ -224,7 +225,7 @@ describe('what changed on an item: every kind of part', () => {
         sections: [{ id: 'k', title: 'Cost', body: 'Cheap.' }],
       }),
     );
-    expect(labels(a, b)).toEqual(['What I need', 'Steps', 'Cost']);
+    expect(labels(a, b)).toEqual(['Now', 'Steps', 'Cost']);
     const left = doc({ type: 'got-it' }, {}, pg({ leftOut: ['where', 'need', 'about'] }));
     expect(itemChanges(left, left)).toEqual([]);
   });
