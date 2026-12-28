@@ -226,8 +226,20 @@ const freshWords = (at: number, now: number, zone: string | undefined): string =
  *     "Ultra ... includes 10 times the Pro plan's usage every week, and has no five-hour limit for verified accounts." So Ultra is 10, NOT 20.
  * No source for a number = no weighing by it: a plan we cannot place counts the logins as equal (`howMade`). When the maker changes a
  * size, change it here and the date above. Codex has no table: OpenAI gives only an order (help.openai.com/en/articles/9793128).
+ * Source of the Max and Ultra sizes: support.claude.com pages above, read 28 Dec 2026: Max 5x and Ultra 10x of Pro every week.
  */
 export const CLAUDE_PLAN_SIZES: Readonly<Record<string, number>> = { pro: 1, max: 5, ultra: 10 };
+/**
+ * What a person reads for a Codex plan word: Codex's own names for its three Pro plans (openai/codex, codex-rs/tui/src/subscription.rs,
+ * read 28 Dec 2026: `prolite` is Pro 100, `pro` is Pro 200, `promax` is Pro 500). Any other word is shown capitalised as it is read.
+ */
+const CODEX_PRO_NAMES: Readonly<Record<string, string>> = { prolite: 'Pro 100', pro: 'Pro 200', promax: 'Pro 500' };
+/** The plan as a person reads it: a Claude plan word capitalised; a Codex word by Codex's own name for it. */
+export const planNameOf = (kindId: string, planType: string): string => {
+  const word = planType.toLowerCase();
+  const named = kindId === 'chatgpt' && Object.hasOwn(CODEX_PRO_NAMES, word) ? CODEX_PRO_NAMES[word] : undefined;
+  return named ?? `${planType.charAt(0).toUpperCase()}${planType.slice(1)}`;
+};
 /** The size of a Claude plan word, or `undefined` for a word that is not one of ours (never a lookup through the prototype). */
 const planSizeOf = (planType: string | undefined): number | undefined =>
   planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, planType) ? CLAUDE_PLAN_SIZES[planType] : undefined;
@@ -653,7 +665,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         screen: screenOf.get(login.id) as ScreenName,
         kindId: id,
         plan: block.label,
-        ...(planType === undefined ? {} : { size: `${planType.charAt(0).toUpperCase()}${planType.slice(1)}` }),
+        ...(planType === undefined ? {} : { size: planNameOf(id, planType) }),
         counts: why === undefined,
         ...(why !== undefined || facts.left === undefined ? {} : { week: facts.left }),
         ...(why !== undefined || facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),
