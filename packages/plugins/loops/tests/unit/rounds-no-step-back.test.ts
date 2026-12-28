@@ -22,6 +22,14 @@ async function changes(r: Rig, n: number, head: string, file: string, fixed?: st
   await r.ticks(2);
 }
 
+/** The decision a design review of an earlier build left in the store after round 1. */
+const decidedBefore = async (r: Rig): Promise<void> => {
+  await r.w.db.exec(
+    `INSERT INTO round_designs (task, generation, round, head_sha, visit, ferret, decision, invariant, why, started_at, answered_at)
+       VALUES ('F12', 1, 1, '${HEAD_A}', 1, 'fy-old', 'patch', 'every write goes through the one door', 'the approach holds', 1, 2)`,
+  );
+};
+
 describe('the loop no longer steps back and nobody is asked for a design review', () => {
   test('a 3rd CHANGES verdict in a new code path is an ordinary fix round, and no design reviewer starts', async () => {
     const r = await rig();
@@ -56,13 +64,23 @@ describe('the loop no longer steps back and nobody is asked for a design review'
   test('a decision an earlier build already recorded still briefs the next fixer', async () => {
     const r = await rig();
     await changes(r, 1, HEAD_A, 'src/a.ts');
-    await r.w.db.exec(
-      `INSERT INTO round_designs (task, generation, round, head_sha, visit, ferret, decision, invariant, why, started_at, answered_at)
-         VALUES ('F12', 1, 1, '${HEAD_A}', 1, 'fy-old', 'patch', 'every write goes through the one door', 'the approach holds', 1, 2)`,
-    );
+    await decidedBefore(r);
     await r.ticks(2);
     const fixer = r.fakes.started.find(each => each.requestId.endsWith(':fixer'));
     expect(fixer?.prompt.startsWith('THE DESIGN REVIEW DECIDED')).toBe(true);
     expect(fixer?.prompt).toContain('patch: keep the approach, enforce every write goes through the one door');
+  });
+
+  test('and the next reviewer checks its invariant on the new commit; a run with no such decision asks for none', async () => {
+    for (const decided of [true, false]) {
+      const r = await rig();
+      await changes(r, 1, HEAD_A, 'src/a.ts');
+      if (decided) await decidedBefore(r);
+      await toReviewing(r, HEAD_B, 2);
+      const prompt = r.fakes.started.find(each => each.requestId === 'round:F12:2:reviewer-0')?.prompt ?? '';
+      expect(prompt).toContain(`Review the head commit ${HEAD_B}`);
+      expect(prompt.includes('INVARIANT TO CHECK')).toBe(decided);
+      expect(prompt.includes(`Check that 'every write goes through the one door' holds on ${HEAD_B}`)).toBe(decided);
+    }
   });
 });
