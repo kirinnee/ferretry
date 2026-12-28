@@ -39,14 +39,17 @@ describe('the loop no longer steps back and nobody is asked for a design review'
   test('a round an earlier build left waiting in designing is a missed round: the run goes on without the review, the owner chooses', async () => {
     const r = await rig();
     await changes(r, 1, HEAD_A, 'src/a.ts');
-    await r.w.db.exec("UPDATE rounds SET state = 'designing' WHERE task = 'F12' AND n = 1");
+    const open = (await r.round())?.n as number;
+    await r.w.db.exec(`UPDATE rounds SET state = 'designing' WHERE task = 'F12' AND n = ${String(open)}`);
     await r.ticks(2);
-    expect((await r.round(1))?.state).toBe('closed');
-    expect((await r.round(1))?.missed).toBe(true);
+    expect((await r.round(open))?.state).toBe('closed');
+    expect((await r.round(open))?.missed).toBe(true);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.notes.some(note => note.includes('Round 1 was missed: the design step of the loops is gone'))).toBe(
-      true,
-    );
+    expect(
+      r.fakes.notes.some(note =>
+        note.includes(`Round ${String(open)} was missed: the design step of the loops is gone`),
+      ),
+    ).toBe(true);
     expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
   });
 

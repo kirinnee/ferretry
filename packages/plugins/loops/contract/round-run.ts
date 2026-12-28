@@ -91,14 +91,13 @@ export const RoundStartRuntimesSchema = z
         message: 'two reviewers must run on two different runtimes',
       });
     if (runtimes.reviewers.includes(runtimes.builder))
-      context
-        .addIssue({
-          code: 'custom',
-          path: ['reviewers'],
-          message: `reviewer ${runtimes.builder} is also the builder (${runtimes.builder}): give --reviewer another runtime. \`fy runtime ls\` shows every runtime that is set up here: take one that is ready (\`fy recommend\` may leave one out). Only if that list has a single one, the owner adds a second in Settings > Runtimes.`,
-        })
-        .transform(({ builder, reviewers }) => ({ builder, reviewers }));
-  });
+      context.addIssue({
+        code: 'custom',
+        path: ['reviewers'],
+        message: `reviewer ${runtimes.builder} is also the builder (${runtimes.builder}): give --reviewer another runtime. \`fy runtime ls\` shows every runtime that is set up here: take one that is ready (\`fy recommend\` may leave one out). Only if that list has a single one, the owner adds a second in Settings > Runtimes.`,
+      });
+  })
+  .transform(({ builder, reviewers }) => ({ builder, reviewers }));
 
 /** `POST /v1/rounds/:task/start`. The caller is the lead (a ferret) or the owner, who then names the lead. */
 export const RoundStartRequestSchema = z

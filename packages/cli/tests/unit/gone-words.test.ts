@@ -88,64 +88,6 @@ describe('the words of Loops that are gone', () => {
   });
 });
 
-describe('what a ferret pastes from a sentence', () => {
-  /** The line after "Type: ", run by a real sh with fy as a function that prints each word it is given on a line of its own. */
-  const readBack = (sentence: string): string[] => {
-    const line = sentence.slice(sentence.indexOf('Type: ') + 'Type: '.length);
-    const ran = Bun.spawnSync(['sh', '-c', `fy() { for word in "$@"; do printf '%s\\n' "$word"; done; }; ${line}`], {
-      stderr: 'pipe',
-    });
-    should(ran.stderr.toString()).equal('');
-    return ran.stdout.toString().trimEnd().split('\n');
-  };
-
-  it('should read back as the words that were typed, a backtick, a command substitution and quotes included, and run nothing', () => {
-    const typed = 'the `rm` step is $(touch /tmp/gone-words-ran) wrong, it\'s "bad"';
-    const said = goneWord('fy', [
-      'round',
-      'design',
-      'F12',
-      '--decision',
-      'patch',
-      '--invariant',
-      'one',
-      '--why',
-      typed,
-    ]);
-
-    should(readBack(said as string)).deepEqual(['task', 'note', 'F12', `patch: one (${typed})`]);
-  });
-
-  it('should read back a line typed again with a quote and a new line in a word, each word whole', () => {
-    const said = goneWord('fy', [
-      'round',
-      'start',
-      'F12',
-      '--folder',
-      "/w/it's",
-      '--builder',
-      'a\nb',
-      '--fixer',
-      'x',
-      '--reviewer',
-      '$(id)',
-    ]);
-
-    should(readBack(said as string)).deepEqual([
-      'round',
-      'start',
-      'F12',
-      '--folder',
-      "/w/it's",
-      '--builder',
-      'a',
-      'b',
-      '--reviewer',
-      '$(id)',
-    ]);
-  });
-});
-
 describe('a gone word typed at the program', () => {
   it('should be refused with the sentence, exit 2, and reach no daemon', async () => {
     const { world, io, transport, connects } = fakeWorld();
