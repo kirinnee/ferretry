@@ -1,5 +1,6 @@
 /** The reads that still live beside the conversation log: session, send ledger and queue. */
 import type { ChatSession } from './chat-session.ts';
+import { isNoSuchFerret } from './follow-ferret.ts';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
 
@@ -26,6 +27,8 @@ interface CompanionInput {
   readonly onSendsFailed?: (reason: string) => void;
   readonly onQueue?: (rows: readonly QueuedMessage[]) => void;
   readonly onError: (message: string | null) => void;
+  /** The machine answered that it has no such ferret. */
+  readonly onNoSuchFerret?: () => void;
   readonly quiet?: (reason: unknown) => boolean;
   readonly onHeld?: (held: HeldCompanions) => void;
   readonly onHeldDropped?: (drawn: { readonly sends: boolean; readonly queue: boolean }) => void;
@@ -82,7 +85,10 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
             input.onSession(session.value);
             input.onError(null);
           } else input.onError('Session: daemon returned another session');
-        } else if (input.quiet?.(session.reason) !== true) input.onError(`Session: ${message(session.reason)}`);
+        } else {
+          if (isNoSuchFerret(session.reason)) input.onNoSuchFerret?.();
+          if (input.quiet?.(session.reason) !== true) input.onError(`Session: ${message(session.reason)}`);
+        }
       })
       .finally(() => {
         pending = undefined;

@@ -145,7 +145,7 @@ export function Frame() {
   const { runtime, plan, scroll } = useShell();
   useRuntimeVersion(runtime);
   // With an overlay screen on the address, the page under it stays the frame's page (see overlay-layers.tsx).
-  const { under, over, overKey, ownChat, overChat } = useLayers();
+  const { under, over, overKey, ownChat, overChat, nothingUnder } = useLayers();
   const route = under.route;
   // An overlay over the page hides the phone's own bars, except over the chat of its own ferret: the sheet then covers the messages only.
   const coversPage = over !== undefined && ownChat === null;
@@ -185,7 +185,7 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnderPage over={over} overKey={overKey} under={under}>
+      <UnderPage nothing={nothingUnder} over={over} overKey={overKey} under={under}>
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
