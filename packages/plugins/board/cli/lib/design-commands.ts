@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
+  DESIGN_LIMITS,
   type DesignContent,
   type DesignMissingAnswer,
   DesignMissingAnswerSchema,
@@ -17,6 +18,8 @@ import {
   DesignWriteAnswerSchema,
   type DesignWriteRequest,
   formatTaskRef,
+  pictureFault,
+  pictureTypeOf,
   type TaskId,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
@@ -269,9 +272,24 @@ export class DesignController {
       if (TEXT.test(file.path)) texts.set(file.path, new TextDecoder().decode(await folder.read(file.path)));
     const reading = readDesignFolder(folder.files, texts, task);
     for (const warning of reading.warnings) this.deps.output.diagnostic(`note: ${warning}`);
-    if (reading.faults.length > 0)
-      refuse([`${path} is not ready, nothing was sent:`, ...reading.faults.map(fault => `  ${fault}`)].join('\n'));
+    const faults = [...reading.faults, ...(await this.pictureFaults(folder, reading.pictures))];
+    if (faults.length > 0)
+      refuse([`${path} is not ready, nothing was sent:`, ...faults.map(fault => `  ${fault}`)].join('\n'));
     return { folder, reading };
+  }
+
+  /** What only the bytes say: a picture that is cut off, or another kind than its name says. One that is too large has its fault already. */
+  private async pictureFaults(folder: DesignFolder, pictures: readonly string[]): Promise<readonly string[]> {
+    const small = new Set(folder.files.flatMap(file => (file.bytes <= DESIGN_LIMITS.pictureBytes ? [file.path] : [])));
+    const faults: string[] = [];
+    for (const path of pictures.filter(each => small.has(each))) {
+      const bytes = await folder.read(path);
+      const [named, type] = [pictureType(path), pictureTypeOf(bytes)];
+      const fault =
+        pictureFault(bytes) ?? (type === named ? undefined : `this file is ${type ?? ''}: give it that ending`);
+      if (fault !== undefined) faults.push(`${path}: ${fault}`);
+    }
+    return faults;
   }
 
   private said(answer: DesignWriteAnswer, flags: DesignFlags, line: string): void {

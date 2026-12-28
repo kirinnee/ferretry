@@ -175,17 +175,3 @@ export const withDesignBlock = (task: Task, version: number, now: string): Task 
 /** A task marked tiny is over with its ferret's one word: with a design handed over it is not tiny any more. */
 export const notTiny = (task: Task): Task =>
   task.work.triage === undefined ? task : { ...task, work: { ...task.work, triage: withoutQuick(task.work.triage) } };
-
-/** What a stored picture is, read from its bytes: a name or a word of the sender's is never believed. */
-export const pictureTypeOf = (bytes: Uint8Array): 'png' | 'jpeg' | 'webp' | 'gif' | 'svg' | undefined => {
-  const starts = (...head: readonly number[]): boolean => head.every((byte, at) => bytes[at] === byte);
-  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'png';
-  if (starts(0xff, 0xd8, 0xff)) return 'jpeg';
-  if (starts(0x47, 0x49, 0x46, 0x38)) return 'gif';
-  if (starts(0x52, 0x49, 0x46, 0x46) && [0x57, 0x45, 0x42, 0x50].every((byte, at) => bytes[8 + at] === byte))
-    return 'webp';
-  const head = new TextDecoder().decode(bytes.subarray(0, 4096)).replace(/^\uFEFF/u, '');
-  return /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*(?:<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/iu.test(head)
-    ? 'svg'
-    : undefined;
-};
