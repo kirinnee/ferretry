@@ -12,8 +12,8 @@
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { keyReferenceIssue } from './copilot-provider.ts';
-import { holdsAddress, plainValuesOf } from './maker-address.ts';
-import { atMakerHost, hasMaker, makerName } from './maker-hosts.ts';
+import { plainValuesOf } from './maker-address.ts';
+import { atMakerHost, hasMaker, holdsAddress, makerName } from './maker-hosts.ts';
 
 /** The half's key in a login file and in a sentence. */
 export const OPENCODE_HALF_KEY = 'opencode';
@@ -89,12 +89,16 @@ export interface OpencodeLoginShape {
   readonly codex?:
     | {
         readonly env?: Readonly<Record<string, string>> | undefined;
-        readonly codexProvider?: { readonly baseUrl?: string | undefined } | undefined;
+        readonly codexProvider?:
+          | { readonly baseUrl?: string | undefined; readonly keyVariable?: string | undefined }
+          | undefined;
       }
     | undefined;
   readonly copilot?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
   /** The Codex provider of a login made for Codex alone: kept at the top of the file, not inside a half. */
-  readonly codexProvider?: { readonly baseUrl?: string | undefined } | undefined;
+  readonly codexProvider?:
+    | { readonly baseUrl?: string | undefined; readonly keyVariable?: string | undefined }
+    | undefined;
   readonly opencode?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
 }
 
@@ -112,7 +116,7 @@ export function standsAtPresetAddress(login: OpencodeLoginShape): boolean {
   );
   const plain = plainValuesOf(rows);
   const addresses = [
-    ...rows.filter(variable => holdsAddress(variable.name)).map(variable => variable.value),
+    ...rows.filter(variable => holdsAddress(variable.name, login.preset)).map(variable => variable.value),
     login.codex?.codexProvider?.baseUrl ?? '',
     login.codexProvider?.baseUrl ?? '',
   ];

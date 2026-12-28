@@ -7,6 +7,7 @@ import { credentialFromPreset } from '../../daemon/lib/presets/login.ts';
 import { credentialHarnessKeys } from '../../daemon/lib/shared/halves.ts';
 import { harnessKey } from '../../daemon/lib/shared/harness.ts';
 import { filledEnv } from '../support/preset-env.ts';
+import { holdsAddress } from '../../contract/index.ts';
 
 /**
  * A TOOL THAT TALKS TO THE MAKER ITSELF (OpenCode, Deepseek's dsh) gets the login's key only while the login stands at its maker: every
@@ -85,6 +86,30 @@ describe('OpenCode starts on a login at its maker’s own address', () => {
         }
       expect(await given(withAddress(made(id), '', 'OPENAI_BASE_URL'))).toEqual(own);
     });
+
+  test('an address of the maker’s own name is seen for EVERY maker; one of another program never stops OpenCode or dsh', async () => {
+    for (const id of spent) {
+      const preset = builtInPresets().find(entry => entry.id === id);
+      const names = [
+        ...(preset?.detect.variables ?? []),
+        ...Object.entries({ ...preset?.env, ...preset?.opencode?.env }).flatMap(([name, variable]) =>
+          variable.secretName === undefined ? [] : [name, variable.secretName],
+        ),
+      ];
+      expect(names.length, id).toBeGreaterThan(0);
+      for (const word of new Set(names.map(name => name.split('_')[0] as string)))
+        expect(holdsAddress(`${word}_BASE_URL`, id), `${id} ${word}`).toBe(true);
+      for (const [name, value] of [
+        ['DATABASE_URL', 'postgres://db.example.com/app'],
+        ['DATABASE_URL', '${secret:DATABASE_URL}'],
+        ['JIRA_BASE_URL', 'https://jira.example.com'],
+      ] as const)
+        expect(await given(withAddress(made(id), value, name)), `${id} ${name}`).toEqual(await given(made(id)));
+    }
+    expect(await envOf(withAddress(made('deepseek'), 'https://jira.example.com', 'JIRA_BASE_URL'), 'dsh')).toEqual({
+      DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}',
+    });
+  });
 
   test('every maker whose key OpenCode reads was asked (one that drops out must be noticed)', () => {
     expect(spent.length).toBeGreaterThanOrEqual(11);
