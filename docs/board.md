@@ -2348,6 +2348,8 @@ You changed code this turn without a task. Create one (fy task new …) or recor
 - **Never a helper's or a round role's turn**: it has a lead, and a message about it would reach that lead, about work it did not do.
 - **An open lane** is any lane whose category is not `closed`, on a task that is not dropped. A focus task that is
   gone counts as none.
+- **The work of a task that just ended is work of a task**: nothing is said when the focus task was set to done in this very turn, or when the turn
+  only commits, pushes or opens the pull request of what a finished one made. A new edit after its end is work without a task.
 - **At most once an hour per session.** The send id carries the hour, so a turn end seen twice is one message.
 - **A turn the check started is never checked**, so answering it cannot loop.
 - **When in doubt it says nothing**: a transcript, session or task it cannot read sends no message.
