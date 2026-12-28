@@ -67,9 +67,11 @@ describe('settle: one finished check', () => {
     const alarm = (fingerprint: string, over: object = {}) => quiet(clock, { exitCode: 1, fingerprint, ...over });
     const run = (rules: unknown[], observations: readonly (readonly [ReturnType<typeof quiet>, number])[]) => {
       let stats = emptyStats(at(0));
+      let last: string | undefined;
       return observations.map(([observation, minute]) => {
-        const settled = settle(input({ spec: spec({ rules }), stats, observation, tick: at(minute * 60_000) }));
+        const settled = settle(input({ spec: spec({ rules }), stats, observation, tick: at(minute * 60_000), last }));
         stats = settled.stats;
+        last = settled.reason;
         expect(settled.outcome === 'wake' || settled.wake === undefined).toBe(true);
         return settled.wake !== undefined;
       });
@@ -98,12 +100,32 @@ describe('settle: one finished check', () => {
         [slow(900), 3],
       ]),
     ).toEqual([true, false, false, true]);
+    // two limits: the second one is told although the first is still past, and the wake names both
+    const two = [limit[0], { kind: 'threshold', op: 'above', limit: 900 }];
+    expect(
+      run(two, [
+        [slow(820), 0],
+        [slow(950), 1],
+        [slow(960), 2],
+        [slow(820), 3],
+      ]),
+    ).toEqual([true, true, false, true]);
+    expect(settle(input({ spec: spec({ rules: two }), observation: slow(950) })).wake).toContain('over 500, over 900');
     // a check that sees again what was told never reads as quiet, and says so in the Log
     const told = settle(input({ spec: spec({ rules: failed }), observation: alarm('a') }));
     expect(told.wake).toContain('once a day');
     const again = settle(
-      input({ spec: spec({ rules: failed }), stats: told.stats, observation: alarm('a'), tick: at(60_000) }),
+      input({
+        spec: spec({ rules: failed }),
+        stats: told.stats,
+        last: told.reason,
+        observation: alarm('a'),
+        tick: at(60_000),
+      }),
     );
+    // while a wake is still owed nothing was told yet
+    const away = { stats: told.stats, last: told.reason, observation: alarm('a'), tick: at(60_000), owed: true };
+    expect(settle(input({ spec: spec({ rules: failed }), ...away })).wake).toBeDefined();
     expect([again.outcome, again.reason.endsWith('(already reported)')]).toEqual(['wake', true]);
   });
 
