@@ -67,6 +67,20 @@ describe('quote on every surface', () => {
             await page.waitForFunction(selector => document.querySelector(selector) === null, BUTTON);
             expect((await boxText(page)).split(place.words)).toHaveLength(3);
             await settled(page, { within: 30_000 });
+            // The chips above the box: each says its quote's first words, and none is wider than the box.
+            const chips = page.locator('[data-composer-reference]');
+            expect(await page.locator('[data-composer-reference-words]').allInnerTexts()).toEqual(
+              place.token === null ? [] : [place.words, place.words],
+            );
+            const tops = await chips.evaluateAll(all => all.map(each => Math.round(each.getBoundingClientRect().top)));
+            expect(new Set(tops).size, 'two chips share a row, on a phone too').toBeLessThanOrEqual(1);
+            for (const chip of await chips.all()) {
+              const [inner, outer] = [await chip.boundingBox(), await page.locator(BOX).last().boundingBox()];
+              expect((inner?.x ?? 0) + (inner?.width ?? 0)).toBeLessThanOrEqual(
+                (outer?.x ?? 0) + (outer?.width ?? 0) + 60,
+              );
+              expect(inner?.x ?? -1).toBeGreaterThanOrEqual(0);
+            }
             await run.shot(page, `${place.name}-quoted-${width}-${scheme}`);
             expect(run.errors).toEqual([]);
           }));
