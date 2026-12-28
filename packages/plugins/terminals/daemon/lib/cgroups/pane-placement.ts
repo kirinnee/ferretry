@@ -1,6 +1,6 @@
 import { ownCgroupPath } from './ceiling.ts';
 import type { CgroupCommandPort, CgroupPlacementPort } from './ports.ts';
-import { adoptIntoScopeCommand, attachToScopeCommand } from './tmux-server.ts';
+import { adoptIntoScope, attachToScopeCommand } from './tmux-server.ts';
 
 /**
  * A PANE THAT TMUX TOOK OUT OF ITS FERRET'S GROUP IS PUT BACK, OR SAID.
@@ -173,9 +173,12 @@ export class PanePlacementGuard {
     if (pane === undefined || pane.start !== bound.start) return { kind: 'ended' };
     const scope = look.scopeFor(this.ports.nonce());
     // The pane ALONE first: one child that ended meanwhile would make the manager refuse the whole call, and the pane must not wait on it.
-    const result = await this.#call(
-      adoptIntoScopeCommand({ scope, slice: look.slice, pid: look.pid, busAddress: bus }),
-    );
+    const result = await adoptIntoScope(argv => this.#call(argv), {
+      scope,
+      slice: look.slice,
+      pid: look.pid,
+      busAddress: bus,
+    });
     if (result.code !== 0) {
       const now = await processes.identity(look.pid);
       if (now === undefined || now.start !== bound.start) return { kind: 'ended' };

@@ -42,7 +42,8 @@ describe('the memory budget', () => {
     const actual = ancestorPaths('/a/b/c');
 
     // Assert
-    should(actual).deepEqual(['/a', '/a/b', '/a/b/c']);
+    should(actual).deepEqual(['/', '/a', '/a/b', '/a/b/c']);
+    should(ancestorPaths('/')).deepEqual(['/']);
   });
 
   it('should treat `max` and junk as no cap', () => {

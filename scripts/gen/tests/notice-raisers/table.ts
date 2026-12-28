@@ -296,6 +296,8 @@ export const NOT_RAISERS: Readonly<Record<string, string>> = {
   [`${P}core/asks/daemon/lib/topics/service-parts.ts`]:
     'Asks itself: a part of the topics service (the writer’s kind); it takes a raise, the raising part’s tests check the words',
   [`${P}plugins/agenda/daemon/lib/board-wire.ts`]: 'reads `raisedBy` of a row to draw it; raises nothing',
+  [`${P}plugins/terminals/daemon/lib/cgroups/end-first.ts`]:
+    'raises a process’s number in the kernel’s end order (/proc/<pid>/oom_score_adj); the owner is told nothing',
 };
 
 /** Raisers with no test of their words. EMPTY, and it stays so: a new raiser gets a row of {@link COVERED} with its test instead. */

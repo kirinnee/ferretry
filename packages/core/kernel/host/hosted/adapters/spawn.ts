@@ -1,4 +1,6 @@
+import { END_ORDER } from '@ferretry/std';
 import { spawn } from 'node:child_process';
+import { childEndsBefore } from '../../adapters/end-order.ts';
 import { stdioLink } from '../../../bus/index.ts';
 import type { HostedChild, HostedSpawn } from '../lib/supervisor.ts';
 import { ExecutableBuildCheck } from './build.ts';
@@ -52,15 +54,17 @@ export function nodeHostedSpawn(startProcess: typeof spawn = spawn): HostedSpawn
         const exited = new Promise<number | string>(done => {
           child.once('exit', (code, signal) => done(code ?? signal ?? 'unknown'));
         });
-        child.once('spawn', () =>
+        child.once('spawn', () => {
+          // The scope wrapper execs in place, so this is the helper's own number: ended before the daemon, after the ferrets.
+          if (child.pid !== undefined) childEndsBefore(child.pid, END_ORDER.helper);
           resolve({
             link: bus,
             exited,
             kill: () => {
               child.kill('SIGKILL');
             },
-          }),
-        );
+          });
+        });
       }),
   };
 }

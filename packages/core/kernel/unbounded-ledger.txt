@@ -3,6 +3,7 @@
 
 1 packages/core/kernel/contract/accepted.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 4 packages/core/kernel/host/adapters/host-facts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/core/kernel/host/adapters/end-order.ts::whole-read  # bounded: one number of at most five characters (`/proc/<pid>/oom_score_adj`)
 1 packages/core/kernel/host/adapters/update-host.ts::whole-read  # bounded: one line of `/proc`, or the file of three fields this host wrote itself beside the update report
 1 packages/core/kernel/host/adapters/home-copies.ts::walk  # one folder, not deep: the names beside the Ferretry folder, read only when a person opens or presses the copies row in Settings
 1 packages/core/kernel/host/link/adapters/host-key-file.ts::whole-read  # one small file this process wrote itself (a 0600 key under a 0700 folder), read once at start

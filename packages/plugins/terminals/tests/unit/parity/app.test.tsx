@@ -68,7 +68,7 @@ const shown = async (
 
 describe('the Terminals app half mounts the workspace surfaces today drew', () => {
   it('S-0270 the Console panel draws the ferret’s pane from the declared snapshot route', async () => {
-    expect(manifest.ui?.panels?.map(panel => panel.id)).toEqual(['terminals', 'console', 'processes']);
+    expect(manifest.ui?.panels?.map(panel => panel.id)).toEqual(['terminals', 'console', 'processes', 'limits-foot']);
     expect(manifest.actions?.routes?.map(route => route.key)).toContain('GET /v1/ferrets/:ferretId/snapshot');
     const view = await shown('console');
     expect(view.container.textContent).toContain('PANE-LINE-ONE');

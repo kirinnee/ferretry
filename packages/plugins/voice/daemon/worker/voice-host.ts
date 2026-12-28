@@ -18,7 +18,8 @@
  * The same file is a declared worker program of the voice plugin (so a compiled `fyd` embeds it, and `fyd --check` proves it
  * is there): started as a worker thread it answers the check's probe and does nothing else.
  */
-import { writeSync } from 'node:fs';
+import { END_ORDER } from '@ferretry/std';
+import { writeFileSync, writeSync } from 'node:fs';
 import { setPriority } from 'node:os';
 import { isMainThread } from 'node:worker_threads';
 import { encodeFrame, FrameError, FrameReader } from '../lib/native/frames.ts';
@@ -76,6 +77,12 @@ async function host(): Promise<void> {
     if (process.platform !== 'linux') setPriority(MAC_HOST_NICE);
   } catch {
     // A system that will not say is one that runs the host at its own priority: nothing to do about it.
+  }
+  try {
+    // Out of memory, the computer ends speech first: it comes back at its next use (docs/ferret-limits.md, "Who is ended first").
+    if (process.platform === 'linux') writeFileSync('/proc/self/oom_score_adj', String(END_ORDER.voice));
+  } catch {
+    // A sandbox that will not take it: the daemon already gave this child a number of its own.
   }
   const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
   const workers = new Map<number, Worker>();
