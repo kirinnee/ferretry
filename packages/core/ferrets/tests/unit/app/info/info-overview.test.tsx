@@ -57,7 +57,7 @@ describe('InfoOverview', () => {
       ferret: ferretOf('f1', { state: 'stopped', cause: { kind: 'signal', signal: 9 } }),
       lastWords: 'out of memory\nKilled',
     });
-    expect(row(ended, 'Ended')).toContain('Killed by signal 9');
+    expect(row(ended, 'Ended')).toContain('Killed by signal 9; the computer may have run out of memory');
     expect(ended.querySelector('[data-info-last-lines]')?.textContent).toBe('out of memory\nKilled');
     await mounted?.unmount();
     const plain = await show({ ferret: ferretOf('f1', { state: 'stopped', cause: { kind: 'stopped' } }) });

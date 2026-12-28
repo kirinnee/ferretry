@@ -9,6 +9,7 @@ import { ConsolePanel, ProcessesPanel, TerminalsPanel } from './features/workspa
 import { limitsCommands } from './features/settings/limits-command.ts';
 import { LimitsSurface } from './features/settings/limits-settings.tsx';
 import { TerminalSlotsSettings } from './features/settings/terminal-slots-settings.tsx';
+import { createLimitsFootPanel } from './features/home/limits-foot.tsx';
 import { referenceProofHooks } from './reference-proof-hooks.ts';
 import { pluginTerminalDeckDependencies } from './lib/plugin-client.ts';
 import { daemonConnection } from './shell.ts';
@@ -35,6 +36,7 @@ export default provideToShell(
       const createSlotsClient = async () => api;
       return {
         panels: {
+          'limits-foot': createLimitsFootPanel(client, api),
           terminals: ({ subject, intent }) =>
             subject === undefined
               ? null

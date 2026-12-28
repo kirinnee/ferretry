@@ -52,6 +52,7 @@ export const REQUIRED_PARTS: readonly RequiredPart[] = [
   // "Something is wrong" lines.
   { slot: 'home.foot', plugin: 'connections', id: 'connection-foot', says: 'the connection line' },
   { slot: 'home.foot', plugin: 'warden', id: 'warden-foot', says: 'the Warden’s line' },
+  { slot: 'home.foot', plugin: 'terminals', id: 'limits-foot', says: 'that ferrets have no memory limit' },
   { slot: 'home.foot', plugin: 'updates', id: 'updates-foot', says: 'the update line' },
   {
     slot: 'agenda.banner',
