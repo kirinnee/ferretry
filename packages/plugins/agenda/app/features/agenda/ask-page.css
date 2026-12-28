@@ -242,6 +242,15 @@
     max-height: 2.9em;
   }
 }
+/* Words that begin with a quote: the quote and the first lines under it stand in the part shown (about six lines). */
+.fy-ask-part__text[data-brief][data-top][data-quoted] {
+  max-height: 9em;
+}
+@container (min-width: 640px) {
+  .fy-ask-part__text[data-brief][data-top][data-quoted] {
+    max-height: 7.5em;
+  }
+}
 .fy-ask-part__text[data-brief='cut'] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);
 }

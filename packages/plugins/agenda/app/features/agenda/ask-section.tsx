@@ -70,6 +70,8 @@ export function AskSection({
   // Only words that can run past the lines (about 110 characters, or a break) are folded: a short card never has a More.
   const top =
     segment !== undefined && part !== 'links' && !allows && !wholeAlways && (text.length > 110 || text.includes('\n'));
+  // A quote at the start ("> Which bus?" then the answer) never counts as the part shown: the quote AND the first lines after it are seen before More.
+  const quoted = top && /^\s*>/u.test(text);
   const brief = allows ? false : top || briefAsked;
   const name =
     segment === undefined || ownName
@@ -156,6 +158,7 @@ export function AskSection({
             <div
               className="fy-ask-part__text"
               data-brief={cut ? (fits ? 'fits' : 'cut') : undefined}
+              data-quoted={quoted ? '' : undefined}
               data-top={top ? '' : undefined}
               id={body}
               ref={box}
@@ -176,6 +179,7 @@ export function AskSection({
             <div
               className="fy-ask-part__text"
               data-brief={cut ? (fits ? 'fits' : 'cut') : undefined}
+              data-quoted={quoted ? '' : undefined}
               data-top={top ? '' : undefined}
               id={body}
               ref={box}
