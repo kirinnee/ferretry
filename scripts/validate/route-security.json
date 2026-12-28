@@ -519,6 +519,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/logins/changes/:changeId",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/logins/sign-in/:flowId",
       "minimum": "operator",
       "caller": "person",
