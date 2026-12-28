@@ -8,18 +8,30 @@
  * it is (Ferrets never moves one), so the offer is the one existing in-place act and the list is read again after it.
  */
 import { Spinner } from '@ferretry/app/ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FerretsChanged, type RepoWorktreeListResponse, type RepoWorktreeRow } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
 import { adoptWorktree, readRepoWorktrees, type WorktreeSource, worktreeSources } from './worktrees-api.ts';
 import { WorktreeMove } from './worktree-move.tsx';
+import { ferretTouch } from './ferret-touch.ts';
+import { useNearScreen } from './near-screen.ts';
 
 type Reading =
   | { readonly kind: 'unread' }
   | { readonly kind: 'failed'; readonly reason: string }
   | { readonly kind: 'ready'; readonly list: RepoWorktreeListResponse };
+
+/** The last list of each repository, per daemon, for as long as the app is open: coming back to a project draws it at once. */
+const KEPT = new WeakMap<ProjectsClient, Map<string, RepoWorktreeListResponse>>();
+const keptLists = (client: ProjectsClient): Map<string, RepoWorktreeListResponse> => {
+  const known = KEPT.get(client);
+  if (known !== undefined) return known;
+  const made = new Map<string, RepoWorktreeListResponse>();
+  KEPT.set(client, made);
+  return made;
+};
 
 /** A checkout Git lists that Ferretry holds no record of: the main checkout and a bare repository are never offered. */
 export const isStray = (row: RepoWorktreeRow): boolean => row.tracked === 'none' && !row.main && !row.bare;
@@ -130,7 +142,7 @@ function Row({
   );
 }
 
-function RepoGroup({
+const RepoGroup = memo(function RepoGroup({
   client,
   source,
   project,
@@ -141,40 +153,66 @@ function RepoGroup({
   readonly client: ProjectsClient;
   readonly source: WorktreeSource;
   readonly project: string;
-  /** Every checkout another repository group of this project lists: a folder found here that one of them lists is theirs. */
-  readonly listedElsewhere: ReadonlySet<string>;
+  /** Another repository group of this project lists this one's folder as its own checkout. */
+  readonly listedElsewhere: boolean;
   readonly onListed: (commonDir: string, paths: readonly string[]) => void;
   /** False until the reads the person sees first (the ferret list) have answered: the herd of worktree reads starts after them. */
   readonly start: boolean;
 }) {
   const { commonDir, name } = source;
-  const [reading, setReading] = useState<Reading>({ kind: 'unread' });
+  const memory = keptLists(client);
+  const place = `${project}\n${commonDir}`;
+  // The last list of this repository, when the page was open before: drawn at once, and read again behind it.
+  const [reading, setReading] = useState<Reading>(() => {
+    const list = memory.get(place);
+    return list === undefined ? { kind: 'unread' } : { kind: 'ready', list };
+  });
   const [adopting, setAdopting] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
+  const [near, watched] = useNearScreen();
+  const [touch] = useState(ferretTouch);
+  /** Something may have changed since the last read was sent (or none was): read when the repository is near the screen. */
+  const due = useRef(true);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // Every read takes a ticket when it is sent. Replies can arrive in any order (the daemon snapshots who is working before
   // its async Git inspection), so a reply older than the newest one already shown is dropped, never drawn over it.
   const issued = useRef(0);
   const shown = useRef(0);
   const read = useCallback(
-    (alive: () => boolean) => {
+    (signal?: AbortSignal) => {
       const ticket = ++issued.current;
-      const current = (): boolean => alive() && ticket > shown.current;
-      return readRepoWorktrees(client, source, project).then(
+      const asked = touch.asked();
+      due.current = false;
+      const current = (): boolean => mounted.current && ticket > shown.current;
+      return readRepoWorktrees(client, source, project, false, signal).then(
         list => {
           if (!current()) return;
           shown.current = ticket;
+          touch.settle(asked, list);
+          memory.set(place, list);
           setReading({ kind: 'ready', list });
         },
         (cause: unknown) => {
-          if (current())
-            setReading(previous =>
-              previous.kind === 'ready' ? previous : { kind: 'failed', reason: reasonOf(cause) },
-            );
+          due.current = true;
+          // Taken out of the line because nobody looks: it says nothing about the repository.
+          if (signal?.aborted === true && cause === signal.reason) return;
+          if (!current()) return;
+          // Rows read since the page opened stay when a later read fails. Rows kept from before stand for nothing once the first read
+          // fails (the folder may be gone): the reason is shown instead, and they are not kept any longer.
+          if (shown.current > 0) return;
+          memory.delete(place);
+          setReading({ kind: 'failed', reason: reasonOf(cause) });
         },
       );
     },
-    [client, source, project],
+    [client, source, project, touch, memory, place],
   );
   useEffect(() => {
     if (reading.kind === 'ready')
@@ -185,8 +223,8 @@ function RepoGroup({
   }, [reading, commonDir, onListed]);
   useEffect(() => {
     if (!start) return undefined;
-    let alive = true;
-    void read(() => alive);
+    const left = new AbortController();
+    if (near && due.current) void read(left.signal);
     // A ferret's turn starting or ending changes who is working here: read again, one read at a time.
     let reading = false;
     let again = false;
@@ -196,26 +234,32 @@ function RepoGroup({
         return;
       }
       reading = true;
-      void read(() => alive).then(() => {
+      void read(left.signal).then(() => {
         reading = false;
-        if (again && alive) {
+        if (again && !left.signal.aborted) {
           again = false;
           refresh();
         }
       });
     };
-    const stop = client.subscribe?.(FerretsChanged, refresh);
+    const stop = client.subscribe?.(FerretsChanged, change => {
+      if (!touch.touches(change)) return;
+      due.current = true;
+      if (near) refresh();
+    });
     return () => {
-      alive = false;
+      // A change that was still to be read stays due for the next time this repository is near the screen.
+      if (again) due.current = true;
+      left.abort();
       stop?.();
     };
-  }, [client, read, start]);
+  }, [client, read, start, near, touch]);
 
   const adopt = (path: string): void => {
     setAdopting(path);
     setRefused(null);
     adoptWorktree(client, path).then(
-      () => read(() => true).then(() => setAdopting(null)),
+      () => read().then(() => setAdopting(null)),
       (cause: unknown) => {
         setRefused(reasonOf(cause));
         setAdopting(null);
@@ -225,9 +269,14 @@ function RepoGroup({
 
   // A repository found inside the folder that is itself a linked checkout of one listed above has no common directory of its own
   // to ask about (Ferrets refuses its `.git` file): it is already shown there, so it is not a second, failed repository.
-  if (reading.kind === 'failed' && listedElsewhere.has(source.folder)) return null;
+  if (reading.kind === 'failed' && listedElsewhere) return null;
   return (
-    <div className="grid gap-xs" data-project-worktree-repo={name} data-project-worktree-state={reading.kind}>
+    <div
+      ref={watched}
+      className="grid gap-xs"
+      data-project-worktree-repo={name}
+      data-project-worktree-state={reading.kind}
+    >
       <h3 className="m-0 mono break-all text-ui font-semibold text-fg">{name}</h3>
       {reading.kind === 'unread' && <p className="m-0 text-meta text-muted">Reading this repository’s worktrees…</p>}
       {reading.kind === 'failed' && (
@@ -247,7 +296,7 @@ function RepoGroup({
                 client={client}
                 project={project}
                 source={source}
-                onMoved={() => read(() => true)}
+                onMoved={() => read()}
               />
             ))}
           </ul>
@@ -265,7 +314,7 @@ function RepoGroup({
       )}
     </div>
   );
-}
+});
 
 /** How long the worktree reads wait for the ferret list at most: a list that never answers (a computer that is away) does not hold them for ever. */
 const WORKTREE_HOLD_MS = 4000;
@@ -300,6 +349,13 @@ export function ProjectWorktrees({
         : { ...previous, [commonDir]: paths };
     });
   }, []);
+  /** Each listed checkout, and the repositories that list it. */
+  const listers = useMemo(() => {
+    const by = new Map<string, string[]>();
+    for (const [commonDir, paths] of Object.entries(listed))
+      for (const path of paths) by.set(path, [...(by.get(path) ?? []), commonDir]);
+    return by;
+  }, [listed]);
   if (sources.length === 0)
     return (
       <p className="m-0 text-meta text-faint" data-project-worktrees="none">
@@ -314,13 +370,7 @@ export function ProjectWorktrees({
           client={client}
           source={source}
           project={project.id}
-          listedElsewhere={
-            new Set(
-              Object.entries(listed)
-                .filter(([commonDir]) => commonDir !== source.commonDir)
-                .flatMap(([, paths]) => paths),
-            )
-          }
+          listedElsewhere={(listers.get(source.folder) ?? []).some(commonDir => commonDir !== source.commonDir)}
           onListed={onListed}
           start={start}
         />
