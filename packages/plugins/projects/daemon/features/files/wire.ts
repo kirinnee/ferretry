@@ -6,8 +6,11 @@ import { MAX_PROJECT_FILE_MATCHES, ProjectIndexSummarySchema } from '../../../co
 /** The one question the daemon asks the list program (`fyd work`): the name of its method on the bus. */
 export const LISTS_METHOD = 'projects.files';
 
-/** The most names one answer carries: a full page and one more, which says that there are more. */
-export const MAX_NAMES_SENT = MAX_PROJECT_FILE_MATCHES + 1;
+/**
+ * The most names one answer carries: a full page, one more, which says that there are more, and some to spare, so that a few
+ * names the daemon refuses do not make a full page look like all there is.
+ */
+export const MAX_NAMES_SENT = MAX_PROJECT_FILE_MATCHES + 50;
 
 /** The most bytes of names in one answer: well below what the bus takes in one frame, however long the names are. */
 export const MAX_NAME_BYTES = 256 * 1024;

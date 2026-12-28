@@ -6,6 +6,7 @@ import { hostedAtBoot } from '../../../host/hosted/lib/boot.ts';
 import { runHostedChild } from '../../../host/hosted/lib/child.ts';
 import { type HostedKind, hostedKindForWord } from '../../../host/hosted/lib/kinds.ts';
 import { HOSTED_ENVIRONMENT, planLaunch } from '../../../host/hosted/lib/launch.ts';
+import { OnDemandHost } from '../../../host/hosted/lib/on-demand.ts';
 import { decodePlaces, READING_ENVIRONMENT } from '../../../host/hosted/lib/reading.ts';
 import type { DrivenClock } from '../../../testing/clock.ts';
 import { BUILD, clockAt, FakeSpawn, settle, type Started } from './rig.ts';
@@ -150,6 +151,25 @@ describe('a hosted process that runs only while it is used', () => {
     await r.pass(2_000);
     expect(r.spawn.starts[0]?.killed()).toBe(true);
   }, 30_000);
+
+  test('a stop of an idle process that fails is said, not left as a failure nobody sees', async () => {
+    const clock = clockAt();
+    const said: string[] = [];
+    const supervisor = {
+      status: () => ({ state: 'up' }),
+      start: async () => undefined,
+      stop: async () => {
+        throw new Error('operation not permitted');
+      },
+      peer: () => undefined,
+    } as unknown as ConstructorParameters<typeof OnDemandHost>[0];
+    const host = new OnDemandHost(supervisor, clock, { idleMs, startMs }, error => said.push(String(error)));
+    host.allow();
+    host.moved('up');
+    await clock.advance(idleMs);
+    await settle();
+    expect(said).toEqual(['Error: operation not permitted']);
+  });
 
   test('a call that comes while it is just ending waits for the next one', async () => {
     const r = rig();

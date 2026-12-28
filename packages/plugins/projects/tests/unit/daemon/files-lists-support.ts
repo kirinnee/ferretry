@@ -7,7 +7,7 @@ import type { ListsApi } from '../../../daemon/features/files/wire.ts';
 
 /** A look that lets every name through: for a test that has no disk and is not about the look. */
 export const EVERYTHING: LookAtNames = async (_project, named) => ({
-  files: named.paths.map(path => ({ path, name: path.split('/').at(-1) ?? '' })),
+  files: named.paths.slice(0, named.atMost).map(path => ({ path, name: path.split('/').at(-1) ?? '' })),
   folders: new Set(named.folders),
 });
 

@@ -65,7 +65,9 @@ export function mountWork(options: {
       host.moved(state);
     },
   });
-  const host = new OnDemandHost(supervisor, options.clock, kind.onDemand);
+  const host = new OnDemandHost(supervisor, options.clock, kind.onDemand, error =>
+    options.warn(`the Work host could not stop cleanly: ${String(error)}`),
+  );
   options.registry.register(kind.kind, options.owner, host);
   return {
     allow: () => host.allow(),

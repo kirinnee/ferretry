@@ -135,8 +135,8 @@ describe('GET /v1/projects/:id/files', () => {
   test('a search counts only what the daemon let through: a private name somebody types is "nothing", never "0 of 1"', async () => {
     const { registry, cache, id } = await setup();
     const withoutReadme: LookAtNames = async (project, named) => {
-      const all = await EVERYTHING(project, named);
-      return { ...all, files: all.files.filter(file => file.path !== 'README.md') };
+      const paths = named.paths.filter(path => path !== 'README.md');
+      return await EVERYTHING(project, { ...named, paths });
     };
     const ask = async (query: Record<string, string>) =>
       ProjectFilesAnswerSchema.parse(
@@ -166,6 +166,19 @@ describe('GET /v1/projects/:id/files', () => {
     expect(await ask({ q: 'readme', limit: '1' })).toMatchObject({ total: 1, more: true });
     expect(await ask({ limit: '2' })).toMatchObject({ total: 3, more: true });
     expect((await ask({ limit: '3' })).more).toBeUndefined();
+  });
+
+  test('a refused name does not make a full page look like all there is', async () => {
+    const paths = Array.from({ length: 230 }, (_, at) => `f${String(at).padStart(3, '0')}.ts`);
+    const { registry, cache, id } = await setup(async () => ({ ...READY, files: paths.map(entry) }));
+    const look: LookAtNames = async (project, named) =>
+      await EVERYTHING(project, { ...named, paths: named.paths.filter(path => path !== 'f003.ts') });
+
+    const got = ProjectFilesAnswerSchema.parse(
+      answer(await filesRoute(registry, cache, IN_HOME, look)(callWith({ id }, { q: 'f', limit: '200' }))).json,
+    );
+    expect(got.files).toHaveLength(200);
+    expect(got.more).toBe(true);
   });
 
   test('the largest folders and the worktrees are names too: one the daemon refuses is left out without a word', async () => {

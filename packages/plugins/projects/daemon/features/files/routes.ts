@@ -128,7 +128,12 @@ const reducedOf = (held: Listed): { readonly reduced?: true } =>
 /** The status of a project's list, with its folder names looked at like every other name. */
 async function statusOf(held: Listed, project: ProjectInfo, look: LookAtNames): Promise<ProjectFilesStatus> {
   if (held.summary === undefined) return { rebuilding: held.rebuilding };
-  const shown = await look(project.path, { paths: [], folders: foldersOf(held.summary), showHidden: false });
+  const shown = await look(project.path, {
+    paths: [],
+    folders: foldersOf(held.summary),
+    showHidden: false,
+    atMost: 0,
+  });
   return { rebuilding: held.rebuilding, index: summaryOf(held.summary, shown.folders), ...reducedOf(held) };
 }
 
@@ -161,6 +166,8 @@ export const filesRoute =
           paths: held.paths,
           folders: foldersOf(held.summary),
           showHidden,
+          // One more than is shown says that there are more.
+          atMost: limit + 1,
         });
         const more = files.length > limit;
         const page = files.slice(0, limit);

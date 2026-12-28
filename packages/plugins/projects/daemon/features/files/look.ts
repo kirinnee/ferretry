@@ -17,6 +17,8 @@ interface Named {
   /** Folders the answer names beside them (the largest ones, the nested worktrees). */
   readonly folders: readonly string[];
   readonly showHidden: boolean;
+  /** How many files are wanted: once so many have passed, the rest of `paths` is not looked at. */
+  readonly atMost: number;
 }
 
 /** What of them may be shown, in the same order. */
@@ -51,25 +53,31 @@ async function shownIn(pins: FolderPins, budget: SpawnBudget, project: string, n
       const visibility = visibilityOf(path, base);
       return visibility === 'plain' || (visibility === 'hidden' && named.showHidden);
     });
+    /** What the time did not reach was not judged: the answer is "busy, try again", never a list that keeps quiet about it. */
+    const passes = async (folder: string): Promise<boolean> => {
+      const verdict = await judge.dir(root, folder);
+      if (verdict === 'spent') throw new IndexCacheBusy();
+      return verdict === 'ok';
+    };
+    const files: SessionFileIndexEntry[] = [];
     const probe = answeredByLooks(root, judge).probe();
-    let kinds: readonly string[];
     try {
-      // In one go: the folders are looked at several at once, and a name no folder's look settled is asked of the disk.
-      kinds = await probe.classify(wanted, budget);
+      for (let from = 0; from < wanted.length && files.length < named.atMost; from += named.atMost) {
+        const names = wanted.slice(from, from + named.atMost);
+        // Together: the folders are looked at several at once, and a name no folder's look settled is asked of the disk.
+        const kinds = await probe.classify(names, budget);
+        if (kinds.length < names.length) throw new IndexCacheBusy();
+        for (const [at, path] of names.entries())
+          if (kinds[at] === 'file' && (await passes(parentOf(path))))
+            files.push({ path, name: path.split('/').at(-1) ?? '' });
+      }
     } finally {
       await probe.close();
     }
-    const files: SessionFileIndexEntry[] = [];
-    // A name past the time is not in `kinds`: it was not looked at, so it is not shown.
-    for (const [at, kind] of kinds.entries()) {
-      const path = wanted[at] ?? '';
-      if (kind === 'file' && (await judge.dir(root, parentOf(path))) === 'ok')
-        files.push({ path, name: path.split('/').at(-1) ?? '' });
-    }
     const folders = new Set<string>();
     for (const folder of named.folders)
-      if (visibilityOf(folder, base) !== 'secret' && (await judge.dir(root, folder)) === 'ok') folders.add(folder);
-    return { files, folders };
+      if (visibilityOf(folder, base) !== 'secret' && (await passes(folder))) folders.add(folder);
+    return { files: files.slice(0, named.atMost), folders };
   } finally {
     await root.close().catch(() => undefined);
   }

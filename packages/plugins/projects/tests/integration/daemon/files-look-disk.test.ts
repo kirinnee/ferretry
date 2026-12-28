@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ProjectFolderRefused } from '../../../daemon/features/files/build.ts';
+import { IndexCacheBusy } from '../../../daemon/features/files/cache.ts';
 import { lookAtNames } from '../../../daemon/features/files/look.ts';
 import { cleanUp, put, world } from './files-support.ts';
 
@@ -12,8 +13,13 @@ async function looking() {
   const w = await world();
   const clock = { ...w.kernel.clock, nowMs: () => Date.now() };
   const look = lookAtNames({ ...w.kernel, clock });
-  const passed = async (paths: readonly string[], folders: readonly string[] = [], showHidden = false) => {
-    const shown = await look(w.project, { paths, folders, showHidden });
+  const passed = async (
+    paths: readonly string[],
+    folders: readonly string[] = [],
+    showHidden = false,
+    atMost = 201,
+  ) => {
+    const shown = await look(w.project, { paths, folders, showHidden, atMost });
     return { files: shown.files.map(file => file.path), folders: [...shown.folders] };
   };
   return { ...w, look, passed };
@@ -79,6 +85,42 @@ describe('the daemon’s own look at listed names', () => {
     await rm(w.project, { recursive: true });
     expect(await refused()).toBe('unavailable');
   });
+
+  test('so many as are wanted, and a refused name is made up for by the next one', async () => {
+    const w = await looking();
+    await put(w.project, { 'a.ts': '', 'b.ts': '', 'c.ts': '', 'store/auth.json': '{}', 'store/x.ts': '' });
+    const all = ['a.ts', 'store/x.ts', 'b.ts', 'c.ts'];
+    expect((await w.passed(all, [], false, 2)).files).toEqual(['a.ts', 'b.ts']);
+    expect((await w.passed(all, [], false, 3)).files).toEqual(['a.ts', 'b.ts', 'c.ts']);
+    expect((await w.passed(all, [], false, 4)).files).toEqual(['a.ts', 'b.ts', 'c.ts']);
+  });
+
+  test('when the time runs out in the middle it is "busy, try again", never a shorter list without a word', async () => {
+    const w = await looking();
+    const paths = Array.from({ length: 40 }, (_, at) => `d${String(at)}/a.ts`);
+    await put(w.project, Object.fromEntries(paths.map(path => [path, ''])));
+    // Every look at the clock takes some of the time, so that it ends somewhere in the middle, a little later each round.
+    let answered = 0;
+    let busy = 0;
+    for (let step = 400; step > 0.5; step /= 1.4) {
+      let now = 0;
+      const clock = { ...w.kernel.clock, nowMs: () => (now += step) };
+      const look = lookAtNames({ ...w.kernel, clock });
+      await look(w.project, { paths, folders: ['d0'], showHidden: false, atMost: 201 }).then(
+        shown => {
+          answered += 1;
+          expect(shown.files).toHaveLength(40);
+          expect([...shown.folders]).toEqual(['d0']);
+        },
+        (error: unknown) => {
+          busy += 1;
+          expect(error).toBeInstanceOf(IndexCacheBusy);
+        },
+      );
+    }
+    expect(answered).toBeGreaterThan(0);
+    expect(busy).toBeGreaterThan(2);
+  }, 60_000);
 
   test('a folder that cannot be read is not shown', async () => {
     const w = await looking();

@@ -99,7 +99,7 @@ describe('a project’s files, listed by the program beside the daemon', () => {
       'an empty part': { ...HELD, paths: ['a//b'] },
       'a dot': { ...HELD, paths: ['./a'] },
       'a line break': { ...HELD, paths: ['a\nb'] },
-      'one name more than a page and one': { ...HELD, paths: Array.from({ length: MAX_NAMES_SENT + 1 }, () => 'a') },
+      'one name more than may be sent': { ...HELD, paths: Array.from({ length: MAX_NAMES_SENT + 1 }, () => 'a') },
       'a name without an end': { ...HELD, paths: ['a'.repeat(1_000_000)] },
       'a folder out of the project': {
         ...HELD,

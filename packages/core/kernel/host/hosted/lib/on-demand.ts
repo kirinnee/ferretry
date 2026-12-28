@@ -28,6 +28,8 @@ export class OnDemandHost implements RegisteredSupervisor {
     private readonly supervisor: Pick<HostedSupervisor, 'peer' | 'status' | 'start' | 'stop'>,
     private readonly clock: Clock,
     private readonly times: OnDemandTimes,
+    /** Told when ending an idle process failed: nobody waits for that stop. */
+    private readonly failed: (error: unknown) => void,
   ) {}
 
   status(): ReturnType<HostedSupervisor['status']> {
@@ -86,7 +88,7 @@ export class OnDemandHost implements RegisteredSupervisor {
     if (this.inFlight > 0 || this.ended || this.supervisor.status().state !== 'up') return;
     this.idle = this.clock.after(milliseconds(this.times.idleMs), () => {
       this.idle = undefined;
-      if (this.inFlight === 0 && !this.ended) void this.supervisor.stop();
+      if (this.inFlight === 0 && !this.ended) void this.supervisor.stop().catch(this.failed);
     });
   }
 
