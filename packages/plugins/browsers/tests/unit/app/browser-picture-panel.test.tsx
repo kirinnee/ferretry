@@ -41,7 +41,7 @@ describe('the Picture in Browser row', () => {
   });
 
   it('takes Automatic for a stored value that is not a choice any more', () => {
-    expect(pictureChoice.parse('smooth')).toBe('automatic');
+    expect(pictureChoice.parse('turbo')).toBe('automatic');
     expect(pictureChoice.parse(null)).toBe('automatic');
     expect(PICTURE_CHOICES.map(id => PICTURE_CHOICE_WORDS[id].line.length > 0)).toEqual([true, true, true, true]);
     expect(PICTURE_CHOICE_WORDS.smooth.line).toBe('Up to 30 pictures a second at home, 15 on the way.');
