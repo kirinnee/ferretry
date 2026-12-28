@@ -41,6 +41,9 @@ interface Asked {
 const rightOf = (question: Asked): RightQuestion | undefined =>
   RIGHT_QUESTIONS.find(each => each.raiser === question.raiser && question.raiseKey?.startsWith(each.key) === true);
 
+/** Whether a yes to it gives a right: it is always sent with its version, so that every page can name it. */
+export const isRightQuestion = (question: Asked): boolean => rightOf(question) !== undefined;
+
 /** Whether this answer gives the right the question is about. A question asked back, a dismissal and a no give nothing. */
 function givesRight(question: Asked, answer: Pick<AnswerInput, 'effect' | 'choice'>): boolean {
   const right = rightOf(question);
