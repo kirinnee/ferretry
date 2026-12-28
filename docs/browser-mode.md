@@ -542,12 +542,12 @@ number and sends it as one small message on its own display stream (`{"picture":
 way changes. The daemon says it understands the message (`{"pictureWish":1}`, right behind its hello) and only then is it sent: an older
 daemon is never sent it, an older screen ignores the frame.
 
-| Choice    | While the page moves                                                                |
-| --------- | ----------------------------------------------------------------------------------- |
-| Automatic | up to 30 a second on a direct or WebRTC way, 15 on any other or a way not known yet |
-| Sharp     | 15 a second                                                                         |
-| Smooth    | up to 30 a second at home, 15 on the way                                            |
-| Save data | 5 a second                                                                          |
+| Choice    | While the page moves                                              |
+| --------- | ----------------------------------------------------------------- |
+| Automatic | 15 a second, fewer while the way cannot take them                 |
+| Sharp     | 15 a second                                                       |
+| Smooth    | up to 30 a second at home (a direct or WebRTC way), 15 on the way |
+| Save data | 5 a second                                                        |
 
 - **The daemon bounds the number** from 5 to 30 and keeps its own measure: a way that cannot take a picture for 200 ms (or drops one)
   slows **that viewer** to 5 a second for two quiet seconds. Frames are replaced, never queued, and nobody else is held.

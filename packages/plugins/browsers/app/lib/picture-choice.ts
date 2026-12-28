@@ -16,7 +16,7 @@ export const PICTURE_CHOICE_WORDS: Readonly<Record<PictureChoice, { readonly lab
   {
     automatic: {
       label: 'Automatic',
-      line: 'Sharp when the page is still, smooth while it moves, slower when your connection is slow.',
+      line: 'The crisp picture when the page is still, 15 pictures a second while it moves, fewer when your connection is slow.',
     },
     sharp: {
       label: 'Sharp',

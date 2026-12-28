@@ -10,7 +10,7 @@ import {
   pictureWishMessage,
 } from '../../../contract/wire/picture-wish.ts';
 import { pictureWishOfMessage } from '../../../daemon/stream/picture-pace.ts';
-import { PICTURE_CHOICES } from '../../../app/lib/picture-choice.ts';
+import { PICTURE_CHOICES, pictureChoice } from '../../../app/lib/picture-choice.ts';
 import { type Carrier, WAY_LOOK_MS, pictureWishSource } from '../../../app/lib/picture-wish-source.ts';
 
 describe('the way', () => {
@@ -24,8 +24,8 @@ describe('the way', () => {
 });
 
 describe('the pictures a second of a choice', () => {
-  it('Automatic goes to 30 on a fast way and stays at 15 on a slow one; Sharp is 15; Save data is 5; Smooth follows Automatic', () => {
-    expect([picturesAtSecond('automatic', 'fast'), picturesAtSecond('automatic', 'slow')]).toEqual([30, 15]);
+  it('Smooth alone goes to 30, and only on a fast way; Automatic and Sharp are 15; Save data is 5', () => {
+    expect([picturesAtSecond('automatic', 'fast'), picturesAtSecond('automatic', 'slow')]).toEqual([15, 15]);
     expect([picturesAtSecond('smooth', 'fast'), picturesAtSecond('smooth', 'slow')]).toEqual([30, 15]);
     expect([picturesAtSecond('sharp', 'fast'), picturesAtSecond('sharp', 'slow')]).toEqual([15, 15]);
     expect([picturesAtSecond('save', 'fast'), picturesAtSecond('save', 'slow')]).toEqual([5, 5]);
@@ -51,7 +51,7 @@ describe('the frame that says the daemon understands it', () => {
 });
 
 describe('the source', () => {
-  const setup = (start: 'automatic' | 'sharp' | 'save', carrier: Carrier | undefined) => {
+  const setup = (start: 'automatic' | 'sharp' | 'smooth' | 'save', carrier: Carrier | undefined) => {
     const state = { choice: start, carrier };
     const choiceListeners = new Set<() => void>();
     let tick: (() => void) | undefined;
@@ -93,9 +93,10 @@ describe('the source', () => {
   it('says the message of the choice on the way now', () => {
     expect(setup('automatic', 'direct').source.message()).toBe(pictureWishMessage('automatic', 'fast'));
     expect(setup('automatic', 'relay').source.message()).toBe(pictureWishMessage('automatic', 'slow'));
+    expect(pictureWishMessage('smooth', 'fast')).not.toBe(pictureWishMessage('smooth', 'slow'));
   });
   it('says it again when the choice changes, and when the way changes at a look, and only then', () => {
-    const rig = setup('automatic', 'direct');
+    const rig = setup('smooth', 'direct');
     let said = 0;
     const stop = rig.source.subscribe(() => {
       said += 1;
@@ -108,7 +109,7 @@ describe('the source', () => {
     rig.change();
     expect(said).toBe(1);
     rig.state.carrier = 'relay';
-    rig.state.choice = 'automatic';
+    rig.state.choice = 'smooth';
     rig.look();
     expect(said).toBe(2);
     rig.look();
@@ -132,6 +133,7 @@ describe('the source', () => {
 describe('the default source (the real stored choice, the live way and a real timer)', () => {
   it('looks at the way on a timer, tells a listener when the carrier changed, and leaves no timer when the listener goes', () => {
     // Arrange — a way that can change, and a timer the test drives
+    pictureChoice.write('smooth');
     let carrier: 'direct' | 'relay' | undefined = 'direct';
     const withdraw = publishLinkMode({
       linkMode: () => 'normal',
@@ -159,11 +161,11 @@ describe('the default source (the real stored choice, the live way and a real ti
         told += 1;
       });
       expect([...timers.values()].map(timer => timer.milliseconds)).toEqual([WAY_LOOK_MS]);
-      expect(source.message()).toBe(pictureWishMessage('automatic', 'fast'));
+      expect(source.message()).toBe(pictureWishMessage('smooth', 'fast'));
       carrier = 'relay';
       for (const timer of timers.values()) timer.work();
       expect(told).toBe(1);
-      expect(source.message()).toBe(pictureWishMessage('automatic', 'slow'));
+      expect(source.message()).toBe(pictureWishMessage('smooth', 'slow'));
 
       // off: nothing more is told and no timer stays
       off();
@@ -173,10 +175,11 @@ describe('the default source (the real stored choice, the live way and a real ti
       expect(pictureWishSourceFor('machine-a')).toBe(source);
       // another machine has its own source, and its own way: here a relay, whatever the first one's way is
       expect(pictureWishSourceFor('machine-b')).not.toBe(source);
-      expect(pictureWishSourceFor('machine-b').message()).toBe(pictureWishMessage('automatic', 'slow'));
+      expect(pictureWishSourceFor('machine-b').message()).toBe(pictureWishMessage('smooth', 'slow'));
     } finally {
       globalThis.setInterval = realSet;
       globalThis.clearInterval = realClear;
+      pictureChoice.write('automatic');
       withdraw();
     }
   });
