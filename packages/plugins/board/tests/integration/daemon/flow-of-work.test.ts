@@ -191,7 +191,7 @@ describe('a plain question makes no task anybody sees', () => {
       const ferret = `n${String(at + 1)}`;
       await w.started(ferret, { by: 'owner', brief: events[0].text });
       const [mine, ...more] = await w.heldBy(ferret);
-      expect({ name, more }).toEqual({ name, more: [] });
+      expect({ name, made: mine !== undefined, more }).toEqual({ name, made: true, more: [] });
       await w.host.clock.advance(1_000);
       const hint = await w.heard(ferret);
       const timestamp = w.host.clock.now();
