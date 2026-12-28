@@ -2085,6 +2085,7 @@ route	GET /v1/agenda/open
 route	GET /v1/agendas
 route	GET /v1/agendas/:id
 route	GET /v1/agendas/:id/previous
+route	GET /v1/agendas/:id/talk
 route	GET /v1/antigravity/sign-in
 route	GET /v1/antigravity/usage
 route	GET /v1/archived-sessions
