@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { BusRequestId, HostedProgramFactory } from '../../../contract/bus/index.ts';
+import { BUS_LIMITS, type BusRequestId, type HostedProgramFactory } from '../../../contract/bus/index.ts';
 import { TREE_GIT_READS } from '../../../contract/index.ts';
 import type { Manifest } from '../../../manifest/types.ts';
 import { hostedAtBoot } from '../../../host/hosted/lib/boot.ts';
@@ -13,14 +13,14 @@ import { BUILD, clockAt, FakeSpawn, settle, type Started } from './rig.ts';
 const WORK = hostedKindForWord('work') as HostedKind;
 const { idleMs, startMs } = WORK.onDemand as NonNullable<HostedKind['onDemand']>;
 
-/** The real process end with a program of two methods: `echo` answers at once, `slow` when the test says so. */
+/** The real process end with a program of two methods: `echo` answers at once, `slow` never. */
 function program(slow: Promise<void>): HostedProgramFactory {
   return {
     word: 'work',
     build: async () => ({
       methods: { echo: { effect: 'read' }, slow: { effect: 'read' } },
       handlers: {
-        echo: async body => ({ ok: true, value: body }),
+        echo: async (body: unknown) => ({ ok: true, value: body }),
         slow: async () => {
           await slow;
           return { ok: true, value: 'late' };
@@ -37,8 +37,7 @@ function rig(
   permissions?: Manifest['permissions'],
 ) {
   const clock = clockAt();
-  let finish!: () => void;
-  const slow = new Promise<void>(resolve => (finish = resolve));
+  const slow = new Promise<void>(() => undefined);
   const spawn = new FakeSpawn(started => {
     if (behave !== undefined) return behave(started, clock);
     void runHostedChild({
@@ -81,7 +80,14 @@ function rig(
   let asked = 0;
   const call = (method: string, body: unknown = 1): Promise<unknown> => {
     asked += 1;
-    return peer.call(`r${asked}` as BusRequestId, method as never, body as never);
+    return peer.call(
+      `r${asked}` as BusRequestId,
+      method as never,
+      body as never,
+      {
+        deadlineMs: BUS_LIMITS.maxDeadlineMs,
+      } as never,
+    );
   };
   /** The clock moves in beat-sized steps, so the beats answer and the process is not taken for a hung one. */
   const pass = async (ms: number): Promise<void> => {
@@ -90,7 +96,7 @@ function rig(
       await settle(2);
     }
   };
-  return { booted, spawn, warned, call, pass, finish: () => finish(), clock };
+  return { booted, spawn, warned, call, pass, clock };
 }
 
 describe('a hosted process that runs only while it is used', () => {
@@ -132,15 +138,17 @@ describe('a hosted process that runs only while it is used', () => {
     expect(r.spawn.starts).toHaveLength(2);
   }, 20_000);
 
-  test('a call still being answered keeps it, however long it takes', async () => {
+  test('the idle time counts from the end of a call, not from its start', async () => {
     const r = rig();
     r.booted.start();
     await r.call('echo');
     const late = r.call('slow');
-    await r.pass(idleMs * 2);
+    await r.pass(BUS_LIMITS.maxDeadlineMs);
+    expect(await late).toMatchObject({ ok: false, error: { code: 'timeout' } });
+    await r.pass(idleMs - 1_000);
     expect(r.spawn.starts[0]?.killed()).toBe(false);
-    r.finish();
-    expect(await late).toEqual({ ok: true, value: 'late' });
+    await r.pass(2_000);
+    expect(r.spawn.starts[0]?.killed()).toBe(true);
   }, 30_000);
 
   test('a call that comes while it is just ending waits for the next one', async () => {

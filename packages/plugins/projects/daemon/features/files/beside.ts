@@ -12,7 +12,7 @@ import {
 } from './wire.ts';
 
 /** How long one question may take: a first list has 15 seconds of its own, and its folder must be held and answered too. */
-export const LISTS_DEADLINE_MS = 20_000;
+const LISTS_DEADLINE_MS = 20_000;
 
 /** What one question about a project's files brought. */
 export interface Listed extends Omit<Extract<ListsAnswer, { kind: 'held' }>, 'kind'> {
@@ -21,12 +21,12 @@ export interface Listed extends Omit<Extract<ListsAnswer, { kind: 'held' }>, 'ki
 }
 
 /** One registered place of a project. */
-export interface Place {
+interface Place {
   readonly id: string;
   readonly path: string;
 }
 
-export interface ProjectListsDeps {
+interface ProjectListsDeps {
   /** The list program (`fyd work`), or nothing where none is hosted. */
   readonly peer: () => BusPeer<ListsApi> | undefined;
   /** The daemon's own lists, with small limits: they answer while the program does not. */

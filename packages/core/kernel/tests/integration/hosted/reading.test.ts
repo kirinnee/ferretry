@@ -33,7 +33,7 @@ async function machine() {
   if (told === undefined) throw new Error('the places were not read back');
   return { parent, home, project, reading: readingPorts(told, { PATH: process.env.PATH, HOME: places.ownerHome }) };
 }
-const LS_FILES = TREE_GIT_READS.find(read => read.args.includes('ls-files') && read.env.GIT_CONFIG_NOSYSTEM === '1');
+const LS_FILES = TREE_GIT_READS.find(read => read.args.includes('ls-files') && 'GIT_CONFIG_NOSYSTEM' in read.env);
 
 describe('reading folders in a hosted process', () => {
   test('a project folder is held and Git’s fixed list question is answered in it', async () => {

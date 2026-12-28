@@ -8,7 +8,7 @@ export const STALE_AFTER_MS = 30_000;
 export const MAX_CACHED_PROJECTS = 16;
 
 /** The most names held in memory at once, over every project: the oldest idle lists go first, never the newest one. */
-export const MAX_HELD_NAMES = 400_000;
+const MAX_HELD_NAMES = 400_000;
 
 /**
  * The most builds that run at once, across every project. A build walks a disk and holds descriptors, and it is the one

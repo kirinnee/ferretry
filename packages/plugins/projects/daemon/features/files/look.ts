@@ -9,10 +9,10 @@ import { answeredByLooks, Judge, parentOf } from './judge.ts';
 import { type FolderPins, kernelPins } from './pins.ts';
 
 /** How long the look at the names of one answer, or at the folders on the way to one file, may take. */
-export const LOOK_MS = 5_000;
+const LOOK_MS = 5_000;
 
 /** The names one answer wants to show. */
-export interface Named {
+interface Named {
   readonly paths: readonly string[];
   /** Folders the answer names beside them (the largest ones, the nested worktrees). */
   readonly folders: readonly string[];
@@ -20,7 +20,7 @@ export interface Named {
 }
 
 /** What of them may be shown, in the same order. */
-export interface Shown {
+interface Shown {
   readonly files: readonly SessionFileIndexEntry[];
   readonly folders: ReadonlySet<string>;
 }
