@@ -84,6 +84,8 @@ export type LoginChangeDoor = 'route' | 'port';
 /** What only an in-process caller can say (the port); a route never carries it. */
 export interface StageOptions {
   readonly usersMovedFirst?: readonly string[];
+  /** The paired device whose request stages it (a route says it; the port never does). */
+  readonly by?: string | undefined;
 }
 
 export interface LoginChangeServiceDeps {
@@ -216,6 +218,7 @@ export class LoginChangeService {
         this.#held.open({
           revision: fingerprint(files),
           payload: { ...staged, run, addsSecretReferences },
+          by: options.by,
         }),
       );
       return this.#view(held);
@@ -247,8 +250,10 @@ export class LoginChangeService {
   }
 
   /** Forget a change that is still waiting (Runtimes, when what it moved first is done and the removal cannot follow). */
-  discard(id: string): void {
-    this.#held.discard(id);
+  discard(id: string, door: LoginChangeDoor = 'port', by?: string): void {
+    // The route gives back only a change the route itself could apply: one that waits for runtimes to move off its login is Runtimes' own.
+    if (door === 'route' && (this.#held.peek(id)?.payload.movedFirst.length ?? 0) > 0) return;
+    this.#held.discard(id, door === 'route' ? by : undefined);
   }
 
   /** `by`: the paired device whose request this is, when it is one's. `key`: the new key the change names, when it names one. */

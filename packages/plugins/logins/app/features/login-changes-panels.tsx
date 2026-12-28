@@ -8,7 +8,7 @@ import { Loading } from '@ferretry/app/ui';
 import { useEffect, useRef, useState } from 'react';
 import { changeRefusalExplanation, cn } from '../ui.ts';
 import { type LoginChangeView, type LoginView, REMOVE_IN_USE_SLOT } from '../../contract/index.ts';
-import type { LoginChanges } from '../lib/login-changes.ts';
+import { CHANGE_GONE_SENTENCE, type LoginChanges } from '../lib/login-changes.ts';
 import { Button, ChangeApplyPanel, Segmented } from '../ui.ts';
 import { harnessName } from '../../contract/harness-words.ts';
 
@@ -341,6 +341,8 @@ export function RemoveZone({
   // A card's confirmation has a way out in every state: reading what removing it does, refused, and asking to confirm.
   const onCard = askAtOnce && onKeep !== undefined;
   const [staged, setStaged] = useState<LoginChangeView | null>(null);
+  // The held change ran out and a new one was staged: the new card says so, or the press looks as if it did nothing.
+  const [ranOut, setRanOut] = useState(false);
   const daemon = changes.daemon;
   const placed = useSlotHasUsablePanels(daemon ?? '', REMOVE_IN_USE_SLOT) && daemon !== undefined;
   // The person is deciding what happens to the runtimes on it: Runtimes' panel holds the removal from here.
@@ -370,6 +372,13 @@ export function RemoveZone({
     if (result.kind === 'applied') {
       setStaged(null);
       onRemoved();
+      return;
+    }
+    // The held change is gone (it expired): pressing Remove again would apply the same dead id for ever, so ask anew.
+    if (result.sentence === CHANGE_GONE_SENTENCE) {
+      setStaged(null);
+      setRanOut(true);
+      await ask();
     }
   };
   if (handedOver && daemon !== undefined)
@@ -436,6 +445,11 @@ export function RemoveZone({
         </>
       ) : (
         <div role="alert" className="flex w-full flex-col gap-3" data-login-remove="">
+          {ranOut ? (
+            <p className="m-0 text-cell leading-base text-muted" data-login-remove-ran-out="">
+              The first one had run out. Press Remove once more.
+            </p>
+          ) : null}
           <p className="m-0 text-row font-semibold text-fg">{staged.summary}</p>
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-cell leading-base text-muted">
             {staged.consequences.map(sentence => (
@@ -456,6 +470,7 @@ export function RemoveZone({
               type="button"
               data-login-remove-keep=""
               onClick={() => {
+                void changes.discard(staged);
                 changes.clear();
                 setStaged(null);
                 onKeep?.();
