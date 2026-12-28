@@ -268,9 +268,9 @@ function DesignReading({
   // design itself could be read just now.
   const known = unsure === null;
   // A second tap meant for "Next page" or "Try again" never says the yes, here or in an item, whose buttons move when a short page follows a long
-  // one: it takes a press only once this view has stood still for a moment.
+  // one or the last picture makes the page longer: it takes a press only once this view has stood still for a moment.
   const still = useStill(
-    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)}`,
+    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)} ${String(stands)}`,
     APPROVE_SETTLE_MS,
   );
   const whole = known && stands && still && missing.length === 0 && coming === 0;

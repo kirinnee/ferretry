@@ -71,12 +71,15 @@ export const pageParts = (
         const source = [...text.slice(above), ...written.slice(index, upto + 1)];
         text = text.slice(0, above);
         endText();
-        const block = raw.slice(line.at, (written[upto] as WrittenLine).at + 1).join('\n');
+        const closed = (written[upto] as WrittenLine).at;
+        const plain = raw.slice(line.at, closed + 1).join('\n');
+        // The reader that draws knows only a mark at the edge for the end of a block. This one takes it further in too, so it is written anew.
+        const block = [...raw.slice(line.at, closed), line.opens.mark].join('\n');
         parts.push({
           kind: 'drawing',
           block,
           source: source.map(each => each.text).join('\n'),
-          plain: block,
+          plain,
           lines: upto - index - 1,
         });
       } else text.push(...written.slice(index, upto + 1));

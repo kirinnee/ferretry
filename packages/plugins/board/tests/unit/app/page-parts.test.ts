@@ -41,6 +41,25 @@ describe('the parts of a page of a design', () => {
     ).toBe(letterForLetter(page));
   });
 
+  it('close a drawing for its reader where the page closes it, however far in the mark stands', () => {
+    for (const end of [`    ${FENCE}`, `\t${FENCE}`, `${FENCE}\``]) {
+      const page = `${FENCE}mermaid\nflowchart TD\n${end}\n\nAfter.`;
+      expect(parts(page)).toMatchObject([
+        { kind: 'drawing', block: `${FENCE}mermaid\nflowchart TD\n${FENCE}`, plain: page.slice(0, -8), lines: 1 },
+        { kind: 'text', plain: '\nAfter.' },
+      ]);
+    }
+  });
+
+  it('give each part its own lines where code set in by four ends at a drawing', () => {
+    const page = `words\n\n    code\n${drawing}\nafter`;
+    expect(parts(page).map(part => (part.kind === 'picture' ? '' : part.plain))).toEqual([
+      'words\n\n    code',
+      drawing,
+      'after',
+    ]);
+  });
+
   it('draw no block that another one quotes, that never ends, or that stands in a comment', () => {
     const four = `${FENCE}\``;
     for (const page of [
