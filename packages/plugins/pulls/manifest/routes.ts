@@ -2,6 +2,7 @@ import { audit, cap } from '@ferretry/core-gate/contract';
 import { route } from '@ferretry/kernel/manifest';
 import {
   FERRET_PROJECT_ROUTE,
+  LINK_NAMES_ROUTE,
   FERRET_PULL_ROUTE,
   FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
@@ -42,6 +43,15 @@ export const PULLS_ROUTES = [
     audit: PULLS_AUDIT_SKIP.read,
     guard: PULLS_GUARD,
   }),
+  // Titles strangers wrote, for the person's own screen: no ferret asks for them here.
+  route(LINK_NAMES_ROUTE, {
+    minimum: 'operator',
+    caller: 'person',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: PULLS_GUARD,
+  }),
   route('PATCH /v1/pulls/watch/:project', {
     minimum: 'operator',
     caller: 'person',
@@ -57,7 +67,9 @@ export const PULLS_ROUTES = [
     capability: PULLS_CAPS.read,
     noStore: true,
     audit: { skip: 'a read of CI run names, statuses and times for a project repository' },
-    guard: { none: 'run, job and step names, statuses and times only; no pane, page or vault text' },
+    guard: {
+      none: 'run, job and step names, masked through kernel.redaction (a step without a name is called by its command), statuses and times; no pane or page text',
+    },
   }),
   route('GET /v1/pulls/:project/:repo/runs/:runId', {
     minimum: 'operator',
@@ -65,7 +77,9 @@ export const PULLS_ROUTES = [
     capability: PULLS_CAPS.read,
     noStore: true,
     audit: { skip: 'a read of one CI run’s job and step names, statuses and times' },
-    guard: { none: 'job and step names, statuses and times only; no pane, page or vault text' },
+    guard: {
+      none: 'job and step names, masked through kernel.redaction (a step without a name is called by its command), statuses and times; no pane or page text',
+    },
   }),
   // P4: one job's log. Build output is private (it can name anything), so: person only, read on demand, never stored on disk.
   route('GET /v1/pulls/:project/:repo/jobs/:jobId/log', {
@@ -75,7 +89,7 @@ export const PULLS_ROUTES = [
     noStore: true,
     audit: { skip: "a read of one job's log from a repository the project holds; nothing is changed" },
     guard: {
-      none: 'build output text of a repository the project holds, colours and timestamps removed; no pane, page or vault text, and no token',
+      none: 'build output of a repository the project holds, all of it and the step names masked through kernel.redaction before it is cut; a masker that fails refuses it; no pane or page text, and no token',
     },
   }),
   // G3 U5: the latest PR of each head branch, any state (ids, states, times, a commit id and a CI word; no text).

@@ -4646,6 +4646,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/pulls/names/:project",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "filesystem",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "filesystem",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/pulls/watch",
       "minimum": "operator",
       "caller": "any",

@@ -6,7 +6,7 @@
 import { ProjectChanged } from '@ferretry/plugin-projects/contract';
 import type { LinkPlace } from '@ferretry/app';
 import { z } from 'zod';
-import type { FerretRepoStatus, RepoRef } from '../../contract/index.ts';
+import type { RepoRef } from '../../contract/index.ts';
 import { type PullsClient, pullsApi } from './client.ts';
 
 /** One answer serves every link of the same place this long. */
@@ -48,18 +48,12 @@ async function ofProject(client: PullsClient, id: string): Promise<PlaceRepos | 
   return { project: id, repos };
 }
 
-/**
- * Whether our pages can read this repository. The answer for a ferret names every repository of its project, also one attached from outside
- * the project's folder (its folder is then a whole path); the daemon's page reads take only those inside, so a link to such a one stays GitHub's.
- */
-const readable = (row: FerretRepoStatus): boolean => row.needsAccount !== true && row.folder?.startsWith('/') !== true;
-
 async function ofFerret(client: PullsClient, ferret: string): Promise<PlaceRepos | undefined> {
   const answer = await pullsApi(client).projectForFerret({ params: { ferret }, quiet: true });
   if (answer.outcome !== 'project') return undefined;
   return {
     project: answer.project,
-    repos: new Map(answer.repos.filter(readable).map(row => [repoKey(row.repo), row.repo])),
+    repos: new Map(answer.repos.filter(row => row.needsAccount !== true).map(row => [repoKey(row.repo), row.repo])),
   };
 }
 

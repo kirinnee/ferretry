@@ -6,6 +6,7 @@ import { PullFilesAnswerSchema } from './files.ts';
 import { FERRET_PROJECT_ROUTE, FerretProjectSchema } from './ferret-project.ts';
 import { FERRET_PULL_ROUTE, FerretPullSchema } from './ferret-pull.ts';
 import { CiJobLogSchema } from './job-log.ts';
+import { LINK_NAMES_ROUTE, LinkNamesSchema } from './link-names.ts';
 import { IssuePageAnswerSchema, IssuesAnswerSchema, MadeCardAnswerSchema, MakeCardRequestSchema } from './issues.ts';
 import {
   EnqueueAnswerSchema,
@@ -50,6 +51,8 @@ export const WatchPatchAnswerSchema = z.looseObject({ held: z.array(z.string().m
 export const WatchEndpoints = endpoints({
   /** Every project's watch. `?passive=1` reads without counting as an open screen. */
   overview: endpoint('GET /v1/pulls/watch', { response: WatchOverviewSchema }),
+  /** What one project's open pull requests and newest CI runs are called, for the words of a link to one. GitHub is not asked. */
+  names: endpoint(LINK_NAMES_ROUTE, { response: LinkNamesSchema, names }),
   /** Turns a project's watch on or off, or chooses which events notify. `202` with `held` when the owner must confirm. */
   patch: endpoint('PATCH /v1/pulls/watch/:project', {
     request: WatchPatchSchema,
