@@ -130,7 +130,9 @@ async function walkUp(
   if (current === undefined) return 'not-known';
   if (current.ppid === chain[0]) return 'protected';
   for (let depth = 0; current.pid !== target.root && current.ppid > 1; depth += 1) {
-    if (depth >= 64 || current.ppid === chain[0]) return 'protected';
+    if (current.ppid === chain[0]) return 'protected';
+    // More parents than any real chain has: nothing was proved, so nothing is signalled and nothing is called gone.
+    if (depth >= 64) return 'not-known';
     // An orphan can be adopted by our shared user manager/subreaper. That ancestor is never a signal target, but
     // its whole subtree is not protected: that would include every ferret. The daemon itself IS a subtree boundary.
     if (chain.includes(current.ppid)) return 'clear';

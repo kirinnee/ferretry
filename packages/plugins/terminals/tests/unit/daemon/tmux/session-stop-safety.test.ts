@@ -247,3 +247,11 @@ test('A STOP MUST STOP: a program the manager could not name at the first look i
   await patient(w, named);
   expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
 });
+
+test('A STOP MUST STOP: a chain of parents without an end is not known: no signal, and never called gone', async () => {
+  const chain = Array.from({ length: 70 }, (_, at) => row(200 + at, 201 + at));
+  const w = world([row(11, 200), ...chain]);
+  const named = [{ pid: 11, start: 11, scope: path(owned) }];
+  await expect(patient(w, named)).rejects.toThrow('pid 11 still runs');
+  expect(w.signals).toEqual([]);
+});
