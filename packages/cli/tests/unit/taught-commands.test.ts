@@ -225,8 +225,7 @@ const wrongWhy = (written: readonly string[], insideCode: boolean): string | und
   const flags = own
     .filter(word => /^--?[A-Za-z][A-Za-z0-9-]*(?:=.*)?$/u.test(word))
     .map(word => word.split('=')[0] as string);
-  const first = typed[0] as string;
-  // A word of prose after "fy" ("fy itself ...") is no command: only a known verb, or a word inside code, is judged.
+  // A word of prose after "fy" ("fy itself ...") is no command: only a command typed inside code is judged.
   if (!insideCode) return undefined;
   const found = resolveVerb(table, [...typed, ...flags]);
   if (found.kind === 'unknown') {
