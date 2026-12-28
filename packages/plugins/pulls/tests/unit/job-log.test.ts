@@ -71,7 +71,11 @@ describe('splitJobLog', () => {
     completedAt: at(start + 1),
   });
   const cut = (lines: readonly string[], steps: readonly ReturnType<typeof step>[]) =>
-    splitJobLog(lines.join('\n'), steps, true).map(part => [part.number, part.failed, part.text]);
+    splitJobLog(
+      lines.join('\n'),
+      steps,
+      steps.some(each => each.conclusion === 'failure'),
+    ).map(part => [part.number, part.failed, part.text]);
 
   test('a failed step keeps its reason, written in the second the next step starts in, and the next keeps its first line', () => {
     for (const [begin, shown] of [
@@ -162,18 +166,19 @@ describe('splitJobLog', () => {
     const lines = [
       stamp(0, 'one'),
       stamp(4, '##[error]one broke', '1000000'),
+      stamp(4, '##[error]exit code 1', '1500000'),
       stamp(4, 'two', '2000000'),
       stamp(7, 'two is done'),
       // Far behind the second: a beginning inside the step, not its own.
       stamp(8, '##[group]Run inside two'),
     ];
     expect(cut(lines, [step(1, 'One', 0, 'failure'), step(2, 'Two', 4)])).toEqual([
-      [1, true, 'one\n##[error]one broke'],
+      [1, true, 'one\n##[error]one broke\n##[error]exit code 1'],
       [2, false, 'two\ntwo is done\n▸ Run inside two'],
     ]);
     expect(cut(lines, [step(1, 'One', 0), step(2, 'Two', 4)])).toEqual([
       [1, false, 'one'],
-      [2, false, '##[error]one broke\ntwo\ntwo is done\n▸ Run inside two'],
+      [2, false, '##[error]one broke\n##[error]exit code 1\ntwo\ntwo is done\n▸ Run inside two'],
     ]);
   });
 

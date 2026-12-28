@@ -185,7 +185,10 @@ function byTime(
 /**
  * How many of the first lines of `run` are still the last ones of the steps `before` it: a start given to the second says only that the
  * step began somewhere in it. They end where a step begins, and after the error of a step that failed: that error is the reason a person
- * opens the log for. With no such line to go by nothing is moved.
+ * opens the log for. With no such line to go by only a failed step's errors are moved.
+ *
+ * Limit: an action made of several runs writes "##[group]Run" inside itself. In the second it ends in, its lines from there on still go
+ * to the next step, unless it failed and the error stands behind them.
  */
 function linesOfTheStepBefore(before: Run, run: Run): number {
   if (run.start % 1000 !== 0) return 0;
@@ -194,9 +197,8 @@ function linesOfTheStepBefore(before: Run, run: Run): number {
   const error = before.steps.some(isFailed) ? second.findIndex(line => hasError(line.text)) : -1;
   // One line past the second too: nothing in it began a step, and the next line does.
   const next = run.lines.slice(0, second.length + 1).findIndex((line, index) => index > error && begins(line.text));
-  return next < 0
-    ? second.findLastIndex((line, index) => error >= 0 && index >= error && hasError(line.text)) + 1
-    : next;
+  if (next >= 0) return next;
+  return error < 0 ? 0 : second.findLastIndex(line => hasError(line.text)) + 1;
 }
 
 /**
