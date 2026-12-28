@@ -48,6 +48,14 @@ codex: # what Codex is given, the same shape without tiers
   only for now: no preset or picker reads them until the harness plugins land. Registry that only have a newer
   half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `kiro` (`kiro:`, only `auto`: Kiro's own list needs a sign-in), `xai` and
   `mistral` (`opencode:`).
+- **The `fable` slot is read, not written.** Claude Code asks for `fable` under Claude's own name unless
+  `ANTHROPIC_DEFAULT_FABLE_MODEL` says otherwise, so a login on a list that is not Claude's pins it: to the list's own
+  Fable when it holds one (the first model that is a Claude Fable by its name, as OpenRouter and Vercel list one), else to the
+  model of its `opus` tier, else its `sonnet` one, unless that is itself a Claude name: then no line is written, as before,
+  because Opus is never given in silence. The catalog file names no `fable` tier, so an older version reads the same
+  file. Claude's own key and the three clouds that serve it get no line. A person's own `fable` always wins; their own `opus`
+  moves `fable` only where `fable` is the opus model. A list from the net (or a person's own file) that is older than the
+  program names no Fable, so there no line is written, as before, until a list with it is read.
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
   says**; an id nobody could confirm is left out, never guessed. Each catalog's `docs:` is its source.
 - **Context windows.** `context:` is the model's FULL window in tokens and the one place a listed number is written. Every

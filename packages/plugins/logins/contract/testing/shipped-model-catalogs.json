@@ -419,6 +419,13 @@
         "context": 1000000
       },
       {
+        "id": "~anthropic/claude-fable-latest[1m]",
+        "label": "Claude Fable (latest)",
+        "tier": "best",
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "context": 1000000
+      },
+      {
         "id": "~anthropic/claude-sonnet-latest[1m]",
         "label": "Claude Sonnet (latest)",
         "tier": "balanced",
@@ -457,6 +464,13 @@
       {
         "id": "claude-code/anthropic/claude-opus-5.5[1m]",
         "label": "Opus 5.5",
+        "tier": "best",
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "context": 1000000
+      },
+      {
+        "id": "claude-code/anthropic/claude-fable-5.2[1m]",
+        "label": "Fable 5.2",
         "tier": "best",
         "efforts": ["low", "medium", "high", "xhigh", "max"],
         "context": 1000000
