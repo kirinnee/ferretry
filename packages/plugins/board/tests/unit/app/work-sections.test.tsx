@@ -258,7 +258,7 @@ describe('the refusal under Approve', () => {
     });
     try {
       const scene = (note: string) => (
-        <ApproveSpec note={note} onApprove={() => Promise.reject(new Error('gone'))} version={2} />
+        <ApproveSpec note={note} onApprove={() => Promise.reject(new Error('gone'))} version={2} waits={false} />
       );
       view = await mount(scene('one'));
       const root = view.container as HTMLElement;

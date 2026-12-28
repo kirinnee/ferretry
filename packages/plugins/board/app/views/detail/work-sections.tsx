@@ -85,11 +85,11 @@ export function ApproveSpec({
   onApprove,
   onRefusal,
   note,
-  waits = false,
+  waits,
 }: {
   readonly version: number;
-  /** The text the yes is for does not stand on the page whole, or not yet: the button is there and takes no press. */
-  readonly waits?: boolean;
+  /** The text the yes is for does not stand on the page whole, or not yet: the button is there and takes no press. Asked of every host. */
+  readonly waits: boolean;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
