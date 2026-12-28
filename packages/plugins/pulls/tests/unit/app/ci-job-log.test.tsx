@@ -258,6 +258,18 @@ describe('the log of a job', () => {
     expect(mounted.container.querySelector('[aria-label="Copy the whole log of test (ubuntu)"]')).not.toBeNull();
   });
 
+  test('with no failed step the last one that wrote something is open, and no other', async () => {
+    const mounted = await open({
+      ...LOG,
+      steps: [
+        { number: 1, name: 'Set up job', failed: false, text: 'ready' },
+        { number: 2, name: 'Install', failed: false, text: 'installed' },
+        { number: 3, name: 'Unit tests', failed: false, text: '' },
+      ],
+    });
+    expect([1, 2, 3].map(number => lines(mounted, number))).toEqual([[], ['1installed'], []]);
+  });
+
   test('steps that share one log keep a row each; it opens once, under the last of them, and says whose it is', async () => {
     const shared = { failed: false, text: 'bye' };
     const cases: readonly (readonly [CiJobLog['steps'][number], string])[] = [
@@ -307,16 +319,19 @@ describe('the log of a job', () => {
       ...model,
       number: at + 1,
       name: `step ${String(at + 1)}`,
-      status: at === 59 ? ('failed' as const) : ('passed' as const),
+      status: at === 59 || at === 69 ? ('failed' as const) : ('passed' as const),
     }));
+    // Step 70 failed and left no lines: nothing opens it, and it is drawn all the same.
     const log = {
       ...LOG,
-      steps: steps.map(step => ({
-        number: step.number,
-        name: step.name,
-        failed: step.status === 'failed',
-        text: step.number === 80 ? 'the hose' : `ran ${String(step.number)}`,
-      })),
+      steps: steps
+        .filter(step => step.number !== 70)
+        .map(step => ({
+          number: step.number,
+          name: step.name,
+          failed: step.status === 'failed',
+          text: step.number === 80 ? 'the hose' : `ran ${String(step.number)}`,
+        })),
     };
     const client: PullsClient = {
       call: async <Answer,>(route: string): Promise<Answer> =>
@@ -333,18 +348,18 @@ describe('the log of a job', () => {
     const numbers = () =>
       [...mounted.container.querySelectorAll('[data-ci-step]')].map(each => Number(each.getAttribute('data-ci-step')));
     const page = Array.from({ length: 25 }, (_, at) => at + 1);
-    expect(numbers()).toEqual([...page, 60]);
+    expect(numbers()).toEqual([...page, 60, 70]);
     expect(lines(mounted, 60)).toEqual(['1ran 60']);
     const box = must(mounted.container.querySelector<HTMLInputElement>('[data-ci-log-search]'), 'search');
     await type(box, 'hose');
     await interact(() => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-    expect(numbers()).toEqual([...page, 60, 80]);
+    expect(numbers()).toEqual([...page, 60, 70, 80]);
     expect(lines(mounted, 80)).toEqual(['1the hose']);
-    expect(mounted.container.querySelector('[data-ci-more-steps]')?.textContent).toContain('Showing 27 of 90 steps');
+    expect(mounted.container.querySelector('[data-ci-more-steps]')?.textContent).toContain('Showing 28 of 90 steps');
     // Folded shut they stay where they are.
     await click(row(mounted, 80));
     await click(row(mounted, 60));
-    expect([numbers(), lines(mounted, 80), lines(mounted, 60)]).toEqual([[...page, 60, 80], [], []]);
+    expect([numbers(), lines(mounted, 80), lines(mounted, 60)]).toEqual([[...page, 60, 70, 80], [], []]);
   });
 
   test('before there is a log the rows stand, and a press on one reads it and opens that one; after a refusal too', async () => {
