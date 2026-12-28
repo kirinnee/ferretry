@@ -83,6 +83,7 @@ describe('the link and the code', () => {
     expect(grant(text.slice(0, text.indexOf('And confirm')), 'google')).toEqual({ kind: 'waiting' });
     expect(grant(text.replace('  \u001b[4mhttps', '  \u001b[4mnot-a-link'), 'google')).toEqual({ kind: 'refused' });
     expect(grant('', 'google')).toEqual({ kind: 'waiting' });
+    expect(grant(text.slice(0, text.indexOf('To sign in')), 'google')).toEqual({ kind: 'waiting' });
   });
   test('the host belongs to the way: the other way’s host is refused like any stranger', () => {
     expect(KIRO_SIGN_IN_HOSTS).toEqual({
@@ -120,6 +121,15 @@ describe('the link and the code', () => {
     expect(grant(linked, 'google')).toEqual({ kind: 'grant', url: LINKS.google, code: CODE });
     // A command that never ends hides what follows it, rather than leaving half of it in a link.
     expect(screenLines(`one\r\n\u001b]8;;https://evil.test/`)).toEqual({ whole: ['one'], last: '' });
+  });
+  test('the right words with no line marked, or with two, are not the menu Ferretry knows', () => {
+    const lines = (marked: readonly number[]) => [
+      'Select login method',
+      ...KIRO_MENU.map((item, at) => `${marked.includes(at) ? '❯' : ' '} ${item}`),
+    ];
+    expect(readKiroMenu(lines([1]))).toEqual({ kind: 'menu', marked: 1, drawn: 1 });
+    expect(readKiroMenu(lines([]))).toEqual({ kind: 'changed' });
+    expect(readKiroMenu(lines([0, 1]))).toEqual({ kind: 'changed' });
   });
   test('only the latest part of the output is kept', () => {
     expect(appendScreenText('a'.repeat(20_000), 'end').length).toBe(16_384);

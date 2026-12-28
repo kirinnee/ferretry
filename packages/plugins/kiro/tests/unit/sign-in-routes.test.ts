@@ -293,10 +293,10 @@ describe('after a sign-in', () => {
   test('a look starts Kiro once: its version is not asked first', async () => {
     const w = await world();
     const before = w.calls.length;
-    expect(await w.harness.lookAtSignIn()).toBe('no');
+    expect(await w.harness.runtime?.signedIn?.()).toBe('no');
     expect(w.calls.slice(before).filter(call => call.args[0] === '--version')).toEqual([]);
   });
-  test('says when a runtime spends a key, so the card can say those do not start; its own sign-in alone is not one', async () => {
+  test('says when a runtime spends a key, so the panel can say those do not start; its own sign-in alone is not one', async () => {
     const w = await world({ spending: ['kiro', 'my-key'] });
     expect((await w.route(LOOK, HERE)).body).toMatchObject({ keyRuntimes: true });
     const own = await world({ spending: ['kiro'] });

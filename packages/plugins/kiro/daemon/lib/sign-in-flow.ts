@@ -292,8 +292,10 @@ export class KiroSignInFlow {
   }
 
   #end(run: Run, cause: Cause): Promise<void> {
-    run.ending ??= this.#finish(run, cause).catch(() => {
+    run.ending ??= this.#finish(run, cause).catch(async () => {
       this.#ports.warn('a Kiro sign-in could not be ended cleanly', { cause });
+      // Whatever went wrong, a key is the stricter side; not now, and the next start of the daemon does it.
+      await this.#ports.setting.takeBack().catch(() => false);
       this.#over(run, failed('Kiro’s sign-in did not end cleanly', 'Look again before you start a new one.'));
     });
     return run.ending;

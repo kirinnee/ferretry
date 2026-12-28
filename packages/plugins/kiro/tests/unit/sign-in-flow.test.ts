@@ -169,6 +169,15 @@ describe('every end puts the setting back and asks Kiro once more', () => {
       expect(w.spends()).toBe('key');
     }
   });
+  test('a cancel after the end takes the last words away', async () => {
+    const w = signInWorld();
+    await w.link();
+    w.exit(1);
+    await w.turn();
+    expect(w.flow.view('phone')).toMatchObject({ state: 'failed' });
+    await w.flow.cancel();
+    expect(w.flow.view('phone')).toEqual({ state: 'idle' });
+  });
   test('Kiro cannot say whether it is signed in after the end: said, never "cancelled" as if all were well', async () => {
     const w = signInWorld();
     await w.link();
@@ -197,6 +206,23 @@ describe('every end puts the setting back and asks Kiro once more', () => {
     await w.link();
     await w.flow.cancel();
     expect(w.flow.view('phone')).toEqual({ state: 'signed-in' });
+  });
+  test('Kiro cannot be ended: said, the setting is back, and the next press is free', async () => {
+    const w = signInWorld();
+    await w.link();
+    w.onEnd(() => {
+      throw new Error('no such group');
+    });
+    await w.flow.cancel();
+    expect(w.flow.view('phone')).toMatchObject({
+      state: 'failed',
+      reason: 'Kiro’s sign-in did not end cleanly',
+      remedy: 'Look again before you start a new one.',
+    });
+    expect(w.spends()).toBe('key');
+    expect(w.warned.join()).toContain('could not be ended cleanly');
+    expect(w.warned.join()).not.toContain(CODE);
+    expect(w.flow.runningFor).toBeUndefined();
   });
   test('the setting cannot be put back now: said in the log by name only', async () => {
     const w = signInWorld({ takeBackFails: true });
@@ -243,6 +269,31 @@ describe('one at a time, and only for the device that pressed', () => {
 });
 
 describe('what is asked before anything is turned on', () => {
+  test('ended in the moment the setting is written: it is taken back and Kiro never starts', async () => {
+    let ended: Promise<void> | undefined;
+    const w = signInWorld({
+      permit: () => {
+        ended = w.flow.cancel();
+        return { end: () => undefined };
+      },
+    });
+    await w.start();
+    await ended;
+    expect(w.log).toEqual(['ask', 'press', 'take-back', 'ask']);
+    expect(w.spends()).toBe('key');
+    expect(w.flow.view('phone')).toEqual({ state: 'idle' });
+  });
+  test('the start itself breaks: the press hears it, and nothing is in the way of the next one', async () => {
+    const w = signInWorld({
+      permit: () => {
+        throw new Error('gate is away');
+      },
+    });
+    await expect(w.start()).rejects.toThrow('gate is away');
+    expect(w.flow.runningFor).toBeUndefined();
+    expect(w.flow.view('phone')).toEqual({ state: 'idle' });
+    expect(w.spends()).toBe('key');
+  });
   test('Kiro is signed in already: nothing starts, the person may use it', async () => {
     const w = signInWorld();
     w.signIn('yes');
