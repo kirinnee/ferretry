@@ -9,6 +9,7 @@ import {
   loginAddressHosts,
   makerHostsOf,
   plainValuesOf,
+  sameDomain,
 } from '../../../contract/maker-address.ts';
 
 /**
@@ -61,7 +62,10 @@ export function spendHostsOf(login: LoginView | undefined, presets: ProviderPres
     ownHosts,
   };
   const paired = builtIn ? (BUILT_IN_QUOTA_HOSTS[environment.quotaSource] ?? []) : [];
-  return new Set([...ownHosts, ...paired].filter(host => keyMayGoTo(host, route)));
+  return new Set([
+    ...[...ownHosts].filter(host => keyMayGoTo(host, route)),
+    ...paired.filter(host => keyMayGoTo(host, route, sameDomain)),
+  ]);
 }
 
 /** The entries of `hostAllowlist` that are both in the login's own allowance and reachable by the CALLER's manifest. */

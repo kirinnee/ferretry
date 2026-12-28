@@ -18,7 +18,7 @@
 import type { CredentialPlacement, OutboundHttpRequest, SecretName } from '@ferretry/core-vault/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
 import type { ProviderQuotaSource } from '../../../../contract/index.ts';
-import { keyMayGoTo } from '@ferretry/plugin-logins/contract';
+import { keyMayGoTo, sameDomain } from '@ferretry/plugin-logins/contract';
 import {
   type ProviderQuotaParse,
   parseDeepseekBalance,
@@ -215,12 +215,6 @@ function sameSecretElsewhere(login: ProviderQuotaLogin): string | undefined {
   return name === undefined ? undefined : Object.values(login.variables).find(value => value === `\${secret:${name}}`);
 }
 
-/** `api.minimax.io` → `minimax.io`; a host of two labels or fewer is its own parent. */
-const parentDomain = (host: string): string => {
-  const labels = host.split('.');
-  return labels.length > 2 ? labels.slice(1).join('.') : host;
-};
-
 /** The hosts this login sends its key to on its own: its plain URLs and its Codex provider. */
 function ownHosts(login: ProviderQuotaLogin): ReadonlySet<string> {
   const hosts = new Set(loginHosts(login.variables));
@@ -256,9 +250,8 @@ export function planProviderQuota(login: ProviderQuotaLogin): ProviderQuotaPlan 
   if (typeof url !== 'string') return url;
   const host = new URL(url).host.toLowerCase();
   const own = ownHosts(login);
-  const near = (left: string, right: string): boolean => parentDomain(left) === parentDomain(right);
-  if (!keyMayGoTo(host, { ...login, ownHosts: own }, near)) {
-    if ([...own].some(candidate => near(candidate, host)))
+  if (!keyMayGoTo(host, { ...login, ownHosts: own }, sameDomain)) {
+    if ([...own].some(candidate => sameDomain(candidate, host)))
       return {
         reason:
           'This login names more than one address, so Ferretry cannot tell which one its key belongs to and does not read a quota.',

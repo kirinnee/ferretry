@@ -10,13 +10,37 @@
  */
 import type { Credential } from '../shared/credential.ts';
 import { cloudCredentialSentence, cloudCredentialVariable, parseCloudCredential } from '../shared/environment.ts';
-import { credentialCodexProvider, credentialEnvironments } from '../shared/halves.ts';
+import { credentialCodexProvider, credentialEnvironments, TOOL_HALVES, toolHalfEnv } from '../shared/halves.ts';
+import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
-import type { LoginEnvironment } from '../../../contract/index.ts';
+import { hiddenValue } from '@ferretry/std/credential-words';
+import type { LoginEnvironment, LoginEnvironmentVariable } from '../../../contract/index.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { planProviderProbe } from './plan.ts';
 import { presetTestAct } from './presets.ts';
-import { variablesView } from './variables-view.ts';
+
+/** One variable as it may travel. */
+function variableView(
+  name: string,
+  value: string,
+  held: ReadonlySet<string> | undefined,
+  harness?: HarnessKind,
+  tool?: (typeof TOOL_HALVES)[number],
+): LoginEnvironmentVariable {
+  const half = tool === undefined ? (harness === undefined ? {} : { harness: harnessKey(harness) }) : { tool };
+  const secrets = secretReferencesIn(value);
+  if (secrets.length > 0) {
+    return {
+      name,
+      kind: 'secret',
+      secrets: [...secrets],
+      set: held !== undefined && secrets.every(s => held.has(s)),
+      ...half,
+    };
+  }
+  if (hiddenValue(name, value, 'settings')) return { name, kind: 'hidden', ...half };
+  return { name, kind: 'plain', value, ...half };
+}
 
 /**
  * The environment part of one login's row. `held` is the store's secret names, or `undefined` when the
@@ -84,4 +108,29 @@ function testAct(credential: Credential, preset: ProviderPreset | undefined): Lo
   if (!act.available) return act;
   const plan = planProviderProbe(preset, credential);
   return 'reason' in plan ? { available: false, reason: plan.reason } : act;
+}
+
+const byName = ([left]: readonly [string, string], [right]: readonly [string, string]): number =>
+  left < right ? -1 : 1;
+
+/**
+ * Every variable, each group sorted by name: the shared ones untagged, then — for a login that drives
+ * both CLIs — each half's own, tagged with its half, Claude Code's first.
+ */
+function variablesView(credential: Credential, held: ReadonlySet<string> | undefined): LoginEnvironmentVariable[] {
+  const shared = Object.entries(credential.env ?? {})
+    .toSorted(byName)
+    .map(([name, value]) => variableView(name, value, held));
+  const own = supportedKinds().flatMap(harness =>
+    Object.entries(credential[harness]?.env ?? {})
+      .toSorted(byName)
+      .map(([name, value]) => variableView(name, value, held, harness)),
+  );
+  // The tool halves last, each tagged with its tool: a person edits them as the halves they are.
+  const tools = TOOL_HALVES.flatMap(tool =>
+    Object.entries(toolHalfEnv(credential, tool) ?? {})
+      .toSorted(byName)
+      .map(([name, value]) => variableView(name, value, held, undefined, tool)),
+  );
+  return [...shared, ...own, ...tools];
 }

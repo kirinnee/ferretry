@@ -77,6 +77,15 @@ export function loginAddressHosts(
     .map(address => (address === null ? null : (hostOfAddress(address, plain) ?? null)));
 }
 
+/** `api.minimax.io` → `minimax.io`; a host of two labels or fewer is its own parent. */
+const parentDomain = (host: string): string => {
+  const labels = host.split('.');
+  return labels.length > 2 ? labels.slice(1).join('.') : host;
+};
+
+/** Whether two hosts share a parent domain: a maker's quota page beside its API (`www.minimax.io`, `api.minimax.io`). */
+export const sameDomain = (left: string, right: string): boolean => parentDomain(left) === parentDomain(right);
+
 /** What decides where a login's key may go. */
 export interface KeyRoute {
   /** Whether its preset ships with Ferretry, so the hosts it pairs with the key are vouched for. */
@@ -93,8 +102,7 @@ export const standsAtMaker = (route: Omit<KeyRoute, 'ownHosts'>): boolean =>
   route.builtIn && route.addresses.every(address => address !== null && route.makerHosts.includes(address));
 
 /**
- * Whether the key may go to `host`. `near` says when two hosts are one place: the same host, unless the caller knows better
- * (a quota page beside its API). A login that names no address at all has no host of its own.
+ * Whether the key may go to `host`. `near` says when two hosts are one place: the same host, and for a quota {@link sameDomain}. A login that names no address at all has no host of its own.
  */
 export const keyMayGoTo = (
   host: string,

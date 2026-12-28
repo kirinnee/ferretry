@@ -5,6 +5,7 @@ import {
   loginAddressHosts,
   makerHostsOf,
   plainValuesOf,
+  sameDomain,
   standsAtMaker,
 } from '../../../contract/maker-address.ts';
 import type { LoginEnvironmentVariable } from '../../../contract/index.ts';
@@ -102,8 +103,8 @@ describe('where a key may go', () => {
   });
 
   it('should take the caller’s word for two hosts that are one place', () => {
-    const near = (left: string, right: string): boolean => left.slice(-6) === right.slice(-6);
-    expect(keyMayGoTo('www.a.test', { ...file, ...at('api.a.test') }, near)).toBe(true);
+    expect(keyMayGoTo('www.a.test', { ...file, ...at('api.a.test') }, sameDomain)).toBe(true);
     expect(keyMayGoTo('www.a.test', { ...file, ...at('api.a.test') })).toBe(false);
+    expect(keyMayGoTo('a.test', { ...file, ...at('b.test') }, sameDomain)).toBe(false);
   });
 });

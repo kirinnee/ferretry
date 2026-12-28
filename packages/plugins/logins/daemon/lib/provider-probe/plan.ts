@@ -21,7 +21,7 @@
  * Pure.
  */
 import type { Credential } from '../shared/credential.ts';
-import { credentialCodexProvider, credentialVariables } from '../shared/halves.ts';
+import { credentialCodexProvider, credentialEnvironments, credentialVariables } from '../shared/halves.ts';
 import { isCredentialSafeUrl, templatePlaceholders } from '../shared/environment.ts';
 import type { PresetTest, ProviderPreset } from '../presets/schema.ts';
 import { isLoopbackHost } from '../shared/address.ts';
@@ -33,8 +33,8 @@ import {
   plainValuesOf,
   standsAtMaker,
 } from '../../../contract/maker-address.ts';
-import { variablesView } from './variables-view.ts';
-import { SECRET_REFERENCE_SOURCE, type SecretName } from '@ferretry/core-vault/contract';
+import { SECRET_REFERENCE_SOURCE, type SecretName, secretReferencesIn } from '@ferretry/core-vault/contract';
+import type { LoginEnvironmentVariable } from '../../../contract/index.ts';
 import type { CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 
 /** How long a Test waits for the provider. */
@@ -165,6 +165,18 @@ export function presetMakerHosts(
   return makerHostsOf(preset.detect.hosts, written, plain);
 }
 
+/**
+ * Every variable of every half, row by row, by its REAL value. Not the rows the login's page shows: those hide a long plain value (a
+ * resource name, a gateway's path), and a Test would then take the right address for one it cannot read.
+ */
+const rowsOf = (credential: Credential): readonly LoginEnvironmentVariable[] =>
+  credentialEnvironments(credential).flatMap(env =>
+    Object.entries(env).map(([name, value]): LoginEnvironmentVariable => {
+      const secrets = secretReferencesIn(value);
+      return secrets.length > 0 ? { name, kind: 'secret', secrets, set: false } : { name, kind: 'plain', value };
+    }),
+  );
+
 /** The one request a Test of this login sends, or why it sends none. */
 export function planProviderProbe(
   preset: ProviderPreset,
@@ -203,7 +215,7 @@ export function planProviderProbe(
   const url = resolveUrl(test.url, env);
   if (isRefusal(url)) return url;
   const host = new URL(url.url).host.toLowerCase();
-  const rows = variablesView(credential, undefined);
+  const rows = rowsOf(credential);
   const route: KeyRoute = {
     builtIn: preset.origin === 'built-in',
     makerHosts: presetMakerHosts(preset, plainValuesOf(rows)),

@@ -230,4 +230,28 @@ describe('a login as it is made, with all its halves: one address elsewhere is e
     const plan = planProviderProbe(gateway, setClaude('https://other.example.com/v1', 'OPENAI_BASE_URL')(made));
     expect(plan).toMatchObject({ code: 'not_testable', reason: expect.stringContaining('more than one address') });
   });
+
+  it('a long name or path is no secret: Azure, a gateway and LiteLLM are asked at their own long address', () => {
+    const makerOf = (id: string) => builtInPresets().find(entry => entry.id === id) as ProviderPreset;
+    const asked = (id: string, env: Record<string, string>) => {
+      const maker = makerOf(id);
+      return hostsOf(planProviderProbe(maker, credentialFromPreset(maker, { env: { ...filledEnv(maker), ...env } })));
+    };
+    for (const name of ['contoso-ai-platform-prod-westeurope-002', 'acme-production-openai-eastus2-01'])
+      expect(asked('azure-openai', { AZURE_OPENAI_RESOURCE: name })).toEqual([`${name}.openai.azure.com`]);
+    const longHost = 'my-long-company-gateway-prod-us-east-2.internal.example.com';
+    const longPath = 'https://gateway.example.net/v1/0123456789abcdef0123456789abcdef/my-gw/anthropic';
+    for (const id of ['custom-gateway', 'litellm']) {
+      expect(asked(id, { ANTHROPIC_BASE_URL: `https://${longHost}/llm/anthropic` }), id).toEqual([longHost]);
+      expect(asked(id, { ANTHROPIC_BASE_URL: longPath }), id).toEqual(['gateway.example.net']);
+      expect(asked(id, { ANTHROPIC_BASE_URL: longPath.replace('//', '//name:word@') }), id).toBeUndefined();
+    }
+    expect(asked('deepseek', { ANTHROPIC_BASE_URL: longPath })).toBeUndefined();
+  });
+
+  it('a maker’s sister host is the maker for its quota, as the quota read says too', () => {
+    const maker = builtInPresets().find(entry => entry.id === 'openrouter') as ProviderPreset;
+    const made = credentialFromPreset(maker, { env: filledEnv(maker) });
+    expect(allowanceOf(setClaude('https://eu.openrouter.ai/api')(made) as Made)).toContain('openrouter.ai');
+  });
 });
