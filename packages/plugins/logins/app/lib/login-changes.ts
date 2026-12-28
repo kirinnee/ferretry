@@ -151,7 +151,8 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
           return changeResult(staged, await applyLoginChange(client, staged.id, key));
         } catch (error) {
           // A refused apply or a closed passkey window leaves the staged change held until it expires: give it back at once.
-          await discardLoginChange(client, staged.id);
+          // Not awaited: the person is told first, and a connection that broke at the apply must not keep the page busy.
+          void discardLoginChange(client, staged.id);
           throw error;
         }
       }),
