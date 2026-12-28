@@ -24,7 +24,9 @@ import {
   formatTaskRef,
   newDecisionsIn,
   PICTURE_ALONE,
+  pictureFault,
   picturesOfPage,
+  pictureTypeOf,
   type Task,
   type TaskId,
 } from '../../../contract/index.ts';
@@ -55,7 +57,6 @@ import {
   freeDesignBlock,
   namePages,
   notTiny,
-  pictureTypeOf,
   shownVersion,
   withDesignBlock,
   specOnOlder,
@@ -152,8 +153,8 @@ export class DesignService {
     if (shaOf(bytes) !== sha)
       throw new BoardError('invalid', `this ${request.kind} is not what its sha-256 says: send it again`);
     const type = request.kind === 'picture' ? pictureTypeOf(bytes) : undefined;
-    if (request.kind === 'picture' && type === undefined)
-      throw new BoardError('invalid', 'this file is no picture a design can show: use png, jpeg, webp, gif or svg');
+    const fault = request.kind === 'picture' ? pictureFault(bytes) : undefined;
+    if (fault !== undefined) throw new BoardError('invalid', `this file ${fault}`);
     if (request.kind === 'page' && request.text.includes('\u0000'))
       throw new BoardError('invalid', 'this page holds a character no text has: save it as plain Markdown');
     const part: HeldPart = {

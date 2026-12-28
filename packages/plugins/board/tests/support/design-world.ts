@@ -19,8 +19,13 @@ import { DesignService } from '../../daemon/lib/work/design-service.ts';
 import { workWorld } from './work.ts';
 
 export const shaOf = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-/** The smallest file that is a picture: what the daemon looks at are its first bytes. */
-export const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+/** A whole picture of one point. */
+export const PNG = new Uint8Array(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  ),
+);
 
 /** The designs in memory, with the same guards as the database: a version changes only from the state it is in. */
 class MemoryDesigns implements DesignStore {

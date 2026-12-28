@@ -648,6 +648,7 @@ describe('pages and pictures', () => {
     await send(PNG);
     await send('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     expect((await refusal(send('<html><svg></svg></html>'))).message).toContain('no picture');
+    expect((await refusal(send(PNG.subarray(0, 45)))).message).toContain('this file is cut off or damaged: make it again');
     const list = await world.send(F1, { start: '# A\n\n![bed](pictures/bed.png)\n' }, LEAD);
     const picture = { path: 'pictures/bed.png', sha: shaOf(PNG), bytes: PNG.byteLength };
     const wrong = await refusal(

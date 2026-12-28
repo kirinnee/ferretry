@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
+  DESIGN_LIMITS,
   type DesignContent,
   type DesignMissingAnswer,
   DesignMissingAnswerSchema,
@@ -17,6 +18,7 @@ import {
   DesignWriteAnswerSchema,
   type DesignWriteRequest,
   formatTaskRef,
+  pictureFault,
   type TaskId,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
@@ -269,8 +271,15 @@ export class DesignController {
       if (TEXT.test(file.path)) texts.set(file.path, new TextDecoder().decode(await folder.read(file.path)));
     const reading = readDesignFolder(folder.files, texts, task);
     for (const warning of reading.warnings) this.deps.output.diagnostic(`note: ${warning}`);
-    if (reading.faults.length > 0)
-      refuse([`${path} is not ready, nothing was sent:`, ...reading.faults.map(fault => `  ${fault}`)].join('\n'));
+    const faults = [...reading.faults];
+    const small = new Set(folder.files.flatMap(file => (file.bytes > DESIGN_LIMITS.pictureBytes ? [] : [file.path])));
+    for (const picture of reading.pictures) {
+      if (pictureType(picture) === undefined || !small.has(picture)) continue; // named already
+      const fault = pictureFault(await folder.read(picture));
+      if (fault !== undefined) faults.push(`${picture} ${fault}`);
+    }
+    if (faults.length > 0)
+      refuse([`${path} is not ready, nothing was sent:`, ...faults.map(fault => `  ${fault}`)].join('\n'));
     return { folder, reading };
   }
 

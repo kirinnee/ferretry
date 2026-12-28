@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
+  DESIGN_LIMITS,
   type DesignPart,
   type DesignPartRequest,
   type DesignView,
@@ -14,9 +15,10 @@ import {
   type DesignFlags,
   type DesignGateway,
 } from '../../../cli/lib/design-commands.ts';
-import { shaOf } from '../../support/design-world.ts';
+import { PNG, shaOf } from '../../support/design-world.ts';
 
-const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
+const bytesOf = (file: string | Uint8Array): Uint8Array =>
+  typeof file === 'string' ? new TextEncoder().encode(file) : file;
 const view = (over: Partial<DesignView> = {}): DesignView => ({
   task: 'C12' as DesignView['task'],
   version: 2,
@@ -26,7 +28,7 @@ const view = (over: Partial<DesignView> = {}): DesignView => ({
     { id: 'overview', title: 'The garden', sha: shaOf('# The garden\n'), bytes: 13 },
     { id: 'rain', title: 'Rain', group: 'Water', sha: shaOf('# Rain\n'), bytes: 7 },
   ],
-  pictures: [{ path: 'pictures/bed.png', sha: shaOf('bed'), bytes: 3, type: 'png' }],
+  pictures: [{ path: 'pictures/bed.png', sha: shaOf(PNG), bytes: PNG.byteLength, type: 'png' }],
   newest: 2,
   inForce: 2,
   approver: 'owner',
@@ -39,7 +41,7 @@ const view = (over: Partial<DesignView> = {}): DesignView => ({
 const world = (
   options: {
     views?: Readonly<Record<string, DesignView | null>>;
-    folder?: Readonly<Record<string, string>>;
+    folder?: Readonly<Record<string, string | Uint8Array>>;
     held?: readonly string[];
   } = {},
 ) => {
@@ -53,8 +55,8 @@ const world = (
   const gateway: DesignGateway = {
     view: async (_id, version) => ({ design: views[version === undefined ? 'shown' : String(version)] ?? null }),
     part: async (_id, sha): Promise<DesignPart> =>
-      sha === shaOf('bed')
-        ? { kind: 'picture', type: 'png', base64: Buffer.from('bed').toString('base64') }
+      sha === shaOf(PNG)
+        ? { kind: 'picture', type: 'png', base64: Buffer.from(PNG).toString('base64') }
         : { kind: 'page', text: sha === shaOf('# Rain\n') ? '# Rain\n' : '# The garden\n' },
     missing: async (_id, shas) => ({ missing: shas.filter(sha => !(options.held ?? []).includes(sha)) }),
     send: async (_id, sha, request) => void sent.push({ sha, request }),
@@ -69,7 +71,7 @@ const world = (
   };
   const folder = options.folder ?? {
     'overview.md': '# The garden\n\n![bed](pictures/bed.png)\n',
-    'pictures/bed.png': 'bed',
+    'pictures/bed.png': PNG,
   };
   const disk: DesignDisk = {
     folder: async path =>
@@ -95,14 +97,14 @@ const world = (
 describe('--from', () => {
   test('sends what is missing, then the list that names it', async () => {
     const page = '# The garden\n\n![bed](pictures/bed.png)\n';
-    const w = world({ held: [shaOf('bed')] });
+    const w = world({ held: [shaOf(PNG)] });
     await w.run({ from: 'garden' });
     expect(w.sent).toEqual([{ sha: shaOf(page), request: { kind: 'page', text: page } }]);
     expect(w.handed).toEqual([
       {
         content: {
           pages: [{ id: 'overview', title: 'The garden', sha: shaOf(page), bytes: bytesOf(page).byteLength }],
-          pictures: [{ path: 'pictures/bed.png', sha: shaOf('bed'), bytes: 3, type: 'png' }],
+          pictures: [{ path: 'pictures/bed.png', sha: shaOf(PNG), bytes: PNG.byteLength, type: 'png' }],
         },
       },
     ]);
@@ -113,7 +115,7 @@ describe('--from', () => {
     const w = world();
     await w.run({ from: 'garden', draft: true });
     expect(w.handed[0]?.draft).toBe(true);
-    expect(w.sent.at(-1)?.request).toEqual({ kind: 'picture', base64: Buffer.from('bed').toString('base64') });
+    expect(w.sent.at(-1)?.request).toEqual({ kind: 'picture', base64: Buffer.from(PNG).toString('base64') });
   });
   test('one fault, and nothing is sent', async () => {
     const w = world({ folder: { 'a.md': '# A\n[x](gone.md)\n' } });
@@ -143,6 +145,31 @@ test('a picture the page would leave as words is refused by --from and by --chec
   }
   expect([w.sent, w.handed]).toEqual([[], []]);
 });
+test('a picture that is cut off, or is none, is refused by --from and by --check beside the other faults', async () => {
+  const text = '# A\n\n![x](half.png)\n\n![y](words.png)\n\n![z](good.png)\n\n[gone](gone.md)\n';
+  const folder = { 'a.md': text, 'half.png': PNG.subarray(0, 45), 'words.png': 'no picture', 'good.png': PNG };
+  const w = world({ folder });
+  for (const flags of [{ from: 'garden' }, { from: 'garden', draft: true }, { check: 'garden' }]) {
+    const words = await w.run(flags).then(
+      () => 'taken',
+      (error: unknown) => (error as Error).message,
+    );
+    expect(words).toContain('half.png is cut off or damaged: make it again');
+    expect(words).toContain('words.png is no picture a design can show');
+    expect(words).toContain('a.md:9');
+    expect(words).not.toContain('good.png');
+  }
+  expect([w.sent, w.handed]).toEqual([[], []]);
+});
+test('a picture that is too large is named for that alone, and is not read', async () => {
+  const w = world({ folder: { 'a.md': '# A\n\n![x](big.png)\n', 'big.png': new Uint8Array(DESIGN_LIMITS.pictureBytes + 1) } });
+  const words = await w.run({ check: 'garden' }).then(
+    () => 'taken',
+    (error: unknown) => (error as Error).message,
+  );
+  expect(words).toContain('big.png');
+  expect(words).not.toContain('is no picture');
+});
 test('a design without a picture goes, a drawing in words too', async () => {
   const w = world({ folder: { 'a.md': '# A\n\n```mermaid\ngraph TD\n```\n\nIt is written `![x](y.png)`.\n' } });
   await w.run({ from: 'garden' });
@@ -163,7 +190,7 @@ describe('--get', () => {
     expect(Object.fromEntries(w.written)).toEqual({
       'overview.md': '# The garden\n',
       'rain.md': '# Rain\n',
-      'pictures/bed.png': 'bed',
+      'pictures/bed.png': new TextDecoder().decode(PNG),
       'pages.yaml': 'pages:\n  - "overview"\n  - group: "Water"\n    pages:\n      - "rain"\n',
     });
     expect(w.said[0]).toContain('version 2 (approved)');

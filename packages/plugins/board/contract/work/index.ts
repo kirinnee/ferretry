@@ -10,6 +10,7 @@ export * from './heading-line.ts';
 export * from './held-lines.ts';
 export * from './inquiry.ts';
 export * from './kinds.ts';
+export * from './picture-file.ts';
 export * from './open-work.ts';
 export * from './phases.ts';
 export * from './page-parts.ts';
