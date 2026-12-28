@@ -21,13 +21,13 @@ import { isHeldReady } from './held-ready.ts';
 import { DONE_WITHOUT_MESSAGE } from './signal-done.ts';
 
 /** How far back a start looks, counted from the moment the daemon last ran. */
-export const MISSED_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MISSED_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** The pauses before each new try of a write that failed. */
 export const TRY_AGAIN_MS: readonly number[] = [1_000, 5_000, 30_000];
 /** The pauses before each new look at a ferret whose conversation could not be read yet. */
 export const LOOK_AGAIN_MS: readonly number[] = [60_000, 300_000, 900_000];
 /** How long the planner and the sweep wait for the first look, at most. */
-export const FIRST_LOOK_MS = 60_000;
+const FIRST_LOOK_MS = 60_000;
 /** A sweep this much older than a finish says nothing of the clock: the two did not run beside each other. */
 const CLOCK_SLACK_MS = 120_000;
 
@@ -77,7 +77,7 @@ const MOVES: ReadonlySet<TaskEventType> = new Set([
 const touches = (event: TaskEvent): boolean =>
   GIVES.has(event.type) || (MOVES.has(event.type) && event.actor.kind !== 'daemon');
 
-export interface MissedQuestion extends Finish {
+interface MissedQuestion extends Finish {
   /** Whether the clock is known to have gone on since the finish. Else only the order of the story counts. */
   readonly clockHolds: boolean;
   /** The newest event an earlier look has judged already: only what came after it has to be in sight. */
@@ -119,7 +119,7 @@ export const isMissed = (task: Task, asked: MissedQuestion): boolean => {
 };
 
 /** What came of one look: `left`: nothing was missed, or it is not ours to move. */
-export type MadeUp = 'made-up' | 'left' | 'unread' | { readonly unavailable: string };
+type MadeUp = 'made-up' | 'left' | 'unread' | { readonly unavailable: string };
 
 /** How a done that is made up is told ({@link MissedDones}): only while `still` says so, and it wakes nobody unless `wakes`. */
 export interface MakeUp {

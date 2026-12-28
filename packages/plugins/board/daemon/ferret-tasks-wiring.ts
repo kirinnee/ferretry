@@ -28,7 +28,7 @@ export interface FerretLife {
 }
 
 /** What the look for a missed done reads of the board. */
-export type MissedReads = Pick<MissedDonePorts, 'task' | 'readOnly' | 'answered' | 'lastRan'> & {
+type MissedReads = Pick<MissedDonePorts, 'task' | 'readOnly' | 'answered' | 'lastRan'> & {
   readonly focus: {
     focusOf(ferret: string): Promise<TaskRef | null>;
     focusOfAll(): Promise<ReadonlyMap<string, TaskRef | null>>;
