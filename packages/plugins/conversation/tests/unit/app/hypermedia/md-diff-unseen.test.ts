@@ -1,10 +1,12 @@
-/** D — a changed line of the source that the rendered diff does not show as a change must be SAID (one rule for all: every changed line of the Code diff lies in a row that shows a change). */
+/** D — a changed line of the source that the rendered diff does not show as a change must be SAID (one rule for all: every changed line of the Code diff lies in a row that EXPLAINS it; a mark covers only what it explains). */
 import { describe, expect, it } from 'bun:test';
 import { diffDocuments } from 'durian-diff/diff';
 import { diffOptions } from '../../../../app/hypermedia/md-diff-options.ts';
-import { unseenLines, unseenSentence } from '../../../../app/hypermedia/md-diff-unseen.ts';
+import { hiddenOf, unseenLines, unseenSentence } from '../../../../app/hypermedia/md-diff-unseen.ts';
 
-const unseen = (before: string, after: string) => unseenLines(diffDocuments(before, after, diffOptions()));
+const unseen = (before: string, after: string) => unseenLines(diffDocuments(before, after, diffOptions('t')));
+
+const table = (rows: readonly string[]): string => ['| Name | Get |', '| --- | --- |', ...rows].join('\n') + '\n';
 
 describe('unseenLines', () => {
   it('says nothing when words changed and are marked', () => {
@@ -16,10 +18,37 @@ describe('unseenLines', () => {
     expect(unseen('One.\n\nTwo.\n', 'One.\n')).toEqual([]);
   });
 
+  it('says nothing for one word changed beside an unchanged link', () => {
+    expect(
+      unseen(
+        'Get [the installer](https://good.example/i) version 1.2\n',
+        'Get [the installer](https://good.example/i) version 1.3\n',
+      ),
+    ).toEqual([]);
+  });
+
   it('names the address changed behind the same words', () => {
     const lines = unseen('[Install](https://a.example)\n', '[Install](https://b.example)\n');
     expect(lines.length).toBeGreaterThan(0);
     expect(unseenSentence(lines)).toContain('Open Code.');
+  });
+
+  it('names an address changed beside a mark in the SAME paragraph', () => {
+    const lines = unseen(
+      'Get [the installer](https://good.example/i) version 1.2\n',
+      'Get [the installer](https://bad.example/i) version 1.3\n',
+    );
+    expect(lines.length).toBeGreaterThan(0);
+  });
+
+  it('names a picture address, a link title and a comment changed beside a mark', () => {
+    expect(
+      unseen('Text one ![a](https://a.example/p.png)\n', 'Text two ![a](https://b.example/p.png)\n').length,
+    ).toBeGreaterThan(0);
+    expect(
+      unseen('Text one [x](https://a.example "old")\n', 'Text two [x](https://a.example "new")\n').length,
+    ).toBeGreaterThan(0);
+    expect(unseen('Text one <!-- a -->\n', 'Text two <!-- b -->\n').length).toBeGreaterThan(0);
   });
 
   it('names a changed comment', () => {
@@ -42,5 +71,54 @@ describe('unseenLines', () => {
     const lines = unseen(text('a'), text('b'));
     expect(lines.length).toBe(8);
     expect(unseenSentence(lines)).toContain('and more');
+  });
+
+  describe('a table, row by row', () => {
+    const rows = (nine: string, two: string) => [
+      `| one | [Download](https://x.example/1) |`,
+      `| two | [Download](${two}) |`,
+      ...['three', 'four', 'five', 'six', 'seven', 'eight'].map(
+        name => `| ${name} | [Download](https://x.example/${name}) |`,
+      ),
+      `| ${nine} | [Download](https://x.example/9) |`,
+    ];
+
+    it('says nothing for a row whose word changed', () => {
+      expect(
+        unseen(table(rows('nine', 'https://x.example/2')), table(rows('nine more', 'https://x.example/2'))),
+      ).toEqual([]);
+    });
+
+    it('names the row whose address changed although another row is marked', () => {
+      const lines = unseen(
+        table(rows('nine', 'https://x.example/2')),
+        table(rows('nine more', 'https://bad.example/2')),
+      );
+      expect(lines.length).toBeGreaterThan(0);
+      // The row of "two" is the second body row, the fourth line of the table: it is the one named, not the row of "nine more".
+      expect(lines.some(line => line.line === 4)).toBe(true);
+      expect(lines.some(line => line.line === 11)).toBe(false);
+    });
+  });
+});
+
+describe('hiddenOf', () => {
+  it('holds the addresses, titles, definitions and comments, not the words', () => {
+    expect(hiddenOf('[a](https://x.example "t") and <!-- c -->')).toBe(
+      hiddenOf('[b](https://x.example "t") and <!-- c -->'),
+    );
+    expect(hiddenOf('[a](https://x.example)')).not.toBe(hiddenOf('[a](https://y.example)'));
+  });
+
+  it('compares a block over the limit by its whole source', () => {
+    const big = `${'x '.repeat(60_000)}[a](https://x.example)`;
+    expect(hiddenOf(big)).toBe(big);
+  });
+
+  it('does not scan a million unclosed comments by a pattern that never ends', () => {
+    const hostile = '<!--'.repeat(20_000);
+    const started = performance.now();
+    hiddenOf(hostile);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });
