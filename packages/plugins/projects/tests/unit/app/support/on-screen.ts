@@ -1,3 +1,5 @@
+import { ensureDom } from '@ferretry/app/testing';
+
 /**
  * A stand-in for the browser's watcher of what is on the screen: the test says which elements are near it, and each watcher is told.
  * `using` puts it (or, with `undefined`, no watcher at all: everything counts as on screen) in place and gives back the way out.
@@ -43,8 +45,9 @@ export class Screen {
   }
 }
 
-/** Puts `watcher` in the browser's place; call the answer to put the old one back. */
+/** Puts `watcher` in the browser's place; call the answer to put the old one back. The test window is built first: it brings its own. */
 export const using = (watcher: typeof IntersectionObserver | undefined): (() => void) => {
+  ensureDom();
   const real = globalThis.IntersectionObserver;
   (globalThis as { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver = watcher;
   return () => {

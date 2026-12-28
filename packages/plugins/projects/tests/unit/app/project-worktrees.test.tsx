@@ -240,6 +240,38 @@ describe('a project of a hundred repositories asks only for what is on the scree
     await third.unmount();
   });
 
+  it('a linked checkout whose repository is still far down says so, never that it failed, and is gone once that one is read', async () => {
+    const screen = new Screen();
+    restore();
+    restore = using(screen.watcher());
+    const calls: Call[] = [];
+    const project = many(3);
+    const client = page(
+      {
+        [LIST]: (call: Call) =>
+          repoOf(call) === 'r0'
+            ? refusal(422, 'this is a linked checkout; its repository lists it', 'linked_checkout')
+            : listAnswer(
+                call.query?.commonDir ?? '',
+                (repoOf(call) === 'r2' ? ['r2', 'r0'] : ['r1']).map(name =>
+                  row(`/work/ferretry/${name}`, 'main', { main: name === repoOf(call), tracked: 'none' }),
+                ),
+              ),
+      },
+      calls,
+      project,
+    );
+    const mounted = await draw(client, project);
+    const group = () => mounted.container.querySelector('[data-project-worktree-repo="r0"]');
+    await interact(() => screen.show(showing('r0', 'r1')));
+    await settleUntil(() => group()?.getAttribute('data-project-worktree-state') === 'linked', 'what it is', interact);
+    expect(group()?.textContent).toContain('A linked checkout. Its own repository lists it.');
+    expect(mounted.container.textContent).not.toContain('Could not read');
+    await interact(() => screen.show(showing('r2')));
+    await settleUntil(() => group() === null, 'it is folded into its repository', interact);
+    await mounted.unmount();
+  });
+
   it('rows read since the page opened stay when a later read of them fails', async () => {
     const calls: Call[] = [];
     let down = false;

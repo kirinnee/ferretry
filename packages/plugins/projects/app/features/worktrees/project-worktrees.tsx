@@ -21,6 +21,8 @@ import { useNearScreen } from './near-screen.ts';
 type Reading =
   | { readonly kind: 'unread' }
   | { readonly kind: 'failed'; readonly reason: string }
+  /** A linked checkout of another repository, which lists it: nothing failed. */
+  | { readonly kind: 'linked' }
   | { readonly kind: 'ready'; readonly list: RepoWorktreeListResponse };
 
 /** The last list of each repository, per daemon, for as long as the app is open: coming back to a project draws it at once. */
@@ -208,7 +210,11 @@ const RepoGroup = memo(function RepoGroup({
           // fails (the folder may be gone): the reason is shown instead, and they are not kept any longer.
           if (shown.current > 0) return;
           memory.delete(place);
-          setReading({ kind: 'failed', reason: reasonOf(cause) });
+          setReading(
+            (cause as { code?: unknown } | null)?.code === 'linked_checkout'
+              ? { kind: 'linked' }
+              : { kind: 'failed', reason: reasonOf(cause) },
+          );
         },
       );
     },
@@ -269,7 +275,7 @@ const RepoGroup = memo(function RepoGroup({
 
   // A repository found inside the folder that is itself a linked checkout of one listed above has no common directory of its own
   // to ask about (Ferrets refuses its `.git` file): it is already shown there, so it is not a second, failed repository.
-  if (reading.kind === 'failed' && listedElsewhere) return null;
+  if ((reading.kind === 'failed' || reading.kind === 'linked') && listedElsewhere) return null;
   return (
     <div
       ref={watched}
@@ -279,6 +285,9 @@ const RepoGroup = memo(function RepoGroup({
     >
       <h3 className="m-0 mono break-all text-ui font-semibold text-fg">{name}</h3>
       {reading.kind === 'unread' && <p className="m-0 text-meta text-muted">Reading this repository’s worktrees…</p>}
+      {reading.kind === 'linked' && (
+        <p className="m-0 text-meta text-muted">A linked checkout. Its own repository lists it.</p>
+      )}
       {reading.kind === 'failed' && (
         <p className="m-0 text-meta text-warn" role="status">
           Could not read this repository’s worktrees: {reading.reason}
