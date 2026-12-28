@@ -39,7 +39,7 @@ import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-
 export type AnswerOutcome = 'sent' | 'maybe' | 'undone';
 
 /** The Undo of an answer that waits a few seconds on this device. */
-export interface AnswerUndo {
+interface AnswerUndo {
   /** Takes it back: the item, its words and its picks are where they were. Rejects, in words, when it is too late. */
   readonly run: () => Promise<void>;
   /** Whether it can still be taken back; `subscribe` tells when that changes. */
