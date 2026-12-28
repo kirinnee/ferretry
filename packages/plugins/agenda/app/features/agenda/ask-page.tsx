@@ -1814,7 +1814,12 @@ export function AskPage({
           ) : null}
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
-      ) : null}
+      ) : (
+        // No message box here: what the page says at its foot stands at the foot of the item.
+        <div className="fy-ask-foot">
+          <PageStripPlace />
+        </div>
+      )}
     </section>
   );
 }
