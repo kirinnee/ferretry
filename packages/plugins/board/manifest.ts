@@ -518,7 +518,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'words nobody sees until they are sent' },
         guard: taskText,
-        naturallyIdempotent: 'puts these words in the place of what was not sent yet',
+        naturallyIdempotent: 'the same words again are done already: other unsent words are never replaced unseen',
       }),
       route('POST /v1/board/tasks/:taskId/design/comments/:number/drop', {
         minimum: 'operator',
@@ -527,7 +527,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'takes away words nobody has seen' },
         guard: taskText,
-        naturallyIdempotent: 'takes away what was not sent: a second time nothing is left to take away',
+        naturallyIdempotent: 'takes away the unsent words it names: a second time they are gone, and others stay',
       }),
       route('POST /v1/board/tasks/:taskId/design/comments/:number/settle', {
         minimum: 'operator',

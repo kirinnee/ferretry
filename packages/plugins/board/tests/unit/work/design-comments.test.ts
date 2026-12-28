@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type DesignComment, MAX_DESIGN_COMMENTS, type TaskId } from '../../../contract/index.ts';
+import { type DesignComment, type DesignUnsent, MAX_DESIGN_COMMENTS, type TaskId } from '../../../contract/index.ts';
 import { designLine } from '../../../daemon/design-wiring.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { commentLines } from '../../../daemon/lib/work/design-comment-rules.ts';
@@ -35,14 +35,24 @@ const refusal = async (work: Promise<unknown>): Promise<BoardError> =>
       throw error;
     },
   );
+const NOTHING: DesignUnsent = { words: 'not there', at: '2026-12-28T09:00:00.000Z' };
 const world = async () => {
   const made = designWorld([discovery()]);
   await made.hand(F1, PAGES, LEAD);
   const on = async (page: keyof typeof PAGES, words: string, requestId?: string): Promise<DesignComment> =>
     (await made.comments.add(F1, { page, sha: shaOf(PAGES[page]), words }, OWNER, requestId)).comment;
   const all = async (caller: BoardCaller = OWNER) => (await made.comments.list(F1, caller)).comments;
+  /** What a window that has just read shows as unsent on it. */
+  const shown = async (number: number): Promise<DesignUnsent | null> => {
+    const last = (await all()).find(each => each.number === number)?.says.at(-1);
+    return last === undefined || last.sent ? null : { words: last.words, at: last.at };
+  };
+  const write = async (number: number, words: string, caller: BoardCaller = OWNER) =>
+    await made.comments.write(F1, number, { words, unsent: await shown(number) }, caller);
+  const drop = async (number: number, caller: BoardCaller = OWNER) =>
+    await made.comments.drop(F1, number, (await shown(number)) ?? NOTHING, caller);
   const states = async () => (await all()).map(each => each.state);
-  return { ...made, on, all, states };
+  return { ...made, on, all, states, shown, write, drop };
 };
 
 describe('what the owner writes', () => {
@@ -90,9 +100,9 @@ describe('what the owner writes', () => {
     expect((await w.on('rain', 'twice', 'r1')).number).toBe(1);
     expect(await w.all()).toHaveLength(1);
     await w.comments.send(F1, OWNER);
-    expect((await w.comments.drop(F1, 1, OWNER)).comment?.state).toBe('open');
+    expect((await w.drop(1)).comment?.state).toBe('open');
     expect((await w.on('rain', 'and more')).number).toBe(2);
-    expect((await w.comments.drop(F1, 2, OWNER)).comment).toBeNull();
+    expect((await w.drop(2)).comment).toBeNull();
     expect(await w.all()).toHaveLength(1);
   });
   test('a design holds so many comments and no more; one that is dropped makes room', async () => {
@@ -103,15 +113,15 @@ describe('what the owner writes', () => {
     const no = await refusal(w.on('rain', 'one more'));
     expect([no.code, no.message.includes(`${String(MAX_DESIGN_COMMENTS)} comments`)]).toEqual(['invalid', true]);
     expect(await w.all()).toHaveLength(MAX_DESIGN_COMMENTS);
-    await w.comments.drop(F1, 1, OWNER);
+    await w.drop(1);
     expect((await w.on('rain', 'one more')).number).toBe(MAX_DESIGN_COMMENTS + 1);
   });
   test('changing what was not sent puts the new words in its place', async () => {
     const w = await world();
     await w.on('rain', 'twice');
-    const { comment } = await w.comments.write(F1, 1, 'three times', OWNER);
-    expect(comment.says.map(say => say.words)).toEqual(['three times']);
-    expect(comment.state).toBe('draft');
+    const { comment } = await w.write(1, 'three times');
+    expect(comment?.says.map(say => say.words)).toEqual(['three times']);
+    expect(comment?.state).toBe('draft');
   });
   test('it stands on a page as it was once, and nowhere else', async () => {
     const w = await world();
@@ -135,7 +145,7 @@ describe('answered and settled', () => {
     expect(comment).toMatchObject({ state: 'answered', says: [{ by: 'owner' }, { by: 'ferret', version: 1 }] });
     await w.comments.answer(F1, 1, 'done on the page', LEAD);
     expect((await w.all())[0]?.says).toHaveLength(2);
-    await w.comments.write(F1, 1, 'and in autumn', OWNER);
+    await w.write(1, 'and in autumn');
     // Not sent yet: its ferret sees nothing of it, and the comment still counts as answered.
     expect((await w.all(LEAD))[0]?.says).toHaveLength(2);
     expect((await refusal(w.comments.settle(F1, 1, OWNER))).message).toContain('not sent yet');
@@ -145,13 +155,13 @@ describe('answered and settled', () => {
     expect((await w.comments.settle(F1, 1, OWNER)).comment.state).toBe('settled');
     expect((await w.comments.settle(F1, 1, OWNER)).comment.state).toBe('settled');
     expect((await refusal(w.comments.answer(F1, 1, 'more', LEAD))).message).toContain('settled');
-    await w.comments.write(F1, 1, 'I was wrong', OWNER);
+    await w.write(1, 'I was wrong');
     await w.comments.send(F1, OWNER);
     expect(await w.states()).toEqual(['open']);
   });
   test('an answer that comes while the owner writes stands before those words', async () => {
     const w = await sent();
-    await w.comments.write(F1, 1, 'and in autumn', OWNER);
+    await w.write(1, 'and in autumn');
     await w.comments.answer(F1, 1, 'done', LEAD);
     expect((await w.all())[0]?.says.map(say => [say.words, say.sent])).toEqual([
       ['twice in summer', true],
@@ -163,8 +173,8 @@ describe('answered and settled', () => {
     const w = await sent();
     for (const act of [
       w.comments.add(F1, { page: 'rain', sha: shaOf(PAGES.rain), words: 'x' }, LEAD),
-      w.comments.write(F1, 1, 'x', LEAD),
-      w.comments.drop(F1, 1, LEAD),
+      w.write(1, 'x', LEAD),
+      w.drop(1, LEAD),
       w.comments.send(F1, LEAD),
       w.comments.settle(F1, 1, LEAD),
       w.comments.answer(F1, 1, 'x', STRANGER),
@@ -177,7 +187,79 @@ describe('answered and settled', () => {
     const w = await sent();
     await w.on('start', 'secret for now');
     expect((await refusal(w.comments.answer(F1, 2, 'x', LEAD))).code).toBe('not-found');
-    expect((await refusal(w.comments.write(F1, 9, 'x', OWNER))).code).toBe('not-found');
+    expect((await refusal(w.write(9, 'x'))).code).toBe('not-found');
+  });
+});
+
+describe('two windows of the owner', () => {
+  const answered = async () => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    await w.comments.send(F1, OWNER);
+    await w.comments.answer(F1, 1, 'done', LEAD);
+    return w;
+  };
+  test('a long answer that waits at the desk is not wiped out by the phone, which does not show it', async () => {
+    const w = await answered();
+    const phone = await w.shown(1);
+    await w.write(1, 'a long answer typed at the desk');
+    const no = await w.comments.write(F1, 1, { words: 'ok', unsent: phone }, OWNER);
+    expect(no.refused).toContain('nothing was changed');
+    expect(no.comment?.says.at(-1)).toMatchObject({ words: 'a long answer typed at the desk', sent: false });
+    expect((await w.all())[0]?.says.map(say => say.words)).toEqual([
+      'twice in summer',
+      'done',
+      'a long answer typed at the desk',
+    ]);
+    // It has seen them now, and says so: this time it is the owner's own wish.
+    expect((await w.write(1, 'ok')).refused).toBeUndefined();
+    expect((await w.all())[0]?.says.at(-1)?.words).toBe('ok');
+  });
+  test('a number that belongs to another comment now: the older window changes nothing and takes nothing away', async () => {
+    const w = await world();
+    await w.on('rain', 'first');
+    await w.on('rain', 'about the rain');
+    const old = await w.shown(2);
+    await w.drop(2);
+    expect((await w.on('start', 'about the garden')).number).toBe(2);
+    const written = await w.comments.write(F1, 2, { words: 'more about the rain', unsent: old }, OWNER);
+    const dropped = await w.comments.drop(F1, 2, old ?? NOTHING, OWNER);
+    for (const no of [written, dropped]) {
+      expect(no.refused).toContain('another window');
+      expect(no.comment).toMatchObject({ page: 'start', says: [{ words: 'about the garden' }] });
+    }
+    expect((await w.all()).map(each => each.says.at(-1)?.words)).toEqual(['first', 'about the garden']);
+  });
+  test('the same words written at another moment are other words: they may stand on another page', async () => {
+    const w = await world();
+    await w.on('rain', 'shorter');
+    const old = { words: 'shorter', at: NOTHING.at };
+    expect((await w.comments.write(F1, 1, { words: 'much shorter', unsent: old }, OWNER)).refused).toBeDefined();
+    expect((await w.comments.drop(F1, 1, old, OWNER)).refused).toBeDefined();
+    expect((await w.all())[0]?.says.at(-1)?.words).toBe('shorter');
+  });
+  test('what the other window sent meanwhile is neither changed nor said to be taken away', async () => {
+    const w = await answered();
+    await w.write(1, 'and in autumn');
+    const old = await w.shown(1);
+    await w.comments.send(F1, OWNER);
+    const written = await w.comments.write(F1, 1, { words: 'and in May', unsent: old }, OWNER);
+    const dropped = await w.comments.drop(F1, 1, old ?? NOTHING, OWNER);
+    for (const no of [written, dropped]) {
+      expect(no.refused).toContain('sent or taken away');
+      expect(no.comment?.state).toBe('open');
+    }
+    expect((await w.all())[0]?.says).toHaveLength(3);
+  });
+  test('a request that came twice is done, not refused', async () => {
+    const w = await answered();
+    const first = { words: 'and in autumn', unsent: null };
+    const { comment } = await w.comments.write(F1, 1, first, OWNER);
+    expect(await w.comments.write(F1, 1, first, OWNER)).toEqual({ comment });
+    const waits = (await w.shown(1)) ?? NOTHING;
+    await w.comments.drop(F1, 1, waits, OWNER);
+    const again = await w.comments.drop(F1, 1, waits, OWNER);
+    expect([again.refused, again.comment?.says.length]).toEqual([undefined, 2]);
   });
 });
 
@@ -189,7 +271,7 @@ describe('how much is kept', () => {
     await w.comments.send(F1, OWNER);
     for (let at = 0; at < 12; at += 1) await w.comments.answer(F1, 1, `${String(at)}${LONG.slice(3)}`, LEAD);
     expect((await refusal(w.comments.answer(F1, 1, LONG, LEAD))).message).toStartWith('comment 1 is full');
-    expect((await refusal(w.comments.write(F1, 1, LONG, OWNER))).message).toStartWith('comment 1 is full');
+    expect((await refusal(w.write(1, LONG))).message).toStartWith('comment 1 is full');
     expect((await w.all())[0]?.says).toHaveLength(13);
     await w.on('rain', 'a new one has its own room');
     expect((await w.comments.settle(F1, 1, OWNER)).comment.state).toBe('settled');
