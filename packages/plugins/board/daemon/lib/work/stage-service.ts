@@ -91,7 +91,7 @@ import { lessThanTheWish, recordOf } from './triage-given.ts';
 import { withAnswer } from './answer-rules.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo } from './owner-go.ts';
-import { backToTriage, GREW_REASON } from './outgrown.ts';
+import { backToTriage, GREW_REASON, isTinyAtWork } from './outgrown.ts';
 import { requireTopic, topicTaken } from './threads.ts';
 import { builtByMerge } from './github-moves.ts';
 import {
@@ -310,7 +310,7 @@ export class WorkService {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
       }
-      const judged = recordOf(ready, given);
+      const judged = recordOf(ready, given, isTinyAtWork(ready));
       if (!judged.ok) throw refusal(judged.error);
       const record = judged.value;
       const back = backToTriage(ready, record, request.loop?.answer === 'yes');

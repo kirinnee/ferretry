@@ -81,6 +81,7 @@ export class AsksSpecAsks implements SpecAsks {
       fits: draft.fits,
       loop: draft.loop,
       design: draft.design,
+      pulls: draft.pulls,
     });
     const entry = specEntry(draft.task.id, draft.version);
     await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {

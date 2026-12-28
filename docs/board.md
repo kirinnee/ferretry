@@ -418,7 +418,9 @@ the tasks above it and of the wish it came out of.
 **A tiny task that grows** (`daemon/lib/work/outgrown.ts`). Tiny is said before a file is changed. When it turns out larger, its ferret runs `fy task triage` again and says so (a larger size, a higher risk, a risk tag, or loop yes): the task
 goes from work back to **triage** in that one write, on its way to a plan, and what was changed stays in the folder. It is never a way to something smaller, or to the same: "tiny" once more is refused in words. A task whose plan has
 the owner's yes, a part and a Discovery are not on this way; they keep the rule they had. Where loop or no loop is asked, a ferret's own "no loop" was one for the tiny task, so it is asked again; the owner's "no loop" stays. A done that was kept for the
-tiny task (an open pull request held it) is dropped. Parts that helpers have of it stay as they are.
+tiny task (an open pull request held it) is dropped. Parts that helpers have of it stay as they are, and so do its links: a pull request that is open already is
+named first on the owner's plan item ("Work on it has begun already and is not merged: …"), for any plan. Something **unknown** in a tiny task at work does not make it a Discovery (it changed something already): the one sentence names `--size small`, and the unknown goes into its plan. GAP: once it went back, it is
+triaged larger a second time only while no helper has a part of it.
 
 **One question, once, before a tiny task counts as done** (`daemon/lib/work/outgrown.ts` holds the numbers, `outgrown-service.ts` asks, `daemon/outgrown-wiring.ts` joins it to the board). The Board counts what git shows was changed since the task began, committed or not, without
 tests, lock files and made files. Its ferret is asked "Is it still the change you triaged?" when that is **more than 1 file and more than 15 lines**, or **more than 60 lines**, or when a file's name speaks of the sign-in, money, going live or how data is stored, whatever the size. For the sign-in, money and
