@@ -248,7 +248,7 @@ describe('a session started with a brief', () => {
     should(focus.focused.get('worker')).deepEqual({ id: 'F1' });
   });
 
-  it('should first say that a plain question needs no triage, and how work begins', async () => {
+  it('should first say that a question reading answers needs no triage, that one to measure is a Discovery, and how work begins', async () => {
     // Arrange
     const { subject } = build();
 
@@ -257,7 +257,7 @@ describe('a session started with a brief', () => {
 
     // Assert
     should(said).startWith(
-      'Only a question or a thank you? Just answer here, there is nothing to triage. Work? Triage it first: &F1 is not triaged yet',
+      'A thank you, or a question that reading answers? Just answer here, there is nothing to triage. A question you must measure or try out is a Discovery. Discovery or work? Triage it first: &F1 is not triaged yet',
     );
   });
 
