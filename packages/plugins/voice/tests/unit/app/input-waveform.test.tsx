@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import {
   browserWaveformRuntime,
   displayLevel,
@@ -527,12 +528,12 @@ describe('browserWaveformRuntime', () => {
 const withCanvasContext = async (body: () => Promise<void>): Promise<void> => {
   const { context } = recordingContext();
   const canvasPrototype = HTMLCanvasElement.prototype as unknown as { getContext: unknown };
-  const original = canvasPrototype.getContext;
+  const putBack = rememberOwn(canvasPrototype, 'getContext');
   canvasPrototype.getContext = () => context;
   try {
     await body();
   } finally {
-    canvasPrototype.getContext = original;
+    putBack();
   }
 };
 
