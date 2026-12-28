@@ -173,3 +173,77 @@ test('R3-1: losing manager ownership prevents escalation and refuses to report a
   await expect(w.end(named)).rejects.toThrow('not stopped');
   expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
 });
+
+/**
+ * The stop ends the ferret's main program, and its helper outlives it by a moment. A look in that moment reads the helper with its old
+ * parent and then finds no parent: that is "not known". It used to read as "not ours" (no signal went out) and as "gone" (the stop said
+ * it was done while the helper ran). Seen on a real server in about 1 of 8 rounds, 2026-12-28.
+ */
+const parentEnding = (looks: number) => {
+  const w = world([row(10, 1), row(12), row(11, 12)], [12, 11]);
+  let missing = looks;
+  const processOf = w.host.processOf?.bind(w.host);
+  if (processOf === undefined) throw new Error('fixture has no process reader');
+  w.host.processOf = async pid => {
+    if (pid === 12 && !w.live.has(12) && missing > 0) {
+      missing -= 1;
+      // By now the kernel has given the helper a new parent.
+      if (missing === 0) w.live.set(11, row(11, 1));
+    }
+    return await processOf(pid);
+  };
+  return w;
+};
+const patient = async (w: ReturnType<typeof world>, named: Awaited<ReturnType<typeof nameDoomed>>) =>
+  await endDoomed(w.host, named, 'fy-own', async () => {}, { stepMs: 5, pollMs: 1 });
+
+test('A STOP MUST STOP: a helper whose parent ends between two reads still gets its signal', async () => {
+  for (const looks of [1, 2, 3, 4, 7]) {
+    const w = parentEnding(looks);
+    await patient(w, await w.name());
+    expect(w.signals).toContain('SIGTERM:11');
+    expect(w.signals.filter(signal => signal.endsWith(':11'))).toHaveLength(1);
+    expect(w.live.size).toBe(0);
+  }
+});
+
+test('A STOP MUST STOP: a helper whose parents cannot be read is never said to be gone', async () => {
+  const w = parentEnding(Number.POSITIVE_INFINITY);
+  await expect(patient(w, await w.name())).rejects.toThrow('pid 11 still runs');
+  expect(w.signals).not.toContain('SIGTERM:11');
+  expect(w.live.has(11)).toBe(true);
+});
+
+test('A STOP MUST STOP: a helper adopted by init or the user manager is not protected by standing below them', async () => {
+  for (const adopter of [1, 5]) {
+    // This daemon (99), its user manager (5) and init are the protected chain, as on a real computer.
+    const w = world([row(10, 1), row(11, adopter)], [11]);
+    w.protect([99, 5, 1]);
+    await patient(w, await w.name());
+    expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+  }
+});
+
+test('A STOP MUST STOP: a child of the daemon itself is still never signalled, wherever its parent stands', async () => {
+  const w = world([row(10, 1), row(11, 99), row(12, 11)], [11, 12]);
+  w.protect([99, 5, 1]);
+  await patient(w, await w.name());
+  expect(w.signals).toEqual(['SIGTERM:10']);
+  expect([...w.live.keys()]).toEqual([11, 12]);
+});
+
+test('A STOP MUST STOP: a program the manager could not name at the first look is signalled at a later one, once', async () => {
+  const w = world([row(10, 1), row(11)], [11]);
+  const named = await nameDoomed(w.host, [10], undefined, 'own');
+  const ownedProcess = w.host.ownedProcess?.bind(w.host);
+  let silent = 2;
+  w.host.ownedProcess = async (pid, ferret) => {
+    if (pid === 11 && silent > 0) {
+      silent -= 1;
+      return undefined;
+    }
+    return await ownedProcess?.(pid, ferret);
+  };
+  await patient(w, named);
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+});
