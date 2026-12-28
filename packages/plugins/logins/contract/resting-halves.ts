@@ -67,7 +67,9 @@ export const halfOfHarness = (harness: string): AddressedHalf | undefined =>
   HALVES.find(half => HARNESS_OF[half] === harness);
 
 /** The switches with which Claude Code goes to a cloud's own address instead of one a variable names. */
-const CLOUD_SWITCH = /^CLAUDE_CODE_USE_/u;
+const CLOUD_SWITCH = /^CLAUDE_CODE_USE_(?:BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD)$/u;
+/** A switch that is off, as Claude Code reads one. */
+const SWITCHED_OFF = /^\s*(?:0|false|no|off)?\s*$/iu;
 
 /** Claude Code's key at Amazon Bedrock, the one that does not begin with its own word. */
 const BEDROCK_KEY = 'AWS_BEARER_TOKEN_BEDROCK';
@@ -138,7 +140,9 @@ export function restingHalves(login: OpencodeLoginShape): readonly AddressedHalf
     if (half === undefined || typed) return [];
     const address =
       (half === 'codex' ? login.codex?.codexProvider?.baseUrl : undefined) || (env[ADDRESS_VARIABLE[half]] ?? '');
-    const cloud = half === 'claude' && Object.keys(env).some(name => CLOUD_SWITCH.test(name) && env[name] !== '');
+    const cloud =
+      half === 'claude' &&
+      Object.keys(env).some(name => CLOUD_SWITCH.test(name) && !SWITCHED_OFF.test(env[name] ?? ''));
     const third = address.trim() === '' && !cloud && elsewhere(DEFAULT_ADDRESS[half], env);
     const others = third ? all.filter(unit => unit.half !== half).flatMap(unit => unit.keys) : [];
     return keys.some(name => went.has(name) || others.includes(name)) ? [half] : [];
