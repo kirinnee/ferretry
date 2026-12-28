@@ -3,7 +3,7 @@ import { type MarkableTerminal, markedPlace, markedText } from '../../../app/lib
 
 /** WHAT IS MARKED IN A TERMINAL: the words without what the terminal hides, and the rows on the screen they stand on. */
 
-/** `~` in a line stands for a character the terminal hides (SGR 8); `W` for one two cells wide. */
+/** `~` in a line stands for a character the terminal hides (SGR 8), `_` for one in the colour of its ground, `B` for a bold one of that kind (drawn bright), `W` for one two cells wide. */
 const terminal = (
   lines: readonly { readonly text: string; readonly wrapped?: true }[],
   at: { start: { x: number; y: number }; end: { x: number; y: number } } | undefined,
@@ -27,6 +27,13 @@ const terminal = (
               getChars: () => cells[column] ?? '',
               getWidth: () => (cells[column] === '' ? 0 : cells[column] === 'W' ? 2 : 1),
               isInvisible: () => (cells[column] === '~' ? 1 : 0),
+              isBold: () => (cells[column] === 'B' ? 1 : 0),
+              isFgDefault: () => cells[column] !== '_' && cells[column] !== 'B',
+              isFgPalette: () => cells[column] === '_' || cells[column] === 'B',
+              getFgColorMode: () => 16,
+              getBgColorMode: () => 16,
+              getFgColor: () => 1,
+              getBgColor: () => 1,
             }),
           };
         },
@@ -45,6 +52,10 @@ describe('the words', () => {
     const lines = [{ text: 'key: ~~~~~' }, { text: '~~ok', wrapped: true as const }, { text: 'W done' }];
     expect(markedText(terminal(lines, { start: { x: 0, y: 0 }, end: { x: 7, y: 2 } }))).toBe('key:ok\nW done');
     expect(markedText(terminal(lines, { start: { x: 5, y: 0 }, end: { x: 10, y: 0 } }))).toBe('');
+  });
+
+  test('words in the colour of their own ground are left out, but not where bold draws them bright', () => {
+    expect(markedText(terminal([{ text: 'a__B b' }], { start: { x: 0, y: 0 }, end: { x: 6, y: 0 } }))).toBe('aB b');
   });
 
   test('nothing marked, and a row the buffer no longer holds', () => {

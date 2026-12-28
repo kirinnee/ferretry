@@ -11,6 +11,7 @@ describe('the address', () => {
       ['https://example.com/cb?code=made-up', 'https://example.com/cb?…'],
       ['https://example.com/#token=made-up', 'https://example.com/?…'],
       ['https://someone:made-up@example.com/a', 'https://example.com/a'],
+      ['https://example.com/invite/550e8400-e29b-41d4-a716-446655440000', 'https://example.com/invite/…'],
       ['https://example.com/reset/a1b2c3d4e5f6a7b8c9/done', 'https://example.com/reset/…/done'],
     ] as const)
       expect(quotedAddress(url)).toBe(shown);

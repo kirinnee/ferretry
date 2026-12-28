@@ -100,6 +100,37 @@ describe('cleanQuotedText', () => {
     should(cleanQuotedText('a\u202eb\u0007c\u{e0041}\r\nd\re\tf')).equal('abc\nd\ne\tf');
     should(cleanQuotedText('👨\u200d👩')).equal('👨\u200d👩');
   });
+
+  test('should hold what is shown: nothing that draws nothing stays, one or a row of them', () => {
+    // Assert
+    const smile = '\u{1f642}';
+    should(cleanQuotedText(`LGTM ${smile}${'\ufe01'.repeat(100)}${'\u{e0110}'.repeat(100)}`)).equal(`LGTM ${smile}`);
+    should(cleanQuotedText(`${smile}${'\ufe0f\ufe0e'.repeat(50)}.`)).equal(`${smile}\ufe0f.`);
+    should(cleanQuotedText(`a${'\u200d\u200c'.repeat(50)}b\u200dc`)).equal('abc');
+    should(cleanQuotedText(`${smile}${'\u200d'.repeat(9)}${smile}`)).equal(smile + smile);
+    should(cleanQuotedText('a\u115f\u1160\u3164\uffa0\u034f\u2800b')).equal('ab');
+    should(sourcedQuote('\u3164\u115f\u2800\ufe0f', { token: '^A1' })).equal('');
+  });
+
+  test('should keep every line inside the quote, and every blank a plain one', () => {
+    // Assert
+    should(sourcedQuote('one\u2028two\u2029three')).equal('> one\n> two\n> three');
+    should(cleanQuotedText('a\u00a0b\u2003c \u00a0\t\n  d')).equal('a b c\n  d');
+  });
+
+  test('should leave whole what needs a joiner or a selector: emoji, a digit in its key, Persian', () => {
+    // Assert
+    const whole = [
+      '👨\u200d👩\u200d👧\u200d👦',
+      '\u2764\ufe0f',
+      '\u2764\ufe0f\u200d🔥',
+      '🧔🏽\u200d\u2642\ufe0f',
+      '1\ufe0f\u20e3',
+      '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645',
+      '日本語 한국어 é',
+    ];
+    for (const text of whole) should(cleanQuotedText(text)).equal(text);
+  });
 });
 
 describe('draftWithQuote', () => {

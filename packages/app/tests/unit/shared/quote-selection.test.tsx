@@ -80,6 +80,22 @@ afterEach(() => {
 });
 
 describe('the Quote button', () => {
+  it('is not offered for several marked parts: they may be of several things, and one reference stands above the words', async () => {
+    openBox();
+    const view = await mount(page(item));
+    await markAll('item');
+    expect(button()).not.toBeNull();
+    const selection = must(window.getSelection(), 'a selection');
+    Object.defineProperty(selection, 'rangeCount', { configurable: true, get: () => 2 });
+    await interact(async () => {
+      document.dispatchEvent(new Event('selectionchange'));
+      await frame();
+    });
+    expect(button()).toBeNull();
+    Reflect.deleteProperty(selection, 'rangeCount');
+    await view.unmount();
+  });
+
   it('puts the marked words under their reference into the box in front, after the words that are there', async () => {
     openBox();
     draft = 'my words';

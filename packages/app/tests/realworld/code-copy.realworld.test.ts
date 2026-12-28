@@ -66,24 +66,16 @@ describe('Copy on a block of code', () => {
               if (phone) {
                 expect(box.width).toBeGreaterThanOrEqual(44);
                 expect(box.height).toBeGreaterThanOrEqual(44);
-                // The longest line, scrolled to its end, is read to its last letter: it ends before the button begins.
-                const end = await button.evaluate(node => {
-                  const code = node.parentElement?.querySelector('pre');
-                  if (code == null) return Number.POSITIVE_INFINITY;
-                  code.scrollLeft = code.scrollWidth;
-                  const words = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
-                  let right = 0;
-                  for (let text = words.nextNode(); text !== null; text = words.nextNode()) {
-                    const part = document.createRange();
-                    part.selectNodeContents(text);
-                    for (const line of part.getClientRects()) right = Math.max(right, line.right);
-                  }
-                  code.scrollLeft = 0;
-                  return right;
+                // They have a line of their own: the first line of the code begins under both.
+                const first = await button.evaluate(node => {
+                  const code = node.parentElement?.querySelector('pre code');
+                  if (code == null) return 0;
+                  const words = document.createRange();
+                  words.selectNodeContents(code);
+                  return Math.min(...[...words.getClientRects()].map(line => line.top));
                 });
-                expect(end, 'the longest line can be scrolled out from under the button').toBeLessThanOrEqual(
-                  box.left + 1,
-                );
+                expect(first, 'no word of the code stands under the button').toBeGreaterThanOrEqual(box.bottom - 1);
+                expect(first, "nor under the language's name").toBeGreaterThanOrEqual(label.bottom - 1);
                 await button.tap();
               } else {
                 await button.focus();

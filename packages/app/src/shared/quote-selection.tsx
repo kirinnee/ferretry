@@ -89,7 +89,8 @@ interface Marked {
 
 const readMarked = (): Marked | undefined => {
   const selection = window.getSelection();
-  if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) return undefined;
+  // Several marked parts (Firefox, with Ctrl) may be of several things: no one reference is true for all of them.
+  if (selection === null || selection.rangeCount !== 1 || selection.isCollapsed) return undefined;
   const range = selection.getRangeAt(0);
   if (elementOf(range.startContainer)?.closest(TYPED_IN) != null) return undefined;
   const source = sourceOf(range);

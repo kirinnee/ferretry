@@ -7,8 +7,9 @@
  */
 import { type QuoteFrom, surfaceQuoteFrom } from '@ferretry/app';
 
-/** A part of a path that reads as a code and not as words: a long run of letters AND digits. A title's words between dashes are short runs. */
+/** A part of a path that reads as a code and not as words: a UUID, or a long run of letters AND digits. A title's words between dashes are short runs. */
 const readsAsCode = (part: string): boolean =>
+  /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/iu.test(part) ||
   part.split(/[-_.~]/u).some(run => run.length >= 16 && /\d/u.test(run) && /[a-z]/iu.test(run));
 
 /** `https://example.com/a?…`: the address with what may be a secret left out; '' for a page with no address of the web. */

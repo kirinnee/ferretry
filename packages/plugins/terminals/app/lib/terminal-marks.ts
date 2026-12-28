@@ -2,11 +2,11 @@
  * WHAT IS MARKED IN A TERMINAL, for a quote: its words and where they stand on the page. The emulator draws its own screen and keeps its own
  * selection, in cells of its buffer.
  *
- * WHAT THE TERMINAL HIDES STAYS HIDDEN: a program can print cells that show nothing (SGR 8, "conceal"), and the emulator's own
- * `getSelection` hands their characters over all the same. They are left out here.
+ * WHAT THE TERMINAL HIDES STAYS HIDDEN: a program can print cells that show nothing (SGR 8, "conceal", or words in the colour of their own
+ * ground), and the emulator's own `getSelection` hands their characters over all the same. They are left out here.
  */
 import type { MarkedPlace } from '@ferretry/app';
-import type { Terminal } from '@xterm/xterm';
+import type { IBufferCell, Terminal } from '@xterm/xterm';
 
 export type MarkableTerminal = Pick<Terminal, 'cols' | 'rows' | 'buffer' | 'getSelection' | 'getSelectionPosition'>;
 
@@ -29,6 +29,14 @@ const markedRows = (terminal: MarkableTerminal): readonly MarkedRow[] => {
   return rows;
 };
 
+/** A cell whose character is not seen. A bold one of the first eight colours is drawn in the bright one, so it is seen on the plain one. */
+const drawsNothing = (cell: IBufferCell): boolean =>
+  cell.isInvisible() !== 0 ||
+  (!cell.isFgDefault() &&
+    cell.getFgColorMode() === cell.getBgColorMode() &&
+    cell.getFgColor() === cell.getBgColor() &&
+    !(cell.isBold() !== 0 && cell.isFgPalette() && cell.getFgColor() < 8));
+
 export const markedText = (terminal: MarkableTerminal): string => {
   let hidden = false;
   let text = '';
@@ -40,7 +48,7 @@ export const markedText = (terminal: MarkableTerminal): string => {
       const cell = line.getCell(column);
       // The second half of a wide character is a cell of its own, with nothing in it.
       if (cell === undefined || cell.getWidth() === 0) continue;
-      if (cell.isInvisible() !== 0) hidden = true;
+      if (drawsNothing(cell)) hidden = true;
       else words += cell.getChars() || ' ';
     }
     text += `${text === '' || line.isWrapped ? '' : '\n'}${words.trimEnd()}`;

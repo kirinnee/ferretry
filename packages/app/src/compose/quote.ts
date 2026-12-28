@@ -102,16 +102,47 @@ export const surfaceQuoteFrom = (surface: 'terminal' | 'browser', key: string, m
 /** The most characters one quote carries; a longer one is cut and says so. */
 export const MAX_QUOTE_CHARS = 8_000;
 
+/** One emoji as it is drawn: a picture, its skin, how it is shown, and the further pictures joined to it (a family, a red heart). */
+const EMOJI = String.raw`\p{Extended_Pictographic}\p{Emoji_Modifier}?[\ufe0e\ufe0f]?`;
+/** The scripts whose letters take another shape beside a joiner. */
+const JOINING = [
+  'Arabic',
+  'Syriac',
+  'Mongolian',
+  'Devanagari',
+  'Bengali',
+  'Gurmukhi',
+  'Gujarati',
+  'Oriya',
+  'Tamil',
+  'Telugu',
+  'Kannada',
+  'Malayalam',
+  'Sinhala',
+  'Khmer',
+  'Myanmar',
+]
+  .map(script => `\\p{Script_Extensions=${script}}`)
+  .join('');
 /**
- * The marked text without the characters nobody sees: control characters (but the line break and the tab), and the format
- * characters that can make a line read as something it is not (bidirectional overrides, tag characters). The two joiners stay:
- * a family emoji and Persian need them.
+ * First what stays whole although a part of it draws nothing by itself (a joined emoji, a digit in its key, ONE joiner after a letter of a script
+ * that needs it, the line break, the tab), then every character that draws nothing: the same class as `packages/std/src/held-words.ts`.
+ */
+const DRAWN_OR_UNSEEN = new RegExp(
+  String.raw`(${EMOJI}(?:\u200d${EMOJI})*|[0-9#*]\ufe0f\u20e3|[${JOINING}][\u200c\u200d]|[\n\t])|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]`,
+  'gu',
+);
+
+/**
+ * The marked text as it is SHOWN: without every character that draws nothing, or that makes a line read as something it is not. Every kind of line
+ * end is a line break, so no line stands outside the quote; every kind of blank is a plain one, and none stands at the end of a line.
  */
 export const cleanQuotedText = (text: string): string =>
   text
-    .replaceAll('\r\n', '\n')
-    .replaceAll('\r', '\n')
-    .replace(/[\p{Cc}\p{Cf}]/gu, char => ('\n\t\u200c\u200d'.includes(char) ? char : ''));
+    .replace(/\r\n?|[\p{Zl}\p{Zp}]/gu, '\n')
+    .replace(DRAWN_OR_UNSEEN, (_char, drawn: string | undefined) => drawn ?? '')
+    .replace(/\p{Zs}/gu, ' ')
+    .replace(/[ \t]+$/gmu, '');
 
 /**
  * One quote as the message carries it: the reference on a line of its own, then the words behind `> `. The reference is

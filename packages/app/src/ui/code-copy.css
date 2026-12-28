@@ -20,7 +20,7 @@
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--code-bg) 88%, transparent);
+  background: var(--code-bg);
   color: var(--code-fg);
   cursor: pointer;
   user-select: none;
@@ -61,20 +61,22 @@
 .code-block > .code-lang {
   margin-right: 28px;
 }
-@media (pointer: coarse) {
-  .code-block > .code-lang {
-    margin-right: 38px;
+/* Where Copy always shows, it and the language's name have a line of their own above the code: no word of it stands under them. */
+@media (hover: none), (max-width: 767.98px) {
+  .fy-code-copy.fy-code-copy {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+    background: transparent;
   }
-}
-
-/* A finger's Copy always stands there: the longest line can be scrolled out from under it. */
-@media (pointer: coarse) {
-  /* Named three times: the hypermedia sheet takes the padding of every code in its own page (`.dh-doc .ch-pre code`). */
-  .fy-code.fy-code.fy-code > pre > code {
-    display: block;
-    width: max-content;
-    min-width: 100%;
-    box-sizing: border-box;
-    padding-inline-end: 52px;
+  /* Named three times: the hypermedia sheet sets the room of every code in its own page (`.dh-doc .code-block .ch-pre`). */
+  .fy-code.fy-code.fy-code > pre {
+    padding-top: 44px;
+  }
+  .fy-code.fy-code.fy-code > .code-lang {
+    top: 0;
+    margin-right: 38px;
+    line-height: 44px;
   }
 }
