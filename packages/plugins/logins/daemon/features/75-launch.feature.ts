@@ -1,14 +1,17 @@
 import { err } from '@ferretry/std';
 import {
   LOGINS_CONFIG,
+  keyToolAddressSentence,
   opencodeAddressChanged,
   opencodeAddressSentence,
   opencodeKeyMissing,
+  standsAtPresetAddress,
 } from '../../contract/index.ts';
 import { environmentTemplates } from '../lib/profile-templates.ts';
 import { ferretryLaunchRefusal, isFerretryKey, planProvider, plannable } from '../lib/provider-plan/index.ts';
 import { ambiguousLoginSentence, credentialHarnessKeys, loginOwner, SPENDER_TOOLS } from '../lib/shared/halves.ts';
 import { supportedKindOfKey } from '../lib/shared/harness.ts';
+import { keyToolOf } from '../lib/shared/key-tools.ts';
 import { type LoginsFeature, built } from './types.ts';
 
 /**
@@ -41,6 +44,9 @@ export default {
             opencodeAddressChanged(file)
           )
             return opencodeAddressSentence(file);
+          // A tool that talks to one maker alone (dsh) is asked the same question.
+          if (keyToolOf(harness) !== undefined && file?.store === 'environment' && !standsAtPresetAddress(file))
+            return keyToolAddressSentence(file, harness);
           const toolOnly =
             file !== undefined &&
             fileKind !== undefined &&

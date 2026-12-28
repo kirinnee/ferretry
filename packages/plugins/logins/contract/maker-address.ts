@@ -23,7 +23,7 @@ type Values = Readonly<Record<string, string>>;
 const HOST_LIKE = /^[A-Za-z0-9.-]+$/u;
 
 /** A variable that holds the address a key is sent to; a proxy or a telemetry address is not one. */
-const holdsAddress = (name: string): boolean => isBaseAddressName(name) || /API_BASE$/iu.test(name);
+export const holdsAddress = (name: string): boolean => isBaseAddressName(name) || /API_BASE$/iu.test(name);
 
 /** The variables with ONE plain value; a name that two halves set to different values fills nothing. */
 export function plainValuesOf(variables: readonly LoginEnvironmentVariable[]): Values {

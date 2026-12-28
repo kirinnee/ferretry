@@ -32,7 +32,13 @@ import {
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { COPILOT_TOOL, isCopilotName } from './shared/copilot-half.ts';
 import { OPENCODE_TOOL } from './shared/opencode-half.ts';
-import { isOpencodeProviderVariable, opencodeKeyAnswer, opencodeNativeEnv } from '../../contract/opencode-provider.ts';
+import {
+  isOpencodeProviderVariable,
+  keyToolAddressSentence,
+  opencodeKeyAnswer,
+  opencodeNativeEnv,
+  standsAtPresetAddress,
+} from '../../contract/opencode-provider.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
@@ -364,7 +370,12 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
       // (The check above proved the login carries it, so the variable is there.)
       const keyTool = keyToolOf(harness);
-      if (keyTool !== undefined) return keyToolEnv(file, keyTool) ?? {};
+      if (keyTool !== undefined) {
+        if (!standsAtPresetAddress(file)) throw new Error(keyToolAddressSentence(file, harness));
+        return keyToolEnv(file, keyTool) ?? {};
+      }
+      // The launch is refused for such a login (`75-launch`); nothing is handed out for it here either.
+      if (harness === OPENCODE_TOOL && opencodeKeyAnswer(file).kind === 'other-address') return {};
       const half = OTHER_TOOLS.includes(harness)
         ? { env: { ...file.claude?.env, ...file.codex?.env } }
         : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });

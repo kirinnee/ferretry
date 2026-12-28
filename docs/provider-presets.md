@@ -177,10 +177,13 @@ opencode: # what OpenCode is given
   environment and its Claude, Codex and Copilot halves, and the base of its Codex provider (inside the Codex half, or at the top of a
   login made for Codex alone) — is absent or the same whole origin (scheme, host and port; case and a trailing slash do not count) as the
   maker's own, each asked by itself, one pure function (`standsAtPresetAddress`); an address that cannot be read is another address. The
+  makers and their own hosts are one table beside it (`MAKER_ADDRESS`), and a test walks the presets so none is left out. A login of no
+  preset, or of a gateway preset, is not in it and is handed what it always was. The
   launch, the model list, the environment and the key rule read one answer (`opencodeKeyAnswer`: key / no key / other address), and a
   launch on another address says "OpenCode uses ‹maker›'s own address, this login uses another one. To use OpenCode anyway, give its part
   a key of its own." At another address an `opencode:` half counts only when it names a secret the login does NOT send to its other tools
-  (a half a preset wrote carries the same one); the same key stored under two names therefore looks like such a choice.
+  (a half a preset wrote carries the same one); the same key stored under two names therefore looks like such a choice. dsh works with
+  DeepSeek alone and follows the same rule; it has no part of its own, so its sentence names a login at DeepSeek's own address instead.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.
