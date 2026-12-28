@@ -462,18 +462,32 @@ describe('the project’s board switch', () => {
   it('reads the project’s switch, says who decided, and puts the owner’s change', async () => {
     const calls: Call[] = [];
     const mounted = await mount(
-      detail(client([], { [PUT_SWITCH]: { ...SWITCH_OFF, on: true, setBy: 'owner' } }, calls)),
+      detail(
+        client(
+          [],
+          { [SWITCH]: { ...SWITCH_OFF, on: true }, [PUT_SWITCH]: { ...SWITCH_OFF, on: false, setBy: 'owner' } },
+          calls,
+        ),
+      ),
     );
-    await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the switch');
-    expect(mounted.container.textContent).toContain('Off by default.');
+    await settled(mounted, c => c.querySelector('[data-project-board-switch="on"]') !== null, 'the switch');
+    expect(mounted.container.textContent).toContain('On unless you turn it off.');
 
     await press(must(mounted.container.querySelector('[role="switch"]'), 'the switch'));
-    await settled(mounted, c => c.querySelector('[data-project-board-switch="on"]') !== null, 'the switch on');
+    await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the switch off');
 
     expect(calls.filter(call => call.route === PUT_SWITCH).map(call => [call.params, call.body])).toEqual([
-      [{ projectId: PROJECT.id }, { on: true }],
+      [{ projectId: PROJECT.id }, { on: false }],
     ]);
     expect(mounted.container.textContent).toContain('You set this.');
+    expect(mounted.container.textContent).not.toContain('unless you turn it off');
+    await mounted.unmount();
+  });
+
+  it('says what a machine from before the default answers: off by default', async () => {
+    const mounted = await mount(detail(client()));
+    await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the switch');
+    expect(mounted.container.textContent).toContain('Off by default.');
     await mounted.unmount();
   });
 

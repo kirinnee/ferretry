@@ -372,7 +372,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    sub-ferret gets a **board task** with the session when the lead's board is on, or when the lead holds a task
    to put it under (the brief names it, or the lead's focus) or hands one over (`--task`): owned by the lead,
    assigned to the child, and the footer names it (`Your task is &F413 on the Ferretry board`). On a board that
-   is off ([board.md](board.md#the-board-is-opt-in)) and with no task in hand, the child starts with none and
+   is off ([board.md](board.md#a-projects-board-is-on-unless-you-turn-it-off)) and with no task in hand, the child starts with none and
    `fy new` says so. The start no longer forces board access
    `none`: authority on the board is ownership and lineage. A board failure never fails the start; `fy new`
    prints what it could not do. A
