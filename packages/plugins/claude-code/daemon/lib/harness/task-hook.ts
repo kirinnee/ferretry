@@ -14,6 +14,7 @@ const SELECT_COMMAND = String.raw`
 depth=0; input=0; key=; want=; array=0
 while IFS= read -r item; do
   case $item in
+    ''|[[:space:]]*) continue ;;
     '{'|'[')
       depth=$((depth+1))
       if [ "$want" = input ] && [ "$item" = '{' ]; then input=$depth; want=; fi
