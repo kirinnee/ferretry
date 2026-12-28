@@ -5,7 +5,8 @@
  * - from the press to the first page on screen, and until the last page can be searched: the two numbers are printed;
  * - the search finds the word that stands only on the last page;
  * - two windows press Approve on one version: one yes counts, the other window says how it stands;
- * - a page read to its end on the phone counts as read on the other window.
+ * - a page read to its end on the phone counts as read on the other window;
+ * - a comment on marked words goes to the ferret, is answered and written back to; two windows that write to one comment lose no words.
  *
  * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
  */
@@ -340,6 +341,79 @@ test('what was read on the phone is read on the computer', async () => {
   expect(await list.innerText()).not.toContain('new');
   await desk.getByRole('button', { name: 'You have read 1 of 40 pages.' }).waitFor();
   await shot(desk, 'list-1280');
+});
+
+test('a comment stands at its words, is sent and answered, and a second window wipes nothing out', async () => {
+  const [phone, desk] = windows.map(each => each.page);
+  if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  type Kept = { state: string; quote?: string; says: { by: string; words: string; sent: boolean }[] };
+  const kept = async (): Promise<readonly Kept[]> =>
+    ((await call('GET', `/v1/board/tasks/${task}/design/comments`)) as { comments: Kept[] }).comments;
+  const at = `${taskUrl()}?tab=design&page=bed-2`;
+  await phone.goto(at);
+  // In the text itself: the comment beside it quotes the same words.
+  const line = phone.locator('[data-shown-whole]').getByText('Line 3 of bed 2: it is watered before sunrise.');
+  await line.waitFor({ timeout: 90_000 });
+  await line.evaluate(each => window.getSelection()?.selectAllChildren(each));
+  await phone.locator('[data-comment-add]').click();
+  const box = (page: Page) => page.locator('.fy-doc-comment__box textarea');
+  const done = (page: Page, name: string) => page.locator('.fy-doc-comment__box').getByRole('button', { name });
+  await box(phone).fill('Why before sunrise?');
+  await done(phone, 'Keep').click();
+  await phone.locator('[data-comment-mark="1"]').waitFor();
+  const middle = async (what: ReturnType<Page['locator']>): Promise<number> => {
+    const { y = 0, height = 0 } = (await what.boundingBox()) ?? {};
+    return y + height / 2;
+  };
+  expect(
+    Math.abs((await middle(phone.locator('[data-comment-mark="1"]'))) - (await middle(line))),
+    'it stands at the line',
+  ).toBeLessThan(24);
+  await shot(phone, 'comment-390');
+  await phone.locator('[data-comments-send]').click();
+  await phone.locator('[data-comments-send]').waitFor({ state: 'detached' });
+  expect(await kept()).toMatchObject([
+    {
+      state: 'open',
+      quote: 'Line 3 of bed 2: it is watered before sunrise.',
+      says: [{ by: 'owner', words: 'Why before sunrise?', sent: true }],
+    },
+  ]);
+  const answered = await world.adminCall(
+    'POST',
+    `/v1/board/tasks/${task}/design/comments/1/say`,
+    { words: 'Less water is lost to the sun.' },
+    LEAD_FERRET,
+  );
+  expect(answered.status, answered.text.slice(0, 200)).toBe(200);
+  // Both windows show the answer. The computer begins to write, and meanwhile the phone writes and keeps its words.
+  for (const page of [phone, desk]) {
+    await page.goto(at);
+    await page.locator('[data-comment-mark="1"]').click({ timeout: 90_000 });
+  }
+  const beside = desk.locator('.fy-doc-comments [data-comment="1"]');
+  await beside.getByText('Less water is lost to the sun.').waitFor();
+  await beside.getByRole('button', { name: 'Write back' }).click();
+  await box(desk).fill('Good.');
+  await phone.getByRole('dialog').getByRole('button', { name: 'Write back' }).click();
+  await box(phone).fill('And what of the evening, when the sun is gone?');
+  await done(phone, 'Write back').click();
+  await box(phone).waitFor({ state: 'detached' });
+  await done(desk, 'Write back').click();
+  await desk.locator('[data-comment-other]').waitFor();
+  expect(await box(desk).inputValue()).toBe('Good.');
+  expect(await beside.innerText()).toContain('And what of the evening, when the sun is gone?');
+  expect((await kept())[0]?.says.at(-1)?.words).toBe('And what of the evening, when the sun is gone?');
+  await shot(desk, 'comment-other-1280');
+  // Only now, with both texts in sight, a second press puts the one in the place of the other.
+  await done(desk, 'Keep').click();
+  await box(desk).waitFor({ state: 'detached' });
+  expect((await kept())[0]?.says.at(-1)).toMatchObject({ words: 'Good.', sent: false });
+  // The phone still shows its own words: it takes nothing away that it does not show, and shows what waits there now.
+  await phone.getByRole('dialog').getByRole('button', { name: 'Take away' }).click();
+  await phone.getByRole('dialog').getByText('Good.').waitFor();
+  expect((await kept())[0]?.says.at(-1)?.words).toBe('Good.');
+  await shot(phone, 'comment-kept-390');
 });
 
 test('Approve in two windows at once: one yes counts, and both say that it is approved', async () => {
