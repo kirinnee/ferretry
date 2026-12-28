@@ -248,6 +248,7 @@ describe('a task’s design', () => {
     await press(must(button('Try again'), 'try again'));
     expect(document.querySelector('[data-design-unsure]')).toBeNull();
     expect(seen.at(-1)).toEqual(whole);
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
     await press(must(button('Approve version 1'), 'the yes'));
     expect(w.approved).toEqual([1]);
   });
@@ -389,6 +390,9 @@ describe('a task’s design', () => {
     await press(find('[data-step="Next"]'));
     expect(seen.slice(before).map(each => each?.whole)).toEqual([false, true]);
     expect(find('[data-read-count]').textContent).toBe('You have read 0 of 2 pages.');
+    await press(yes(3));
+    expect(w.approved).toEqual([]);
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
     await press(yes(3));
     expect(w.approved).toEqual([3]);
   });
@@ -695,7 +699,9 @@ describe('what is new for the reader', () => {
     expect(foot.textContent).toContain('Approve version 2');
     await press(find('.fy-work-doc__next'));
     expect(find('[data-doc-page]').dataset.docPage).toBe('b');
-    expect(document.querySelector('.fy-work-doc__next')).toBeNull();
+    // Its place stays, and takes no press.
+    expect(find<HTMLButtonElement>('.fy-work-doc__next').disabled).toBe(true);
+    expect(find('.fy-work-doc__next').textContent).toBe('Last page');
     // A version that came meanwhile takes the place at the foot: there is no yes to this one any more.
     w.now = design(3, { a: 'a', b: 'c' });
     await again(w, { stamp: 's2' });
@@ -704,6 +710,38 @@ describe('what is new for the reader', () => {
     await view?.unmount();
     await show(world(design(2, { a: 'a', b: 'b' }), ['a', 'b']), { approve: 'host' });
     expect(document.querySelector('[data-foot], .fy-work-doc__next')).toBeNull();
+  });
+
+  it('takes no yes from the second tap of a press on Next page or Try again', async () => {
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w);
+    const yes = () => must(button('Approve version 2'), 'the yes') as HTMLButtonElement;
+    expect(yes().disabled).toBe(false);
+    await press(find('.fy-work-doc__next'));
+    await settle();
+    expect(find('[data-doc-page]').dataset.docPage).toBe('b');
+    expect(yes().disabled).toBe(true);
+    await interact(() => clock.advance(APPROVE_SETTLE_MS - 1));
+    expect(yes().disabled).toBe(true);
+    // Back within that moment: it starts anew, though this page was open before.
+    await press(find('[data-step="Previous"]'));
+    await interact(() => clock.advance(APPROVE_SETTLE_MS - 1));
+    expect(yes().disabled).toBe(true);
+    await interact(() => clock.advance(1));
+    expect(yes().disabled).toBe(false);
+    await view?.unmount();
+    // A design of one page: its yes comes to stand where Try again was.
+    const one = world(design(1, { a: 'a' }), ['a']);
+    one.broken.add('a');
+    await show(one);
+    one.broken.clear();
+    await press(must(find('[data-approve-held] button'), 'try again'));
+    await settle();
+    const first = () => must(button('Approve version 1'), 'the yes') as HTMLButtonElement;
+    expect(first().disabled).toBe(true);
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
+    expect(first().disabled).toBe(false);
+    expect(one.approved).toEqual([]);
   });
 
   it('does not take an end behind the foot for read: it asks again for the room above it', async () => {

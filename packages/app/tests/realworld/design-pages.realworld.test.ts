@@ -253,6 +253,35 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'found-390');
 });
 
+test('two quick taps on Next page before the last page approve nothing', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  const approve = phone.getByRole('button', { name: 'Approve version 1' });
+  const middle = async (): Promise<{ readonly x: number; readonly y: number }> => {
+    const box = await phone.locator('.fy-work-doc__next').boundingBox();
+    if (box === null) throw new Error('no Next page');
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  for (const between of [40, 120, 300, 500]) {
+    await phone.goto(`${taskUrl()}?tab=design&page=bed-39`);
+    await phone.locator('[data-doc-page="bed-39"]').waitFor({ timeout: 90_000 });
+    await approve.and(phone.locator(':enabled')).waitFor({ timeout: 90_000 });
+    const before = await approve.boundingBox();
+    const { x, y } = await middle();
+    await phone.mouse.click(x, y);
+    await phone.locator('[data-doc-page="bed-40"]').waitFor();
+    await sleep(between);
+    await phone.mouse.click(x, y);
+    expect(await approve.boundingBox(), 'Approve stays where it was').toEqual(before);
+    // It can be pressed again a moment later, and nobody pressed it.
+    await approve.and(phone.locator(':enabled')).waitFor();
+    expect(await phone.locator('[data-design="waits"]').count()).toBe(1);
+  }
+  await shot(phone, 'last-390');
+  const { design } = (await call('GET', `/v1/board/tasks/${task}/design`)) as { design: { state: string } };
+  expect(design.state).toBe('waits');
+});
+
 test('what was read on the phone is read on the computer', async () => {
   const phone = windows[0]?.page;
   if (phone === undefined) throw new Error('no phone');
