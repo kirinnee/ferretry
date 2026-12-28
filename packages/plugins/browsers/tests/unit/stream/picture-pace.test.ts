@@ -1,0 +1,77 @@
+/** One viewer's picture pace: what the client message may ask (bounded), and how a viewer that fell behind slows down and recovers. */
+import { describe, expect, it } from 'bun:test';
+import {
+  BEHIND_HOLD_MS,
+  isPictureMode,
+  MAX_PICTURES_A_SECOND,
+  MIN_PICTURES_A_SECOND,
+  ORDINARY_PICTURE_MS,
+  PicturePace,
+  pictureWishOfMessage,
+  SLOW_PICTURE_MS,
+} from '../../../daemon/stream/picture-pace.ts';
+
+const bytes = (text: string) => new TextEncoder().encode(text);
+
+describe('pictureWishOfMessage', () => {
+  it('reads a mode and the pictures a second', () => {
+    expect(pictureWishOfMessage(bytes('{"picture":"smooth","fps":30}'))).toEqual({ mode: 'smooth', fps: 30 });
+    expect(pictureWishOfMessage(bytes('{"picture":"save","fps":5}'))).toEqual({ mode: 'save', fps: 5 });
+  });
+  it('bounds the number from 5 to 30, and takes 15 when none or an odd one is given', () => {
+    expect(pictureWishOfMessage(bytes('{"picture":"smooth","fps":120}'))?.fps).toBe(MAX_PICTURES_A_SECOND);
+    expect(pictureWishOfMessage(bytes('{"picture":"save","fps":1}'))?.fps).toBe(MIN_PICTURES_A_SECOND);
+    expect(pictureWishOfMessage(bytes('{"picture":"automatic"}'))?.fps).toBe(15);
+    expect(pictureWishOfMessage(bytes('{"picture":"sharp","fps":"fast"}'))?.fps).toBe(15);
+    expect(pictureWishOfMessage(bytes('{"picture":"sharp","fps":12.6}'))?.fps).toBe(13);
+  });
+  it('is not a wish when it names no known mode, is not JSON, is null or is long (every input is longer)', () => {
+    expect(pictureWishOfMessage(bytes('{"picture":"turbo","fps":30}'))).toBeUndefined();
+    expect(pictureWishOfMessage(bytes('{"fps":30}'))).toBeUndefined();
+    expect(pictureWishOfMessage(bytes('not json'))).toBeUndefined();
+    expect(pictureWishOfMessage(bytes('null'))).toBeUndefined();
+    expect(pictureWishOfMessage(bytes(`{"picture":"smooth","fps":30,"pad":"${'x'.repeat(60)}"}`))).toBeUndefined();
+  });
+  it('knows the four modes', () => {
+    expect(['automatic', 'sharp', 'smooth', 'save'].every(isPictureMode)).toBe(true);
+    expect(isPictureMode('turbo')).toBe(false);
+    expect(isPictureMode(15)).toBe(false);
+  });
+});
+
+describe('PicturePace', () => {
+  it('leaves a viewer that never asked to the page’s own cast', () => {
+    const pace = new PicturePace();
+    expect(pace.intervalMs(0)).toBe(0);
+    expect(pace.castMs(0)).toBe(ORDINARY_PICTURE_MS);
+  });
+  it('waits the interval of the asked number: 30 a second is 34 ms, 5 is 200 ms', () => {
+    const pace = new PicturePace();
+    pace.set({ mode: 'smooth', fps: 30 });
+    expect(pace.intervalMs(0)).toBe(34);
+    expect(pace.castMs(0)).toBe(34);
+    pace.set({ mode: 'save', fps: 5 });
+    expect(pace.intervalMs(0)).toBe(200);
+  });
+  it('slows a viewer that fell behind to 5 a second for a while, then lets it go back', () => {
+    const pace = new PicturePace();
+    pace.set({ mode: 'smooth', fps: 30 });
+    pace.behind(1_000);
+    expect(pace.intervalMs(1_000)).toBe(SLOW_PICTURE_MS);
+    expect(pace.castMs(1_500)).toBe(SLOW_PICTURE_MS);
+    expect(pace.intervalMs(1_000 + BEHIND_HOLD_MS - 1)).toBe(SLOW_PICTURE_MS);
+    expect(pace.intervalMs(1_000 + BEHIND_HOLD_MS)).toBe(34);
+  });
+  it('never makes Save data faster or slower than it asked, behind or not', () => {
+    const pace = new PicturePace();
+    pace.set({ mode: 'save', fps: 5 });
+    pace.behind(0);
+    expect(pace.intervalMs(10)).toBe(200);
+  });
+  it('does not slow a viewer that already asked for less than 5 a second would give', () => {
+    const pace = new PicturePace();
+    pace.set({ mode: 'automatic', fps: 5 });
+    pace.behind(0);
+    expect(pace.intervalMs(10)).toBe(200);
+  });
+});

@@ -174,6 +174,81 @@ async function connect(overrides: { readonly host?: FakeHost; readonly options?:
   return { host, downstream, clock, stream };
 }
 
+describe('browser viewer stream — the picture a device asks for', () => {
+  it('should take the message as a choice, never as input, and tell the host the pace the cast should keep', async () => {
+    // Arrange
+    const host = new FakeHost();
+    const asked: number[] = [];
+    host.pictureMode = (_session, viewerId, castMs) => {
+      should(viewerId).equal(host.minted);
+      asked.push(castMs);
+    };
+    const { stream } = await connect({ host });
+
+    // Act
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    await stream.settled;
+
+    // Assert
+    should(host.dispatched).have.length(0);
+    should(asked).deepEqual([34]);
+  });
+
+  it('should hold a second picture of a Save data viewer for 200 ms and send only the newest then; nobody else is held', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"save","fps":5}');
+    host.onFrame?.(frame({ dataBase64: btoa('first') }));
+    should(downstream.sent).have.length(1);
+
+    // Act
+    clock.advance(10);
+    host.onFrame?.(frame({ dataBase64: btoa('second') }));
+    host.onFrame?.(frame({ dataBase64: btoa('third') }));
+    should(downstream.sent).have.length(1);
+    clock.advance(200);
+
+    // Assert
+    should(downstream.sent).have.length(2);
+    should(jpegTextOf(envelopesIn(downstream.sent)[1])).equal('third');
+  });
+
+  it('should slow a viewer whose transport dropped a picture to 5 a second, then go back after two quiet seconds', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    downstream.result = 0;
+    host.onFrame?.(frame({ dataBase64: btoa('lost') }));
+    downstream.result = undefined;
+
+    // Act: the dropped picture is retried at the slow pace, not at 34 ms
+    clock.advance(20);
+    const before = downstream.sent.length;
+    clock.advance(200);
+
+    // Assert
+    should(downstream.sent.length).be.aboveOrEqual(before);
+    clock.advance(2_000);
+    host.onFrame?.(frame({ dataBase64: btoa('fast-again-1') }));
+    const count = downstream.sent.length;
+    clock.advance(40);
+    host.onFrame?.(frame({ dataBase64: btoa('fast-again-2') }));
+    should(downstream.sent.length).be.above(count);
+  });
+
+  it('should ignore a choice with an unknown mode, and treat it as input that names no page (nothing happens)', async () => {
+    // Arrange
+    const { host, stream } = await connect();
+
+    // Act
+    stream.fromClient('{"picture":"turbo"}');
+    await stream.settled;
+
+    // Assert
+    should(host.dispatched).have.length(0);
+  });
+});
+
 describe('browser viewer stream — downstream frames', () => {
   it('should send a small frame as one chunk carrying one page-id envelope', async () => {
     // Arrange

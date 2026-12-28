@@ -1,0 +1,77 @@
+/**
+ * HOW OFTEN ONE VIEWER IS SENT A PICTURE. The person's choice for THIS device ("Picture in Browser": Automatic, Sharp, Smooth, Save data) is decided
+ * by the APP, which knows the live way (direct, WebRTC, tunnel, relay): it sends the outcome as one small message on the viewer's own stream,
+ * `{"picture":"smooth","fps":30}`, again whenever the choice or the way changes. The daemon only BOUNDS the number (5 to 30) and keeps
+ * its own measure of the way: a transport that drops a picture, or still holds bytes, slows THIS viewer to 5 a second for a while
+ * (never in Save data, which is already there, and never another viewer: frames are replaced, not queued).
+ *
+ * A viewer that never sent the message is paced by the page's own cast alone (15 a second), as before.
+ */
+export const PICTURE_MODES = ['automatic', 'sharp', 'smooth', 'save'] as const;
+export type PictureMode = (typeof PICTURE_MODES)[number];
+
+export const isPictureMode = (value: unknown): value is PictureMode =>
+  typeof value === 'string' && (PICTURE_MODES as readonly string[]).includes(value);
+
+export const MIN_PICTURES_A_SECOND = 5;
+export const MAX_PICTURES_A_SECOND = 30;
+/** The page's own cast when nobody asks for more: 15 a second. */
+export const ORDINARY_PICTURE_MS = 66;
+/** Milliseconds between two pictures of a viewer that fell behind: 5 a second. */
+export const SLOW_PICTURE_MS = 200;
+/** How long the way must have been quiet before a viewer that fell behind goes back to its pace. */
+export const BEHIND_HOLD_MS = 2_000;
+
+/** What the client message asks for, bounded: the mode and the pictures a second (a missing or odd number is 15). */
+export interface PictureWish {
+  readonly mode: PictureMode;
+  readonly fps: number;
+}
+
+/** The words of a client message that sets the wish, e.g. `{"picture":"smooth","fps":30}`; anything else is not one. */
+export const pictureWishOfMessage = (bytes: Uint8Array): PictureWish | undefined => {
+  // Pointer and key messages are longer than this and are never parsed twice.
+  if (bytes.byteLength > 64) return undefined;
+  let value: { readonly picture?: unknown; readonly fps?: unknown } | null;
+  try {
+    value = JSON.parse(new TextDecoder().decode(bytes)) as typeof value;
+  } catch {
+    return undefined;
+  }
+  if (value === null || typeof value !== 'object' || !isPictureMode(value.picture)) return undefined;
+  const asked = typeof value.fps === 'number' && Number.isFinite(value.fps) ? Math.round(value.fps) : 15;
+  return {
+    mode: value.picture,
+    fps: Math.min(MAX_PICTURES_A_SECOND, Math.max(MIN_PICTURES_A_SECOND, asked)),
+  };
+};
+
+export class PicturePace {
+  private wish: PictureWish | undefined;
+  private behindAt: number | undefined;
+
+  set(wish: PictureWish): void {
+    this.wish = wish;
+  }
+
+  /** The way did not take a picture (dropped, or bytes still held): this viewer goes slow for a while. */
+  behind(now: number): void {
+    this.behindAt = now;
+  }
+
+  private isBehind(now: number): boolean {
+    return this.behindAt !== undefined && now - this.behindAt < BEHIND_HOLD_MS;
+  }
+
+  /** The least time between two pictures sent to this viewer; 0 leaves it to the page's own cast. */
+  intervalMs(now: number): number {
+    if (this.wish === undefined) return 0;
+    const own = Math.ceil(1000 / this.wish.fps);
+    return this.wish.mode !== 'save' && this.isBehind(now) ? Math.max(own, SLOW_PICTURE_MS) : own;
+  }
+
+  /** The time between pictures this viewer wishes the page's own cast to keep: its own interval, or the ordinary one when it never asked. */
+  castMs(now: number): number {
+    return this.wish === undefined ? ORDINARY_PICTURE_MS : this.intervalMs(now);
+  }
+}

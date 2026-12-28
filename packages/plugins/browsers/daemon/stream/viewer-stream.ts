@@ -9,6 +9,7 @@ import type { FrameClock, FrameTimer } from './contracts.ts';
 import { type PictureLayout, pictureLayoutOf } from '../../contract/wire/picture-layout.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
 import { type BrowserKeyInput, keyIdentity, keyReleaseSequence, normalizeBrowserInput } from './input.ts';
+import { PicturePace, pictureWishOfMessage } from './picture-pace.ts';
 import {
   type BrowserViewerHost,
   VIEWER_CLOSE_INTERNAL,
@@ -92,6 +93,9 @@ export class BrowserViewerStream {
   private deliveredFrame?: Uint8Array;
   private serialNumber = 0;
   private recoveryTimer?: FrameTimer;
+  /** This viewer's own pace (the person's choice of picture for this device): never another viewer's. */
+  private readonly pace = new PicturePace();
+  private lastSentAt?: number;
   private readonly maxInputMessageBytes: number;
   private readonly maxQueuedInputBytes: number;
   private readonly maxBufferedBytes: number;
@@ -176,6 +180,14 @@ export class BrowserViewerStream {
       this.queuedInputBytes + bytes.byteLength > this.maxQueuedInputBytes
     ) {
       this.finish(VIEWER_CLOSE_TOO_LARGE, 'browser input queue exceeded');
+      return;
+    }
+    // The one message that is not input: this device's choice of picture (`{"picture":"smooth"}`), taken at once.
+    const wish = pictureWishOfMessage(bytes);
+    if (wish !== undefined) {
+      this.pace.set(wish);
+      this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, this.pace.castMs(this.clock.now()));
+      this.flushPending();
       return;
     }
     const parsed = this.parseInput(bytes);
@@ -312,13 +324,22 @@ export class BrowserViewerStream {
     if (this.closed || this.pendingFrame === undefined) return;
     // A frame held back for a congested socket is checked again on every retry, not only when it arrived.
     if (!this.mayLeave()) return;
+    // This viewer's own pace: a picture that comes too soon waits (the newest replaces it, as ever) and nobody else is held.
+    const now = this.clock.now();
+    const wait = this.lastSentAt === undefined ? 0 : this.lastSentAt + this.pace.intervalMs(now) - now;
+    if (wait > 0) {
+      this.scheduleRecovery(wait);
+      return;
+    }
     if ((this.downstream.bufferedBytes?.() ?? 0) > this.maxBufferedBytes) {
+      this.pace.behind(now);
       this.scheduleRecovery();
       return;
     }
     const envelope = this.pendingFrame;
     const stamp = this.pendingStamp;
     this.pendingFrame = undefined;
+    this.lastSentAt = now;
     const chunks = encodeBrowserStreamChunks(this.serialNumber, envelope, this.chunkBytes);
     this.serialNumber = nextBrowserStreamSerial(this.serialNumber);
     for (const chunk of chunks) {
@@ -351,6 +372,7 @@ export class BrowserViewerStream {
         // partial frame. Retain exactly this latest envelope and resend it whole; a negative result is
         // accepted-but-backpressured and must never be resent.
         this.pendingFrame = envelope;
+        this.pace.behind(this.clock.now());
         this.scheduleRecovery();
         return;
       }
@@ -360,13 +382,13 @@ export class BrowserViewerStream {
     if (chunks.length > 0) this.deliveredFrame = envelope;
   }
 
-  private scheduleRecovery(): void {
+  private scheduleRecovery(delayMs = this.recoveryPollMs): void {
     if (this.closed || this.recoveryTimer !== undefined) return;
     if (this.pendingFrame === undefined && this.pendingNotice === undefined) return;
     this.recoveryTimer = this.clock.schedule(() => {
       this.recoveryTimer = undefined;
       this.flushPending();
-    }, this.recoveryPollMs);
+    }, delayMs);
   }
 
   private acceptTerminal(terminal: ViewerTerminalSignal): void {
