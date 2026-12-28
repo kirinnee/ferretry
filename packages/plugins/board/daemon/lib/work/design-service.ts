@@ -23,6 +23,8 @@ import {
   discoveryDone,
   formatTaskRef,
   newDecisionsIn,
+  NO_PICTURES_YET,
+  pictureLines,
   type Task,
   type TaskId,
 } from '../../../contract/index.ts';
@@ -76,6 +78,8 @@ export interface DesignServicePorts {
   readonly comments: Pick<DesignComments, 'waiting' | 'openBeside' | 'markSent' | 'settleAnswered' | 'settleGone'>;
   readonly warn: (message: string) => void;
   readonly mint: () => string;
+  /** Set where the app draws the pictures of a design: until then one with a picture is refused. */
+  readonly picturesShown?: true;
 }
 
 const DAY_MS = 86_400_000;
@@ -184,6 +188,7 @@ export class DesignService {
       if (refused !== undefined) throw new BoardError('invalid', refused);
       const { content } = request;
       await this.requireParts(task, request);
+      if (this.ports.picturesShown !== true) await this.requireNoPictures(id, content);
       const draft = request.draft === true;
       if (!draft && standing?.inForce === undefined) await this.requireSettled(task);
       const text = async (page: DesignPage): Promise<string> => await this.textOf(id, page.sha);
@@ -615,6 +620,16 @@ export class DesignService {
   }
 
   /** Every part of the version was sent, and is what the list says. */
+  /** The yes is to what the person sees, and the app does not draw pictures yet. */
+  private async requireNoPictures(id: TaskId, { pages, pictures }: DesignWriteRequest['content']): Promise<void> {
+    const places = pictures.map(picture => picture.path);
+    for (const page of pages)
+      for (const line of pictureLines(await this.textOf(id, page.sha))) places.push(`${page.id}, line ${String(line)}`);
+    if (places.length === 0) return;
+    const more = places.length > 10 ? ` and ${String(places.length - 10)} more` : '';
+    throw new BoardError('invalid', `${NO_PICTURES_YET} It is here: ${places.slice(0, 10).join('; ')}${more}`);
+  }
+
   private async requireParts(task: Task, { content }: DesignWriteRequest): Promise<void> {
     const named = [
       ...content.pages.map(page => ({ ...page, name: page.id, kind: 'page' as const, type: undefined })),

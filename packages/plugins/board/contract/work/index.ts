@@ -2,6 +2,7 @@
 export * from './approval.ts';
 export * from './design.ts';
 export * from './design-comments.ts';
+export * from './design-pictures.ts';
 export * from './discovery.ts';
 export * from './done.ts';
 export * from './fits.ts';

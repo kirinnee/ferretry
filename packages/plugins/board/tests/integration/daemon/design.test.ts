@@ -6,6 +6,7 @@ import {
   DESIGN_PART_BODY_BYTES,
   type DesignCommentWritten,
   type DesignView,
+  NO_PICTURES_YET,
   type TriageRecord,
 } from '../../../contract/index.ts';
 import { DesignPartsState } from '../../../contract/designs-db.ts';
@@ -203,13 +204,19 @@ describe('a design over the wire', () => {
       pages: [page('start', START)],
       pictures: [{ path: 'bed.png', sha, bytes: PNG.byteLength, type: 'png' }],
     };
-    expect((await world.host.request('PUT', at(id), { body: { content, draft: true }, ...owner })).status).toBe(200);
-    expect((await world.host.request('GET', at(id, `/parts/${sha}`), owner)).json()).toEqual({
-      kind: 'picture',
-      type: 'png',
-      base64,
+    // The app draws no pictures yet: the route refuses them as fy does, and no version names the picture.
+    const refused = await world.host.request('PUT', at(id), { body: { content, draft: true }, ...owner });
+    expect([refused.status, refused.body.includes(NO_PICTURES_YET)]).toEqual([400, true]);
+    expect((await hand(world, id, { start: '# A\n![x](https://example.com/x.png)\n' })).status).toBe(400);
+    expect(await view(world, id)).toBeNull();
+    expect((await world.host.request('GET', at(id, `/parts/${sha}`), owner)).status).toBe(404);
+    const words = shaOf(START);
+    expect((await hand(world, id, { start: START }, { draft: true })).status).toBe(200);
+    expect((await world.host.request('GET', at(id, `/parts/${words}`), owner)).json()).toEqual({
+      kind: 'page',
+      text: START,
     });
-    expect((await world.host.request('GET', at(other, `/parts/${sha}`), owner)).status).toBe(404);
+    expect((await world.host.request('GET', at(other, `/parts/${words}`), owner)).status).toBe(404);
     expect((await world.host.request('GET', at(id, '/parts/nonsense'), owner)).status).toBe(400);
     expect((await world.host.request('GET', at(id), { ...owner, query: { version: '0' } })).status).toBe(400);
     expect((await world.host.request('GET', at(id), { ...owner, query: { version: '9' } })).status).toBe(404);
