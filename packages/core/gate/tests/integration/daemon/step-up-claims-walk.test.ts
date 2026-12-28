@@ -98,7 +98,14 @@ describe('every claim in the source names an act that rides the minute or stands
   ]);
   test('a claim that names no key is one of the two that carry the act in a name, and no other', () => {
     const byName = all
-      .filter(claim => !/STEP_UP_ACTS\./u.test(claim.args) && claim.args !== '' && !claim.args.includes('minute: true'))
+      .filter(
+        claim =>
+          !/STEP_UP_ACTS\./u.test(claim.args) &&
+          claim.args !== '' &&
+          !claim.args.includes('minute: true') &&
+          // `claimOwnerOnly(call, 'the sentence')`: the act-less owner press, which rides the minute in `claimOwnerOnly` itself
+          !/^\w+, '[^']*'$/u.test(claim.args),
+      )
       .map(claim => `${claim.file}|${claim.args.split(/[,\s]/u)[0]}`);
     expect(byName.filter(key => !NAMED_BY_A_NAME.has(key))).toEqual([]);
     expect(new Set(byName)).toEqual(new Set(NAMED_BY_A_NAME.keys()));

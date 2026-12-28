@@ -105,7 +105,8 @@ async function machine(options: { readonly minutes?: number; readonly gate?: boo
     policy: () => DEFAULT_GATE_CONFIG,
     remedies: () => undefined,
     stepUps: new FailClosedStepUps(() => witness),
-    now: () => instantFromEpochMs(NOW_MS),
+    // the daemon's own clock: a passkey given after a call was admitted never covers it, so this must move with the test's
+    now: () => instantFromEpochMs(access.clock.now),
     refused: () => undefined,
     recorded: () => undefined,
     clientName: 'fy',
