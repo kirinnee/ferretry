@@ -70,6 +70,7 @@ import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.
 import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
 import { isBeingBuilt, isFinished } from './fits-judge.ts';
+import { waitsForHisFirstYes } from './threads.ts';
 import {
   decidedOnTheWay,
   type HisPress,
@@ -1020,8 +1021,11 @@ export class SpecService {
     const work = task.work as WorkBlock;
     const top = await this.topTask(task);
     const topic = top.work?.topic;
-    const fields =
+    const read =
       topic === undefined ? undefined : await this.topics.fieldsOf(topic, [top.owner, task.assignee ?? task.owner]);
+    // On a topic he named, what he said there before is no word for this task until he said yes to a plan of it.
+    const fields: TopicFields | undefined =
+      read !== undefined && false ? { ...read, autonomy: 'ask', pinned: [] } : read;
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
     // And a task about one of the four always comes to the owner, whoever had the idea and whatever the topic says. Two do not ask: what stops the

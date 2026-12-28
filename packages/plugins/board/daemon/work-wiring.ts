@@ -33,7 +33,7 @@ import { startAuthorityRefusal } from './lib/work/start-authority.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 import { isWorkTask } from './lib/work/to-scheduler.ts';
-import { topicReader } from './topic-of.ts';
+import { leadReader } from './topic-of.ts';
 
 export interface WorkPlannerNeeds {
   readonly kernel: KernelPorts;
@@ -109,8 +109,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     write: async (id, decide) => await needs.store.write(id, decide),
   });
   // The lead of the topic the task's TOP task carries: the chain is read up to the top, one point read each. The planner and the dispatcher ask the SAME rule.
-  const topicOf = topicReader(needs.store, needs.machineId);
-  const leadOfTask = async (task: Task): Promise<string | undefined> => (await topicOf(task))?.ferret;
+  const leadOfTask = leadReader(needs.store, needs.machineId);
   const folderOfTask = async (task: Task): Promise<string | undefined> => {
     const project = ProjectIdSchema.safeParse(task.projectId);
     return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;

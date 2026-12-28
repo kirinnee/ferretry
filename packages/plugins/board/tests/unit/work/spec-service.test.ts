@@ -7,6 +7,7 @@ import {
   type WorkApproval,
   type WorkBlock,
   livePrs,
+  namedOnNote,
   requiredSections,
   triageDepth,
   workSpecOf,
@@ -15,7 +16,7 @@ import { type BoardCaller, BoardError, BoardUnavailableError } from '../../../da
 import { needsRounds } from '../../../daemon/lib/work/needs-rounds.ts';
 import type { HisPress } from '../../../daemon/lib/work/his-press.ts';
 import { specEntry } from '../../../daemon/lib/work/spec-service.ts';
-import { boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, MACHINE, NOW, withHistory } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -166,6 +167,26 @@ describe('SpecService.write', () => {
     ]);
     should(world.raised.approvals).have.length(0);
     should(world.raised.autonomy).have.length(0);
+  });
+
+  it('should bring the first plans of a task to him on a topic he only named, whatever he said there, and follow the topic after his yes', async () => {
+    const record = triage();
+    const topics = { A7: { autonomy: 'own' as const, pinned: [{ id: 'p1', text: 'something said' }] } };
+    const made = atSpec(record, { askedBy: 'agent' }, { topic: TOPIC });
+    const put = withHistory(made, [
+      ...made.history,
+      { seq: made.history.length + 1, at: NOW, type: 'note', text: namedOnNote('#T7'), actor: { kind: 'daemon' } },
+    ] as never);
+    const world = workWorld([put], { topics });
+
+    const first = await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(first.approval).containEql({ state: 'waiting-owner', approver: 'owner' });
+    should(first.approval.reasons.map(reason => reason.code)).deepEqual(['topic-asks']);
+
+    await world.spec.approve(F1, {}, OWNER);
+    await world.spec.supersede(F1, { markdown: spec(record, { Goal: 'a little more' }), words: 'a little more' }, LEAD);
+    should(stored(world, F1).work.spec?.version).equal(2);
+    should(stored(world, F1).work.spec?.approved).containEql({ via: 'none' });
   });
 
   it('should bring an act of the four to the owner on a topic left to run on its own, and leave any other act alone', async () => {

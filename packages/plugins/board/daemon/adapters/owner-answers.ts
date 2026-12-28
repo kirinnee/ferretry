@@ -7,7 +7,7 @@ import {
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
-import { putOnTopicAt } from '../lib/work/threads.ts';
+import { isOnNamedTopic, putOnTopicAt } from '../lib/work/threads.ts';
 import { agreesToBuild, type HisPress, type SaidBeside, saysBuild } from '../lib/work/his-press.ts';
 
 type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda'>;
