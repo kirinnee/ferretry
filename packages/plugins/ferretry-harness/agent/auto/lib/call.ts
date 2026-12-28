@@ -23,7 +23,7 @@ export function judgeCall(call: Call, place: Place): Verdict {
       const command = text('command');
       const file = text('filePath');
       if (call.kind === 'execute') {
-        if (command === undefined || call.name !== 'bash') judge.stop('unread');
+        if (command === undefined || call.name !== 'bash') return judge.stop('unread');
         const folder = text('workdir');
         if (folder !== undefined) judge.cwd = judge.path(arg(folder));
         return judge.script(command);

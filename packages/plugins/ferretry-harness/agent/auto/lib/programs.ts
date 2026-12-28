@@ -247,7 +247,7 @@ const mcp: Check = run => {
   if (!tool.known) run.judge.stop('unread');
   if (!/^terminal_(?:send|open)$/u.test(tool.text)) return;
   const typed = /"(?:text|command)"\s*:\s*("(?:[^"\\\p{Cc}]|\\.)*")/u.exec(given.text)?.[1];
-  if (!given.known || typed === undefined) run.judge.stop('unread');
+  if (!given.known || typed === undefined) return run.judge.stop('unread');
   run.judge.inner(JSON.parse(typed) as string);
 };
 

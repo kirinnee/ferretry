@@ -1,5 +1,5 @@
 /** What git and gh would do. */
-import type { Arg } from './judge.ts';
+import type { Arg, Judge } from './judge.ts';
 import { UNKNOWN } from './places.ts';
 import { isFlag, joined, leads, long, operands, short, type Check, type Run, valuesOf } from './run.ts';
 
@@ -203,7 +203,7 @@ export const goesPublic = (branch: string): boolean =>
 
 /** A push that is not forced, to a remote the project has (the disk says so) and to a branch nobody lives from. Everything else asks. */
 export function push(run: Run): void {
-  const { judge } = run;
+  const judge: Judge = run.judge;
   if (long(run, '--dry-run') || short(run, 'n')) return;
   for (const arg of run.args)
     if (

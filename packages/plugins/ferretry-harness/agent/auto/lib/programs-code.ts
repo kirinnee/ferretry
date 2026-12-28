@@ -23,7 +23,7 @@ export const shell: Check = run => {
   const at = run.args.findIndex(arg => /^-[a-z]*c$/u.test(arg.text));
   if (at !== -1) {
     const script = run.args.slice(at + 1).find(arg => !isFlag(arg));
-    if (script === undefined || !script.known) run.judge.stop('unread');
+    if (script === undefined || !script.known) return run.judge.stop('unread');
     return run.judge.inner(script.text);
   }
   const file = operands(run.args, ['-o', '+o', '-O', '+O', '--rcfile', '--init-file'])[0];
@@ -87,7 +87,7 @@ export const interpreter =
     if (first === undefined || first.text === '-') {
       if (run.heredoc !== undefined) return inline(run, run.heredoc);
       if (first === undefined && run.args.length > 0) return;
-      run.judge.stop(/\b(?:curl|wget)\b/u.test(run.judge.pipedFrom ?? '') ? 'loaded' : 'inline');
+      return run.judge.stop(/\b(?:curl|wget)\b/u.test(run.judge.pipedFrom ?? '') ? 'loaded' : 'inline');
     }
     const verb = own[first.text];
     if (verb !== undefined) return verb({ ...run, args: run.args.slice(run.args.indexOf(first) + 1) });

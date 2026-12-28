@@ -125,7 +125,7 @@ class Reader {
     for (;;) {
       if (this.sees('\\\n')) this.at += 2;
       else if (this.next === ' ' || this.next === '\t' || this.next === '\r') this.at += 1;
-      else if (this.next === '#') while (this.next !== undefined && this.next !== '\n') this.at += 1;
+      else if (this.sees('#')) while (this.next !== undefined && this.next !== '\n') this.at += 1;
       else return;
     }
   }
@@ -416,7 +416,7 @@ class Reader {
     if (found === null) return undefined;
     this.at += found[0].length;
     const name = found[1] as string;
-    if (this.next === '(') {
+    if (this.sees('(')) {
       // A list: its words are read (they may hold `$( )`), its value is nothing the judge follows.
       this.at += 1;
       for (;;) {
