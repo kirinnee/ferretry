@@ -225,6 +225,10 @@ export const REQUEST_RAISERS: ReadonlySet<string> = new Set([
   'terminals',
   // The kernel: it asks the owner about an edit it holds (a configuration change that loosens what the machine allows).
   'kernel',
+  // Every yes is a Request (owner, 28 Dec 2026): a merge, a push or a GitHub command that stands at Ask me, and a tool a ferret asks for.
+  // Each is named: no plugin gets this by a pattern, so a plugin from outside can never open the window.
+  'git-accounts',
+  'tools',
 ]);
 
 /** Why a ferret, the owner or an unknown plugin may not raise a Request, or `undefined`. A ferret's raise lands in the Inbox. */
