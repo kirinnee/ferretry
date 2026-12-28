@@ -453,14 +453,14 @@ export class Judge {
   /** The folder the command goes to. */
   passes(folder: Arg): string | undefined {
     const at = this.path(folder);
-    if (at !== undefined && this.unseen.asks(this.opened(folder)) === undefined) this.stop('unread');
+    if (at !== undefined && this.unseen.asks(this.opened(folder)) === undefined) this.stop('steps');
     return at;
   }
 
   /** Before a path is used: the disk is asked about what this very command put on the way to it. */
   private looksAt(file: Arg, named = false): void {
     const asked = this.unseen.asks(this.opened(file), named);
-    if (asked === undefined) this.stop('unread');
+    if (asked === undefined) this.stop('steps');
     this.relies.push(...asked);
   }
 

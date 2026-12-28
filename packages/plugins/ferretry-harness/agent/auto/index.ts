@@ -126,13 +126,13 @@ export function createAuto(options: AutoOptions): AutoLook {
         continue;
       }
       if (act === 'stood') {
-        if (!(await isThere(path))) return stops('unread');
+        if (!(await isThere(path))) return stops('steps');
         continue;
       }
       if (act === 'plain') {
         const name = await reallyNamed(from ?? path);
         const rest = path.slice((from ?? path).length);
-        if (name === undefined || (await really(path)) !== absolute(`${name}${rest}`, '/')) return stops('unread');
+        if (name === undefined || (await really(path)) !== absolute(`${name}${rest}`, '/')) return stops('steps');
         continue;
       }
       if (act === 'changed' || act === 'new') {
@@ -146,8 +146,9 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (!made.covers(at) && !isBuilt(at, place.folder) && (await isThere(at))) return stops('lose-work');
         continue;
       }
+      // With a slash at its end the name means what it leads to.
       const at =
-        act.startsWith('remove') || act === 'move'
+        (act.startsWith('remove') || act === 'move') && !path.endsWith('/')
           ? await reallyNamed(path)
           : act === 'link'
             ? await linkedAt(path)

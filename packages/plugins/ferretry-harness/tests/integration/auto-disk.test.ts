@@ -65,8 +65,9 @@ describe('links', () => {
     should(await rule('echo x > keys/config')).equal('runs-later');
     should(await rule('rm keys/config')).equal('delete-outside');
     should(await rule('cd keys && rm config')).equal('delete-outside');
-    // The link itself is only a name in the folder.
+    // The link itself is only a name in the folder, but with a slash behind it that folder is meant.
     should(await rule('rm keys')).equal('goes');
+    should(await rule('find keys/ -delete')).equal('delete-outside');
     should(await rule('ln -s src keys')).equal('runs-later');
     should(await rule('ln -s src new-name')).equal('goes');
   });
@@ -91,12 +92,18 @@ describe('links', () => {
   });
 
   it('looks at what a command moves where it stands, and at what it brings by what was there', async () => {
-    should(await rule('mv link b && echo x > b/a.txt')).equal('unread');
+    should(await rule('mv link b && echo x > b/a.txt')).equal('steps');
+    should(await rule('mv link b && find b/ -delete')).equal('steps');
     should(await rule('mv src b && echo x > b/a.ts')).equal('goes');
     should(await rule('mv link/x b && echo x > b/a.ts')).equal('write-outside');
-    should(await rule('cp -a circle/x b && cat b/a.ts')).equal('unread');
+    should(await rule('cp -a circle/x b && cat b/a.ts')).equal('steps');
     should(await rule('git pull && cat src/a.ts && rm -rf dist && bun test')).equal('goes');
-    should(await rule('git pull && cat src/new.ts')).equal('unread');
+    should(await rule('git pull && cat src/new.ts')).equal('steps');
+    should(await rule('git clone ../remote.git k && cd k && cat README.md')).equal('steps');
+    mkdirSync(join(work, 'k'));
+    writeFileSync(join(work, 'k', 'README.md'), 'x');
+    should(await rule('cd k && cat README.md')).equal('goes');
+    should(await rule('git clone ../remote.git m && cd m && git push -f')).equal('publish');
     should(await rule('git pull && cat notes.txt')).equal('keys');
   });
 

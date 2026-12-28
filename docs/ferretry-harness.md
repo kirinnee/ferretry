@@ -105,6 +105,7 @@ services of this computer. It asks before something leaves this computer or cann
 - emptying a database or a disk, changing this computer, ending programs it did not start, and a script it has only just loaded.
 
 The question says why in one fixed sentence, never with a piece of the command. After a no the ferret reads the same sentence.
+A command that brings files or makes a link and uses them at once is sent back without a question: the ferret runs it in two steps.
 
 **Tools of MCP servers run without a question** under Auto, whatever they do; under "Ask every time" they ask.
 
