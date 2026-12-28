@@ -136,6 +136,12 @@ describe('searchPages', () => {
     expect(changedParts(text, text.replace('is dry', 'was dry'))).toEqual([{ from: { id: 'Dry', nth: 0 }, to: null }]);
   });
 
+  it('reads the headings of a page whose lines end as Windows writes them', () => {
+    const hit = searchPages([page('a', '# Page a\r\n\r\n## Rain\r\n\r\nTwo forecasts.\r\n')], 'forecasts')[0];
+    expect(hit?.heading).toEqual({ id: 'Rain', nth: 0 });
+    expect(hit?.line).toEqual({ before: 'Two ', found: 'forecasts', after: '.' });
+  });
+
   it('stops at the most places it shows', () => {
     const text = Array.from({ length: 90 }, (_, index) => `## Part ${String(index)}\n\nwater\n`).join('\n');
     expect(searchPages([page('a', text)], 'water')).toHaveLength(MOST_HITS);

@@ -3,7 +3,7 @@
  * one of them names (`[Rain](rain.md#how-we-know)`). No read, no DOM.
  */
 import { headingWords } from '@ferretry/app';
-import { headingLine } from './heading-line.ts';
+import { headingLine } from '../../contract/index.ts';
 import { diffSections } from './spec-sections.ts';
 
 /** What this file needs of a page (`WorkDocumentPage` is one). */
@@ -103,6 +103,7 @@ export interface PageHit {
 
 /** The most places shown: past this a reader types another word instead of scrolling. */
 export const MOST_HITS = 60;
+const LINE_ENDS = /\r\n|\r|\n/u;
 const FENCE = /^\s*(`{3,}|~{3,})/u;
 const BEFORE = 40;
 const AFTER = 100;
@@ -141,7 +142,7 @@ const hitsOf = (page: DocPage, words: RegExp): readonly PageHit[] => {
   let heading: PageHit['heading'];
   let said = false;
   let fence: string | undefined;
-  for (const raw of (page.markdown ?? '').split('\n')) {
+  for (const raw of (page.markdown ?? '').split(LINE_ENDS)) {
     const mark = FENCE.exec(raw)?.[1];
     if (mark !== undefined && (fence === undefined || (mark.startsWith(fence) && raw.trim() === mark))) {
       fence = fence === undefined ? mark : undefined;
