@@ -41,6 +41,13 @@ const MAKERS: Readonly<Record<string, MakerRow>> = {
   minimax: { maker: 'MiniMax', hosts: ['api.minimax.io', 'api.minimaxi.com'], words: ['MINIMAX'] },
   mistral: { maker: 'Mistral', hosts: ['api.mistral.ai'], words: ['MISTRAL'] },
   openrouter: { maker: 'OpenRouter', hosts: ['openrouter.ai'], words: ['OPENROUTER'] },
+  baseten: { maker: 'Baseten', hosts: ['inference.baseten.co', 'api.baseten.co'], words: ['BASETEN'] },
+  fireworks: { maker: 'Fireworks', hosts: ['api.fireworks.ai'], words: ['FIREWORKS'] },
+  novita: { maker: 'Novita', hosts: ['api.novita.ai'], words: ['NOVITA'] },
+  synthetic: { maker: 'Synthetic', hosts: ['api.synthetic.new'], words: ['SYNTHETIC'] },
+  together: { maker: 'Together AI', hosts: ['api.together.ai', 'api.together.xyz'], words: ['TOGETHER'] },
+  deepinfra: { maker: 'DeepInfra', hosts: ['api.deepinfra.com'], words: ['DEEPINFRA'] },
+  friendli: { maker: 'FriendliAI', hosts: ['api.friendli.ai'], words: ['FRIENDLI', 'FRIENDLIAI'] },
 };
 
 const rowOf = (preset: string | undefined) => (preset === undefined ? undefined : MAKERS[preset]);
