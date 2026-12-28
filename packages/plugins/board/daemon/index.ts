@@ -291,9 +291,17 @@ export default implementDaemon(manifest, {
       },
     });
     kernel.jobs.add({
+      id: 'board-missed-done',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.missed.look();
+      },
+    });
+    kernel.jobs.add({
       id: 'board-sweep',
       schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
       run: async signal => {
+        await world.missed.through();
         await world.sweepTick(signal);
       },
     });
@@ -310,6 +318,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A task whose done was missed is not given to another ferret.
+        await world.missed.through();
         // A ferret that runs again gets what the owner decided meanwhile.
         await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);
