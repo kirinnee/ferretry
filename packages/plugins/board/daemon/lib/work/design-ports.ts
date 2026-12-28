@@ -79,7 +79,7 @@ export interface DesignStore {
 }
 
 /** Whether, and why, the owner is asked about a design: the Board's own rules (`whoApproves`), over all of its pages. */
-export interface DesignJudgement {
+interface DesignJudgement {
   readonly approver: DesignApprover;
   readonly reasons: readonly { readonly code: string; readonly text: string }[];
 }
@@ -102,8 +102,6 @@ export interface DesignItem {
   readonly topic: Task['work']['topic'];
   readonly version: number;
   readonly body: StoredDesign;
-  /** The words of its first page. */
-  readonly first: string;
   /** The approved version it would take the place of. */
   readonly inForce?: number;
 }
