@@ -222,7 +222,15 @@ export type DesignPartAnswer = z.infer<typeof DesignPartAnswerSchema>;
 /** The way to a task's design, for every caller of these routes. */
 export const designPath = (
   task: string,
-  rest: '' | '/approve' | '/withdraw' | '/missing' | '/read' | `/parts/${string}` = '',
+  rest:
+    | ''
+    | '/approve'
+    | '/withdraw'
+    | '/missing'
+    | '/read'
+    | '/comments'
+    | `/comments/${string}`
+    | `/parts/${string}` = '',
 ): string => `/v1/board/tasks/${encodeURIComponent(task)}/design${rest}`;
 
 /** The largest body the part route takes: a picture in base64 with the few words around it. */

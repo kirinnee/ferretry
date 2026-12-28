@@ -1,0 +1,251 @@
+import { describe, expect, test } from 'bun:test';
+import type { DesignComment, TaskId } from '../../../contract/index.ts';
+import { designLine } from '../../../daemon/design-wiring.ts';
+import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
+import { commentLines } from '../../../daemon/lib/work/design-comment-rules.ts';
+import { boardTask } from '../../support/board.ts';
+import { designWorld, shaOf } from '../../support/design-world.ts';
+import { TOPIC } from '../../support/work.ts';
+import { clarity, triage } from './fixtures.ts';
+
+const OWNER: BoardCaller = { kind: 'owner' };
+const LEAD: BoardCaller = { kind: 'ferret', ferret: 'lead' };
+const STRANGER: BoardCaller = { kind: 'ferret', ferret: 'stranger' };
+const F1 = 'F1' as TaskId;
+const PAGES = { start: '# The garden\n\nHow it shall be.\n', rain: '# Rain\n\nOnce a day.\n' };
+
+const discovery = () =>
+  boardTask({
+    askedBy: 'person',
+    work: {
+      kind: 'make',
+      stage: 'discovery',
+      triage: triage({ size: 'large', clarity: clarity({ approachKnown: false }), discovery: ['survey'] }),
+      topic: TOPIC,
+      discovery: { outcome: null, assumptions: [] },
+    },
+  });
+const refusal = async (work: Promise<unknown>): Promise<BoardError> =>
+  await work.then(
+    () => {
+      throw new Error('expected a refusal');
+    },
+    (error: unknown) => {
+      if (error instanceof BoardError) return error;
+      throw error;
+    },
+  );
+const world = async () => {
+  const made = designWorld([discovery()]);
+  await made.hand(F1, PAGES, LEAD);
+  const on = async (page: keyof typeof PAGES, words: string, requestId?: string): Promise<DesignComment> =>
+    (await made.comments.add(F1, { page, sha: shaOf(PAGES[page]), words }, OWNER, requestId)).comment;
+  const all = async (caller: BoardCaller = OWNER) => (await made.comments.list(F1, caller)).comments;
+  const states = async () => (await all()).map(each => each.state);
+  return { ...made, on, all, states };
+};
+
+describe('what the owner writes', () => {
+  test('waits: no ferret is told and none sees it, until all go together as one message', async () => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    await w.on('start', 'say who waters');
+    const before = w.task(F1).history.length;
+    expect([w.told, await w.all(LEAD)]).toEqual([[], []]);
+    expect(await w.states()).toEqual(['draft', 'draft']);
+    expect(await w.comments.send(F1, OWNER)).toEqual({ sent: 2 });
+    expect(w.told.map(({ verb, version, comments }) => [verb, version, comments?.map(each => each.number)])).toEqual([
+      ['comments', 1, [1, 2]],
+    ]);
+    expect((await w.all(LEAD)).map(each => each.says[0]?.words)).toEqual(['twice in summer', 'say who waters']);
+    expect(await w.states()).toEqual(['open', 'open']);
+    // The task moved, so a page that shows it reads the comments again.
+    expect(w.task(F1).history.length).toBe(before + 1);
+    expect(await w.comments.send(F1, OWNER)).toEqual({ sent: 0 });
+    expect(w.told).toHaveLength(1);
+  });
+  test('a line that could not be sent leaves them waiting, and the next press is the same message', async () => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    w.fail.told = new Error('no way to the ferret');
+    await expect(w.comments.send(F1, OWNER)).rejects.toThrow('no way');
+    expect(await w.states()).toEqual(['draft']);
+    delete w.fail.told;
+    await w.comments.send(F1, OWNER);
+    expect(w.told[0]?.requestId).toMatch(/^[0-9a-f]{24}$/u);
+    expect(await w.states()).toEqual(['open']);
+  });
+  test.each([
+    ['waits', 'when it runs again'],
+    ['noted', 'Nobody holds this task'],
+  ] as const)('its ferret does not hear it now (%s): the answer says so', async (how, words) => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    w.heard.how = how;
+    expect((await w.comments.send(F1, OWNER)).next).toContain(words);
+  });
+  test('the same request is one comment; a number a ferret has seen is not used again', async () => {
+    const w = await world();
+    expect((await w.on('rain', 'twice', 'r1')).number).toBe(1);
+    expect((await w.on('rain', 'twice', 'r1')).number).toBe(1);
+    expect(await w.all()).toHaveLength(1);
+    await w.comments.send(F1, OWNER);
+    expect((await w.comments.drop(F1, 1, OWNER)).comment?.state).toBe('open');
+    expect((await w.on('rain', 'and more')).number).toBe(2);
+    expect((await w.comments.drop(F1, 2, OWNER)).comment).toBeNull();
+    expect(await w.all()).toHaveLength(1);
+  });
+  test('changing what was not sent puts the new words in its place', async () => {
+    const w = await world();
+    await w.on('rain', 'twice');
+    const { comment } = await w.comments.write(F1, 1, 'three times', OWNER);
+    expect(comment.says.map(say => say.words)).toEqual(['three times']);
+    expect(comment.state).toBe('draft');
+  });
+  test('it stands on a page as it was once, and nowhere else', async () => {
+    const w = await world();
+    const wrong = { page: 'rain', sha: shaOf(PAGES.start), words: 'x' };
+    expect((await refusal(w.comments.add(F1, wrong, OWNER))).code).toBe('not-found');
+    await w.hand(F1, { start: PAGES.start }, LEAD);
+    expect((await w.on('rain', 'about the old page')).version).toBe(1);
+  });
+});
+
+describe('answered and settled', () => {
+  const sent = async () => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    await w.comments.send(F1, OWNER);
+    return w;
+  };
+  test('its ferret answers, the owner writes back, and only the owner settles', async () => {
+    const w = await sent();
+    const { comment } = await w.comments.answer(F1, 1, 'done on the page', LEAD);
+    expect(comment).toMatchObject({ state: 'answered', says: [{ by: 'owner' }, { by: 'ferret', version: 1 }] });
+    await w.comments.answer(F1, 1, 'done on the page', LEAD);
+    expect((await w.all())[0]?.says).toHaveLength(2);
+    await w.comments.write(F1, 1, 'and in autumn', OWNER);
+    // Not sent yet: its ferret sees nothing of it, and the comment still counts as answered.
+    expect((await w.all(LEAD))[0]?.says).toHaveLength(2);
+    expect((await refusal(w.comments.settle(F1, 1, OWNER))).message).toContain('not sent yet');
+    await w.comments.send(F1, OWNER);
+    expect(await w.states()).toEqual(['open']);
+    await w.comments.answer(F1, 1, 'autumn too', LEAD);
+    expect((await w.comments.settle(F1, 1, OWNER)).comment.state).toBe('settled');
+    expect((await w.comments.settle(F1, 1, OWNER)).comment.state).toBe('settled');
+    expect((await refusal(w.comments.answer(F1, 1, 'more', LEAD))).message).toContain('settled');
+    await w.comments.write(F1, 1, 'I was wrong', OWNER);
+    await w.comments.send(F1, OWNER);
+    expect(await w.states()).toEqual(['open']);
+  });
+  test('an answer that comes while the owner writes stands before those words', async () => {
+    const w = await sent();
+    await w.comments.write(F1, 1, 'and in autumn', OWNER);
+    await w.comments.answer(F1, 1, 'done', LEAD);
+    expect((await w.all())[0]?.says.map(say => [say.words, say.sent])).toEqual([
+      ['twice in summer', true],
+      ['done', true],
+      ['and in autumn', false],
+    ]);
+  });
+  test('nobody else: a ferret writes, sends and settles nothing, a stranger answers nothing, the owner does not answer', async () => {
+    const w = await sent();
+    for (const act of [
+      w.comments.add(F1, { page: 'rain', sha: shaOf(PAGES.rain), words: 'x' }, LEAD),
+      w.comments.write(F1, 1, 'x', LEAD),
+      w.comments.drop(F1, 1, LEAD),
+      w.comments.send(F1, LEAD),
+      w.comments.settle(F1, 1, LEAD),
+      w.comments.answer(F1, 1, 'x', STRANGER),
+      w.comments.answer(F1, 1, 'x', OWNER),
+    ])
+      expect((await refusal(act)).code).toBe('forbidden');
+    expect(await w.states()).toEqual(['open']);
+  });
+  test('a ferret does not hear of one that was not sent, and a number nobody has is said', async () => {
+    const w = await sent();
+    await w.on('start', 'secret for now');
+    expect((await refusal(w.comments.answer(F1, 2, 'x', LEAD))).code).toBe('not-found');
+    expect((await refusal(w.comments.write(F1, 9, 'x', OWNER))).code).toBe('not-found');
+  });
+});
+
+describe('with the owner’s answer and with a new version', () => {
+  test('"Change it" takes along what waits, in its own message', async () => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    await w.service.change(F1, 1, 'nearly', OWNER, 'a1');
+    expect(w.told.map(event => [event.verb, event.words, event.comments?.length])).toEqual([['change', 'nearly', 1]]);
+    expect(await w.states()).toEqual(['open']);
+  });
+  test('Approve too, and it settles what was answered; an open one stays open', async () => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    await w.on('start', 'say who waters');
+    await w.comments.send(F1, OWNER);
+    await w.comments.answer(F1, 1, 'done', LEAD);
+    await w.on('start', 'a last word');
+    await w.service.approve(F1, { version: 1 }, OWNER);
+    expect(w.told.at(-1)).toMatchObject({ verb: 'approve', comments: [{ number: 3 }], open: 1 });
+    expect(await w.states()).toEqual(['settled', 'open', 'open']);
+  });
+  test('a page that is gone takes its comments with it, but not what the owner did not send yet', async () => {
+    const w = await world();
+    await w.on('rain', 'twice in summer');
+    await w.comments.send(F1, OWNER);
+    await w.on('rain', 'not sent');
+    await w.hand(F1, { start: PAGES.start }, LEAD, { draft: true });
+    expect(await w.states()).toEqual(['open', 'draft']);
+    await w.hand(F1, { start: PAGES.start }, LEAD);
+    expect(await w.states()).toEqual(['settled', 'draft']);
+  });
+});
+
+describe('the message', () => {
+  const comment = (number: number, words: string, quote?: string): DesignComment => ({
+    number,
+    page: 'rain',
+    sha: 'a'.repeat(64),
+    version: 1,
+    ...(quote === undefined ? {} : { quote }),
+    says: [{ by: 'owner', words, at: '2026-12-28T10:00:00.000Z', sent: false }],
+    state: 'draft',
+  });
+  test('names each with its page and the marked words, and how to answer', () => {
+    const lines = commentLines('C12', [comment(3, 'twice in summer', 'once\na day'), comment(4, 'who?')], 4_000);
+    expect(lines).toContain('3. &C12/rain, at “once a day”: twice in summer');
+    expect(lines).toContain('4. &C12/rain: who?');
+    expect(lines).toContain('fy task comments C12 --answer 3 "');
+    expect(lines).not.toContain('Read them whole');
+  });
+  test('stays short with many and long ones, and says where the rest is', () => {
+    const many = Array.from({ length: 40 }, (_, at) => comment(at + 1, 'x'.repeat(2_000)));
+    const lines = commentLines('C12', many, 3_600);
+    expect(lines.length).toBeLessThanOrEqual(3_600);
+    expect(lines).toMatch(/and \d+ more/u);
+    expect(lines).toContain('Read them whole: fy task comments C12');
+  });
+  test('comes alone, or behind the owner’s answer', () => {
+    const task = discovery();
+    const comments = [comment(1, 'twice')];
+    expect(designLine({ verb: 'comments', task, version: 2, comments })).toStartWith(
+      'The owner wrote a comment on the design of &F1 (version 2).',
+    );
+    const changed = designLine({ verb: 'change', task, version: 2, words: 'nearly', comments });
+    expect(changed).toContain('nearly. Find out what that needs');
+    expect(changed).toContain('They wrote a comment on its pages.\n1. &F1/rain: twice');
+    // However much the owner wrote, the line can still wait for a ferret that does not run.
+    const long = designLine({
+      verb: 'change',
+      task,
+      version: 2,
+      words: 'x'.repeat(3_300),
+      comments: [comment(1, 'y'.repeat(900))],
+    });
+    expect(long.length).toBeLessThanOrEqual(4_000);
+    expect(long).toContain('Read them whole: fy task comments F1');
+    expect(designLine({ verb: 'approve', task, version: 2, comments: [], open: 2 })).toEndWith(
+      '2 comments they sent before still wait for your answer: fy task comments F1',
+    );
+  });
+});
