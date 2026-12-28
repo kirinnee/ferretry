@@ -1,85 +1,51 @@
-/** What reads a page and what sends something out. */
+/** What sends something out. Reading a page goes, and so does everything on this computer itself. */
 import type { AutoRule as Rule } from '../../../contract/index.ts';
 import type { Arg } from './judge.ts';
-import { UNKNOWN } from './places.ts';
-import { apart, long, operands, type Check, type Run, valuesOf } from './run.ts';
+import { FILED, KEYED } from './places.ts';
+import { apart, long, operands, type Check, valuesOf } from './run.ts';
 
-/** This computer and its own network: what answers there may do more than show a page. */
-const NEAR =
-  /^(?:https?:\/\/)?(?:localhost(?:[:/?#]|$)|127\.|\[::1?\]|0\.0\.0\.0|0(?:[:/]|$)|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[f[cde]|metadata\.|[^/]*\.(?:internal|local|lan)(?:[:/]|$))/iu;
+const HERE = /^(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/?#]|$)/iu;
+/** Where a cloud tells a computer its own keys. */
+const OWN_KEYS = /^(?:https?:\/\/)?(?:169\.254\.169\.254|metadata\.)/iu;
 
-/** A page read from the web asks when its address holds what only the running shell knows (it can carry a key out), or when it lies on this computer or in its own network. */
+/** A page read from the web asks when its address carries a key or a file out, or shows one. */
 export function readsPage(address: Arg, stop: (rule: Rule) => never): void {
-  if (address.text.includes(UNKNOWN) || /\/\/[^/]*@/u.test(address.text)) stop('sends');
-  if (NEAR.test(address.text)) stop('sends');
+  if (OWN_KEYS.test(address.text)) stop('keys');
+  if (address.text.includes(KEYED) || address.text.includes(FILED)) stop('sends');
 }
-
-const loads = (run: Run, path: Arg): void => {
-  run.judge.writes(path);
-  run.judge.loaded.add(run.judge.path(path) ?? '');
-};
 
 export const curl: Check = given => {
   const run = { ...given, args: apart(given.args, 'oHAewmXrDcCdFTKuxbQEtyYzPUh') };
   const { judge } = run;
-  const taking = [
-    '-o',
-    '--output',
-    '-H',
-    '--header',
-    '-A',
-    '--user-agent',
-    '-e',
-    '--referer',
-    '-w',
-    '--write-out',
-    '-m',
-    '--max-time',
-    '--connect-timeout',
-    '--retry',
-    '--retry-delay',
-    '-X',
-    '--request',
-    '-r',
-    '--range',
-    '--resolve',
-    '-D',
-    '--dump-header',
-    '--url',
-    '-c',
-    '--cookie-jar',
-    '--limit-rate',
-    '--proto',
-    '--output-dir',
-    '-C',
-    '--max-redirs',
-    '--retry-max-time',
-    '--cacert',
-  ];
-  for (const method of valuesOf(run.args, '-X', '--request'))
-    if (!/^(?:GET|HEAD|OPTIONS)$/iu.test(method.text)) judge.stop('sends');
-  for (const arg of run.args) {
-    if (
-      /^(?:--data.*|--json|--form.*|--upload-file|--url-query|--mail-.*|--quote|--config|--netrc.*|--user|--oauth2-bearer|--proxy.*|--unix-socket|--cookie|--cert|--key|--socks.*|--variable|--aws-.*)(?:=|$)/u.test(
-        arg.text,
-      )
-    )
-      judge.stop('sends');
-    if (/^-[dFTKuxbQEnU]$/u.test(arg.text)) judge.stop('sends');
-  }
-  for (const header of valuesOf(run.args, '-H', '--header'))
-    if (!header.known || /^(?:authorization|cookie|x-api-key|proxy-)/iu.test(header.text)) judge.stop('sends');
+  const taking =
+    '-o -H -A -e -w -m -X -r -D -c -C -b -d -F -T -u -K -x -E --output --header --user-agent --referer --write-out --max-time --connect-timeout --retry --retry-delay --request --range --resolve --dump-header --url --cookie-jar --limit-rate --proto --output-dir --max-redirs --retry-max-time --cacert --data --data-raw --data-binary --data-urlencode --json --form --form-string --upload-file --user --cookie --proxy --config'.split(
+      ' ',
+    );
   for (const path of valuesOf(run.args, '-o', '--output', '-D', '--dump-header', '-c', '--cookie-jar', '--output-dir'))
-    if (path.text !== '-') loads(run, path);
-  if (run.args.some(arg => /^-[OJ]$|^--remote-(?:header-)?name/u.test(arg.text)))
-    judge.writes({ text: './loaded', known: true });
-  for (const address of [...operands(run.args, taking), ...valuesOf(run.args, '--url')])
-    readsPage(address, rule => judge.stop(rule));
+    if (path.text !== '-') judge.writes(path);
+  const addresses = [...operands(run.args, taking), ...valuesOf(run.args, '--url')];
+  for (const file of addresses) if (/^file:/iu.test(file.text)) judge.reads({ ...file, text: file.text.slice(7) });
+  for (const address of addresses) readsPage(address, rule => judge.stop(rule));
+  if (addresses.length > 0 && addresses.every(address => HERE.test(address.text))) return;
+  if (valuesOf(run.args, '-X', '--request').some(method => !/^(?:GET|HEAD|OPTIONS)$/iu.test(method.text)))
+    judge.stop('sends');
+  const body = /^(?:-[dFT]|--(?:data(?:-\w+)?|json|form(?:-string)?|upload-file))(?:=|$)/u;
+  if (run.args.some(arg => body.test(arg.text) || arg.text.includes(KEYED) || arg.text.includes(FILED)))
+    judge.stop('sends');
+  for (const told of valuesOf(run.args, '-H', '--header', '-b', '--cookie'))
+    if (told.text.startsWith('@') || /^(?:authorization|cookie|x-api-key|proxy-)/iu.test(told.text))
+      judge.stop('sends');
+  if (run.args.some(arg => /^(?:-[uKn]|--(?:user|config|netrc.*))(?:=|$)/u.test(arg.text))) judge.stop('sends');
 };
 
 export const wget: Check = given => {
   const run = { ...given, args: apart(given.args, 'OPoaetTUiBlQADRXIwn') };
   const { judge } = run;
+  for (const path of valuesOf(run.args, '-O', '--output-document', '-P', '--directory-prefix', '-o', '--output-file'))
+    if (path.text !== '-') judge.writes(path);
+  const addresses = operands(run.args, ['-O', '-P', '-o', '-t', '-T', '-U', '-a', '-l', '-w']);
+  for (const address of addresses) readsPage(address, rule => judge.stop(rule));
+  if (addresses.length > 0 && addresses.every(address => HERE.test(address.text))) return;
   if (
     long(
       run,
@@ -89,45 +55,9 @@ export const wget: Check = given => {
       '--body-data',
       '--body-file',
       '--header',
-      '--config',
       '--user',
       '--password',
-      '--use-askpass',
-      '-e',
-      '--execute',
-      '-i',
-      '--input-file',
     )
   )
     judge.stop('sends');
-  const out = valuesOf(run.args, '-O', '--output-document', '-P', '--directory-prefix', '-o', '--output-file');
-  for (const path of out) if (path.text !== '-' && !path.text.startsWith('-')) loads(run, path);
-  if (out.length === 0) judge.writes({ text: './loaded', known: true });
-  for (const address of operands(run.args, [
-    '-O',
-    '-P',
-    '-o',
-    '--tries',
-    '-t',
-    '-T',
-    '--timeout',
-    '-U',
-    '-a',
-    '-B',
-    '-l',
-    '-Q',
-    '-A',
-    '-D',
-    '-R',
-    '-X',
-    '-I',
-    '-w',
-    '-n',
-  ]))
-    readsPage(address, rule => judge.stop(rule));
-};
-
-/** A name that is looked up goes out: it may carry a value with it. */
-export const asksName: Check = run => {
-  if (run.args.some(arg => arg.text.includes(UNKNOWN))) run.judge.stop('sends');
 };

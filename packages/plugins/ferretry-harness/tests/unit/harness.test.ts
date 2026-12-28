@@ -202,6 +202,7 @@ async function fixture(
       verify: async () => true,
     }),
     updateHost: { release: VERSION, compiled: true, checks: false } as never,
+    directories: { '/work/b': '/work/b', '/work/c': '/work/c' },
     uses: {
       logins: options.noLogins === true ? undefined : loginsPort,
       acp: options.noAcp === true ? undefined : acp.api,

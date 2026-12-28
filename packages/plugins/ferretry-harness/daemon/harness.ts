@@ -17,6 +17,7 @@ import {
   FERRETRY_ACP_RECORDS,
   type AcpApi,
   type AcpRecord,
+  type AskMode,
 } from '@ferretry/plugin-acp/contract';
 import { milliseconds, ok, type JsonValue } from '@ferretry/std';
 import {

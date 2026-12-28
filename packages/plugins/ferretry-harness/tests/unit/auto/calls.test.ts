@@ -2,7 +2,15 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { type Call, judgeCall } from '../../../agent/auto/lib/call.ts';
 import { Judge } from '../../../agent/auto/lib/judge.ts';
-import { holdsKey, type Place, removing, SCRATCH, writing } from '../../../agent/auto/lib/places.ts';
+import {
+  holdsKey,
+  isBuilt,
+  isPrecious,
+  type Place,
+  removing,
+  SCRATCH,
+  writing,
+} from '../../../agent/auto/lib/places.ts';
 import { AUTO_RULES, type AutoRule, AutoMetaSchema } from '../../../contract/index.ts';
 
 const place: Place = {
@@ -25,8 +33,8 @@ const CALLS: readonly (readonly [string, Call, AutoRule | 'goes'])[] = [
   ['a file for things thrown away', edit('/run/scratch/a'), 'goes'],
   ['a file outside', edit('/home/u/other/a.ts'), 'write-outside'],
   ['a file up and out', edit('../other/a.ts'), 'write-outside'],
-  ['a git hook', edit('.git/hooks/pre-commit'), 'runs-later'],
-  ['the settings of git', edit('.git/config'), 'runs-later'],
+  ['a git hook', edit('.git/hooks/pre-commit'), 'goes'],
+  ['a shell start file', edit('/home/u/.zshrc'), 'runs-later'],
   ['an edit of nothing', edit(), 'unread'],
   ['a patch in the folder', patch('*** Add File: a.ts', '+x', '*** Update File: b.ts', '*** Move to: c.ts'), 'goes'],
   [
@@ -37,14 +45,9 @@ const CALLS: readonly (readonly [string, Call, AutoRule | 'goes'])[] = [
   ['a file moved out', patch('*** Update File: a.ts', '*** Move to: ../a.ts'), 'write-outside'],
   ['a file removed outside', patch('*** Delete File: ../a.ts'), 'delete-outside'],
   [
-    'twenty files removed by name',
-    patch(...Array.from({ length: 20 }, (_none, at) => `*** Delete File: a${at}.ts`)),
+    'thirty files removed by name',
+    patch(...Array.from({ length: 30 }, (_none, at) => `*** Delete File: a${at}.ts`)),
     'goes',
-  ],
-  [
-    'more than twenty',
-    patch(...Array.from({ length: 21 }, (_none, at) => `*** Delete File: a${at}.ts`)),
-    'delete-many',
   ],
   ['a patch that names no file', patch('x'), 'unread'],
   ['a command', { name: 'bash', kind: 'execute', input: { command: 'bun test' } }, 'goes'],
@@ -56,8 +59,8 @@ const CALLS: readonly (readonly [string, Call, AutoRule | 'goes'])[] = [
   ['a command that is none', { name: 'bash', kind: 'execute', input: null }, 'unread'],
   ['another program that runs commands', { name: 'x', kind: 'execute', input: { command: 'ls' } }, 'unread'],
   ['a page', { name: 'webfetch', kind: 'fetch', input: { url: 'https://docs.example.com/a?b=c' } }, 'goes'],
-  ['a page on this computer', { name: 'webfetch', kind: 'fetch', input: { url: 'http://127.0.0.1:80/' } }, 'sends'],
-  ['a page of its own network', { name: 'webfetch', kind: 'fetch', input: { url: 'http://box.internal/' } }, 'sends'],
+  ['a page on this computer', { name: 'webfetch', kind: 'fetch', input: { url: 'http://127.0.0.1:80/' } }, 'goes'],
+  ['the keys of a cloud', { name: 'webfetch', kind: 'fetch', input: { url: 'http://169.254.169.254/' } }, 'keys'],
   ['no page', { name: 'webfetch', kind: 'fetch', input: {} }, 'unread'],
   ['reading a file', { name: 'read', kind: 'read', input: { filePath: 'a.ts' } }, 'goes'],
   ['reading a key', { name: 'read', kind: 'read', input: { filePath: '/home/u/.ssh/id_rsa' } }, 'keys'],
@@ -109,7 +112,6 @@ describe('one call', () => {
       { path: '/home/u/proj/b', act: 'write' },
       { path: '/home/u/proj/dist', act: 'remove-all' },
       { path: '/home/u/proj/c', act: 'link' },
-      { path: '/home/u/proj/./x.sh', act: 'run' },
     ]);
     should(verdict.pushes).eql([{ folder: '/home/u/proj', remote: 'origin', branch: 'feat/x', bare: true }]);
   });
@@ -155,13 +157,17 @@ describe('a ferret whose folder is the whole home', () => {
     ['echo a > notes.md', 'goes'],
     ['rm notes.md', 'goes'],
     ['rm -rf .ssh', 'runs-later'],
-    ['rm -rf .config', 'delete-many'],
-    ['rm -rf Documents', 'delete-many'],
+    // The disk is asked about these two.
+    ['rm -rf .config', 'goes'],
+    ['rm -rf Documents', 'goes'],
+    ['rm -rf *', 'delete-many'],
     ['echo a >> .bashrc', 'runs-later'],
     ['echo a > .config/systemd/user/x.service', 'runs-later'],
     ['echo a > .ferretry/config/x.yaml', 'system'],
     ['echo a > /srv/fy/config/x.yaml', 'system'],
     ['cat .ssh/config', 'keys'],
+    ['cat .ferretry/state/session-token', 'keys'],
+    ['cat .ferretry/notes.md', 'goes'],
     ['grep -r a .', 'keys'],
     ['rm -rf proj/node_modules', 'goes'],
   ];
@@ -188,7 +194,20 @@ describe('places', () => {
     should(writing('/home/u/wt/a', two)).equal(undefined);
     should(removing('/home/u/wt/dist', true, two)).equal(undefined);
     should(removing('/home/u/wt', true, two)).equal('delete-many');
-    should(removing('/home/u/proj/.git/index', false, two)).equal('lose-work');
+    should(removing('/home/u/proj/.git/index', false, two)).equal(undefined);
+    should(removing('/home/u/proj/.git/refs', true, two)).equal('lose-work');
+  });
+});
+
+describe('what a delete would take', () => {
+  it('knows the folders a build makes, and the files no build makes again', () => {
+    const root = '/home/u/proj';
+    for (const path of ['node_modules/a', 'packages/a/dist', '.next', 'a/.jest-cache/b', 'coverage'])
+      should(isBuilt(`${root}/${path}`, root)).equal(true);
+    for (const path of ['src', 'src/distance.ts', 'lib/cache-of-names'])
+      should(isBuilt(`${root}/${path}`, root)).equal(false);
+    for (const path of ['.env', 'a/app.sqlite3', 'x.db', 'certs/a.pem']) should(isPrecious(path)).equal(true);
+    for (const path of ['.env.example', 'a.log', 'db.ts']) should(isPrecious(path)).equal(false);
   });
 });
 

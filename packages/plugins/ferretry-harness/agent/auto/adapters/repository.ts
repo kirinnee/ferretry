@@ -3,9 +3,11 @@ import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { Push } from '../lib/judge.ts';
+import { UNKNOWN } from '../lib/places.ts';
 import { goesPublic } from '../lib/programs-git.ts';
 
-const git = (folder: string, args: readonly string[]): Promise<string | undefined> =>
+/** What git answers there, or `undefined`: no repository, an error, or no answer in five seconds. */
+export const git = (folder: string, args: readonly string[]): Promise<string | undefined> =>
   new Promise(resolve => {
     execFile('git', ['-C', folder, ...args], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024 }, (error, out) =>
       resolve(error === null ? out.trimEnd() : undefined),
@@ -21,9 +23,9 @@ export async function plainPush(push: Push): Promise<boolean> {
     return cut === -1 ? ([line, ''] as const) : ([line.slice(0, cut), line.slice(cut + 1)] as const);
   });
   const setting = (name: string): string | undefined => lines.findLast(([key]) => key === name)?.[1];
-  const current = await git(push.folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  const current = push.stands ?? (await git(push.folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']));
   const branch = push.branch ?? current;
-  if (branch === undefined || goesPublic(branch)) return false;
+  if (branch === undefined || branch.includes(UNKNOWN) || goesPublic(branch)) return false;
   const remote =
     push.remote ??
     setting(`branch.${current}.pushremote`) ??
@@ -35,6 +37,8 @@ export async function plainPush(push: Push): Promise<boolean> {
   if (setting(`remote.${remote}.push`) !== undefined || setting(`remote.${remote}.mirror`) !== undefined) return false;
   if (push.branch === undefined) {
     if (setting('push.default') === 'matching') return false;
+    // A branch made just now follows the one it came from, and git has not written that down yet.
+    if (push.stands !== undefined && /^(?:upstream|tracking)$/u.test(setting('push.default') ?? '')) return false;
     const goesTo = setting(`branch.${current}.merge`);
     if (goesTo !== undefined && goesTo !== `refs/heads/${current}` && setting('push.default') !== 'current')
       return false;

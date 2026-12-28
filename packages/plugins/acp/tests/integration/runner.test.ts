@@ -326,6 +326,7 @@ describe('a harness that says how each question is met now', () => {
       ],
     });
     const { harness } = await w.spec({});
+    if (harness === undefined) throw new Error('the launch names no harness');
     let mode: 'ask' | 'auto' | 'allow-once' = 'auto';
     let says: { goes: true } | { asks: string } = { goes: true };
     w.runner.permissionsFor(

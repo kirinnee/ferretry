@@ -5,10 +5,23 @@
 import { homedir } from 'node:os';
 import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/index.ts';
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
+import { changesKept, Loss } from './adapters/kept.ts';
+import { isThere, Made, newPiece } from './adapters/made.ts';
 import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
 import { type Call, judgeCall } from './lib/call.ts';
 import type { Relied, Verdict } from './lib/judge.ts';
-import { holdsKey, type Place, removing, SCRATCH, writing } from './lib/places.ts';
+import {
+  folderOf,
+  holdsKey,
+  isBuilt,
+  isPrecious,
+  type Place,
+  removing,
+  SCRATCH,
+  sharedFolder,
+  within,
+  writing,
+} from './lib/places.ts';
 
 export type { Call } from './lib/call.ts';
 export type AutoLook = (call: Call) => Promise<AutoMeta['auto']>;
@@ -24,18 +37,19 @@ export interface AutoOptions {
   readonly scratch?: readonly string[];
 }
 
-/** The most paths of one call that are looked up. */
+/** The most paths of one call that are looked up, and the most loaded files kept in mind. */
 const MAX_PATHS = 400;
+const MAX_LOADED = 1_000;
 
 /** Why the act asks at the place the path really has. */
 function ruleAt(act: Relied['act'], real: string, place: Place): AutoRule | undefined {
   if (act === 'read') return holdsKey(real, place) ? 'keys' : undefined;
-  if (act === 'write' || act === 'link') return writing(real, place);
-  if (act === 'run') return writing(real, place) === undefined ? undefined : 'unknown';
-  return removing(real, act === 'remove-all', place);
+  return act === 'write' || act === 'link' ? writing(real, place) : removing(real, act === 'remove-all', place);
 }
 
 export function createAuto(options: AutoOptions): AutoLook {
+  const made = new Made();
+  const loaded = new Set<string>();
   const said: Place = {
     folder: options.cwd,
     home: options.vars.HOME ?? homedir(),
@@ -58,16 +72,49 @@ export function createAuto(options: AutoOptions): AutoLook {
         each => !`${folder}/`.startsWith(`${each}/`) && !`${home}/`.startsWith(`${each}/`),
       ),
       transcript: said.transcript === undefined ? undefined : await real(said.transcript),
+      loaded: [...loaded],
     };
   };
 
+  /** Why a delete in the project asks: it would take what git has not kept. `inside` takes the worktrees that go with it. */
+  const loses = async (at: string, whole: boolean, folder: string, inside: Set<string>): Promise<boolean> => {
+    if (isBuilt(at, folder)) return false;
+    if (!whole) return isPrecious(at) && !made.covers(at) && (await isThere(at));
+    const loss = new Loss(path => made.covers(path));
+    if (!(await loss.none(at))) return true;
+    for (const each of loss.inside) inside.add(each);
+    return false;
+  };
+
   /** One look with what is known of other worktrees so far; `at` is the path that made it ask. */
-  const look = async (call: Call, place: Place): Promise<Verdict> => {
+  const look = async (call: Call, place: Place, inside: Set<string>): Promise<Verdict> => {
     const verdict = judgeCall(call, place);
+    for (const path of verdict.loaded) if (loaded.size < MAX_LOADED) loaded.add(path);
     if (verdict.rule !== undefined) return verdict;
+    const stops = (rule: AutoRule, at?: string): Verdict => ({
+      rule,
+      ...(at === undefined ? {} : { at }),
+      relies: [],
+      pushes: [],
+      loaded: [],
+    });
     const once = [...new Map(verdict.relies.map(each => [`${each.act} ${each.path}`, each])).values()];
-    if (once.length > MAX_PATHS) return { rule: 'unread', relies: [], pushes: [] };
+    if (once.length > MAX_PATHS) return stops('unread');
+    const makes = new Set<string>();
+    const takes = new Set<string>();
     for (const { path, act } of once) {
+      if (act === 'stand') {
+        // A folder this very command makes is not there yet.
+        const isMade = once.some(each => each.act === 'write' && within(path, each.path));
+        if (!isMade && !(await isThere(path))) return stops('unread');
+        continue;
+      }
+      if (act === 'changed' || act === 'new') {
+        const at = (await really(path)) ?? path;
+        const isKept = act === 'changed' ? await changesKept(at) : !(await loses(at, true, place.folder, inside));
+        if (!isKept) return stops('lose-work');
+        continue;
+      }
       const at = act.startsWith('remove')
         ? await reallyNamed(path)
         : act === 'link'
@@ -75,9 +122,23 @@ export function createAuto(options: AutoOptions): AutoLook {
           : await really(path);
       if (at === undefined && act === 'read') continue;
       const rule = at === undefined ? 'unread' : ruleAt(act, at, place);
-      if (rule !== undefined) return { rule, ...(at === undefined ? {} : { at }), relies: [], pushes: [] };
+      if (rule !== undefined) return stops(rule, at);
+      const shared = at === undefined ? undefined : sharedFolder(at, place);
+      const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
+      if (at === undefined || root === undefined) continue;
+      if (act === 'write' || act === 'link') {
+        const first = await newPiece(at, root);
+        if (first !== undefined) makes.add(first);
+      } else if (shared !== undefined) takes.add(at);
+      else if (act !== 'read' && ![...makes].some(each => within(at, each)))
+        if (await loses(at, act === 'remove-all', root, inside)) return stops('lose-work');
     }
-    for (const push of verdict.pushes) if (!(await plainPush(push))) return { rule: 'publish', relies: [], pushes: [] };
+    // Last, for a command may make a thing and remove it.
+    for (const at of takes)
+      if (!(await made.holds(at, sharedFolder(at, place) as string, makes))) return stops('delete-outside');
+    for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
+    made.add(makes);
+    for (const at of takes) made.forget(at);
     return verdict;
   };
 
@@ -85,11 +146,11 @@ export function createAuto(options: AutoOptions): AutoLook {
     const more: string[] = [];
     for (;;) {
       const place = await placeNow(more);
-      const verdict = await look(call, place);
+      const folders = new Set(more);
+      const verdict = await look(call, place, folders);
       if (verdict.rule === undefined) {
-        const folders = new Set(more);
         for (const { path, act } of verdict.relies) {
-          if (act === 'read' || act === 'run') continue;
+          if (act === 'read' || act === 'stand') continue;
           const inner = await innerWorktree((await really(path)) ?? path, place.folder);
           if (inner !== undefined) folders.add(inner);
         }

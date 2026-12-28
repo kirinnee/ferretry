@@ -17,12 +17,18 @@ export interface Place {
   readonly stateHome?: string | undefined;
   /** The folders for things thrown away; the first is where `mktemp` makes its own. */
   readonly scratch: readonly string[];
+  /** Files this ferret loaded from the web earlier: starting one is starting a stranger. */
+  readonly loaded?: readonly string[] | undefined;
   /** The one file in Ferretry's home a ferret is told to edit (free mode's transcript), when it has one. */
   readonly transcript?: string | undefined;
 }
 
 /** Stands in a text for what only the running shell knows. No path holds it. */
 export const UNKNOWN = '\u{E000}';
+/** Behind {@link UNKNOWN}: what is not known is the value of a key, the text of a file, or a page loaded from the web. */
+export const KEYED = '\u{E001}';
+export const FILED = '\u{E002}';
+export const LOADED = '\u{E003}';
 
 /** Where every computer keeps things thrown away. */
 export const SCRATCH: readonly string[] = ['/tmp', '/private/tmp', '/var/tmp'];
@@ -38,7 +44,7 @@ export const absolute = (path: string, cwd: string): string => {
 };
 
 /** The folder of the ferret that holds the path. */
-const folderOf = (path: string, place: Place): string | undefined =>
+export const folderOf = (path: string, place: Place): string | undefined =>
   [place.folder, ...(place.folders ?? [])].find(folder => within(path, folder));
 
 /** In the ferret's folder, or in a folder for things thrown away. */
@@ -55,11 +61,16 @@ const START_FILES =
 
 /** What holds a sign-in, relative to the home. */
 const HOME_KEYS =
-  /^(?:\.(?:ssh|aws|gnupg|azure|kube|password-store|secrets?|oci|databricks|terraform\.d|m2|gem|cargo\/credentials.*)|\.config\/(?:gh|gcloud|glab-cli|hub|op|sops|rclone|doctl|stripe|configstore)|\.docker\/config\.json|\.(?:netrc|pgpass|pypirc|npmrc|my\.cnf|git-credentials|s3cfg|boto|vault-token|bash_history|zsh_history|python_history|node_repl_history)|\.local\/share\/(?:keyrings|kwalletd)|Library\/Keychains|\.(?:claude|codex|gemini)\/(?:\.credentials\.json|auth\.json|oauth_creds\.json))(?:\/.*)?$/u;
+  /^(?:\.(?:ssh|aws|gnupg|azure|kube|password-store|secrets?|oci|databricks|terraform\.d|m2|gem|cargo\/credentials.*)|\.config\/(?:gh|gcloud|glab-cli|hub|op|sops|rclone|doctl|stripe|configstore)|\.docker\/config\.json|\.(?:netrc|pgpass|pypirc|npmrc|my\.cnf|git-credentials|s3cfg|boto|vault-token|claude\.json|bash_history|zsh_history|python_history|node_repl_history)|\.local\/share\/(?:keyrings|kwalletd)|Library\/Keychains|\.(?:claude|codex|gemini)\/(?:\.credentials\.json|auth\.json|oauth_creds\.json))(?:\/.*)?$/u;
 
 /** A file that holds a key, by its own name, wherever it lies. An example file holds none. */
 const KEY_FILE =
-  /^(?:\.env(?:\..+|\*|\?)?|\.envrc\.local|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.*\.(?:pem|p12|pfx|jks|keystore|kdbx|ppk)|\.?credentials(?:\.json)?|\.secrets?|\.netrc|\.pgpass|\.git-credentials|service-account.*\.json|auth\.json)$/iu;
+  /^(?:\.env(?:\..+|\*|\?)?|\.envrc\.local|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.*\.(?:pem|p12|pfx|jks|keystore|kdbx|ppk)|\.?credentials(?:\.json)?|\.secrets?|\.netrc|\.pgpass|\.git-credentials|\.npmrc|service-account.*\.json|auth\.json)$/iu;
+/** The end of a path that holds a sign-in, whatever folder it stands in. */
+const KEY_END =
+  /(?:^|\/)(?:\.(?:ssh|aws|gnupg|kube)\/[^/]+|(?:gh|glab-cli)\/(?:hosts|config)\.yml|\.docker\/config\.json)$/u;
+/** Files a database lives in. */
+const DATABASE = /\.(?:db|sqlite3?|mdb)$/iu;
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?|pub|test|ci)$/iu;
 const SYSTEM_KEYS =
   /^\/(?:etc\/(?:shadow|gshadow|sudoers|ssl\/private|ssh\/.*key)|proc\/[^/]+\/environ|root(?:\/|$)|run\/secrets)/u;
@@ -78,16 +89,46 @@ function meets(pattern: string): boolean {
   return ['.env', '.netrc', '.npmrc', '.pgpass', '.aws', '.ssh', '.git-credentials'].some(name => like.test(name));
 }
 
+/** Whether the name of a file says that it holds a key, wherever it lies. */
+export function namesKey(path: string): boolean {
+  const name = posix.basename(path);
+  if (EXAMPLE.test(name)) return false;
+  return KEY_FILE.test(name) || KEY_END.test(path) || (name.startsWith('.') && meets(name));
+}
+/** Whether no build makes this file again, though git does not keep it. */
+export const isPrecious = (path: string): boolean => namesKey(path) || DATABASE.test(path);
+
+/** A pattern among the hidden folders of the home, or among the settings in there. */
+function meetsHomeKeys(rest: string): boolean {
+  const pieces = rest.split('/');
+  const at = pieces.findIndex(piece => /[*?[]/u.test(piece));
+  const before = pieces.slice(0, at).join('/');
+  return at !== -1 && ((before === '' && rest.startsWith('.')) || before === '.config');
+}
+
 /** Whether reading this path may show a key. */
 export function holdsKey(path: string, place: Place): boolean {
-  if (SYSTEM_KEYS.test(path)) return true;
-  const name = posix.basename(path);
-  if (KEY_FILE.test(name) && !EXAMPLE.test(name)) return true;
-  if (name.startsWith('.') && meets(name)) return true;
-  if (within(path, place.home) && HOME_KEYS.test(path.slice(place.home.length + 1))) return true;
+  if (SYSTEM_KEYS.test(path) || namesKey(path)) return true;
+  if (within(path, place.home)) {
+    const rest = path.slice(place.home.length + 1);
+    if (HOME_KEYS.test(rest) || meetsHomeKeys(rest)) return true;
+  }
   // Ferretry's own home holds the Vault and the ferrets' credentials. A ferret whose folder lies in it reads its folder.
-  return ferretryOwn(path, place) && /\/(?:vault|secrets?|credentials?|logins?|tokens?)(?:\/|$)/u.test(path);
+  return ferretryOwn(path, place) && FERRETRY_KEYS.test(inFerretry(path, place));
 }
+
+/** Below Ferretry's own home: the Vault, everything of its door, and whatever its name calls a key. */
+const FERRETRY_KEYS =
+  /\/(?:vault|gate|logins?)(?:\/|$)|token|secret|credential|(?:^|[^a-z])(?:[a-z]*[-_.])?(?:api|private|signing|device)?keys?(?:$|[^a-z])/iu;
+const inFerretry = (path: string, place: Place): string =>
+  place.stateHome !== undefined && within(path, place.stateHome)
+    ? path.slice(place.stateHome.length)
+    : path.slice(place.home.length).replace(/^\/\.ferretry[^/]*/u, '');
+/** Whether a look through all of this folder meets the person's keys: the home whole, or Ferretry's own whole. */
+export const holdsEveryKey = (folder: string, place: Place): boolean =>
+  [place.home, `${place.home}/.ferretry/state/gate`, `${place.stateHome ?? place.home}/state/gate`].some(each =>
+    within(each, folder),
+  );
 
 const inStateHome = (path: string, place: Place): boolean =>
   (place.stateHome !== undefined && within(path, place.stateHome)) ||
@@ -96,13 +137,10 @@ const inStateHome = (path: string, place: Place): boolean =>
 const ferretryOwn = (path: string, place: Place): boolean =>
   inStateHome(path, place) && !(inStateHome(place.folder, place) && within(path, place.folder));
 
-/** Where a git repository keeps what git runs by itself: its hooks and its own settings, or the word where those lie. */
-const GIT_OWN = /\/\.git(?:$|\/(?:hooks(?:\/|$)|config(?:$|\.)|info\/attributes$|modules\/.*\/(?:hooks|config)))/u;
-
 /** Why writing here asks, or nothing. */
 export function writing(path: string, place: Place): Rule | undefined {
   if (HARMLESS_DEVICES.test(path) || path === place.transcript) return undefined;
-  if (GIT_OWN.test(path)) return 'runs-later';
+
   if (ferretryOwn(path, place)) return 'system';
   if (within(path, place.home)) {
     const rest = path.slice(place.home.length + 1);
@@ -118,31 +156,29 @@ const MADE = new Set(
   ),
 );
 
-/** Whether the path is one of those folders, or lies in one, below the ferret's folder. */
-const madeByBuild = (path: string, place: Place): boolean => {
-  const folder = folderOf(path, place);
-  return (
-    folder !== undefined &&
-    path
-      .slice(folder.length + 1)
-      .split('/')
-      .some(piece => MADE.has(piece))
-  );
-};
+/** Whether the path is one of those folders, or lies in one, below `root`. */
+export const isBuilt = (path: string, root: string): boolean =>
+  path
+    .slice(root.length + 1)
+    .split('/')
+    .some(piece => MADE.has(piece) || /^\.[\w-]*cache$/u.test(piece));
 
-/** Why removing this path asks, or nothing. `whole`: with everything beneath it. */
+/** The folder for things thrown away that holds the path, when it is no part of the ferret's own work: everybody's things lie there. */
+export const sharedFolder = (path: string, place: Place): string | undefined =>
+  folderOf(path, place) === undefined ? place.scratch.find(folder => within(path, folder)) : undefined;
+
+/** What git leaves lying about when it is stopped, and lists of files made beside its own. */
+const GIT_REST = /\/\.git\/(?:worktrees\/[^/]+\/)?(?:[\w.-]*index[\w.-]*|[\w./-]*\.lock)$/u;
+
+/** Why removing this path asks by its text alone, or nothing. `whole`: with everything beneath it. */
 export function removing(path: string, whole: boolean, place: Place): Rule | undefined {
   if (holdsFolder(path, place)) return 'delete-many';
   if (!own(path, place)) return 'delete-outside';
-  if (/\/\.git(?:\/|$)/u.test(path)) return 'lose-work';
+  if (/\/\.git(?:\/|$)/u.test(path) && !GIT_REST.test(path)) return 'lose-work';
   const held = writing(path, place);
   if (held !== undefined) return held;
-  const thrownAway = place.scratch.some(folder => within(path, folder)) && folderOf(path, place) === undefined;
-  if (thrownAway || madeByBuild(path, place)) {
-    // `/tmp/*` is everybody's.
-    return /^\*+$/u.test(posix.basename(path)) && place.scratch.includes(posix.dirname(path))
-      ? 'delete-many'
-      : undefined;
-  }
-  return whole || path.includes('*') || path.includes('?') || path.includes(UNKNOWN) ? 'delete-many' : undefined;
+  // `rm -rf *` in the project itself, and `/tmp/*`, which is everybody's.
+  return whole && /^\*+$/u.test(posix.basename(path)) && holdsFolder(posix.dirname(path), place)
+    ? 'delete-many'
+    : undefined;
 }

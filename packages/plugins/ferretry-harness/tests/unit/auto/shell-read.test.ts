@@ -1,7 +1,6 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the rows are shell commands, and `${name}` is theirs.
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { sedReaches } from '../../../agent/auto/lib/sed-read.ts';
 import { MAX_SCRIPT, plainText, readShell, type Step } from '../../../agent/auto/lib/shell-read.ts';
 
 /** The programs a script starts, in order, each with its words; what the shell alone knows is `…`. */
@@ -87,35 +86,4 @@ describe('a shell command, read into the commands it would run', () => {
     for (let depth = 0; depth < 10; depth += 1) nested = `echo <<E\n$(${nested})\nE\n`;
     should(readShell(nested)).equal(undefined);
   });
-});
-
-describe('a sed script', () => {
-  for (const script of [
-    's/a/b/g',
-    '1,20p',
-    '/a\\/b/,$d',
-    '\\,a,d; $!N',
-    's#a/w b#e#2I;y/abc/def/',
-    'a\\\ntext e\\\nmore w x\np',
-    ':top;/x/b top;tend}',
-    '# e\nr a.txt',
-    '/x/{n;s/a/\\/e/;}',
-  ])
-    it(`stays in its text: ${JSON.stringify(script)}`, () => void should(sedReaches(script)).equal(false));
-
-  for (const script of [
-    'e',
-    '1e ls',
-    's/a/b/e',
-    's/a/b/gw x',
-    'w /etc/x',
-    '$W x',
-    's/a',
-    's',
-    'y/a',
-    '/a',
-    '\\,a',
-    'u',
-  ])
-    it(`reaches out, or cannot be told: ${script}`, () => void should(sedReaches(script)).equal(true));
 });

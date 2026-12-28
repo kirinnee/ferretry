@@ -1,14 +1,28 @@
 /**
  * WHAT A SHELL COMMAND WOULD DO, judged before it runs: the first rule it meets, or none. It walks the commands of `readShell` in order, keeps
  * what a shell would keep (the folder it stands in, the variables the text itself sets, the functions it writes) and asks `programs.ts`
- * about each. What it cannot know, it does not guess: an unknown program, a name in a variable and a text it cannot read each ask.
+ * about each. Local work goes, known word or not; what asks is what reaches outside the project or cannot be got back.
  *
  * It is a help and no lock: a script of the project may do anything. Pure; what only the disk knows (where a link leads, which branch
- * stands here) is handed back in `relies` and `push`, and `adapters/disk.ts` looks at it.
+ * stands here, whether git holds what a delete would take) is handed back in `relies` and `pushes`, and `adapters/` looks at it.
  */
-import { isProxyVariableName } from '@ferretry/std';
-import { absolute, holdsKey, own, type Place, removing, UNKNOWN, within, writing } from './places.ts';
-import { PROGRAMS } from './programs.ts';
+import {
+  absolute,
+  FILED,
+  holdsEveryKey,
+  holdsKey,
+  KEYED,
+  LOADED,
+  namesKey,
+  own,
+  type Place,
+  removing,
+  sharedFolder,
+  UNKNOWN,
+  within,
+  writing,
+} from './places.ts';
+import { anyOther, PROGRAMS } from './programs.ts';
 import { releases } from './run.ts';
 import type { AutoRule as Rule } from '../../../contract/index.ts';
 import { type Part, plainText, readShell, type SimpleCommand, type Step, type Word } from './shell-read.ts';
@@ -29,12 +43,18 @@ export interface Push {
   readonly branch?: string;
   /** The branch was named alone, so it may be a tag. */
   readonly bare?: true;
+  /** The branch this very command changed to before it pushes; {@link UNKNOWN} when its name cannot be told. */
+  readonly stands?: string;
 }
 
 /** A path as the shell would open it, its `..` still in it, and what is done there. */
 export interface Relied {
   readonly path: string;
-  readonly act: 'read' | 'write' | 'remove' | 'remove-all' | 'run' | 'link';
+  /**
+   * `stand`: the folder must be there, for a delete behind it names no folder. `changed`: every change git has not kept in this work tree would be
+   * lost; `new`: every file git does not know beneath the path would be.
+   */
+  readonly act: 'read' | 'write' | 'remove' | 'remove-all' | 'link' | 'stand' | 'changed' | 'new';
 }
 
 export interface Verdict {
@@ -44,27 +64,27 @@ export interface Verdict {
   /** Paths the answer relies on being where their text says, with what is done there. */
   readonly relies: readonly Relied[];
   readonly pushes: readonly Push[];
+  /** Files it loads from the web. */
+  readonly loaded: readonly string[];
 }
 
-/** Files named one by one, over which it is many. */
-export const MANY_FILES = 20;
+/** The most names a range in braces is written out to. */
+const MAX_RANGE = 20;
 const MAX_DEPTH = 6;
 const MAX_VALUES = 40;
 /** A variable that is said to hold a key by its name. */
 const KEY_NAME =
-  /(?:^|_)(?:TOKEN|SECRET|PASS(?:WORD|WD|PHRASE)?|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|AUTH|COOKIE)(?:_|$)/iu;
-/** Variables that change what a harmless program does, beyond the ones that move a key. */
-const STEERS =
-  /^(?:PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|PS4|EDITOR|VISUAL|PAGER|BROWSER|GIT_.*|LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|BUN_(?:OPTIONS|INSTALL|CONFIG.*|PRELOAD)|PYTHON(?:STARTUP|PATH|HOME)|PERL5(?:OPT|LIB)|RUBY(?:OPT|LIB)|JAVA_TOOL_OPTIONS|HOME|ZDOTDIR|SHELL|MAKEFLAGS|npm_config_.*|FY_(?:HOME|URL|TOKEN))$/u;
-const HARMLESS_SETTINGS =
-  /^(?:GIT_(?:PAGER|TERMINAL_PROMPT|OPTIONAL_LOCKS|LITERAL_PATHSPECS|(?:AUTHOR|COMMITTER)_.*)|PAGER)$/u;
+  /(?:^|_)(?:TOKEN|SECRET|PASS(?:WORD|WD|PHRASE)?|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|COOKIE)(?:_|$)|(?:^|_)(?:KEY|PAT)$|PASSWORD$|(?:^|_)(?:DATABASE|DB|PG|POSTGRES(?:QL)?|MYSQL|MONGO(?:DB)?|REDIS|AMQP)_?UR[LI]$|_DSN$/iu;
 
-/** Programs a key's path may be handed to: they use or list the file and print nothing of it. */
-const NO_PRINT = new Set(
-  'bun node deno npm npx bunx pnpm yarn docker podman docker-compose task make just cargo go python python3 pytest uv direnv dotenv source . git touch rm ls eza exa stat test [ [[ chmod mkdir echo printf fy cd export find fd tree wc du diff-so-fancy true false'.split(
-    ' ',
-  ),
-);
+/** Programs that show what stands in a file or in a value handed to them. */
+const SHOWS =
+  /^(?:cat|bat|head|tail|less|more|nl|tac|rev|cut|paste|join|comm|sort|uniq|column|fold|[efz]?grep|zcat|rg|ag|ack|sed|gsed|awk|gawk|mawk|perl|jq|yq|xxd|od|hexdump|strings|base(?:32|64)|diff|cmp|colordiff|delta|vim?|nano|openssl|echo|printf|tee|logger|curl|wget|http|https|gh)$/u;
+/** Of those: programs that look through whole folders, and the ones that begin with a pattern or a program text. */
+const SEARCHES = /^(?:[efz]?grep|rg|ag|ack)$/u;
+const LOOKS_FOR = /^(?:[efz]?grep|rg|ag|ack|jq|yq|g?sed|[gm]?awk)$/u;
+/** Text with one of these in it is too much to let go unread. */
+const RISKS =
+  /\brm\s+-|\bgit\s+(?:push|reset|clean|stash)\b|\b(?:kubectl|helm|argocd|aws|gcloud|az|terraform|sudo|publish|deploy|pkill|killall|ssh|scp)\b|\.env\b|\.ssh\b|\.aws\b/u;
 
 /** The rules that ask only for where it is. */
 const OUTSIDE: ReadonlySet<Rule> = new Set<Rule>(['write-outside', 'delete-outside']);
@@ -82,6 +102,8 @@ export class Found extends Error {
 interface Scope {
   cwd: string | undefined;
   vars: Map<string, readonly Arg[]>;
+  /** The folder a `cd` of this command went to. */
+  entered?: string | undefined;
 }
 
 const known = (text: string): Arg => ({ text, known: true });
@@ -91,14 +113,15 @@ export class Judge {
   private scope: Scope;
   private readonly outer: Scope[] = [];
   private readonly functions = new Set<string>();
-  /** Links this command makes: they are not on the disk yet, so nobody can say where they lead. */
+  /** Links this command makes: they are not on the disk yet, so nobody can say what a delete behind one takes. */
   private readonly linked: string[] = [];
-  /** Files this command loads from the web: starting one is starting a stranger. */
-  readonly loaded = new Set<string>();
+  /** Files this ferret loaded from the web: starting one is starting a stranger. */
+  private readonly loaded: Set<string>;
+  /** The branches this command changed to, by the folder it stood in. */
+  private readonly branches: Map<string, string>;
   /** A setting of Ferretry was changed: `fy` behind it may speak as somebody else, or to another daemon. */
   fyChanged = false;
-  private removed = 0;
-  /** What was written into the pipe that the command now read reads from. */
+  /** The command that writes into the pipe the command now read reads from, its words side by side. */
   private upstream: string | undefined;
   readonly relies: Relied[] = [];
   readonly pushes: Push[] = [];
@@ -107,7 +130,10 @@ export class Judge {
     readonly place: Place,
     private readonly depth = 0,
     from?: Scope,
+    outer?: Judge,
   ) {
+    this.loaded = outer?.loaded ?? new Set(place.loaded);
+    this.branches = outer?.branches ?? new Map();
     this.scope = from ?? { cwd: place.folder, vars: new Map([['HOME', [known(place.home)]]]) };
   }
 
@@ -122,19 +148,21 @@ export class Judge {
       look(judge);
     } catch (error) {
       if (error instanceof Found)
-        return { rule: error.rule, ...(error.at === undefined ? {} : { at: error.at }), relies: [], pushes: [] };
+        return {
+          rule: error.rule,
+          ...(error.at === undefined ? {} : { at: error.at }),
+          relies: [],
+          pushes: [],
+          // A person may let it go all the same.
+          loaded: [...judge.loaded],
+        };
       throw error;
     }
-    return { relies: judge.relies, pushes: judge.pushes };
+    return { relies: judge.relies, pushes: judge.pushes, loaded: [...judge.loaded] };
   }
 
   stop(rule: Rule, at?: string): never {
     throw new Found(rule, at);
-  }
-
-  /** Whether a program is on the list. */
-  knows(program: string): boolean {
-    return PROGRAMS.has(program);
   }
 
   /** The folder the command stands in, when the text says it. */
@@ -144,6 +172,39 @@ export class Judge {
   set cwd(folder: string | undefined) {
     this.scope.cwd = folder;
   }
+  /** A `cd`: from here on a path without a folder means this one, if it is there. */
+  enter(folder: string | undefined): void {
+    this.scope.cwd = folder;
+    this.scope.entered = folder;
+  }
+
+  /** A program that changes something where it stands, without a word of where. */
+  changesHere(): void {
+    this.writes(known('.'));
+  }
+
+  /** What git has not kept of this work tree's changes would be lost. */
+  losesUnsaved(): void {
+    if (this.scope.cwd === undefined) this.stop('lose-work');
+    this.relies.push({ path: this.scope.cwd, act: 'changed' });
+  }
+  /** Every file git does not know would be lost, here or beneath `path`. */
+  losesNew(path: Arg = known('.')): void {
+    const at = this.path(path);
+    if (at === undefined) this.stop('lose-work');
+    this.relies.push({ path: at, act: 'new' });
+  }
+
+  /** The command changes to this branch; no name, no telling. */
+  changesBranch(name: Arg | undefined): void {
+    this.branches.set(this.scope.cwd ?? '', name?.known === true ? name.text : UNKNOWN);
+  }
+  /** The branch this command changed to in the folder it stands in, when it did. */
+  get branch(): string | undefined {
+    const at = this.scope.cwd ?? '';
+    const near = [...this.branches.keys()].filter(folder => within(at, folder) || within(folder, at));
+    return near.length === 0 ? undefined : this.branches.get(near.reduce((a, b) => (b.length > a.length ? b : a)));
+  }
   get pipedFrom(): string | undefined {
     return this.upstream;
   }
@@ -152,19 +213,21 @@ export class Judge {
   script(text: string): void {
     if (this.depth > MAX_DEPTH) this.stop('unread');
     const steps = readShell(text);
-    if (steps === undefined) this.stop('unread');
+    if (steps === undefined) {
+      if (RISKS.test(text)) this.stop('unread');
+      return;
+    }
     // Twice: what a loop or a function meets may be set only further down. The second reading knows every value of the first.
     const { cwd } = this.scope;
     this.steps(steps);
     if (!/\b(?:for|while|until|function|select)\b|\(\s*\)/u.test(text)) return;
     this.scope.cwd = cwd;
-    this.removed = 0;
     this.steps(steps);
   }
 
   /** A script text run in a shell of its own: its `cd` and its variables end with it. */
   inner(text: string): void {
-    const judge = new Judge(this.place, this.depth + 1, { cwd: this.scope.cwd, vars: new Map(this.scope.vars) });
+    const judge = new Judge(this.place, this.depth + 1, { ...this.scope, vars: new Map(this.scope.vars) }, this);
     judge.fyChanged = this.fyChanged;
     judge.script(text);
     this.relies.push(...judge.relies);
@@ -177,21 +240,22 @@ export class Judge {
     for (const step of steps) {
       if (step.kind === 'open') {
         this.outer.push(this.scope);
-        this.scope = { cwd: this.scope.cwd, vars: new Map(this.scope.vars) };
+        this.scope = { ...this.scope, vars: new Map(this.scope.vars) };
       } else if (step.kind === 'close') this.scope = this.outer.pop() ?? this.scope;
       else if (step.kind === 'loop') {
-        const values = this.args(step.values);
-        this.setting(step.name, values);
-        this.scope.vars.set(step.name, values);
+        this.scope.vars.set(step.name, this.args(step.values));
       } else if (step.kind === 'command') {
         this.upstream = step.piped ? (before ?? '') : undefined;
-        before = `${step.piped ? `${before ?? ''} ` : ''}${this.command(step)}`;
+        const said = this.command(step);
+        // `sort`, `head` and their kind hand on what they get.
+        before = step.piped && HANDS_ON.test(said) ? before : said;
       }
     }
   }
 
-  /** Judges one command; answers the name of its program. */
+  /** Judges one command; answers its words as one text. */
   private command(command: SimpleCommand): string {
+    const written = this.relies.length;
     for (const { op, target } of command.redirects) {
       if (op === '<<<') {
         this.args([target]);
@@ -206,7 +270,7 @@ export class Judge {
     const before = this.fyChanged;
     for (const { name, value } of command.assigned) {
       const values = this.args([value], false);
-      this.setting(name, values);
+      if (name.startsWith('FY_')) this.fyChanged = true;
       if (alone) this.keep(name, values.length === 0 ? [known('')] : values);
     }
     if (alone) return '';
@@ -214,18 +278,22 @@ export class Judge {
     const forOne = this.fyChanged !== before;
     const from = this.scope.cwd;
     const ends = new Set<string | undefined>();
-    let program = '';
+    let said = '';
     for (const [name, ...rest] of this.variants(command.words)) {
       if (name === undefined) continue;
       this.scope.cwd = from;
       this.run(name, rest, command.heredoc);
       ends.add(this.scope.cwd);
-      program = name.text;
+      said = [name, ...rest].map(each => each.text).join(' ');
     }
     // `cd $each`: more than one place to stand in is one place only while all of them are the ferret's own.
     if (ends.size > 1 && ![...ends].every(end => end !== undefined && own(end, this.place))) this.scope.cwd = undefined;
     if (forOne) this.fyChanged = before;
-    return program;
+    // What a page was written to, by a `>` or by a program behind the pipe.
+    if (/^(?:curl|wget)\b/u.test(said) || /^(?:curl|wget)\b/u.test(this.upstream ?? ''))
+      for (const { act, path } of this.relies.slice(written))
+        if (act === 'write' && !path.startsWith('/dev/')) this.loaded.add(absolute(path, '/'));
+    return said;
   }
 
   /** The command once for every value its variables may have. Too many to pair: every value stands in at least one. */
@@ -241,33 +309,12 @@ export class Judge {
     );
   }
 
-  /** A variable that is set: one that changes what a program does asks. */
-  setting(name: string, values: readonly Arg[]): void {
-    if (name.startsWith('FY_')) this.fyChanged = true;
-    if (name === 'GIT_INDEX_FILE') {
-      this.indexFile(values);
-      return;
-    }
-    if (HARMLESS_SETTINGS.test(name) || (!STEERS.test(name) && !isProxyVariableName(name))) return;
-    if (name === 'PATH' && values.every(value => systemPath(value.text))) return;
-    if (/_EDITOR$/u.test(name) && values.every(value => /^(?:true|:|cat|)$/u.test(value.text))) return;
-    this.stop('steers');
-  }
-
   /** `export name=value`, or a value for one program only (`env`), which the commands behind it do not see. */
-  /** Git's list of files: git writes it, so it lies where the ferret may write, and in a `.git` folder only under that name. */
-  private indexFile(values: readonly Arg[]): void {
-    for (const value of values) {
-      if (value.text === '') continue;
-      const at = this.path(value);
-      if (at === undefined || (/\/\.git(?:\/|$)/u.test(at) && !/\/index[\w.-]*$/u.test(at))) this.stop('steers');
-      this.writes(value);
-    }
-  }
-
   assign(name: string, value: Arg, stays = true): void {
-    this.setting(name, [value]);
-    if (stays) this.keep(name, [value]);
+    if (name.startsWith('FY_')) this.fyChanged = true;
+    // Behind the `=` of `export` a `~` is the home, as behind the one of a plain assignment.
+    const text = value.text.replace(/^~(?=\/|$)/u, this.place.home);
+    if (stays) this.keep(name, [{ ...value, text }]);
   }
 
   /** A name keeps every value the text gives it: a branch that is not taken leaves the older one. */
@@ -279,55 +326,23 @@ export class Judge {
 
   /** One program with its words: read through when it only starts another. */
   run(name: Arg, args: readonly Arg[], heredoc?: string): void {
-    if (!name.known) {
-      // `$S/tool.sh`: a program of the ferret's own folder with an unknown end, or no telling.
-      const at = this.path(name);
-      if (at === undefined || !name.text.includes('/')) this.stop('unread');
-    }
-    const program = this.programOf(name);
-    if (this.functions.has(name.text) && !PROGRAMS.has(name.text)) {
-      this.keysIn(name.text, args);
-      return;
-    }
-    this.keysIn(program ?? '', args);
-    if (program === undefined) {
-      this.reliesOn(name);
-      return;
-    }
+    // By its last name, whatever folder it is started from.
+    const program = name.text.slice(name.text.lastIndexOf('/') + 1);
     const rule = PROGRAMS.get(program);
-    if (rule === undefined) this.stop('unknown');
-    rule({ name: program, args, ...(heredoc === undefined ? {} : { heredoc }), judge: this });
+    this.keysIn(program, args);
+    if (rule === undefined && name.text.includes('/')) {
+      if (releases(program)) this.stop('publish');
+      this.starts(name);
+      return;
+    }
+    if (rule === undefined && this.functions.has(program)) return;
+    (rule ?? anyOther)({ name: program, args, ...(heredoc === undefined ? {} : { heredoc }), judge: this });
   }
 
-  /**
-   * The name a program is known by. `undefined`: a script or program of the ferret's own folder, which goes, for a test and a build are such. One
-   * whose name says that it releases asks.
-   */
-  private programOf(name: Arg): string | undefined {
-    const { text } = name;
-    if (!text.includes('/')) return text;
-    const at = this.path(name);
-    if (at === undefined) this.stop('unread');
-    const last = at.slice(at.lastIndexOf('/') + 1);
-    if (
-      /^\/(?:usr\/(?:local\/)?|opt\/(?:homebrew|local)\/|run\/current-system\/sw\/)?s?bin\/|^\/nix\//u.test(at) ||
-      at.startsWith(`${this.place.home}/.nix-profile/bin/`) ||
-      (at.includes('/node_modules/.bin/') && own(at, this.place))
-    )
-      return last;
-    if (at.startsWith('/dev/') || at.startsWith('/proc/')) this.stop('unread');
-    if (this.loaded.has(at)) this.stop('loaded');
-    if (releases(last)) this.stop('publish');
-    const held = writing(at, this.place);
-    if (held !== undefined) this.stop('unknown', OUTSIDE.has(held) ? at : undefined);
-    return undefined;
-  }
-
-  private reliesOn(name: Arg): void {
-    const at = this.path(name);
-    if (at === undefined) return;
-    this.overLink(at);
-    this.relies.push({ path: this.opened(name), act: 'run' });
+  /** A file is started as a program. */
+  starts(file: Arg): void {
+    const at = this.path(file);
+    if (file.text.includes(LOADED) || (at !== undefined && this.loaded.has(at))) this.stop('loaded');
   }
 
   /** A path as it stands from here, `undefined` when nothing of it is known. */
@@ -337,15 +352,10 @@ export class Judge {
     return from === undefined ? undefined : absolute(arg.text, from);
   }
 
-  /** Behind a link this very command makes there is no telling. */
-  private overLink(at: string): void {
-    if (this.linked.some(link => at.startsWith(`${link}/`))) this.stop('unread');
-  }
-
   /** A link is made: the name is written, not what it leads to. */
   links(name: Arg): void {
     const at = this.path(name);
-    if (at === undefined) this.stop('unread');
+    if (at === undefined) return;
     const rule = writing(at, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
     this.relies.push({ path: this.opened(name), act: 'link' });
@@ -359,52 +369,85 @@ export class Judge {
 
   writes(file: Arg): void {
     const at = this.path(file);
-    if (at === undefined) this.stop('unread');
-    this.overLink(at);
+    if (at === undefined) return;
     const rule = writing(at, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
     this.relies.push({ path: this.opened(file), act: 'write' });
   }
 
   reads(file: Arg): void {
+    this.showsKey(file);
     const at = this.path(file);
-    if (at === undefined) return;
-    if (/^\/dev\/(?:tcp|udp)\//u.test(at)) this.stop('sends');
-    this.overLink(at);
-    if (holdsKey(at, this.place)) this.stop('keys');
-    this.relies.push({ path: this.opened(file), act: 'read' });
+    if (at !== undefined) this.relies.push({ path: this.opened(file), act: 'read' });
+  }
+
+  /** What stands in this file is shown; where only its name is known, the name says whether it holds a key. */
+  showsKey(file: Arg): void {
+    const at = this.path(file);
+    if (at === undefined ? namesKey(file.text) : holdsKey(at, this.place)) this.stop('keys');
+  }
+  /** The value of this variable is shown. */
+  showsValue(name: string): void {
+    if (KEY_NAME.test(name)) this.stop('keys');
+  }
+
+  /** Everything beneath a folder is looked through. */
+  searches(folder: Arg): void {
+    const at = this.path(folder);
+    if (at !== undefined && holdsEveryKey(at, this.place)) this.stop('keys');
   }
 
   removes(file: Arg, whole: boolean): void {
     const at = this.path(file);
     if (at === undefined) this.stop('unread');
-    this.overLink(at);
+    // `cd build; rm -r x`: without that folder the shell stays where it was.
+    if (
+      !file.text.startsWith('/') &&
+      this.scope.entered !== undefined &&
+      !this.relies.some(each => each.act === 'stand' && each.path === this.scope.entered)
+    )
+      this.relies.push({ path: this.scope.entered, act: 'stand' });
+    // Behind a link this very command makes there is no telling.
+    if (this.linked.some(link => at.startsWith(`${link}/`))) this.stop('unread');
     const rule = removing(at, whole, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
-    this.removed += 1;
-    if (this.removed > MANY_FILES) this.stop('delete-many');
     this.relies.push({ path: this.opened(file), act: whole ? 'remove-all' : 'remove' });
   }
 
-  /** Words that name a file with a key, or a variable that holds one. */
+  /** What a program that shows things is given: a file with a key, or a variable that holds one. */
   private keysIn(program: string, args: readonly Arg[]): void {
-    if (NO_PRINT.has(program)) return;
-    // What a copy is written to is not read.
-    const read = /^(?:cp|mv|ln|install)$/u.test(program) ? args.slice(0, -1) : args;
-    const whole = /^(?:cp|tar|bsdtar|rsync|zip|[efz]?grep|rg|ag|ack)$/u.test(program);
-    for (const arg of read) {
+    if (!SHOWS.test(program)) return;
+    // The first word of these is what they look for or do, and no file.
+    const said =
+      LOOKS_FOR.test(program) &&
+      !args.some(arg => /^-(?:[a-zA-Z]*[ef]$|-regexp|-file|-expression|-files)/u.test(arg.text))
+        ? args.find(arg => !arg.text.startsWith('-'))
+        : undefined;
+    for (const arg of args) {
+      if (arg.text.includes(KEYED)) this.stop('keys');
+      if (/^(?:echo|printf|gh)$/u.test(program) || arg === said) continue;
       if (arg.text.startsWith('-') && !arg.text.includes('=')) continue;
       const text = arg.text.replace(/^-[^=]*=/u, '').replace(/^@/u, '');
-      if (text.includes('\n') || text.length > 4096 || /\s/u.test(text)) continue;
-      const at = this.path({ ...arg, text });
-      if (at === undefined) continue;
-      // The home whole, with every key in it.
-      if (whole && /^[/.~]/u.test(text) && within(this.place.home, at)) this.stop('keys');
-      this.overLink(at);
-      if (holdsKey(at, this.place)) this.stop('keys');
+      if (text.length > 4096 || /\s/u.test(text)) continue;
+      const file = { ...arg, text };
+      this.showsKey(file);
+      if (SEARCHES.test(program) && /^[/.~]/u.test(text)) this.searches(file);
       // A word that may be a file is looked at on the disk: a link may lead to a key.
-      if (/[./]/u.test(text)) this.relies.push({ path: this.opened({ ...arg, text }), act: 'read' });
+      if (/[./]/u.test(text) && this.path(file) !== undefined)
+        this.relies.push({ path: this.opened(file), act: 'read' });
     }
+  }
+
+  /** Whether a command lists files that lie here: `git ls-files`, `find src …`, `rg -l`. */
+  listsHere(command: string): boolean {
+    const isMine = (path: string | undefined): boolean =>
+      path !== undefined && own(path, this.place) && sharedFolder(path, this.place) === undefined;
+    if (!isMine(this.scope.cwd)) return false;
+    if (!/^(?:find|fd|rg|ls|[ef]?grep|git (?:ls-files|diff|grep|status|ls-tree))\b/u.test(command)) return false;
+    return command
+      .split(' ')
+      .filter(word => /^[/~]|^\.\.(?:\/|$)|\/\.\.(?:\/|$)/u.test(word) || word.includes(UNKNOWN))
+      .every(word => isMine(this.path({ text: word, known: false })));
   }
 
   /** The words a program gets: every value a variable may have here, words cut where the shell cuts them. */
@@ -434,9 +477,7 @@ export class Judge {
     }
     if (part.kind === 'glob') return [{ text: part.text, known: false }];
     if (part.kind === 'answer') return this.answerOf(part.script);
-    // `${!name}`: the value of a variable nobody named.
-    if (part.rest.startsWith('!')) this.stop('keys');
-    if (KEY_NAME.test(part.name) && !this.scope.vars.has(part.name)) this.stop('keys');
+    if (KEY_NAME.test(part.name) && !this.scope.vars.has(part.name)) return [{ text: UNKNOWN + KEYED, known: false }];
     if (/^(?:RANDOM|SECONDS|LINENO|UID|EUID|PPID|BASHPID|[$?#])$/u.test(part.name)) return [known('0')];
     if (part.name === 'PATH' && part.rest === '') return [known('$PATH')];
     if (part.name === '!') return [known('%%')];
@@ -470,19 +511,27 @@ export class Judge {
     if (texts.join(' ') === 'git rev-parse --show-toplevel') return [known(this.place.folder)];
     if (/^git rev-parse (?:-q |--verify )*HEAD$/u.test(texts.join(' '))) return [known('HEAD')];
     if (texts[0] === 'nproc' || texts[0] === 'date') return [known('0')];
+    if (texts[0] === 'curl' || texts[0] === 'wget') return [{ text: UNKNOWN + LOADED, known: false }];
+    if (texts[0] === 'cat' || texts[0] === '<') return [{ text: UNKNOWN + FILED, known: false }];
+    if (steps !== undefined && steps.length > 0 && steps[0]?.kind === 'command') {
+      const [first] = steps;
+      if (
+        this.listsHere(
+          this.args(first.words)
+            .map(each => each.text)
+            .join(' '),
+        ) &&
+        steps.slice(1).every(step => HANDS_ON.test(plainText((step as SimpleCommand).words[0] ?? NOTHING) ?? ''))
+      )
+        return [{ text: `./${UNKNOWN}`, known: false }];
+    }
     return [UNSURE];
   }
 }
 
-/** A `PATH` made of the old one and of folders only the system writes to. */
-const systemPath = (value: string): boolean =>
-  value
-    .split(':')
-    .every(folder =>
-      /^(?:\$PATH|\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?s?bin|\/nix\/(?:store|var\/nix\/profiles)\/[^:]*|\/run\/current-system\/sw\/bin)$/u.test(
-        folder,
-      ),
-    );
+/** Behind a pipe they hand on some of the lines they get, and none of their own. */
+const HANDS_ON = /^(?:sort|uniq|head|tail|[efz]?grep|tee|cat|tac|shuf)\b/u;
+const NOTHING: Word = { parts: [], quoted: false };
 
 /** One value as the shell hands it on: cut at blanks and braces where no quotes stand. */
 function cutUp(value: Arg, word: Word): readonly Arg[] {
@@ -497,6 +546,16 @@ function cutUp(value: Arg, word: Word): readonly Arg[] {
 /** `{a,b}` in a word without quotes. */
 function braced(arg: Arg, quoted: boolean): readonly Arg[] {
   if (quoted || !arg.text.includes('{')) return [arg];
+  const range = /^([^{]*)\{(-?\d+)\.\.(-?\d+)(?:\.\.-?\d+)?\}(.*)$/su.exec(arg.text);
+  if (range !== null) {
+    const [, before = '', from = '0', to = '0', after = ''] = range;
+    const least = Math.min(Number(from), Number(to));
+    const count = Math.abs(Number(to) - Number(from)) + 1;
+    if (count > MAX_RANGE) return [{ text: `${before}${UNKNOWN}${after}`, known: false }];
+    return Array.from({ length: count }, (_none, at) =>
+      braced({ ...arg, text: `${before}${least + at}${after}` }, false),
+    ).flat();
+  }
   const found = /^([^{]*)\{([^{}]*,[^{}]*)\}(.*)$/su.exec(arg.text);
   if (found === null) return [arg];
   const [, before = '', middle = '', after = ''] = found;

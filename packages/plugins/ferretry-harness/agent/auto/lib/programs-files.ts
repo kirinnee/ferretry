@@ -1,24 +1,28 @@
-/** What writes, moves, removes and unpacks files. */
+/** What writes, moves, removes and unpacks files: judged by where they lie. */
 import type { Arg } from './judge.ts';
 import { UNKNOWN } from './places.ts';
-import { joined, leads, long, operands, operandsFrom, short, type Check, valuesOf } from './run.ts';
-import { sedReaches } from './sed-read.ts';
+import { leads, long, operands, operandsFrom, short, type Check, valuesOf } from './run.ts';
 
 export const removes: Check = run => {
   const whole = short(run, 'r') || short(run, 'R') || long(run, '--recursive', '--dir');
   for (const path of operands(run.args)) run.judge.removes(path, whole);
 };
+/** `rimraf x`: everything beneath, always. */
+export const removesWhole: Check = run => {
+  for (const path of operands(run.args)) run.judge.removes(path, true);
+};
 
 export const copies: Check = run => {
   const into = valuesOf(run.args, '-t', '--target-directory');
   const paths = operands(run.args, ['-t', '--target-directory', '-m', '-o', '-g', '-S']);
-  const from = into.length > 0 ? paths : paths.slice(0, -1);
-  if (run.name === 'mv') for (const path of from) run.judge.writes(path);
+  if (run.name === 'mv') for (const path of into.length > 0 ? paths : paths.slice(0, -1)) run.judge.writes(path);
   for (const path of into.length > 0 ? into : paths.slice(-1)) run.judge.writes(path);
 };
 
 export const modes: Check = run => {
-  for (const path of operands(run.args).slice(1)) run.judge.writes(path);
+  // `chmod -w x`: the mode looks like an option.
+  const mode = run.args.some(arg => /^-[rwxXst]+$/u.test(arg.text)) || long(run, '--reference');
+  for (const path of operands(run.args).slice(mode ? 0 : 1)) run.judge.writes(path);
 };
 
 export const links: Check = run => {
@@ -28,47 +32,46 @@ export const links: Check = run => {
   for (const path of valuesOf(run.args, '-t', '--target-directory')) run.judge.writes(path);
 };
 
+/** `sed -i`, `yq -i`: the script is no file; everything behind it is. */
 export const editsInPlace: Check = run => {
   if (!run.args.some(arg => /^-[a-zA-Z]*i|^--in-place/u.test(arg.text))) return;
-  // The script is no file; everything behind it is.
   const given = run.args.some(arg => /^(?:-e|-f|--expression|--file)/u.test(arg.text));
   const paths = operands(run.args, ['-e', '-f', '--expression', '--file']);
   for (const path of given ? paths : paths.slice(1)) if (path.text !== '') run.judge.writes(path);
 };
 
-export const sed: Check = run => {
-  const given = valuesOf(run.args, '-e', '--expression');
-  const fromFile = run.args.some(arg => /^(?:-[nErsuz]*f|--file)/u.test(arg.text));
-  const scripts = given.length > 0 || fromFile ? given : operands(run.args, ['-l', '-e', '-f']).slice(0, 1);
-  for (const script of scripts) if (sedReaches(script.text)) run.judge.stop('inline');
-  editsInPlace(run);
+const HERE: Arg = { text: '.', known: true };
+/** Every file beneath: its name only the running program knows. */
+const under = (root: Arg): Arg => ({ text: `${root.text}/${UNKNOWN}`, known: false });
+/** A word with every mark in it taken for what only the running program will put there. */
+const standsFor = (arg: Arg, mark: RegExp | string, by = UNKNOWN): Arg => {
+  const text = arg.text.replaceAll(mark, by);
+  return text === arg.text ? arg : { text, known: false };
 };
 
 export const find: Check = run => {
-  const roots: Arg[] = [];
-  for (const arg of run.args) {
-    if (/^[-(!]/u.test(arg.text)) break;
-    roots.push(arg);
-  }
-  const under = (roots.length === 0 ? [{ text: '.', known: true }] : roots).map(root => ({
-    text: `${root.text}/${UNKNOWN}`,
-    known: false,
-  }));
-  run.args.forEach((arg, at) => {
-    if (arg.text === '-delete') for (const path of under) run.judge.removes(path, false);
-    if (/^-f(?:print|ls|printf|print0)$/u.test(arg.text) && run.args[at + 1] !== undefined)
-      run.judge.writes(run.args[at + 1] as Arg);
+  const from = run.args.findIndex(arg => !/^-[HLPO]/u.test(arg.text));
+  const args = from === -1 ? [] : run.args.slice(from);
+  const end = args.findIndex(arg => /^[-(!]/u.test(arg.text));
+  const named = end === -1 ? args : args.slice(0, end);
+  const roots = named.length === 0 ? [HERE] : named;
+  // Without a word of which files, it is the folder whole.
+  const some = args.some(arg =>
+    /^-(?:i?name|i?path|i?regex|newer|[acm](?:time|min)|size|empty|user|inum)/u.test(arg.text),
+  );
+  const removesAll = !some && args.some(arg => arg.text === '-delete');
+  args.forEach((arg, at) => {
+    if (arg.text === '-delete')
+      for (const root of roots) removesAll ? run.judge.removes(root, true) : run.judge.removes(under(root), false);
+    const next = args[at + 1];
+    if (/^-f(?:print|ls|printf|print0)$/u.test(arg.text) && next !== undefined) run.judge.writes(next);
     if (/^-(?:exec|execdir|ok|okdir)$/u.test(arg.text)) {
-      const end = run.args.findIndex((each, index) => index > at && (each.text === ';' || each.text === '+'));
-      const command = run.args.slice(at + 1, end === -1 ? undefined : end);
-      for (const path of under)
+      const stop = args.findIndex((each, index) => index > at && (each.text === ';' || each.text === '+'));
+      const command = args.slice(at + 1, stop === -1 ? undefined : stop);
+      for (const root of roots)
         leads(
           run,
-          command.map(each =>
-            each.text.includes('{}')
-              ? { text: each.text.replaceAll('{}', path.text), known: each.text !== '{}' && path.known }
-              : each,
-          ),
+          command.map(each => standsFor(each, '{}', under(root).text)),
         );
     }
   });
@@ -76,61 +79,55 @@ export const find: Check = run => {
 
 export const fd: Check = run => {
   const at = run.args.findIndex(arg => /^(?:-x|-X|--exec|--exec-batch)$/u.test(arg.text));
-  if (at !== -1)
-    leads(run, [
-      ...run.args.slice(at + 1).filter(arg => !/^\{[/.]*\}$/u.test(arg.text)),
-      { text: `./${UNKNOWN}`, known: false },
-    ]);
+  if (at === -1) return;
+  const before = run.args.slice(0, at);
+  const taking = ['-e', '--extension', '-t', '--type', '-E', '--exclude', '-d', '--max-depth', '-S', '-g', '-c'];
+  const named = operands(before, taking).slice(1);
+  const command = run.args.slice(at + 1);
+  const marked = command.some(arg => /\{[/.]*\}/u.test(arg.text));
+  for (const root of named.length === 0 ? [HERE] : named) {
+    const path = under(root);
+    const words = command.map(arg => standsFor(arg, /\{[/.]*\}/gu, path.text));
+    leads(run, marked ? words : [...words, path]);
+  }
 };
 
 export const xargs: Check = run => {
-  const rest = operandsFrom(run.args, [
-    '-I',
-    '-n',
-    '-P',
-    '-L',
-    '-d',
-    '-a',
-    '-s',
-    '-E',
-    '--max-args',
-    '--max-procs',
-    '--delimiter',
-  ]);
-  if (rest.length > 0)
-    leads(run, [
-      ...rest.map(each => (each.text === '{}' ? { text: UNKNOWN, known: false } : each)),
-      { text: UNKNOWN, known: false },
-    ]);
+  const taking = ['-I', '-n', '-P', '-L', '-d', '-a', '-s', '-E', '--max-args', '--max-procs', '--delimiter'];
+  const rest = operandsFrom(run.args, taking);
+  if (rest.length === 0) return;
+  const options = run.args.slice(0, run.args.length - rest.length);
+  const mark =
+    valuesOf(options, '-I', '--replace')[0]?.text ??
+    (options.some(arg => /^(?:-i|--replace)$/u.test(arg.text)) ? '{}' : undefined);
+  // Names listed from here lie here.
+  const each = run.judge.listsHere(run.judge.pipedFrom ?? '') ? `./${UNKNOWN}` : UNKNOWN;
+  leads(
+    run,
+    mark === undefined || mark === ''
+      ? [...rest, { text: each, known: false }]
+      : rest.map(word => standsFor(word, mark, each)),
+  );
 };
 
 export const cd: Check = run => {
   const to = operands(run.args)[0];
-  if (to === undefined) run.judge.cwd = run.judge.place.home;
-  else run.judge.cwd = to.text === '-' ? undefined : run.judge.path(to);
+  if (to === undefined) run.judge.enter(run.judge.place.home);
+  else run.judge.enter(to.text === '-' ? undefined : run.judge.path(to));
+};
+
+export const patch: Check = run => {
+  const into = valuesOf(run.args, '-d', '--directory', '-o', '--output');
+  for (const path of [...into, ...operands(run.args, ['-i', '-p', '-d', '-o']).slice(0, 1)]) run.judge.writes(path);
 };
 
 export const tar: Check = run => {
   const first = run.args[0]?.text ?? '';
   const mode = run.args.find(arg => /^--(?:extract|get|create|list|append|update)$/u.test(arg.text))?.text ?? first;
-  if (
-    long(
-      run,
-      '--to-command',
-      '--checkpoint-action',
-      '--use-compress-program',
-      '--remove-files',
-      '--info-script',
-      '--new-volume-script',
-      '--rsh-command',
-    ) ||
-    run.args.some(arg => arg.text === '-I')
-  )
-    run.judge.stop('unread');
   const into = valuesOf(run.args, '-C', '--directory');
   if (/x|extract|get/u.test(mode) && !/^--(?:create|list)/u.test(mode)) {
-    if (short(run, 'P') || first.includes('P') || long(run, '--absolute-names')) run.judge.stop('write-outside');
-    for (const path of into.length > 0 ? into : [{ text: '.', known: true }]) run.judge.writes(path);
+    if (short(run, 'P') || /^[a-zA-Z]*P/u.test(first) || long(run, '--absolute-names')) run.judge.stop('write-outside');
+    for (const path of into.length > 0 ? into : [HERE]) run.judge.writes(path);
   } else if (/c|create|r|append/u.test(mode) && !/t|list/u.test(mode)) {
     const at = run.args.findIndex(arg => /^-?[a-zA-Z]*f$|^--file$/u.test(arg.text));
     const out = run.args[at + 1];
@@ -141,41 +138,20 @@ export const tar: Check = run => {
 export const unzip: Check = run => {
   if (short(run, 'l') || short(run, 't') || short(run, 'p')) return;
   const into = valuesOf(run.args, '-d');
-  for (const path of into.length > 0 ? into : [{ text: '.', known: true }]) run.judge.writes(path);
+  for (const path of into.length > 0 ? into : [HERE]) run.judge.writes(path);
 };
 
 export const rsync: Check = run => {
-  const paths = operands(run.args, [
-    '-e',
-    '--rsh',
-    '--exclude',
-    '--include',
-    '--exclude-from',
-    '--files-from',
-    '-f',
-    '--filter',
-  ]);
-  if (paths.some(path => /^[^/]*:/u.test(path.text)) || long(run, '--rsh') || run.args.some(arg => arg.text === '-e'))
-    run.judge.stop('sends');
-  if (run.args.some(arg => arg.text.startsWith('--delete') || arg.text === '--remove-source-files'))
-    run.judge.stop('delete-many');
+  const taking = ['-e', '--rsh', '--exclude', '--include', '--exclude-from', '--files-from', '-f', '--filter'];
+  const paths = operands(run.args, taking);
+  if (paths.some(path => /^[^/]*:/u.test(path.text))) run.judge.stop('sends');
   const to = paths.at(-1);
   if (paths.length > 1 && to !== undefined) run.judge.writes(to);
 };
 
 export const dd: Check = run => {
-  for (const arg of run.args) if (arg.text.startsWith('of=')) run.judge.writes({ ...arg, text: arg.text.slice(3) });
-};
-
-export const sqlite: Check = run => {
-  const base = operands(run.args, ['-cmd', '-separator', '-init'])[0];
-  const said = `${joined(run.args)} ${run.heredoc ?? ''}`;
-  if (/\.(?:shell|system|load|output|once|open)\b|\bwritefile\b/iu.test(said)) run.judge.stop('inline');
-  if (base === undefined) return;
-  if (
-    long(run, '-readonly') ||
-    !/\b(?:insert|update|delete|drop|alter|create|replace|vacuum|attach|pragma)\b/iu.test(said)
-  )
-    return run.judge.reads(base);
-  run.judge.writes(base);
+  for (const arg of run.args) {
+    if (arg.text.startsWith('of=')) run.judge.writes({ ...arg, text: arg.text.slice(3) });
+    if (arg.text.startsWith('if=')) run.judge.reads({ ...arg, text: arg.text.slice(3) });
+  }
 };

@@ -18,16 +18,18 @@ export const asks =
   ({ judge }) =>
     judge.stop(rule);
 
-export const texts = (run: Run): readonly string[] => run.args.map(arg => arg.text);
-
 export const isFlag = (arg: Arg): boolean => arg.text.startsWith('-') && arg.text !== '-';
 
 /** `-rf` holds `r`; a long option never does. */
 export const short = (run: Run, letter: string): boolean =>
   run.args.some(arg => /^-[A-Za-z0-9]+$/u.test(arg.text) && arg.text.includes(letter));
 
+/** A long option, also shortened as git and the GNU programs take it (`--har` for `--hard`). */
 export const long = (run: Run, ...names: readonly string[]): boolean =>
-  run.args.some(arg => names.some(name => arg.text === name || arg.text.startsWith(`${name}=`)));
+  run.args.some(arg => {
+    const said = arg.text.split('=')[0] as string;
+    return names.some(name => said === name || (said.length > 4 && said.startsWith('--') && name.startsWith(said)));
+  });
 
 /** The words that are no option, past the options that take the next word (`taking`). */
 export function operands(args: readonly Arg[], taking: readonly string[] = []): readonly Arg[] {
@@ -109,21 +111,31 @@ export const starter =
     leads(run, run.args.slice(at + fixed));
   };
 
-/** A program with verbs: the listed ones go, every other asks by `rule`. */
+/** Whether the line only asks for help: its one option is that, and nothing stands behind it. */
+export const onlyHelp = (run: Run): boolean =>
+  /^(?:--help|--version|-h|-V)$/u.test(run.args.at(-1)?.text ?? '') && run.args.filter(isFlag).length === 1;
+
+/** A program with verbs that asks by `rule`: only the listed ones go (`also`: judged by a check of their own). */
 export const verbs =
-  (reads: string, rule: Rule, taking: readonly string[] = [], more: Readonly<Record<string, Check>> = {}): Check =>
+  (reads: string, rule: Rule, taking: readonly string[] = [], also: Readonly<Record<string, Check>> = {}): Check =>
   run => {
     const words = operands(run.args, taking);
     const verb = words[0]?.text;
-    if (
-      verb === undefined ||
-      long(run, '--help', '--version') ||
-      run.args.some(arg => arg.text === '-h' || arg.text === '-V')
-    )
-      return;
-    const own = more[verb];
+    if (verb === undefined || onlyHelp(run)) return;
+    const own = also[verb];
     if (own !== undefined) return own({ ...run, args: run.args.slice(run.args.indexOf(words[0] as Arg) + 1) });
     if (!new RegExp(`^(?:${reads})$`, 'u').test(verb)) run.judge.stop(rule);
+  };
+
+/** The other way round: only the listed verbs ask, each by its rule or its check. */
+export const but =
+  (listed: Readonly<Record<string, Rule | Check>>, taking: readonly string[] = []): Check =>
+  run => {
+    const words = operands(run.args, taking);
+    const verb = words[0];
+    const found = verb === undefined || onlyHelp(run) ? undefined : listed[verb.text];
+    if (typeof found === 'string') return run.judge.stop(found);
+    found?.({ ...run, args: run.args.slice(run.args.indexOf(verb as Arg) + 1) });
   };
 
 export const writesAll: Check = run => {
@@ -131,14 +143,18 @@ export const writesAll: Check = run => {
     run.judge.writes(path);
 };
 
-export const outputs =
-  (...flags: readonly string[]): Check =>
-  run => {
-    for (const path of valuesOf(run.args, ...flags)) if (path.text !== '-') run.judge.writes(path);
-  };
+/** Where a program is told to put what it makes. */
+export const outputs: Check = run => {
+  for (const path of valuesOf(run.args, '-o', '--output', '--out', '--outfile', '--outdir', '--out-dir'))
+    if (/^~|\//u.test(path.text)) run.judge.writes(path);
+};
 
+const NO_RELEASE = /check|test|dry|verif|valid|lint|note|plan|status|preview|list|view/iu;
 /** A script or task whose name says that it releases. */
-export const releases = (name: string): boolean =>
-  /(?:^|[^a-z])(?:deploy|release|publish|ship|rollout|promote)(?:$|[^a-z])/iu.test(
-    name.replace(/([a-z])([A-Z])/gu, '$1-$2'),
-  );
+export const releases = (name: string): boolean => {
+  const last = name.slice(name.lastIndexOf('/') + 1).replace(/([a-z])([A-Z])/gu, '$1-$2');
+  return /(?:^|[^a-z])(?:deploy|release|publish|rollout|promote)(?:$|[^a-z])/iu.test(last) && !NO_RELEASE.test(last);
+};
+/** One whose name says that it empties a database (`db:reset`). */
+export const resets = (name: string): boolean =>
+  /(?:^|[^a-z])(?:db|database|migrate)[:_-](?:drop|reset|wipe|fresh)(?:$|[^a-z])/iu.test(name);

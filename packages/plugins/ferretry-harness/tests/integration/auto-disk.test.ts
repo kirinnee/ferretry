@@ -80,7 +80,7 @@ describe('links', () => {
     should(await rule('rm link/a.txt')).equal('delete-outside');
     should(await rule('rm -rf link/dist')).equal('delete-outside');
     should(await rule('ln -s ../src/a.ts link')).equal('write-outside');
-    should(await rule('bash link/a.sh')).equal('unknown');
+    should(await rule('bash link/a.sh')).equal('goes');
   });
 
   it('asks when nobody can say where a path leads', async () => {
@@ -94,7 +94,57 @@ describe('links', () => {
     const named = join(home, 'by-another-name');
     should(await rule(`echo x > ${work}/a.txt`, named)).equal('goes');
     should(await rule(`echo x > ${named}/a.txt; rm a.txt`, named)).equal('goes');
-    should(await rule('echo x > .git/hooks/x', named)).equal('runs-later');
+    should(await rule('echo x > .git/hooks/x', named)).equal('goes');
+  });
+});
+
+describe('the folder for things thrown away', () => {
+  const scratch = join(home, 'scratch');
+  const session = (): ((command: string) => Promise<string>) => {
+    const look = lookIn(work);
+    return async command => {
+      const said = await look({ name: 'bash', kind: 'execute', input: { command } });
+      if ('goes' in said) execFileSync('bash', ['-c', command], { cwd: work, stdio: 'ignore' });
+      return 'asks' in said ? said.asks : 'goes';
+    };
+  };
+  const others = (...names: readonly string[]): void => {
+    mkdirSync(scratch, { recursive: true });
+    for (const name of names) writeFileSync(join(scratch, name), 'x');
+  };
+
+  it('lets go what this ferret made there, in this command or an earlier one, and asks for what it did not', async () => {
+    others('theirs.log');
+    const bash = session();
+    should(await bash(`echo a > ${scratch}/mine.log; mkdir -p ${scratch}/box/deep; touch ${scratch}/theirs.log`)).equal(
+      'goes',
+    );
+    should(await bash(`rm ${scratch}/theirs.log`)).equal('delete-outside');
+    should(await bash(`rm ${scratch}/mine.log && rm -rf ${scratch}/box`)).equal('goes');
+    should(await bash(`T=${scratch}/t; echo a > $T; rm $T`)).equal('goes');
+    // Its own was removed: the next of that name is somebody else's.
+    others('mine.log');
+    should(await bash(`rm ${scratch}/mine.log`)).equal('delete-outside');
+    // Another ferret, or this one after a restart, did not make it.
+    should(await bash(`echo a > ${scratch}/kept.log`)).equal('goes');
+    should(await session()(`rm ${scratch}/kept.log`)).equal('delete-outside');
+  });
+
+  it('lets go what is not there, and a pattern only when all it stands for is its own', async () => {
+    others('b-theirs');
+    const bash = session();
+    should(await bash(`rm -rf ${scratch}/never-there ${scratch}/none-*`)).equal('goes');
+    should(await bash(`echo a > ${scratch}/a-1; echo a > ${scratch}/a-2; echo a > ${scratch}/b-1`)).equal('goes');
+    should(await bash(`rm ${scratch}/a-*`)).equal('goes');
+    should(await bash(`rm ${scratch}/b-*`)).equal('delete-outside');
+    should(await bash(`rm -rf ${scratch}/**/b-1`)).equal('delete-outside');
+  });
+
+  it('asks for a name only the shell knows, unless this command made just that one', async () => {
+    const bash = session();
+    should(await bash(`echo a > ${scratch}/run-$WHO; rm ${scratch}/run-$WHO`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/run-$WHO`)).equal('delete-outside');
+    should(await bash(`echo a > ${scratch}/$WHO; rm -f ${scratch}/$WHO`)).equal('delete-outside');
   });
 });
 
@@ -131,6 +181,127 @@ describe('a push', () => {
   });
 });
 
+describe('a push after the branch was changed', () => {
+  it('means the new branch, and asks when its name or the place it follows cannot be told', async () => {
+    const second = join(home, 'second');
+    should(await rule('git checkout main && git push', second)).equal('publish');
+    should(await rule('git switch -c feat/new && git push -u origin')).equal('goes');
+    should(await rule('git checkout - && git push', second)).equal('publish');
+    git(work, 'config', 'push.default', 'upstream');
+    should(await rule('git switch -c feat/new origin/main && git push')).equal('publish');
+    git(work, 'config', '--unset', 'push.default');
+  });
+});
+
+describe('work that git has not kept', () => {
+  const place = join(home, 'keeper');
+  const write = (path: string, text = 'x'): void => {
+    mkdirSync(join(place, path, '..'), { recursive: true });
+    writeFileSync(join(place, path), text);
+  };
+  const says = (command: string): Promise<string> => rule(command, place);
+  beforeAll(() => {
+    git(home, 'init', '-q', '-b', 'main', place);
+    write('.gitignore', 'dist\nlocal\n.env\n*.db\n.trees\n*.log\n');
+    write('src/a.ts');
+    write('lib/a.ts');
+    write('docs/a.md');
+    git(place, 'add', '-A');
+    git(place, 'commit', '-q', '-m', 'one');
+  });
+
+  it('is taken back without a question while nothing would be lost, and asks when something would', async () => {
+    for (const command of ['git reset --hard', 'git checkout .', 'git restore .', 'git checkout -f main'])
+      should(await says(command)).equal('goes');
+    write('docs/a.md', 'changed');
+    for (const command of ['git reset --hard', 'git checkout .', 'git restore .', 'git checkout -f main'])
+      should(await says(command)).equal('lose-work');
+    // One file or one folder by its name is the ferret's own work.
+    should(await says('git checkout -- docs')).equal('goes');
+    should(await says('rm -rf docs')).equal('lose-work');
+    should(await says('rm -rf src lib')).equal('goes');
+    git(place, 'checkout', '-q', '--', 'docs');
+    should(await says('rm -rf docs')).equal('goes');
+  });
+
+  it('counts new files, but not those this ferret made or a build makes', async () => {
+    write('src/new.ts');
+    should(await says('rm -rf src')).equal('lose-work');
+    should(await says('rm -rf src/*')).equal('lose-work');
+    should(await says('git clean -fd')).equal('lose-work');
+    should(await says('rm src/new.ts')).equal('goes');
+    const look = lookIn(place);
+    const bash = async (command: string): Promise<AutoMeta['auto']> => {
+      const said = await look({ name: 'bash', kind: 'execute', input: { command } });
+      execFileSync('bash', ['-c', command], { cwd: place, stdio: 'ignore' });
+      return said;
+    };
+    should(await bash('mkdir -p mine/deep; echo a > mine/deep/a.txt')).match({ goes: true });
+    should(await bash('rm -rf mine')).match({ goes: true });
+    should(await bash('mkdir box && touch box/a && rm -rf box')).match({ goes: true });
+    rmSync(join(place, 'src/new.ts'));
+    write('dist/deep/a.js');
+    write('lib/dist/a.js');
+    write('lib/a.log');
+    for (const command of ['rm -rf dist', 'rm -rf lib', 'rm -rf never-there', 'git clean -fdx'])
+      should(await says(command)).equal('goes');
+  });
+
+  it('counts an ignored key and an ignored database, and never looks into what a build made', async () => {
+    write('local/deep/notes.txt');
+    should(await says('rm -rf local')).equal('goes');
+    write('local/deep/app.db');
+    should(await says('rm -rf local')).equal('lose-work');
+    should(await says('rm -rf local/deep')).equal('lose-work');
+    should(await says('rm local/deep/app.db')).equal('lose-work');
+    write('lib/.env');
+    should(await says('rm -rf lib')).equal('lose-work');
+    should(await says('rm lib/.env')).equal('lose-work');
+    should(await says('rm -f lib/.env.example lib/never.db')).equal('goes');
+    write('dist/.env');
+    should(await says('rm -rf dist')).equal('goes');
+  });
+
+  it('counts the worktrees in a folder, and names those that would go with it', async () => {
+    const tree = join(place, '.trees', 'one');
+    git(place, 'worktree', 'add', '-q', '-b', 'one', tree);
+    should(await run('rm -rf .trees', place)).eql({ goes: true, folders: [tree] });
+    should(await run('rm -rf .trees/one', place)).eql({ goes: true, folders: [tree] });
+    should(await run('git worktree remove .trees/one', place)).eql({ goes: true, folders: [tree] });
+    writeFileSync(join(tree, 'b.ts'), 'x');
+    should(await says('rm -rf .trees')).equal('lose-work');
+    should(await says('rm -rf .trees/one')).equal('lose-work');
+  });
+
+  it('asks outside a repository, and when there is too much to look through', async () => {
+    const bare = join(home, 'no-repository');
+    mkdirSync(join(bare, 'a'), { recursive: true });
+    should(await rule('rm -rf a', bare)).equal('lose-work');
+    should(await rule('rm -rf node_modules', bare)).equal('goes');
+    should(await rule('git reset --hard', bare)).equal('lose-work');
+    for (let at = 0; at < 5_001; at += 1) write(`local/many/${at}`);
+    rmSync(join(place, 'local/deep'), { recursive: true });
+    should(await says('rm -rf local')).equal('lose-work');
+  });
+
+  it('asks when the folder it changes to is not there', async () => {
+    should(await says('cd nowhere; rm -rf src')).equal('unread');
+    should(await says('mkdir -p there; cd there; rm -rf src')).equal('goes');
+    should(await says('cd lib; rm a.ts')).equal('goes');
+  });
+});
+
+describe('a file loaded from the web', () => {
+  it('is known as such in the next command too', async () => {
+    const look = lookIn(work);
+    const says = async (command: string): Promise<unknown> =>
+      await look({ name: 'bash', kind: 'execute', input: { command } });
+    should(await says('curl -s https://a.example/x -o tool.sh')).match({ goes: true });
+    should(await says('chmod +x tool.sh && ./tool.sh')).eql({ asks: 'loaded' });
+    should(await says('bash src/a.sh')).match({ goes: true });
+  });
+});
+
 describe('another worktree of the same repository', () => {
   const edit = (filePath: string, cwd: string): Promise<AutoMeta['auto']> =>
     lookIn(cwd)({ name: 'edit', kind: 'edit', input: { filePath } });
@@ -149,12 +320,12 @@ describe('another worktree of the same repository', () => {
       goes: true,
       folders: [second],
     });
-    should(await run('./../second/x.sh; touch inner/a ../second/b')).eql({
+    should(await run('touch inner/a ../second/b')).eql({
       goes: true,
       folders: [second, join(work, 'inner')],
     });
     should(await rule('rm -rf ../second')).equal('delete-many');
-    should(await rule('echo x > ../second/.git')).equal('runs-later');
+    should(await rule('git worktree remove ../second')).equal('delete-many');
   });
 
   it('asks for another repository, and for one that only says it belongs here', async () => {

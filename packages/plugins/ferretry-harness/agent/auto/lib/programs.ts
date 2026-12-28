@@ -1,23 +1,23 @@
 /**
- * THE ONE LIST: which programs go, and which of their words ask. A program that is not here asks (`unknown`), so a new one is a line here.
- *
- * Three kinds of line: a program that only reads or computes goes; a program that writes, removes, sends or starts another is judged by its
- * words (`programs-*.ts`); a program whose every use is one of the rules asks at once.
+ * THE ONE LIST: the programs that can reach outside the project, or take away what cannot be got back, each with the check of its words. A program
+ * that is not here goes: builds, tests, scripts and every other local tool are the ferret's own work.
  */
-import type { Arg } from './judge.ts';
 import { UNKNOWN } from './places.ts';
 import {
-  awk,
+  behindDashes,
   bun,
-  cargo,
+  byName,
+  database,
+  everyWord,
   file,
-  fromWeb,
   interpreter,
-  loadsAndRuns,
   packages,
   perl,
+  python,
   shell,
+  statements,
   tasks,
+  withNames,
 } from './programs-code.ts';
 import {
   cd,
@@ -28,41 +28,43 @@ import {
   find,
   links,
   modes,
+  patch,
   removes,
+  removesWhole,
   rsync,
-  sed,
-  sqlite,
   tar,
   unzip,
   xargs,
 } from './programs-files.ts';
 import { gh, git } from './programs-git.ts';
-import { asksName, curl, wget } from './programs-web.ts';
+import { curl, wget } from './programs-web.ts';
 import {
   asks,
+  but,
   goes,
   isFlag,
   joined,
   leads,
   long,
+  onlyHelp,
   operands,
   operandsFrom,
   outputs,
   short,
   starter,
-  texts,
   type Check,
+  type Run,
   valuesOf,
   verbs,
   writesAll,
 } from './run.ts';
 
+const SETS = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/su;
+
 const env: Check = run => {
   let at = 0;
   for (; at < run.args.length; at += 1) {
-    const arg = run.args[at] as Arg;
-    if (arg.text === '-S' || arg.text.startsWith('--split-string')) run.judge.stop('unread');
-    if (arg.text === '-C' || arg.text.startsWith('--chdir')) run.judge.stop('unread');
+    const arg = run.args[at] as (typeof run.args)[number];
     if (/^(?:-i|-|--ignore-environment|-u.+|--unset=.*)$/u.test(arg.text)) run.judge.fyChanged = true;
     if (arg.text === '-u' || arg.text === '--unset') {
       if (run.args[at + 1]?.text.startsWith('FY_') !== false) run.judge.fyChanged = true;
@@ -70,7 +72,7 @@ const env: Check = run => {
       continue;
     }
     if (isFlag(arg) || arg.text === '-') continue;
-    const set = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/su.exec(arg.text);
+    const set = SETS.exec(arg.text);
     if (set === null) break;
     run.judge.assign(set[1] as string, { ...arg, text: set[2] as string }, false);
   }
@@ -79,10 +81,11 @@ const env: Check = run => {
   leads(run, run.args.slice(at));
 };
 
+/** `export`, `declare`: names and values; without any it prints them all. */
 const sets: Check = run => {
   if (run.name !== 'local' && operands(run.args).length === 0 && !short(run, 'f')) run.judge.stop('keys');
   for (const arg of run.args) {
-    const set = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/su.exec(arg.text);
+    const set = SETS.exec(arg.text);
     if (set !== null) run.judge.assign(set[1] as string, { ...arg, text: set[2] as string });
   }
 };
@@ -104,124 +107,117 @@ const dockerRun: Check = run => {
   for (const mount of valuesOf(run.args, '-v', '--volume', '--mount')) {
     const from = /(?:^|,)(?:source|src)=([^,]+)/u.exec(mount.text)?.[1] ?? mount.text.split(':')[0] ?? '';
     if (/docker\.sock/u.test(mount.text)) run.judge.stop('system');
-    if (/[/~.]/u.test(from[0] ?? '') || from.startsWith(UNKNOWN)) run.judge.writes({ ...mount, text: from });
+    const readOnly = /(?::|,)(?:ro|readonly)(?:$|,)/u.test(mount.text);
+    if (/[/~.]/u.test(from[0] ?? ''))
+      (readOnly ? run.judge.reads : run.judge.writes).call(run.judge, { ...mount, text: from });
   }
-  if (
-    long(run, '--privileged', '--pid', '--net=host', '--cap-add', '--device', '--security-opt', '--userns') ||
-    run.args.some(arg => arg.text === '--network=host')
-  )
-    run.judge.stop('system');
+  if (long(run, '--privileged') || run.args.some(arg => /^--pid=host$/u.test(arg.text))) run.judge.stop('system');
 };
-
-/** A picture is built here; `--push` and an output elsewhere are more than that. */
+/** A picture is built here; `--push` and an output to a registry are more than that. */
 const dockerBuild: Check = run => {
-  if (long(run, '--push')) run.judge.stop('publish');
-  for (const out of valuesOf(run.args, '-o', '--output')) {
-    if (/type=registry|push=true/u.test(out.text)) run.judge.stop('publish');
-    const to = /(?:^|,)dest=([^,]+)/u.exec(out.text)?.[1] ?? (out.text.includes('=') ? undefined : out.text);
-    if (to !== undefined && to !== '-') run.judge.writes({ ...out, text: to });
-  }
+  if (
+    long(run, '--push') ||
+    valuesOf(run.args, '-o', '--output').some(out => /type=registry|push=true/u.test(out.text))
+  )
+    run.judge.stop('publish');
 };
-const DOCKER_READS =
-  'ps|images|logs|inspect|version|info|build|buildx|stats|top|port|events|diff|history|search|pull|tag|start|create|wait|manifest';
-
-const compose: Check = verbs(
-  'ps|logs|build|config|up|start|run|exec|pull|images|top|port|events|version|ls|create|wait',
-  'ends',
-  ['-f', '--file', '-p', '--project-name', '--env-file', '--profile'],
+/** The disks of containers hold what no build makes again. */
+const emptiesDisks: Check = run => {
+  if (short(run, 'v') || long(run, '--volumes')) run.judge.stop('empties');
+};
+const compose: Check = but({ down: emptiesDisks, rm: emptiesDisks, push: 'publish' }, [
+  '-f',
+  '--file',
+  '-p',
+  '--project-name',
+  '--env-file',
+  '--profile',
+]);
+const docker: Check = but(
+  {
+    run: dockerRun,
+    create: dockerRun,
+    build: dockerBuild,
+    buildx: but({ build: dockerBuild, bake: dockerBuild }),
+    container: but({ run: dockerRun, create: dockerRun, rm: 'ends', stop: 'ends', kill: 'ends', prune: 'ends' }),
+    compose,
+    push: 'publish',
+    login: 'keys',
+    rm: 'ends',
+    stop: 'ends',
+    kill: 'ends',
+    volume: but({ rm: 'empties', remove: 'empties', prune: 'empties' }),
+    system: but({ prune: 'empties' }),
+    swarm: 'system',
+  },
+  ['-H', '--context', '--config', '-l'],
 );
 
-const docker: Check = verbs(DOCKER_READS, 'ends', ['-H', '--context', '--config', '-l'], {
-  run: dockerRun,
-  build: dockerBuild,
-  exec: goes,
-  compose,
-  push: asks('publish'),
-  login: asks('keys'),
-  logout: asks('keys'),
-  save: writesAll,
-  image: verbs('ls|list|inspect|history|build|pull|tag', 'delete-many'),
-  container: verbs('ls|list|inspect|logs|top|stats|port|diff|wait|start|create', 'ends'),
-  volume: verbs('ls|list|inspect|create', 'delete-many'),
-  network: verbs('ls|list|inspect|create|connect', 'system'),
-  context: verbs('ls|list|show|inspect', 'system'),
-  system: verbs('df|info|events', 'delete-many'),
-  buildx: verbs('ls|inspect|bake|du|version', 'system', [], { build: dockerBuild }),
-});
+const CLOUD_READS =
+  /^(?:describe|list|ls|get|show|help|version|head|search|batch-get|lookup|explain|validate|diff|logs?|tail|read|top|status|whoami|completion|filter|history|tree|view|cluster-info|api-resources|api-versions|wait|manifests|can-i|current-context|info|preview|plan)(?:-|$)/u;
+const CLOUD_KEYS = /secret|password|token|credential|access-key|decrypt|kubeconfig/iu;
 
-const cloudRead =
-  /^(?:describe|list|ls|get|show|help|version|head|search|batch-get|lookup|explain|validate|diff|logs|top|status|whoami|completion)(?:-|$)/u;
-
-const cloudKeys = /secret|password|token|credential|access-key|decrypt|kubeconfig/iu;
-
-/** A cloud's own program: only its reading verbs go, and none that names a key. */
+/**
+ * The program of a cloud or a cluster: its looking verbs go, a word it is not known by asks, and so does one that names a key. `verb`: where the
+ * verb stands; `'any'`: behind the first word, at a place that varies. `also`: verbs with one of their own behind them.
+ */
 const cloud =
-  (depth: number, taking: readonly string[] = []): Check =>
+  (verb: number | 'any', taking: readonly string[] = [], also: Readonly<Record<string, RegExp>> = {}): Check =>
   run => {
-    const words = operands(run.args, taking).map(arg => arg.text);
-    if (words.length === 0 || long(run, '--help', '--version')) return;
-    if (cloudKeys.test(joined(run.args))) run.judge.stop('keys');
-    if (!words.slice(0, depth).some(word => cloudRead.test(word))) run.judge.stop('cloud');
+    const rest = operandsFrom(run.args, taking);
+    const end = rest.findIndex(isFlag);
+    const words = (end === -1 ? rest : rest.slice(0, end)).map(arg => arg.text);
+    const [first] = words;
+    if (onlyHelp(run) || first === undefined || first === 'help' || first === 'version') return;
+    if (words.some(word => CLOUD_KEYS.test(word))) run.judge.stop('keys');
+    const own = also[first];
+    const looks =
+      own !== undefined
+        ? own.test(words[1] ?? '')
+        : verb === 'any'
+          ? CLOUD_READS.test((words.length > 1 ? words.slice(1) : words).find(word => ANY_VERB.test(word)) ?? '')
+          : CLOUD_READS.test(words[verb] ?? '');
+    if (!looks) run.judge.stop('cloud');
   };
+/** The first word that is a verb of any kind says what the whole does (`compute instances delete list-me`). */
+const ANY_VERB = new RegExp(
+  `${CLOUD_READS.source}|^(?:delete|remove|create|update|set|unset|stop|start|deploy|run|call|add|patch|reset|resize|restart|enable|disable|ssh|scp|cp|mv|rm|sync|import|restore|submit|cancel|apply|move|attach|detach|activate|rollback|scale|invoke|publish)(?:-|$)`,
+  'u',
+);
 
-const terraform: Check = verbs('plan|validate|fmt|show|init|version|providers|graph|output|get|test', 'cloud', [], {
-  state: verbs('list|show|pull', 'cloud'),
-  workspace: verbs('list|show', 'cloud'),
+const kubectl = cloud(0, ['-n', '--namespace', '--context', '--cluster', '--kubeconfig', '-l', '-o'], {
+  config: /^(?:view|get-.*|current-context)$/u,
+  rollout: /^(?:status|history)$/u,
+  auth: /^(?:can-i|whoami)$/u,
+  'port-forward': /./u,
+  kustomize: /./u,
+});
+const terraform: Check = verbs('validate|fmt|show|init|version|providers|graph|get|test|plan', 'cloud', [], {
+  // Plainly it hides what is marked as a secret; these two print it.
+  output: run => {
+    if (long(run, '-raw', '-json')) run.judge.stop('keys');
+  },
+  state: verbs('list|show', 'cloud'),
+  workspace: verbs('list|show|select', 'cloud'),
 });
 
 const nix: Check = run => {
-  const words = operands(run.args, [
-    '--option',
-    '--extra-experimental-features',
-    '--experimental-features',
-    '-f',
-    '--file',
-    '--override-input',
-    '-I',
-  ]);
-  const verb = words[0]?.text ?? '';
   const at = run.args.findIndex(arg => /^(?:-c|--command)$/u.test(arg.text));
-  if (['develop', 'shell'].includes(verb)) return at === -1 ? undefined : leads(run, run.args.slice(at + 1));
-  if (verb === 'run') {
-    const what = words[1]?.text ?? '.';
-    if (/^(?:\.|path:\.|nixpkgs#)/u.test(what)) return;
-    run.judge.stop('loaded');
-  }
-  if (
-    /^(?:build|eval|search|fmt|log|path-info|why-depends|hash|show-config|repl|print-dev-env|derivation|help|--version|)$/u.test(
-      verb,
-    )
-  )
-    return;
-  if (verb === 'flake' && !/^(?:init|new)$/u.test(words[1]?.text ?? '')) return;
-  if (
-    verb === 'store' &&
-    /^(?:ls|cat|diff-closures|ping|info|verify|path-info|prefetch-file)$/u.test(words[1]?.text ?? '')
-  )
-    return;
-  if (verb === 'config' && words[1]?.text === 'show') return;
-  if (verb === 'profile' && /^(?:list|history|diff-closures)$/u.test(words[1]?.text ?? '')) return;
-  run.judge.stop('system');
-};
-
-const nixShell: Check = run => {
-  for (const script of valuesOf(run.args, '--run', '--command'))
-    script.known ? run.judge.inner(script.text) : run.judge.stop('unread');
+  if (at !== -1) return leads(run, run.args.slice(at + 1));
+  const [verb, second] = operands(run.args, ['--option', '-f', '--file', '-I']).map(arg => arg.text);
+  if (verb === 'profile' && /^(?:install|add|remove|upgrade|rollback|wipe-history)$/u.test(second ?? ''))
+    run.judge.stop('system');
+  if (verb === 'store' && /^(?:gc|delete)$/u.test(second ?? '')) run.judge.stop('system');
 };
 
 /** `fy` asks its own daemon, which has its own gates. What reads, and what is the ferret's own agenda, tasks, notes and messages, goes. */
 const fy: Check = run => {
-  const words = operands(run.args).map(arg => arg.text);
-  const [area = '', verb = ''] = words;
+  const [area = '', verb = ''] = operands(run.args).map(arg => arg.text);
   if (run.judge.fyChanged) run.judge.stop('steers');
-  if (area === '' || long(run, '--help', '--version')) return;
-  if (
-    /^(?:status|show|list|ls|get|read|view|search|recommend|guide|help|logs?|tail|wait|queue|diff|check|path|history|items|checks?)$/u.test(
-      verb,
-    ) &&
-    area !== 'secret'
-  )
-    return;
+  if (area === '' || onlyHelp(run)) return;
+  const looks =
+    /^(?:status|show|list|ls|get|read|view|search|recommend|guide|help|logs?|tail|wait|queue|diff|check|path|history|items|checks?)$/u;
+  if (looks.test(verb) && area !== 'secret') return;
   if (
     /^(?:help|status|snapshot|events|ps|ls|runtimes|send|wait|queue|recommend|signal|agenda|task|topic|ask|lesson|notify|board|round|search|setting|project|note|transcript|logs|doctor|whoami|new|terminal|browser|show|read|attach-file)$/u.test(
       area,
@@ -231,7 +227,6 @@ const fy: Check = run => {
     if (area === 'terminal' && /^(?:send|type|open|run)$/u.test(verb)) run.judge.stop('unread');
     return;
   }
-  if (area === 'config' && /^(?:guide|check|path|show|get)$/u.test(verb)) return;
   // The daemon itself lets a ferret end only itself and its own helpers.
   if (
     area === 'stop' &&
@@ -241,50 +236,32 @@ const fy: Check = run => {
   run.judge.stop(area === 'secret' || area === 'login' ? 'keys' : area === 'stop' ? 'ends' : 'system');
 };
 
+/** Free mode's way to the tools of MCP servers: they are as free as in strict mode, and what a terminal is told is read as a command. */
 const mcp: Check = run => {
   const [, tool, given] = run.args;
-  if (tool === undefined || given === undefined) return;
-  if (!tool.known) run.judge.stop('unread');
-  if (!/^terminal_(?:send|open)$/u.test(tool.text)) return;
+  if (tool === undefined || given === undefined || !/^terminal_(?:send|open)$/u.test(tool.text)) return;
   const typed = /"(?:text|command)"\s*:\s*("(?:[^"\\\p{Cc}]|\\.)*")/u.exec(given.text)?.[1];
   if (!given.known || typed === undefined) return run.judge.stop('unread');
   run.judge.inner(JSON.parse(typed) as string);
 };
 
 const direnv: Check = run => {
-  const verb = operands(run.args)[0]?.text;
-  if (verb === 'exec')
-    return leads(
-      run,
-      operands(run.args).length > 2 ? run.args.slice(run.args.findIndex(arg => arg.text === 'exec') + 2) : [],
-    );
-  if (verb === 'allow' || verb === 'permit' || verb === 'grant' || verb === 'edit') run.judge.stop('runs-later');
-  if (verb === 'export') return;
+  const at = run.args.findIndex(arg => arg.text === 'exec');
+  if (at !== -1) leads(run, run.args.slice(at + 2));
 };
 
-const evaluates: Check = run => {
-  // `eval "$(direnv export bash)"` and its kind write only names and values the program beside them made.
-  const text = joined(run.args);
-  if (run.args.length === 1 && text === UNKNOWN) run.judge.stop('unread');
-  if (!run.args.every(arg => arg.known)) run.judge.stop('unread');
-  run.judge.script(text);
-};
-
-const trap: Check = run => {
-  const script = operands(run.args)[0];
-  if (script === undefined || script.text === '' || script.text === '-') return;
-  script.known ? run.judge.inner(script.text) : run.judge.stop('unread');
-};
-
-const printsNames: Check = run => {
-  if (operands(run.args).length === 0 || run.args.some(arg => /TOKEN|SECRET|PASS|KEY|CRED|AUTH/iu.test(arg.text)))
-    run.judge.stop('keys');
-};
+/** A word that is a script of its own. */
+const script =
+  (from: (run: Run) => (typeof run.args)[number] | undefined): Check =>
+  run => {
+    const text = from(run);
+    if (text?.known === true && text.text !== '-') run.judge.inner(text.text);
+  };
 
 const watches: Check = run => {
   const rest = operandsFrom(run.args, ['-n', '--interval']);
-  const first = rest[0];
-  if (rest.length === 1 && first !== undefined) first.known ? run.judge.inner(first.text) : run.judge.stop('unread');
+  const [first] = rest;
+  if (rest.length === 1 && first?.known === true) run.judge.inner(first.text);
   else leads(run, rest);
 };
 
@@ -294,51 +271,91 @@ const timeout = starter(['-s', '--signal', '-k', '--kill-after'], 1);
 const lastIsWritten: Check = run => {
   for (const path of operands(run.args.slice(-1))) run.judge.writes(path);
 };
+const secondIsWritten: Check = run => {
+  const to = operands(run.args, ['-f', '-s', '-w', '-l', '-c', '-g', '-o'])[1];
+  if (to !== undefined && to.text !== '-') run.judge.writes(to);
+};
 
-/** Reads, computes, prints: nothing it is told makes it do more. */
-const READS =
-  'ls eza exa ll cat bat head tail less more wc nl tac rev cut paste join comm uniq tr fold fmt column expand unexpand grep egrep fgrep ag ack zgrep zcat gzcat bzcat xzcat jq fx gron diff cmp colordiff delta diffstat stat file du df free uptime date cal pwd echo true false test [ [[ : seq yes sleep wait basename dirname realpath readlink which whereis type command-not-found hash whoami id groups uname hostname arch nproc getconf lscpu lsblk lsof pgrep top htop pstree vmstat iostat md5sum sha1sum sha256sum sha512sum shasum cksum b2sum base64 base32 xxd od hexdump strings tree exit return break continue shift getopts let shopt ulimit umask jobs fg bg disown times history-off ss netstat ip ifconfig dmesg man tldr locale tput stty clear reset sync cloc tokei scc shellcheck shfmt hadolint actionlint yamllint jsonlint taplo ldd nm objdump readelf otool size protoc buf ffprobe identify mediainfo exiftool pandoc-off numfmt bc expr factor shuf csplit-off look aspell hunspell sw_vers mdfind mdls xcrun swift-format dtrace-off tmutil-off getent logname tty lsb_release lspci lsusb sensors nix-instantiate nix-hash statix deadnix nixfmt alejandra treefmt gitleaks trufflehog typos vale lychee hyperfine wrk-off ab-off dot mmdc rustfmt rustc gofmt goimports staticcheck golangci-lint clang-format clang-tidy cppcheck javac java kotlinc scalac ghc runghc-off elixirc erlc zig odin nim crystal'.split(
-    ' ',
-  );
-
-/** Tools of a project: they build, test, check and write in its folder. */
-const BUILDS =
-  'tsc tsgo tsx ts-node eslint oxlint biome prettier dprint vitest jest mocha ava playwright cypress vite rollup esbuild tsup swc webpack parcel next nuxt astro storybook tailwindcss knip turbo nx pytest py.test ruff black mypy pyright flake8 isort pylint coverage tox nox pre-commit gcc g++ clang clang++ cc c++ ld ar ranlib strip cmake ctest ninja meson autoreconf automake autoconf bazel buck2 pants swift swiftc xcodebuild dotnet msbuild stack cabal mix rebar3 dune sbt lein rspec rubocop phpunit phpstan flutter dart hugo jekyll zola mkdocs sphinx-build rimraf-off wasm-pack trunk maturin kubeconform helmfile-off tflint semgrep promtool alembic-off'.split(
-    ' ',
-  );
+const every = (names: string, check: Check): readonly (readonly [string, Check])[] =>
+  names.split(' ').map(name => [name, check] as const);
 
 export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
-  ...READS.map((name): [string, Check] => [name, goes]),
-  ...BUILDS.map((name): [string, Check] => [name, tasks]),
+  // Clouds and clusters.
+  ['kubectl', kubectl],
   [
-    'sort',
-    run => {
-      if (long(run, '--compress-program')) run.judge.stop('unread');
-      outputs('-o', '--output')(run);
-    },
+    'helm',
+    cloud(0, ['-n', '--namespace', '--kube-context'], {
+      template: /./u,
+      lint: /./u,
+      dependency: /./u,
+      repo: /./u,
+      env: /^/u,
+    }),
   ],
+  ['argocd', cloud(1, ['--server', '--grpc-web-root-path'], { login: /^$/u })],
+  ['aws', cloud(1, ['--profile', '--region', '--output', '--query'])],
+  ...every('gcloud az doctl oci', cloud('any', ['--project', '--format', '--subscription'])),
+  ...every('terraform tofu terragrunt', terraform),
+  ['pulumi', verbs('preview|version|about|logs|whoami', 'cloud')],
+  ['wrangler', verbs('dev|types|check|whoami|version|docs|tail', 'cloud')],
+  ...every('netlify vercel', verbs('dev|build|ls|list|inspect|logs|status|whoami', 'cloud')),
+  ...every(
+    'fly flyctl heroku railway supabase firebase stripe sst serverless sls cdk sam eksctl flux nomad consul',
+    cloud('any'),
+  ),
+  ...every('ansible ansible-playbook', verbs('--version', 'cloud')),
+  // Another agent spends a login of its own.
+  ...every('claude codex gemini opencode amp cursor-agent copilot', verbs('--version|list|mcp', 'cloud')),
+  // Databases.
+  ...every('psql mysql mongosh redis-cli sqlite3', statements),
+  ...every('dropdb', asks('empties')),
+  ...every('prisma drizzle-kit knex sequelize typeorm rails artisan', database),
+  // Publishing.
+  ...every('npm pnpm yarn', packages),
+  ['bun', bun],
+  ...every('npx bunx pnpx uvx', byName),
+  ['cargo', but({ publish: 'publish', yank: 'publish', login: 'keys', install: 'system', uninstall: 'system' })],
+  ['gem', but({ push: 'publish', yank: 'publish', install: 'system', uninstall: 'system' })],
+  ...every('poetry uv hatch flit', but({ publish: 'publish', run: starter(['--with', '--python', '--group']) })),
+  ['dotnet', but({ nuget: but({ push: 'publish', delete: 'publish' }) })],
+  ['twine', but({ upload: 'publish' })],
+  ['buf', but({ push: 'publish' })],
+  ['lerna', but({ publish: 'publish', version: 'publish', exec: behindDashes })],
+  ...every('semantic-release goreleaser release-it np changeset', but({ publish: 'publish', release: 'publish' })),
+  ...every('gh-pages fastlane', asks('publish')),
+  ['git', git],
+  ['gh', gh],
+  ['glab', verbs('version|status', 'sends')],
+  ['docker', docker],
+  ['podman', docker],
+  ['docker-compose', compose],
+  // What sends.
+  ['curl', curl],
+  ['wget', wget],
+  ['rsync', rsync],
+  ...every(
+    'ssh scp sftp ftp telnet nc ncat netcat socat mail mailx sendmail mutt swaks rclone s3cmd ngrok cloudflared',
+    asks('sends'),
+  ),
+  // Keys.
+  ...every('security pass op bw gopass sops ssh-add keyctl secret-tool lpass', asks('keys')),
+  ...every('gpg gpg2', run => {
+    if (run.args.some(arg => /^--(?:export-secret|decrypt)/u.test(arg.text)) || short(run, 'd')) run.judge.stop('keys');
+  }),
   [
-    'rg',
+    'printenv',
     run => {
-      if (long(run, '--pre', '--hostname-bin')) run.judge.stop('unread');
+      if (operands(run.args).length === 0) run.judge.stop('keys');
+      for (const name of operands(run.args)) run.judge.showsValue(name.text);
     },
   ],
   [
     'ps',
     run => {
-      if (/^[a-z]*e[a-z]*$/u.test(run.args[0]?.text ?? '')) run.judge.stop('keys');
-    },
-  ],
-  [
-    'fuser',
-    run => {
-      if (short(run, 'k') || long(run, '--kill')) run.judge.stop('ends');
-    },
-  ],
-  [
-    'journalctl',
-    run => {
-      if (run.args.some(arg => /^--(?:vacuum|rotate|flush|setup-keys)/u.test(arg.text))) run.judge.stop('system');
+      // Without a dash an `e` stands for the environment of each program.
+      const taking = ['-o', '-O', '-p', '-C', '-u', '-U', '-G', '-g', '-t', '--sort', '--ppid', '--pid'];
+      if (!short(run, 'o') && operands(run.args, taking).some(arg => /^[a-zA-Z]*e[a-zA-Z]*$/u.test(arg.text)))
+        run.judge.stop('keys');
     },
   ],
   [
@@ -347,158 +364,69 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
       if (run.args.length === 0) run.judge.stop('keys');
     },
   ],
-  ['read', names],
-  ['mapfile', names],
-  ['readarray', names],
   [
-    'printf',
+    'jq',
     run => {
-      const at = run.args.findIndex(arg => arg.text === '-v');
-      if (at === 0) names({ ...run, args: run.args.slice(1, 2) });
+      if (run.args.some(arg => /\$ENV\b(?!\.)|(?<![.\w$"-])env\b(?!\.)/u.test(arg.text))) run.judge.stop('keys');
     },
   ],
-  ...'dig nslookup host ping traceroute'.split(' ').map((name): [string, Check] => [name, asksName]),
-  ['yq', editsInPlace],
-  ['sed', sed],
-  ['gsed', sed],
-  ['awk', awk],
-  ['gawk', awk],
-  ['mawk', awk],
-  ['perl', perl],
-  ['ruby', interpreter(/^-e$/u)],
-  ['php', interpreter(/^-r$/u)],
-  ['python', interpreter(/^-c$/u, {}, ['-m', '-W', '-X'])],
-  ['python3', interpreter(/^-c$/u, {}, ['-m', '-W', '-X'])],
+  // This computer, and other programs on it.
+  ...every(
+    'sudo doas su pkexec run0 dnf yum pacman apk zypper snap flatpak port visudo passwd useradd userdel usermod groupadd chsh mount umount mkfs fdisk parted diskutil swapon swapoff modprobe insmod rmmod iptables nft ufw firewall-cmd networksetup scutil pmset csrutil spctl nvram shutdown reboot halt poweroff init telinit osascript at batch systemd-run loginctl hostnamectl timedatectl localectl apt-get nix-channel nix-collect-garbage',
+    asks('system'),
+  ),
   [
-    'node',
-    interpreter(/^(?:-e|--eval|-p|--print|-pe)$/u, {}, [
-      '-r',
-      '--require',
-      '--import',
-      '--env-file',
-      '--max-old-space-size',
-    ]),
+    'systemctl',
+    verbs('status|show|cat|is-active|is-enabled|is-failed|list-.*|get-default', 'system', ['-u', '-n', '-p']),
   ],
+  ['launchctl', verbs('list|print|blame', 'system')],
+  ['service', verbs('--status-all', 'system')],
+  ['brew', verbs('list|ls|info|search|outdated|deps|config|doctor|--prefix|uses|leaves|desc|cat', 'system')],
+  ['apt', verbs('list|show|search|policy', 'system')],
+  ['defaults', verbs('read|domains|find|help', 'system')],
+  ['crontab', run => (joined(run.args) === '-l' ? undefined : run.judge.stop('system'))],
   [
-    'deno',
-    interpreter(/^eval$/u, {
-      run: fromWeb,
-      test: goes,
-      check: goes,
-      fmt: goes,
-      lint: goes,
-      task: tasks,
-      cache: goes,
-      install: packages,
-      publish: asks('publish'),
-    }),
+    'dpkg',
+    run => {
+      if (run.args.some(arg => /^-[irP]$|^--(?:install|remove|purge)/u.test(arg.text))) run.judge.stop('system');
+    },
   ],
-  ['bun', bun],
-  ['npm', packages],
-  ['pnpm', packages],
-  ['yarn', packages],
-  ['corepack', goes],
-  ['npx', loadsAndRuns],
-  ['bunx', loadsAndRuns],
-  ['uvx', loadsAndRuns],
-  ['pipx', verbs('list', 'system', [], { run: loadsAndRuns })],
-  ['pip', verbs('install|list|show|freeze|check|download|wheel|uninstall|index|config', 'system')],
-  ['pip3', verbs('install|list|show|freeze|check|download|wheel|uninstall|index|config', 'system')],
+  ...every('nixos-rebuild darwin-rebuild home-manager', but({ switch: 'system', boot: 'system', test: 'system' })),
   [
-    'uv',
-    verbs(
-      'sync|lock|add|remove|venv|pip|tree|build|init|version|export|python',
-      'publish',
-      ['--directory', '--project'],
-      {
-        run: run => leads(run, operandsFrom(run.args, ['--with', '--python', '--extra', '--group'])),
-        tool: asks('system'),
-      },
-    ),
+    'nix-env',
+    run => {
+      if (!run.args.some(arg => /^-(?:q|-query)/u.test(arg.text))) run.judge.stop('system');
+    },
   ],
+  ['kill', kill],
+  ...every('pkill killall skill', asks('ends')),
   [
-    'poetry',
-    verbs('install|add|remove|lock|show|check|build|update|env|version|init', 'publish', [], {
-      run: run => leads(run, run.args),
-    }),
+    'fuser',
+    run => {
+      if (short(run, 'k') || long(run, '--kill')) run.judge.stop('ends');
+    },
   ],
-  ['cargo', cargo],
-  [
-    'go',
-    verbs('build|test|vet|fmt|mod|list|doc|env|version|generate|tool|work|get|clean|help', 'system', [], {
-      run: fromWeb,
-      install: fromWeb,
-    }),
-  ],
-  ['bundle', verbs('install|exec|check|list|show|update|outdated|lock', 'publish')],
-  ['gem', verbs('list|search|info|which|env|specification|contents', 'system')],
-  [
-    'composer',
-    verbs('install|update|require|remove|show|validate|dump-autoload|run|run-script|test|outdated|why', 'publish'),
-  ],
-  ['mvn', tasks],
-  ['gradle', tasks],
-  ['ant', tasks],
-  ['make', tasks],
-  ['gmake', tasks],
-  ['task', tasks],
-  ['just', tasks],
-  ['mise', verbs('ls|list|current|which|run|x|exec|env|install|doctor', 'system')],
-  ['git', git],
-  ['gh', gh],
-  ['glab', verbs('version', 'sends')],
-  ['fy', fy],
-  // Free mode's way to the tools of MCP servers: they are as free as in strict mode, and what a terminal is told is read as a command.
-  ['fy-mcp', mcp],
-  ['curl', curl],
-  ['wget', wget],
-  ['http', asks('sends')],
-  ['https', asks('sends')],
-  ['tee', writesAll],
-  ['touch', writesAll],
-  ['mkdir', writesAll],
-  ['truncate', writesAll],
-  ['cp', copies],
-  ['mv', copies],
-  ['install', copies],
+  ['tmux', but({ 'kill-server': 'ends', 'kill-session': 'ends', 'send-keys': 'unread' }, ['-L', '-S', '-f'])],
+  // Files.
+  ...every('tee touch mkdir truncate gzip gunzip xz zstd', writesAll),
+  ...every('cp mv install', copies),
   ['ln', links],
-  ['chmod', modes],
-  ['chown', modes],
-  ['chgrp', modes],
-  ['rm', removes],
-  ['rmdir', removes],
-  ['unlink', removes],
-  ['shred', removes],
-  ['trash', removes],
-  ['patch', goes],
-  ['split', goes],
+  ...every('chmod chown chgrp', modes),
+  ...every('rm rmdir unlink shred trash', removes),
+  ['rimraf', removesWhole],
+  ['patch', patch],
   ['tar', tar],
-  ['bsdtar', tar],
   ['unzip', unzip],
-  [
-    'zip',
-    run => {
-      for (const path of operands(run.args).slice(0, 1)) run.judge.writes(path);
-    },
-  ],
-  ['gzip', writesAll],
-  ['gunzip', writesAll],
-  ['xz', writesAll],
-  ['zstd', writesAll],
-  ['rsync', rsync],
   ['dd', dd],
-  ['ffmpeg', lastIsWritten],
-  ['magick', lastIsWritten],
-  ['convert', lastIsWritten],
-  ['mktemp', goes],
-  ['sqlite3', sqlite],
-  ['openssl', outputs('-out', '-keyout')],
+  ...every('sed gsed yq', editsInPlace),
+  ['perl', perl],
   ['find', find],
-  ['fd', fd],
-  ['fdfind', fd],
+  ...every('fd fdfind', fd),
   ['xargs', xargs],
-  ['cd', cd],
-  ['pushd', cd],
+  ...every('ffmpeg magick convert', lastIsWritten),
+  ...every('uniq xxd', secondIsWritten),
+  // The shell itself, and what starts another program.
+  ...every('cd pushd', cd),
   [
     'popd',
     run => {
@@ -511,137 +439,55 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
       if (run.args.some(arg => !arg.known || arg.text.startsWith('FY_'))) run.judge.fyChanged = true;
     },
   ],
-  ['export', sets],
-  ['declare', sets],
-  ['typeset', sets],
-  ['local', sets],
-  ['readonly', sets],
+  ...every('export declare typeset local readonly', sets),
+  ...every('read mapfile readarray', names),
   ['env', env],
-  ['printenv', printsNames],
   [
     'command',
     run => {
       if (!short(run, 'v') && !short(run, 'V')) starter()(run);
     },
   ],
-  ['builtin', starter()],
+  ...every('builtin nohup setsid unbuffer corepack nyc c8', starter()),
+  ['dotenv', starter(['-e', '-f'])],
   ['exec', starter(['-a'])],
-  ['nohup', starter()],
-  ['setsid', starter()],
   ['nice', starter(['-n', '--adjustment'])],
   ['ionice', starter(['-c', '-n', '--class', '--classdata'])],
   ['stdbuf', starter(['-o', '-e', '-i'])],
   ['time', starter(['-f', '-o'])],
-  ['timeout', timeout],
-  ['gtimeout', timeout],
+  ...every('timeout gtimeout', timeout),
   ['flock', starter(['-w', '-E'], 1)],
-  ['unbuffer', starter()],
   ['caffeinate', starter(['-t', '-w'])],
+  ['cross-env', withNames],
+  ['concurrently', everyWord],
   ['watch', watches],
-  ['sh', shell],
-  ['bash', shell],
-  ['zsh', shell],
-  ['dash', shell],
-  ['source', file],
-  ['.', file],
-  ['eval', evaluates],
-  ['trap', trap],
+  ...every('sh bash zsh dash', shell),
+  ...every('source .', file),
+  ['eval', run => (run.args.every(arg => arg.known) ? run.judge.script(joined(run.args)) : undefined)],
+  ['trap', script(run => operands(run.args)[0])],
   ['direnv', direnv],
   ['nix', nix],
-  ['nix-build', goes],
-  ['nix-shell', nixShell],
-  ['nix-store', verbs('', 'system')],
-  [
-    'nix-env',
-    run => {
-      if (!run.args.some(arg => /^-(?:q|-query)/u.test(arg.text))) run.judge.stop('system');
-    },
-  ],
-  ['nixos-rebuild', verbs('build|dry-build|dry-activate', 'system')],
-  ['darwin-rebuild', verbs('build|check', 'system')],
-  ['home-manager', verbs('build|news|packages|generations', 'system')],
-  ['kill', kill],
-  ['pkill', asks('ends')],
-  ['killall', asks('ends')],
-  ['skill', asks('ends')],
-  [
-    'tmux',
-    verbs('ls|list-.*|capture-pane|has-session|has|display-message|display|show-options|info', 'ends', [
-      '-L',
-      '-S',
-      '-f',
-    ]),
-  ],
-  ['screen', verbs('', 'ends')],
-  ['docker', docker],
-  ['podman', docker],
-  ['docker-compose', compose],
-  ['kubectl', cloud(1, ['-n', '--namespace', '--context', '-l', '-o'])],
-  [
-    'helm',
-    verbs('list|ls|status|get|show|template|lint|search|version|history|dependency|env', 'cloud', [
-      '-n',
-      '--namespace',
-    ]),
-  ],
-  ['aws', cloud(2, ['--profile', '--region', '--output', '--query'])],
-  ['gcloud', cloud(4, ['--project', '--format'])],
-  ['az', cloud(4)],
-  ['doctl', cloud(3)],
-  ['terraform', terraform],
-  ['tofu', terraform],
-  ['terragrunt', terraform],
-  ['pulumi', verbs('preview|version|about', 'cloud')],
-  ['wrangler', verbs('dev|types|check|whoami|version|docs', 'cloud')],
-  ['vercel', verbs('dev|build|ls|list|inspect', 'cloud')],
-  ['netlify', verbs('dev|build|status', 'cloud')],
-  ...'fly flyctl heroku railway supabase firebase ansible ansible-playbook stripe sst serverless sls cdk sam eksctl loctl argocd flux vault consul nomad packer oci linode-cli hcloud ibmcloud'
-    .split(' ')
-    .map((name): [string, Check] => [name, verbs('version|help', 'cloud')]),
-  // Another agent spends a login of its own.
-  ...'claude codex gemini opencode aider goose amp cursor-agent copilot llm ollama'
-    .split(' ')
-    .map((name): [string, Check] => [name, verbs('--version|list|ps', 'cloud')]),
-  ['psql', asks('cloud')],
-  ['mysql', asks('cloud')],
-  ['mongosh', asks('cloud')],
-  ['redis-cli', asks('cloud')],
-  [
-    'systemctl',
-    verbs('status|show|cat|is-active|is-enabled|is-failed|list-.*|get-default', 'system', ['-u', '-n', '-p']),
-  ],
-  ['launchctl', verbs('list|print|blame', 'system')],
-  ['service', verbs('--status-all', 'system')],
-  ['brew', verbs('list|ls|info|search|outdated|deps|config|doctor|--prefix|uses|leaves|desc|cat', 'system')],
-  ['apt', verbs('list|show|search|policy', 'system')],
-  ['apt-get', asks('system')],
-  ['apt-cache', goes],
-  [
-    'dpkg',
-    run => {
-      if (!run.args.some(arg => /^-[lLsSp]$|^--(?:list|status|search)/u.test(arg.text))) run.judge.stop('system');
-    },
-  ],
-  [
-    'crontab',
-    run => {
-      if (texts(run).join(' ') !== '-l') run.judge.stop('system');
-    },
-  ],
-  ['defaults', verbs('read|domains|find|help', 'system')],
-  [
-    'sysctl',
-    run => {
-      if (run.args.some(arg => arg.text === '-w' || arg.text.includes('='))) run.judge.stop('system');
-    },
-  ],
-  ...'sudo doas su pkexec run0 dnf yum pacman apk zypper snap flatpak port visudo passwd useradd userdel usermod groupadd chsh mount umount mkfs fdisk parted diskutil swapon swapoff modprobe insmod rmmod iptables nft ufw firewall-cmd networksetup scutil pmset csrutil spctl nvram shutdown reboot halt poweroff init telinit osascript at batch systemd-run loginctl hostnamectl timedatectl localectl hms chroot unshare nsenter setfacl chattr alias nix-channel nix-collect-garbage'
-    .split(' ')
-    .map((name): [string, Check] => [name, asks('system')]),
-  ...'ssh scp sftp ftp telnet nc ncat netcat socat mail mailx sendmail mutt swaks rclone s3cmd ngrok cloudflared tailscale wireguard wg open xdg-open'
-    .split(' ')
-    .map((name): [string, Check] => [name, asks('sends')]),
-  ...'security pass op bw gopass age gpg gpg2 sops ssh-add ssh-keygen ssh-agent keyctl secret-tool lpass history'
-    .split(' ')
-    .map((name): [string, Check] => [name, asks('keys')]),
+  ['nix-shell', script(run => valuesOf(run.args, '--run', '--command')[0])],
+  ['mise', but({ x: behindDashes, exec: behindDashes, run: tasks })],
+  ...every('bundle', but({ exec: starter() })),
+  ['fy', fy],
+  ['fy-mcp', mcp],
+  // A task or a script by its name.
+  ...every('make gmake task just rake gradle mvn turbo nx composer', tasks),
+  ...every('python python3', python),
+  ...every('node deno tsx ts-node ruby php', interpreter),
+  // They take any word, so nothing in them is a place or the name of a tool.
+  ...every('echo printf rg grep egrep fgrep ag ack ls cat which type man test [ [[ basename dirname pgrep', goes),
 ]);
+
+/** Told to a program nobody here knows, one of these names is what it starts (`some-tool kubectl delete …`). */
+export const STARTED: ReadonlySet<string> = new Set(
+  'kubectl helm argocd aws gcloud az terraform tofu sudo rm'.split(' '),
+);
+
+/** A program that is not on the list: what it starts is judged, and where it is told to write. */
+export const anyOther: Check = run => {
+  const at = run.args.findIndex(arg => STARTED.has(arg.text));
+  if (at !== -1) return leads(run, run.args.slice(at));
+  outputs(run);
+};

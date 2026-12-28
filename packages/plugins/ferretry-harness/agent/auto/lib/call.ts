@@ -36,6 +36,7 @@ export function judgeCall(call: Call, place: Place): Verdict {
       }
       if (call.kind === 'read' || call.kind === 'search') {
         for (const path of [file, text('path'), text('include')]) if (path !== undefined) judge.reads(arg(path));
+        if (call.kind === 'search') judge.searches(arg(text('path') ?? '.'));
         return;
       }
       // What a terminal is told is a command too, from a folder nobody here knows.
