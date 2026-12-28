@@ -6,7 +6,8 @@
  */
 
 import { type ProseTerm, WorkProse } from '@ferretry/app';
-import type { ReactNode } from 'react';
+import { type ReactNode, useMemo } from 'react';
+import { letterForLetter } from '../../contract/index.ts';
 
 /** A function that draws a text: what a section takes so a host can draw it another way. */
 export type ProseRenderer = (text: string) => ReactNode;
@@ -22,6 +23,23 @@ export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" te
 export const termedProse =
   (terms: readonly ProseTerm[]): ProseRenderer =>
   text => <WorkProse className="fy-seg" terms={terms} text={text} />;
+
+/**
+ * A TEXT THAT IS APPROVED, the one way the board draws it: whole, letter for letter (`letterForLetter`), with the task's glossary. What must hold for every
+ * text with a yes beside it is said here and nowhere else.
+ */
+export function ApprovedProse({
+  text,
+  terms,
+  docKey,
+}: {
+  readonly text: string;
+  readonly terms: readonly ProseTerm[];
+  readonly docKey?: string;
+}): ReactNode {
+  const written = useMemo(() => letterForLetter(text), [text]);
+  return <WorkProse className="fy-seg" terms={terms} text={written} {...(docKey === undefined ? {} : { docKey })} />;
+}
 
 /** Text in point form: the Work prose view in a box that may shrink and wrap. */
 export function PointForm({

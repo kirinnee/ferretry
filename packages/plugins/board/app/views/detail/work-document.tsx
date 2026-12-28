@@ -25,9 +25,10 @@ import { Dialog, scrollerOf } from '@ferretry/app/ui';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
 import { type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatTaskRef } from '../../../contract/index.ts';
+import { letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
-import { pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
+import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
 import { Prose } from './board-detail-sections.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
@@ -41,6 +42,11 @@ export interface WorkDocumentPage {
   readonly mark?: 'new' | 'changed';
   /** The page's text; absent while it is still being read. */
   readonly markdown?: string;
+  /**
+   * The text is one a person says yes to: it is drawn whole, letter for letter (`letterForLetter`), and the only thing that stays live in it is a
+   * link to another of these pages (`knownLink`).
+   */
+  readonly approved?: boolean;
   /** The text the reader read last, when it was another one: a line stands beside each part that changed. */
   readonly was?: string;
   /** Drawn in place of the plain text, by a host that marks something in it (what changed since the last version read). */
@@ -187,6 +193,14 @@ export function WorkDocument({
           },
     [surface, names, pageHref],
   );
+  // The one place where a page's text goes to the prose, so it is said once: a second pass would show its own signs.
+  const written = useMemo(
+    () =>
+      shown?.markdown === undefined || shown.approved !== true
+        ? shown?.markdown
+        : letterForLetter(shown.markdown, { link: href => pageHref !== undefined && knownLink(href, pages) }),
+    [shown?.markdown, shown?.approved, pages, pageHref],
+  );
   const docKey = `task:${task}:${open ?? ''}:${String(version ?? 0)}`;
   useEndSeen(
     end,
@@ -276,12 +290,12 @@ export function WorkDocument({
             {shown === undefined
               ? null
               : (shown.body ??
-                (shown.markdown === undefined ? (
+                (written === undefined ? (
                   <p className="fy-board-detail__quiet" role="status">
                     Reading {shown.title}…
                   </p>
                 ) : pageHref === undefined ? (
-                  <Prose docKey={docKey} text={shown.markdown} {...(terms === undefined ? {} : { terms })} />
+                  <Prose docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />
                 ) : (
                   // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
                   <ReferenceSurfaceProvider surface={linked}>
@@ -290,7 +304,7 @@ export function WorkDocument({
                         className="fy-seg"
                         docKey={docKey}
                         fileKey={`page:${docKey}`}
-                        text={shown.markdown}
+                        text={written}
                         {...(terms === undefined ? {} : { terms })}
                       />
                     </div>

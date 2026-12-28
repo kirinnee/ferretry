@@ -1,0 +1,16 @@
+import { expect, test } from 'bun:test';
+import { interleavedBest } from '@ferretry/std/testing/linear-time';
+import { letterForLetter } from '../../../contract/index.ts';
+
+/** An approved text may hold one line of 100 KB, and it is written out on the page as well as in the daemon. */
+test('one line of 100,000 signs is written out in a moment, whatever the signs are', () => {
+  for (const sign of ['[', '|', '`', '*', ' ', '\\', '> ', '**a ', '[a](', '|-', ':', '`a``b', ' _']) {
+    const line = (length: number) => `${sign.repeat(length / sign.length)}x`;
+    const { large } = interleavedBest(
+      () => letterForLetter(line(100_000)),
+      () => letterForLetter(line(25_000)),
+      { rounds: 3 },
+    );
+    expect([sign, large < 250]).toEqual([sign, true]);
+  }
+});

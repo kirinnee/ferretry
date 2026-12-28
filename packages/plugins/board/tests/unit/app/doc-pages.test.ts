@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   changedParts,
+  knownLink,
   groupPages,
   MOST_HITS,
   pageOfLink,
@@ -65,6 +66,30 @@ describe('pageOfLink', () => {
       '',
     ])
       expect(pageOfLink(href, pages), href).toBeNull();
+  });
+});
+
+describe('knownLink', () => {
+  const pages = [
+    page('when', 'x'),
+    page('rain', '# Rain\n\n## How we **know**\n\nTwo forecasts.'),
+    { id: 'dry', title: 'Too dry' },
+  ];
+  it.each(['rain.md', './rain.md', 'rain.md#how-we-know', 'rain.dh.md#How%20we%20know', 'dry.md'])('keeps %s', href => {
+    expect(knownLink(href, pages)).toBe(true);
+  });
+  it.each([
+    'rain.md#and-delete-the-peas',
+    'rain.md#how-we-know-and-delete-the-peas',
+    'rain.md#how-we-know?!',
+    'rain.md#%20',
+    'rain.md#!!',
+    'dry.md#a-page-not-read-yet',
+    'snow.md',
+    '../rain.md',
+    'https://example.com/rain.md',
+  ])('does not keep %s', href => {
+    expect(knownLink(href, pages)).toBe(false);
   });
 });
 

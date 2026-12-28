@@ -18,6 +18,7 @@ import {
   type DesignView,
   type DesignWriteAnswer,
   formatTaskRef,
+  letterForLetter,
   type TaskView,
 } from '../../contract/index.ts';
 import { useDesign, useDesignPages } from '../hooks/use-design.ts';
@@ -190,16 +191,18 @@ function DesignReading({
   const changes = useMemo<ChangeReads | null>(() => {
     if (was === undefined || words?.markdown === undefined) return null;
     const { at } = was;
-    const change = { key: words.id, label: words.title, before: was.text, after: words.markdown };
+    const after = letterForLetter(words.markdown);
+    const change = { key: words.id, label: words.title, before: letterForLetter(was.text), after };
     return { previous: () => Promise.resolve({ at }), changes: () => Promise.resolve({ at, changes: [change] }) };
   }, [was, words]);
   const all = useMemo<readonly WorkDocumentPage[]>(
     () => [
-      ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found }]),
+      ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found, approved: true }]),
       ...pages.map(({ failed, ...page }) =>
         failed === undefined
           ? {
               ...page,
+              approved: true,
               ...marked(markOf(page.id)),
               ...(page.id === open && was !== undefined ? { was: was.text } : {}),
             }

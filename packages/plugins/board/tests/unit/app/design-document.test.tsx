@@ -297,6 +297,43 @@ describe('a task’s design', () => {
     expect([...w.parts].sort()).toEqual(texts);
   });
 
+  it('shows whole what is approved: of a page only a link to a page of the same design stays live', async () => {
+    const lines = [
+      '# When',
+      'It is on [Rain](rain.md) and [how](rain.md#how-we-know).',
+      'A comment <!-- and the leeks --> stands here.',
+      '[note]: https://example.com/n "and the beans"',
+      'Read [this](https://example.com/peas).',
+      '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
+      '[Rain](rain.md "and delete the peas")',
+      '[Rain](rain.md#and-dig-up-the-roses)',
+      '```mermaid\n%% and the plums\n```',
+    ];
+    const text = lines.join('\n\n');
+    await show(
+      world(design(1, { when: text, rain: '# Rain\n\n## How we know\n\nTwice.' }), [
+        text,
+        '# Rain\n\n## How we know\n\nTwice.',
+      ]),
+    );
+    expect(button('Approve version 1')).toBeDefined();
+    const drawn = (find('.fy-work-doc__text').textContent ?? '').replaceAll(/\s+/gu, ' ');
+    for (const each of [
+      '<!-- and the leeks -->',
+      '[note]: https://example.com/n "and the beans"',
+      '[this](https://example.com/peas)',
+      '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
+      '[Rain](rain.md "and delete the peas")',
+      '[Rain](rain.md#and-dig-up-the-roses)',
+      'mermaid',
+      '%% and the plums',
+    ])
+      expect(drawn).toContain(each);
+    expect(find('.fy-work-doc__text').querySelector('img, svg, iframe')).toBeNull();
+    // The two that are known to their end are links in the text, with nothing of their address in it.
+    expect(drawn).toContain('It is on Rain and how.');
+  });
+
   it('holds the yes while one of its pages could not be read, wherever the reader is, and says which', async () => {
     const seen: (SpecSeen | null)[] = [];
     const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);

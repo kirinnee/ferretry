@@ -23,7 +23,7 @@ import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
 import { WorkDocument } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
-import { termedProse } from './prose.tsx';
+import { ApprovedProse } from './prose.tsx';
 
 /** The one section of the spec drawn: a tag when it is new or changed, then its text. */
 function SpecText({
@@ -39,7 +39,6 @@ function SpecText({
   readonly note: ReadNote | null;
 }) {
   const before = note !== null && (note.kind === 'newer' || note.kind === 'again') ? note.before : null;
-  const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const diff = useMemo(() => diffSections(before?.markdown ?? null, markdown), [before, markdown]);
   const changed = diff.sections.filter(section => section.change !== 'same');
   return (
@@ -78,7 +77,7 @@ function SpecText({
               {section.change}
             </span>
           )}
-          {draw(section.text)}
+          <ApprovedProse terms={task.terms} text={section.text} />
         </section>
       ))}
     </div>

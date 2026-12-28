@@ -56,6 +56,26 @@ export const pageOfLink = (href: string, pages: readonly DocPage[]): PageTarget 
   }
 };
 
+/** What the address of a heading is written with; any other sign in it would be seen by nobody. */
+const HEADING_ADDRESS = /^[\p{L}\p{M}\p{N}_ -]+$/u;
+
+/**
+ * Whether a link may stay a link in a text that is approved: every character of its address has to be known, because a link shows only its words. So
+ * the page is one of this document, and the heading, when it names one, stands on that page. A page not read yet is not known.
+ */
+export const knownLink = (href: string, pages: readonly DocPage[]): boolean => {
+  const target = pageOfLink(href, pages);
+  if (target === null) return false;
+  if (target.heading === undefined) return true;
+  const asked = headingWords(target.heading);
+  if (asked === '' || !HEADING_ADDRESS.test(target.heading)) return false;
+  const text = pages.find(page => page.id === target.page)?.markdown ?? '';
+  return text.split('\n').some(line => {
+    const heading = headingLine(line);
+    return heading !== null && headingWords(plainLine(heading.words)) === asked;
+  });
+};
+
 // ─── what changed since a page was read ───────────────────────────────────────────────────────────────────────────────
 
 /** A heading of a page: its words, and which one of several with the same words. */
