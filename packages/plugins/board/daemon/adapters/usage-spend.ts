@@ -39,6 +39,7 @@ const doubtOf = (answer: Counted): SpendDoubt | undefined =>
           ferret: session,
           ...(model === undefined ? {} : { model }),
         })),
+        ...(answer.onlyPricesMissing === true ? { onlyPricesMissing: true as const } : {}),
         uncertain: answer.uncertain ?? 0,
       };
 

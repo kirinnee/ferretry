@@ -11,6 +11,7 @@
 import {
   type AnalyticsRawSession,
   costFloorReason,
+  isPriceAllThatIsMissing,
   SPENT_TODAY_MAX_FOLDERS,
   SPENT_TODAY_MAX_NAMED,
   type SpentToday,
@@ -58,6 +59,12 @@ const costOf = (row: AnalyticsRawSession, highestOf: (row: AnalyticsRawSession) 
   return { known, highest: highest === null ? null : Math.max(known, highest) };
 };
 
+/** Whether a price for its model is all that keeps nobody from saying what this session cost: every token is there and counted the new way. */
+const lacksOnlyAPrice = (row: AnalyticsRawSession): boolean =>
+  row.lacksTokens !== true &&
+  row.countedOldWay !== true &&
+  (row.equivalentApiCostUsdMicros === null ? isPriceAllThatIsMissing(row.costGap) : row.unpricedModel !== undefined);
+
 /**
  * The day's cost of the sessions in `request.folders` (every session when it is absent). `now` is the instant the day is
  * read at; a session's day is the zone's calendar day of its creation (the day it was stored with when it has none).
@@ -82,6 +89,7 @@ export const spentToday = (
   let micros = 0;
   let highestMicros = 0;
   let uncertain = 0;
+  let onlyPrices = true;
   const noPrice: { session: string; model?: string }[] = [];
   for (const row of rows) {
     if ((row.createdAt === null ? row.day : zonedDay(row.createdAt, request.tz)) !== today) continue;
@@ -93,13 +101,20 @@ export const spentToday = (
     micros += known;
     highestMicros += highest ?? known;
     const model = row.unpricedModel ?? row.pricingModel ?? row.model;
-    if (highest === null) noPrice.push({ session: row.id, ...(model === null ? {} : { model }) });
-    else if (highest > known) uncertain += 1;
+    if (highest === null) {
+      noPrice.push({ session: row.id, ...(model === null ? {} : { model }) });
+      onlyPrices &&= lacksOnlyAPrice(row);
+    } else if (highest > known) uncertain += 1;
   }
   return {
     micros,
     unpriced: noPrice.length,
-    ...(noPrice.length === 0 ? {} : { noPrice: noPrice.slice(0, SPENT_TODAY_MAX_NAMED) }),
+    ...(noPrice.length === 0
+      ? {}
+      : {
+          noPrice: noPrice.slice(0, SPENT_TODAY_MAX_NAMED),
+          ...(onlyPrices ? { onlyPricesMissing: true as const } : {}),
+        }),
     ...(uncertain === 0 ? {} : { highestMicros, uncertain }),
   };
 };
