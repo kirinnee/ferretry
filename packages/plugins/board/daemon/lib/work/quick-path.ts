@@ -21,6 +21,7 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
+import { backAtWork } from './slot-wait.ts';
 import type { PartOf } from './triage-first.ts';
 import { type StageChange, stagedWork, type WorkRefusal } from './stage-rules.ts';
 
@@ -77,7 +78,7 @@ export const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
   task.work.stage === 'triage' && task.work.triage === undefined && task.dropped === null;
 
 /** A Watch goes on after its ferret said done: it ends by its window, by whoever leads it or by the owner. A Discovery that changed something needs its yes. */
-const endsByWord = (task: Task): boolean =>
+export const endsByWord = (task: Task): boolean =>
   isQuick(task) && task.dropped === null && task.work.kind !== 'watch' && !changedUnasked(task);
 
 const changed = (task: Task, change: StageChange): QuickChange => ({
@@ -160,11 +161,11 @@ export const quickRecordDone = (
   return { ...task.work, doneSignalledAt: now };
 };
 
-/** A quick task whose helper's done is recorded and is still to finish: the watcher and a settling dependency both ask it. */
+/** A quick task whose helper's done is recorded and is still to finish, also while it waits for a slot: the watcher and a settling dependency both ask it. */
 export const quickDoneRecorded = (task: Task): boolean =>
   endsByWord(task) &&
   task.work.doneSignalledAt !== undefined &&
-  (task.work.stage === 'work' || task.work.stage === 'built');
+  (backAtWork(task).work.stage === 'work' || task.work.stage === 'built');
 
 /** A quick task whose helper's done is recorded and that has no open PR left: the PR event that left none finishes it. */
 export const quickDoneOwed = (task: Task): boolean => quickDoneRecorded(task) && !livePrs(task).some(prStillOpen);

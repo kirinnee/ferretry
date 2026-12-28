@@ -465,6 +465,13 @@ The quick path, of a part and of a tiny task:
    removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
    the watcher's next tick after the dependency clears.
 
+### A done while the task waits for a slot
+
+In a full project the planner puts a task nobody works on into "waiting for a slot" (`stalled`, on its way back to `work`), and it may do that in the seconds
+between a ferret's end and its done. A done of the ferret that holds the task counts there as at work (`daemon/lib/work/slot-wait.ts`): the same write ends the
+wait, and then every rule of a done applies, the ones that hold it back too. The same goes for a done that was recorded while a pull request or another task held it.
+A task without a done goes on waiting, and one the owner holds is not touched by a done.
+
 ### A done the Board missed
 
 The signal is answered first and the Board hears it a moment later, from memory only. A daemon that stops in between, or a write that fails, would leave the
@@ -475,6 +482,8 @@ task at work for good (`daemon/lib/board/missed-done.ts`).
 - **At a start** the Board looks once for ferrets that ended on their own word (`finishedAt`, or the end cause `completed`) and whose task has no done of theirs
   since. Such a done goes the way a live one goes, with the words the ferret left. The planner and the sweep wait for this look, at most a minute, so no task
   is given to another ferret whose done was only missed.
+- **A done that was only noted**, because the task waited for a slot and the Board did not hear a done there yet, is made up the same way: as long as the task
+  still waits and nobody touched it. Its note is not written twice.
 - **It starts no ferret.** What there is to say stands in the chat or on the task; an ended ferret reads it at its next turn.
 - **In doubt the task stays as it is**: assigned or dropped since, by anybody and by the daemon too; moved since by a person or a ferret; held by another ferret;
   its story cannot be read back to the finish; its ferret was asked meanwhile whether the task is still tiny. "Since" goes by the order of the story where the
