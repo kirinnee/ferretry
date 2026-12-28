@@ -15,7 +15,7 @@
  * Nothing here knows a daemon or a transport: the caller hands in a function that answers one query.
  */
 
-import type { AnalyticsRawSession, AnalyticsResponse } from '../../../contract/index.ts';
+import { type AnalyticsRawSession, type AnalyticsResponse, oldCountsOf } from '../../../contract/index.ts';
 import { normalizeAnalyticsResponse } from '../../../contract/analytics-token-schema.ts';
 
 import {
@@ -57,6 +57,7 @@ const readDay = async (read: AnalyticsQueryRead, day: string): Promise<Analytics
         day,
         sessions: total?.sessions ?? listed.results.length,
         unpriced: cost === undefined ? 0 : cost.total - cost.known,
+        oldCounts: oldCountsOf(counted.scope),
       },
     ],
   };
