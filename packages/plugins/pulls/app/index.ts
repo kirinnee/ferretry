@@ -1,7 +1,8 @@
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
-import { OWN_PAGES_HOOK, provideToShell } from '@ferretry/app';
+import { provideToShell } from '@ferretry/app';
 import { createElement } from 'react';
+import { PULLS_OWN_PAGES_HOOK } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import type { PullsClient } from './lib/client.ts';
 import { pullsCommands } from './command-bar.ts';
@@ -166,7 +167,7 @@ export default provideToShell(
     forget: forgetPullsOf,
     hooks: {
       // Where a link to GitHub in anybody's words leads: our own page, for a repository of the project it stands in.
-      [OWN_PAGES_HOOK]: ownPagesFor,
+      [PULLS_OWN_PAGES_HOOK]: ownPagesFor,
       [INSIGHTS_HOOK]: ({ client }) => projectSection(client),
       [RUNS_HOOK]: ({ client }) => projectRuns(client),
       [CHECKS_HOOK]: ({ client }) => projectChecks(client),

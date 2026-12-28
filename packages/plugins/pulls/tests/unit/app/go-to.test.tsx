@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { interact, mount, must } from '@ferretry/app/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useState } from 'react';
 import { findPlace, commentName, placeKey } from '../../../app/features/pr-page/place.ts';
 import { HERE, MISSING_MS, useGoTo } from '../../../app/lib/go-to.ts';
@@ -35,7 +36,7 @@ afterEach(() => {
 describe('going to the place a link names', () => {
   it('waits for a comment that is not there yet, opens the fold it is in, marks it, and goes once', async () => {
     const scrolled: Element[] = [];
-    const before = Element.prototype.scrollIntoView;
+    const putBack = rememberOwn(Element.prototype, 'scrollIntoView');
     Element.prototype.scrollIntoView = function (this: Element) {
       scrolled.push(this);
     };
@@ -49,7 +50,7 @@ describe('going to the place a link names', () => {
     expect(place.closest('details')?.open).toBe(true);
     expect(scrolled).toEqual([place]);
     await mounted.unmount();
-    Element.prototype.scrollIntoView = before;
+    putBack();
   });
 
   it('says so when the place does not come, and leaves a person who scrolls where they are', async () => {

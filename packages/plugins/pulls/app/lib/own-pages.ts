@@ -11,7 +11,7 @@ import { projectReposOf, repoKey } from './project-repos.ts';
 import type { Thing } from './thing.ts';
 
 /** The thing a link names, in the project it was found in and as that project spells the repository. */
-export function thingOfLink(
+function thingOfLink(
   link: GithubLink,
   project: string,
   repo: { readonly owner: string; readonly name: string },

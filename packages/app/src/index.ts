@@ -423,7 +423,6 @@ export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './refer
 export {
   type LinkPlace,
   LinkPlaceProvider,
-  OWN_PAGES_HOOK,
   type OwnPage,
   type OwnPages,
 } from './links/own-pages.tsx';

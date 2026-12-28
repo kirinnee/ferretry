@@ -27,7 +27,7 @@ import { useAppHook } from '../shell/app-hooks.ts';
 import { useViewPlace } from '../shell/view-place.tsx';
 
 /** The hook's name (`shell.hooks`, `useAppHook`), and the one plugin whose pages are taken: an added plugin cannot turn links to itself. */
-export const OWN_PAGES_HOOK = 'app.own-pages';
+export const OWN_PAGES_HOOK = 'pulls.own-pages';
 const OWN_PAGES_FROM = 'pulls';
 
 /** Whose words a link stands in: a ferret's (its project is looked up), or a project's own page. */
