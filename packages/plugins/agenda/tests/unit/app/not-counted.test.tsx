@@ -2,8 +2,7 @@
  * AN ANSWER THAT LOST TO ANOTHER DEVICE'S is said wherever the person is, once, until they close it: the notice at the frame root. Every name is invented.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { NotCountedNotices } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, NotCountedNotices } from '@ferretry/app/testing';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
 import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';

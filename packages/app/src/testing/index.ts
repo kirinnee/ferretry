@@ -56,6 +56,8 @@ export {
 } from './slot-wiring.ts';
 /** The pill the shell draws on a nav entry over a plugin's `navBadges`, and the context it reads the runtime from: a plugin suite reads the real count. */
 export { ShellContext } from '../shell/context.tsx';
+/** The line a plugin's answer that did not count is told in, as the frame mounts it. */
+export { NotCountedNotices } from '../notices/not-counted.tsx';
 export { NavCount } from '../shell/device-panels.tsx';
 export {
   LEASE_ENDS,
