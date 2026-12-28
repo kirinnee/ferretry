@@ -78,7 +78,18 @@ const world = async () => {
     }
   };
   const task = async () => await base.store.get(made.id as never);
-  return { ...base, id: made.id, head, changed, build, items, press, task };
+  /** The owner wants it otherwise: its ferret puts the task back at its plan, the one way there is from built, and the owner says yes to the same plan again. */
+  const back = async () => {
+    const post = async (path: string, body: object, who: string) => {
+      const sent = await base.host.request('POST', `/v1/board/tasks/${made.id}/${path}`, { body, headers: as(who) });
+      expect(sent.status, String(sent.body)).toBe(200);
+    };
+    await post('stage', { stage: 'spec', reason: 'the wrong price' }, 'ferret:f1');
+    await post('spec/approve', { version: 1 }, 'owner');
+    expect((await task())?.work.stage).toBe('work');
+    expect((await task())?.work.spec?.version).toBe(1);
+  };
+  return { ...base, id: made.id, head, changed, build, items, press, task, back };
 };
 
 describe('the one item about a task of the four, with Loops on and no loop on it', () => {
@@ -201,12 +212,7 @@ describe('the one item about a task of the four, with Loops on and no loop on it
     expect(passed.status, String(passed.body)).toBe(200);
     expect(w.items()).toHaveLength(0);
 
-    const back = await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
-      body: { stage: 'work', reason: 'the wrong price' },
-      headers: as('owner'),
-    });
-    expect(back.status, String(back.body)).toBe(200);
-    expect((await w.task())?.work.spec?.version).toBe(1);
+    await w.back();
     w.head.sha = 'c'.repeat(40);
     expect((await w.build()).status).toBe(409);
     expect((await w.task())?.work.stage).toBe('work');
@@ -220,13 +226,7 @@ describe('the one item about a task of the four, with Loops on and no loop on it
     await w.build();
     await w.press('accept', 'click-1');
     expect((await w.task())?.work.stage).toBe('built');
-    const back = async () =>
-      await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
-        body: { stage: 'work', reason: 'the wrong price' },
-        headers: as('owner'),
-      });
-    const first = await back();
-    expect(first.status, String(first.body)).toBe(200);
+    await w.back();
 
     const same = await w.build();
     expect(same.status, String(same.body)).toBe(409);

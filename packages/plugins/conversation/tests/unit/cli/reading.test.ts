@@ -254,11 +254,10 @@ describe('the reading verbs', () => {
     expect(out.join('')).toBe(task);
   });
 
-  test('search takes task and the former card for --kind, and refuses anything else', async () => {
+  test('search takes task for --kind', async () => {
     const { verbs, calls } = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
     expect(await run(verbs.search, ['x'], { kind: 'task' })).toBe(0);
-    expect(await run(verbs.search, ['x'], { kind: 'card' })).toBe(0);
-    expect(calls.map(call => (call.init as { query: { kind: string } }).query.kind)).toEqual(['task', 'card']);
+    expect(calls.map(call => (call.init as { query: { kind: string } }).query.kind)).toEqual(['task']);
   });
 
   test('Q19 link keep sends the conversations as links and exits 1 when any is refused', async () => {

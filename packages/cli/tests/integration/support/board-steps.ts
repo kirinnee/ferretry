@@ -235,13 +235,13 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
   for (const ran of [start, show]) if (!loops) expect(ran.err).toContain('Loops are turned off');
   // Watches are on by themselves, also with loops off: this one waits for the owner's yes.
   expect(watch.err + watch.out).not.toMatch(/turned off/iu);
-  if (loops) await aTaskNamesNoLoop(fy, id, scratch);
+  if (loops) await aTaskNamesNoLoop(fy, scratch);
   return transcript;
 }
 
-/** Loops on: a ferret's own tiny task whose plan is taken with no word of the owner's. A task is just a task: the answer names no loop to start. */
-async function aTaskNamesNoLoop(fy: RealDaemon['fy'], parent: string, scratch: string): Promise<void> {
-  const made = await fy('fx-lead', [
+/** Loops on: a tiny wish of the owner's, whose plan is taken with no second word of theirs. A task is just a task: the answer names no loop to start. */
+async function aTaskNamesNoLoop(fy: RealDaemon['fy'], scratch: string): Promise<void> {
+  const made = await fy('owner', [
     'task',
     'new',
     'Badge corner',
@@ -250,9 +250,9 @@ async function aTaskNamesNoLoop(fy: RealDaemon['fy'], parent: string, scratch: s
     '--ask',
     'Round the corner of the badge.',
     '--ask-source',
-    'https://example.test/chat/5',
-    '--parent',
-    parent,
+    'the owner',
+    '--assignee',
+    'fx-lead',
     '--json',
   ]);
   expect(made.code, made.err).toBe(0);

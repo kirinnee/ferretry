@@ -26,6 +26,9 @@ const oneHarness =
     return [typed.binary, 'harness', HARNESSES[named ?? 'claude'], act, ...rest].join(' ');
   };
 
+/** A topic as it may stand in an old line: `T12`, `A12`, `^A12`, `#T12`, a sign in the quotes a shell wants. */
+const TOPIC = /^'?[\^#!]?[AT](\d+)'?$/u;
+
 export const GONE_NAMES: readonly GoneWord[] = [
   ...under('card', 'task', TASK_WORDS),
   ...under('credential', 'login', LOGIN_WORDS),
@@ -35,7 +38,7 @@ export const GONE_NAMES: readonly GoneWord[] = [
   // No command of its own: the tasks are listed by `fy board`, and what can be done with one is in the help.
   {
     words: ['card'],
-    why: 'A card is a task, and fy board lists them.',
+    why: 'It is a task now, and fy board lists the tasks.',
     command: typed => `${typed.binary} task --help`,
   },
   { words: ['task', 'create'], now: ['task', 'new'] },
@@ -80,9 +83,19 @@ export const GONE_NAMES: readonly GoneWord[] = [
   {
     words: ['topic', 'agenda', 'ls'],
     command: typed => {
-      // Read from the line as typed: which of its flags took a value is not known here.
-      const id = /(?:^|[ =])'?\^?A(\d+)'?(?= |$)/u.exec(typed.rest)?.[1];
-      return `${typed.binary} topic ${id === undefined ? 'ls' : `items T${id}`}`;
+      // Read from the line as typed: which of its flags took a value is not known here. The id was typed with every sign there was.
+      const words = typed.rest.split(' ').flatMap(word => {
+        const given = /^'?--topic=(.*)$/u.exec(word)?.[1];
+        return given === undefined ? [word] : ['--topic', given];
+      });
+      // The word behind `--topic`, else the first that names a topic: `--before A3` names an item.
+      const flag = words.indexOf('--topic');
+      const at = flag < 0 ? words.findIndex(word => TOPIC.test(word)) : flag + 1;
+      const id = TOPIC.exec(words[at] ?? '')?.[1];
+      if (id === undefined) return `${typed.binary} topic ls`;
+      // `fy topic items` prints one way only, so it knows no `--json`.
+      const rest = words.filter((word, index) => index !== at && !['', '--topic', '--json'].includes(word));
+      return [typed.binary, 'topic', 'items', `T${id}`, ...rest].join(' ');
     },
   },
 ];

@@ -72,13 +72,13 @@ describe('an undeclared option', () => {
     should(result.err).containEql(refusal('--bogus', 'daemon status'));
   });
 
-  it('should refuse one an old spelling’s target does not declare, naming the verb it ran', async () => {
+  it('should refuse one a second spelling’s target does not declare, naming the verb it ran', async () => {
     // Act
-    const result = await typed('card', 'show', 'a1', '--bogus');
+    const result = await typed('project', 'ls', '--bogus');
 
     // Assert
     should(result.code).equal(EXIT.usage);
-    should(result.err).containEql(refusal('--bogus', 'task show'));
+    should(result.err).containEql(refusal('--bogus', 'project list'));
   });
 });
 

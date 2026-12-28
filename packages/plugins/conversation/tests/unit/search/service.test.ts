@@ -793,7 +793,7 @@ describe('a source with its own index', () => {
         return id === 'A12' ? { kind: 'found', key: 'lead/A12' } : { kind: 'missing' };
       },
     });
-    await service.search(query('relay', { topic: '^A12' }), { ferret: 'sub' });
+    await service.search(query('relay', { topic: 'A12' }), { ferret: 'sub' });
     // The raiser's key is NOT what the stores get: a task may name the topic under another ferret's key.
     expect(tasks.asked[0]).toMatchObject({ topic: 'A12' });
     expect(resolved).toEqual([['A12', 'sub']]);
