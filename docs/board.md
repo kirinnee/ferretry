@@ -628,7 +628,7 @@ written is not there.
 | History    | everything that happened to it, newest first                                                                                                                        |
 | All fields | the rest: number, project, type, priority, dates, files                                                                                                             |
 
-It opens on the tab that matters at its stage: Discovery, Spec, Plans at work (Task when the work is one piece), Result once built. A task that moves on
+It opens on the tab that matters at its stage: Discovery, Spec, Plans at work (for work in one piece Task, or Spec while nothing is written in Task), Result once built. A task that moves on
 while it is read never changes the tab under the reader.
 
 Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
