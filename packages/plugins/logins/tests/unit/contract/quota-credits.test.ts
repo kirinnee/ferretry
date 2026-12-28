@@ -38,7 +38,7 @@ describe('creditsOf', () => {
    * Claude: ada Ultra (10), 40 used = 60 left = 6 credits, refills Mon 10:00 AM and gives back 4.
    *         bea Max (5), 20 used = 80 left = 4 credits, refills Tue 10:00 AM and gives back 1.
    *         cal's plan is not known: counted apart, in no total.
-   * Total 15, left 10, 10/15 = 67 %. Back: Mon +4 (4/15 = 27 %), Tue +1 (7 %).
+   * Total 15, left 10, 10/15 = 67%. Back: Mon +4 (4/15 = 27%), Tue +1 (7%).
    */
   const logins = [
     claude('ada', 'ultra', 40, NOW + DAY),
@@ -57,7 +57,7 @@ describe('creditsOf', () => {
     expect(one?.counted).toBe(2);
   });
   it('says when each refresh comes and how much it gives back, in credits and in percent of the total, in time order', () => {
-    expect(one?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +4 (27 %)', 'Tue 10:00 AM +1 (7 %)']);
+    expect(one?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +4 (27%)', 'Tue 10:00 AM +1 (7%)']);
   });
   it('counts a login whose size is not known apart: named, in no total, never 0', () => {
     expect(one?.notKnown.map(each => each.name)).toHaveLength(1);
@@ -68,7 +68,7 @@ describe('creditsOf', () => {
     expect(notKnownWords([])).toBeUndefined();
   });
   it('Codex counts Plus as one credit; Pro has no size until the person says it, so it is apart', () => {
-    // plus: 50 used = 0.5 left of 1, gives back 0.5 = 100 % of the total of 1.
+    // plus: 50 used = 0.5 left of 1, gives back 0.5 = 100% of the total of 1.
     const [, second] = creditsOf(
       [logins[0] as LoginView, codex('x', 'plus', 50, NOW + DAY), codex('y', 'pro', 10, NOW + DAY)],
       NOW,
@@ -78,7 +78,7 @@ describe('creditsOf', () => {
     expect(second?.unit).toBe('1 credit = a week of Plus');
     expect([second?.total, second?.left, second?.percent]).toEqual([1, 0.5, 50]);
     expect(second?.line).toBe('0.5 of 1 credit left');
-    expect(second?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +0.5 (50 %)']);
+    expect(second?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +0.5 (50%)']);
     expect(second?.notKnown).toHaveLength(1);
   });
   it('a full week gives nothing back, and a refresh that already passed is not coming', () => {
@@ -91,7 +91,7 @@ describe('creditsOf', () => {
       NOW,
       ZONE,
     );
-    expect(kind?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +1 (50 %)']);
+    expect(kind?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +1 (50%)']);
   });
   it('a kind whose logins are all of an unknown size has no total line and no left, only who is apart', () => {
     const [kind] = creditsOf([claude('c', undefined, 10, NOW + DAY)], NOW, ZONE);
