@@ -446,16 +446,20 @@ describe('expiry', () => {
         } as never,
         { requestId: 'warden-note-1' },
       );
-      r.at += minutes(11);
-      r.tick = 1;
-      await r.requests.expireDue();
-      r.tick = 0;
+      // Its raiser takes it back with words of its own: they are in history, and the one-ask read leaves them out.
+      await r.rig
+        .service()
+        .close(
+          'warden',
+          made.id as never,
+          { reason: 'withdrawn', note: 'warden-private: a reason for a log' },
+          { requestId: 'warden-note-close' },
+        );
       const notes = await r.rig.service().closeNotes([Number(made.id.slice(1))]);
-      expect(JSON.stringify([...notes])).toContain('expired');
+      expect(JSON.stringify([...notes])).toContain('warden-private');
       const shown = await r.rig.service().show(made.id);
-      expect(shown?.closeReason).toBeDefined();
+      expect(shown?.closeReason).toBe('withdrawn');
       expect(shown?.closeNote).toBeUndefined();
-      r.at -= minutes(11);
     });
 
     test('an old one whose answer is still with its raiser is left until that is settled, and holds up no other', async () => {
