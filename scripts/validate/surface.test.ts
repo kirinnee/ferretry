@@ -278,7 +278,7 @@ describe('the program, against the committed base list', () => {
     const { table, rows } = currentSurface(routesOfSnapshot(root));
     const against = baseListOf(git, process.env.FY_CHECK_BASE || undefined);
     expect(against.problem).toBeUndefined();
-    const found = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, git), against.rows);
+    const found = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(git), against.rows);
     expect(found).toEqual([]);
   });
 });

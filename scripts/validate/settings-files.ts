@@ -23,6 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { loadManifests, loadWorkspace } from '../gen/lib/workspace.ts';
+import type { Check, Finding } from '../gen/lib/check.ts';
 import { jsonSchemaOf, schemaFileText, widerProblem } from './stored-columns.ts';
 
 export const RECORDS = 'config/settings-files';
@@ -244,6 +245,31 @@ export const sentenceHeldIn =
       ':(exclude)**/*.test.*',
       ':(exclude)**/generated/**',
     ]).trim() !== '';
+
+const CHECK = 'settings-files';
+
+/** `fy check` runs this: a settings file narrowed, changed or gone without a line is a finding. */
+export const check: Check = {
+  name: CHECK,
+  summary:
+    'no settings file a person writes narrows or goes without a line in config/settings-changes.tsv (the base is that of the change)',
+  async run(ctx) {
+    const git = gitIn(ctx.root);
+    const named = ctx.base ?? (process.env.FY_CHECK_BASE || undefined);
+    const against = baseRecords(git, named);
+    const lines = judge(
+      against.rows,
+      readRecords(ctx.root),
+      await declaredNow(ctx.root),
+      readChanges(ctx.root),
+      { held: sentenceHeldIn(git) },
+      baseChanges(git, named),
+    );
+    const found: Finding[] = lines.map(message => ({ check: CHECK, where: RECORDS, message }));
+    if (against.problem !== undefined) found.push({ check: CHECK, where: RECORDS, message: against.problem });
+    return found;
+  },
+};
 
 if (import.meta.main) {
   const root = resolve(import.meta.dir, '..', '..');

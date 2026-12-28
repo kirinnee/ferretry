@@ -258,7 +258,7 @@ export const judge = (
 };
 
 /** The program's own sources, to prove a refusal sentence is really typed there: git grep over packages, no tests, no docs. */
-export const sourcesHold = (root: string, run: (args: readonly string[]) => string): Proof => ({
+export const sourcesHold = (run: (args: readonly string[]) => string): Proof => ({
   held: sentence => {
     const hit = run([
       'grep',
@@ -297,7 +297,7 @@ if (import.meta.main) {
   const against = baseListOf(run, named);
   const original = against.rows;
   if (against.problem !== undefined) console.error(`❌ surface: ${against.problem}`);
-  const findings = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run), original).filter(
+  const findings = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(run), original).filter(
     line => !line.includes('is new and'),
   );
   if (process.argv.includes('--write')) {
@@ -311,7 +311,7 @@ if (import.meta.main) {
     writeFileSync(join(root, BASE_LIST), baseText(all));
     console.log(`surface: ${all.length} rows written to ${BASE_LIST}`);
   } else {
-    const all = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run), original);
+    const all = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(run), original);
     for (const line of all) console.error(`❌ surface: ${line}`);
     process.exit(all.length === 0 && against.problem === undefined ? 0 : 1);
   }

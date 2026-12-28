@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
-  "include": ["./**/*.ts"],
+  "include": ["./**/*.ts", "../packages/plugins/browsers/cli/text-assets.d.ts"],
   "exclude": ["**/node_modules", "./gen/**"]
 }
