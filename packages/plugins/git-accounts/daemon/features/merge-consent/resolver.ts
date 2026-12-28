@@ -150,7 +150,7 @@ export const MERGE_QUESTION: QuestionKind = {
   yes: ['Yes', 'yes'],
   no: ['No', 'no'],
   openMs: MERGE_ASK_MINUTES * 60_000,
-  late: 'This merge question expired. Run the command again to ask a new question.',
+  late: 'Nobody answered this merge question in time, so it expired. Run the command again to ask a new question.',
 };
 
 /** What the ferret is told about its merge, one sentence per outcome. */

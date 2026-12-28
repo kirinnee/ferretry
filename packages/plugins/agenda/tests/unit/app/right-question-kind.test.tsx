@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, type Mounted } from '@ferretry/app/testing';
-import { rightQuestionKind, RightQuestionCard } from '../../../app/features/requests/right-question-kind.tsx';
+import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import type { AskFull } from '../../../contract/index.ts';
 
@@ -344,5 +344,75 @@ describe('how a yes is drawn', () => {
       each.getAttribute('data-right-question-answer'),
     );
     expect(strong).toEqual(['Allow once']);
+  });
+});
+
+describe('the words are drawn as words', () => {
+  it('Markdown in the question is drawn, not shown as stars and back-ticks; the command stays plain letters in the same box', async () => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={{ ...(WHOLE.A4 as AskFull), why: '**The command is long.**\n\n- On `acme/web`' }}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[{ name: 'The command', body: 'gh pr close 12 --comment "**done**"' }]}
+      />,
+    );
+    const box = mounted.container.querySelector('[data-read-to-end]') as HTMLElement;
+    expect(box.textContent).toContain('The command is long.');
+    expect(box.textContent).not.toContain('**The command');
+    expect(box.textContent).not.toContain('`acme/web`');
+    expect(box.querySelector('strong')?.textContent).toBe('The command is long.');
+    expect(box.querySelector('[data-right-question-tab="The command"] pre')?.textContent).toBe(
+      'gh pr close 12 --comment "**done**"',
+    );
+  });
+});
+
+describe('a tab that carries its own fence', () => {
+  it('shows the command without the three back-ticks above and below it; any other text stays as written', async () => {
+    expect(unfenced('```sh\ngh pr close 12\n```')).toBe('gh pr close 12');
+    expect(unfenced('```\na\nb\n```')).toBe('a\nb');
+    expect(unfenced('gh pr close 12')).toBe('gh pr close 12');
+    // Words behind the three back-ticks on that line are part of what is shown: nothing goes.
+    expect(unfenced('```sh rm -rf x\ngh pr close 12\n```')).toBe('```sh rm -rf x\ngh pr close 12\n```');
+    expect(unfenced('```ts extra\na\n```')).toBe('```ts extra\na\n```');
+    // Only the outer pair goes: a fence inside the command is part of what is run.
+    expect(unfenced('```\necho "```"\n```')).toBe('echo "```"');
+    expect(unfenced('```sh\nno closing line')).toBe('```sh\nno closing line');
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A4 as AskFull}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[{ name: 'The command', body: '```sh\ngh pr close 12\n```' }]}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-right-question-tab="The command"] pre')?.textContent).toBe(
+      'gh pr close 12',
+    );
+  });
+});
+
+describe('words that are not the daemon’s', () => {
+  it('a title that is a link is looked at: the address a name hides is shown, and the yes is on only when the whole stands there', async () => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={{ ...(WHOLE.A4 as AskFull), why: 'build-bot wants to merge [Fix the login](https://somewhere.example/x)' }}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    const box = mounted.container.querySelector('[data-read-to-end]') as HTMLElement;
+    // Whatever the page drew, every sign of the words stands in the box: the name and where it goes.
+    expect(box.textContent).toContain('Fix the login');
+    expect(box.querySelector('[data-shown-whole]')).not.toBeNull();
+    expect(
+      box.textContent?.includes('https://somewhere.example/x') ||
+        box.querySelector('a[href="https://somewhere.example/x"]') !== null,
+    ).toBe(true);
   });
 });

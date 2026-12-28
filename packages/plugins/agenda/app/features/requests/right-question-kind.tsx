@@ -9,7 +9,14 @@
  * A press goes out the way every answer of this device goes: the same answer door, under the version this card SHOWED, so a question that has
  * been rewritten or has ended is refused and says so, and the daemon takes a yes that gives a right from a paired device alone.
  */
-import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  Markdown,
+  type RequestCard,
+  type RequestKind,
+  ShownWhole,
+  useRegisterRequestKind,
+} from '@ferretry/app';
 import { Button, ReadToEnd } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import { useMemo, useRef, useState } from 'react';
@@ -55,24 +62,59 @@ export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 /** A tab that only tells more about the question stays folded; every other tab holds what is allowed and stands open, inside the text. */
 const isMoreTab = (tab: AskTabText): boolean => /^more\b/iu.test(tab.name.trim());
 
+/**
+ * A tab's text carries its own fence (three back-ticks above and below the command): for the eye only that first and last line go, so the
+ * command stands as written. The first line goes only when nothing but the fence and one word of a language stands on it; any other text is shown as it is.
+ */
+export const unfenced = (body: string): string => {
+  const lines = body.split('\n');
+  const first = lines[0] ?? '';
+  const last = lines[lines.length - 1] ?? '';
+  return lines.length >= 2 && /^\s*```[\w+#.-]{0,20}\s*$/u.test(first) && /^\s*```\s*$/u.test(last)
+    ? lines.slice(1, -1).join('\n')
+    : body;
+};
+
 /** What a person must have seen before a yes: the words, then every tab that holds what is allowed (More about this may stay folded). */
 export const allowedText = (ask: AskFull, tabs: readonly AskTabText[]): string =>
   [ask.why, ...tabs.filter(tab => !isMoreTab(tab)).map(tab => `${tab.name}\n${tab.body}`)].join('\n\n');
 
 /** One question's text, whole, in the app's ONE box that says when its end was in sight. */
 function Words({
+  ask,
   text,
   tabs,
   onRead,
+  onShown,
 }: {
+  readonly ask: AskFull;
   readonly text: string;
   readonly tabs: readonly AskTabText[];
   readonly onRead: (isRead: boolean) => void;
+  readonly onShown: (whole: boolean) => void;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2" data-right-question-text="">
       {/* One box per text: a new text is a new box, so it is read again. */}
-      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} text={text} />
+      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} text={text}>
+        {/* The question's words are Markdown, drawn as the page draws them; only a command and its files stand in plain letters. */}
+        <div className="flex min-w-0 flex-col gap-2 whitespace-normal font-sans text-ui">
+          {/* Words that are not the daemon's (a title, a reason, a description) can hide an address behind a name: the page looks at what stands there, and a yes waits for its word. */}
+          <ShownWhole onShown={onShown} written={ask.why}>
+            <Markdown text={ask.why} />
+          </ShownWhole>
+          {tabs
+            .filter(tab => !isMoreTab(tab))
+            .map(tab => (
+              <section className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
+                <h4 className="m-0 text-cell text-muted">{tab.name}</h4>
+                <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg-soft">
+                  {unfenced(tab.body)}
+                </pre>
+              </section>
+            ))}
+        </div>
+      </ReadToEnd>
       {tabs.filter(isMoreTab).map(tab => (
         <details className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
           <summary className="cursor-pointer text-cell text-muted">{tab.name}</summary>
@@ -91,12 +133,14 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   /** The text that was read to its end: a different text is not read, whatever was seen before it. */
   const [readText, setReadText] = useState<string | null>(null);
   const seen = readText === text;
+  /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
+  const [whole, setWhole] = useState(false);
   const now = useRef(Date.now()).current;
   const answers = askAnswers(ask);
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
   const details = new Map((ask.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
   /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
-  const allowed = tabsRead && seen;
+  const allowed = tabsRead && seen && whole;
   const strong = answers.find(answer => !NO_LABELS.includes(answer.label));
   /** The options that belong to a group are folded behind the group's one button (the page folds them the same way). */
   const folded = foldGroups(
@@ -127,6 +171,8 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   return (
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
       <Words
+        ask={ask}
+        onShown={setWhole}
         onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
         tabs={tabs}
         text={text}
