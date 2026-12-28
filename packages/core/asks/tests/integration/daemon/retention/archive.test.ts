@@ -1,10 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { FakeRetention } from '@ferretry/kernel/testing';
-import type { AskRef, RaiseInput } from '../../../../contract/v2/index.ts';
+import { type AskRef, ItemTalkSchema, type RaiseInput } from '../../../../contract/v2/index.ts';
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { asksArchivable } from '../../../../daemon/lib/retention/index.ts';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { AsksRetentionDb, DUE_ARCHIVE_SQL } from '../../../../daemon/adapters/store/retention-db.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, human, jsonBody, routeDispatcher } from '../../../unit/daemon/routes/support.ts';
 
 const DAY = 86_400_000;
 const T0 = Date.parse('2026-12-01T00:00:00.000Z');
@@ -125,6 +129,79 @@ describe('an ask closed for 7 days is archived', () => {
     expect(
       rig.published.changed.filter(event => archived.some(a => a.ask === event.ask)).length,
     ).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('an item with a talk is archived', () => {
+  const ferret = agentIn('f-lead');
+  let step = 0;
+  const topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => clock },
+    publish: { changed: () => undefined },
+  } as never);
+  const dispatch = routeDispatcher(topicRoutes(topics, undefined, false));
+  // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
+  const send = async (method: string, path: string, headers: typeof human, body?: unknown): Promise<any> => {
+    step += 1;
+    clock = at(step / 100);
+    const sent = body === undefined ? {} : { body: JSON.stringify(body) };
+    const answer = await dispatch({ method, path, query: [], headers, ...sent });
+    expect(answer.status, JSON.stringify(jsonBody(answer))).toBe(200);
+    return jsonBody(answer);
+  };
+  const item = (now: string) =>
+    itemFile({
+      ...{ title: 'The bus to the museum', type: 'got-it', about: 'How the bus goes there.', where: now },
+      ...{ need: 'Press Got it.', tabs: 'not-needed', after: 'Nothing more.' },
+    });
+  const path = (id: string): string => `/v1/agendas/${id}`;
+  const write = async (id: string, now: string): Promise<void> => {
+    const { etag, topic } = await send('GET', path(id), human);
+    await send('PUT', path(id), ferret, { etag, item: { topic, ...item(now) } });
+  };
+  const answer = async (id: string, reply: object): Promise<void> => {
+    const { etag } = await send('GET', path(id), human);
+    await send('POST', `${path(id)}/answer`, human, { etag, reply });
+  };
+
+  test('its History is whole afterwards, word for word; an ask of another kind keeps its last words alone', async () => {
+    const { id } = await send('POST', '/v1/agendas', ferret, {
+      item: { newTopic: 'Museum', ...item('Bus 12, every 20 minutes.') },
+    });
+    await answer(id, { type: 'words', text: 'and on Sundays?' });
+    await write(id, 'I look it up.');
+    await write(id, 'On Sundays every hour.');
+    await answer(id, { type: 'words', text: 'and the last one home?' });
+    await write(id, 'It leaves at eight.');
+    await answer(id, { type: 'got-it' });
+    const talkOf = async () => ItemTalkSchema.parse(await send('GET', `${path(id)}/talk`, human));
+    const before = await talkOf();
+    const words = before.entries.map(entry => (entry.kind === 'answer' ? entry.words : `> ${entry.round}`));
+    expect(words).toEqual([
+      ...['Bus 12, every 20 minutes.', '> 1', 'I look it up.', 'On Sundays every hour.', '> 2'],
+      ...['It leaves at eight.', '> 3'],
+    ]);
+    const read = await send('GET', path(id), human);
+
+    const notice = { kind: 'notice', title: 'M', raisedBy: 'daemon' } as const;
+    const other = await api.raise(
+      { ...notice, why: 'old words' },
+      { requestId: 'm1', raiseKey: 'm', mode: 'standing' },
+    );
+    await api.raise({ ...notice, why: 'last words' }, { requestId: 'm2', raiseKey: 'm', mode: 'standing' });
+    await api.close(other, { reason: 'withdrawn' }, { requestId: 'm3' });
+    expect(await versions(other)).toEqual([1, 2]);
+
+    for (const ref of [id, other]) expect(await retention.archive('ask', ref)).toEqual({ done: true });
+    const after = await send('GET', path(id), human);
+    expect(after.state).toBe('archived');
+    expect(await talkOf()).toEqual(before);
+    // What the owner said is the item's own: every round with its reply, and the last text whole.
+    expect(after.agenda).toEqual(read.agenda);
+    expect(await versions(other)).toEqual([2]);
+    expect((await owner.show(other))?.why).toBe('last words');
   });
 });
 
