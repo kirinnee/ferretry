@@ -142,7 +142,7 @@ describe('a tiny task at work that is triaged larger', () => {
       .join('\n');
     const answer = await spec.write(
       F1,
-      { markdown: `${markdown}\n## Fits with the open work\n\n- nothing fits\n` },
+      { markdown: `${markdown}\n## Fits with the open work\n\n- nothing fits: no other task is open here\n` },
       LEAD,
     );
 
