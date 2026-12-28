@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { defineState } from '@ferretry/kernel/contract';
 import { GitAccountIdSchema } from './wire.ts';
 import { GH_ROWS, type GhRow, type GhRules } from './gh-acts.ts';
+import { widenGhAsks } from './gh-asks.upgrade.ts';
 
 /** The rows a question can be asked for. Every other row at Ask me is refused with its sentence, as before. */
 export const ASKING_ROWS = [
@@ -106,8 +107,7 @@ export const GhAsksState = defineState({
   store: 'json',
   maxBytes: 65_536,
   format: 2,
-  // Format 2 only adds what a question with the long buttons keeps, so a format 1 body is one already.
-  upgrade: { from: 1, run: old => z.looseObject({ asks: z.array(z.unknown()) }).parse(old) },
+  upgrade: { from: 1, run: widenGhAsks },
   schema: GhAsksSchema,
   onDamaged: { narrower: 'reads as no question: a yes given before counts for nothing and the person is asked anew' },
 });
