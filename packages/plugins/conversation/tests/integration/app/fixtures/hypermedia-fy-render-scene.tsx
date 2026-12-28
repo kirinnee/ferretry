@@ -33,6 +33,8 @@ const PAGE = [
   '<script>t.onclick=()=>{a.textContent="Day 2: Belem tower."}</script>',
 ];
 
+const block = (...lines: readonly string[]): string => [`${FENCE}fy-render`, ...lines, FENCE, ''].join('\n');
+
 const PAGE_TEXT = [
   '## Costs',
   '',

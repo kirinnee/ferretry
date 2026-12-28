@@ -121,7 +121,10 @@ const open = async (
     if (message.type() === 'error') errors.push(message.text());
   });
   await tab.goto(`${origin}/?theme=studio-${scheme}${page ? '&page=1' : ''}`);
-  await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img');
+  // A scene that dies while it loads says why in `errors`: the wait names them, it does not just time out.
+  await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img').catch((error: unknown) => {
+    throw new Error(`the scene drew no svg (page=${page}), page errors: ${JSON.stringify(errors)}\n${String(error)}`);
+  });
   if (!page) await tab.waitForSelector('iframe[data-fy-render-frame="html"]');
   return { tab, close: async () => await context.close(), foreign, errors };
 };
