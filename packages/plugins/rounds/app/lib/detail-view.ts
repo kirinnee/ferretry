@@ -1,4 +1,4 @@
-import type { WatchRow } from '../../contract/index.ts';
+import type { WatchRow } from '@ferretry/plugin-loops/contract';
 
 const RUN_TEXT = {
   active: 'running',

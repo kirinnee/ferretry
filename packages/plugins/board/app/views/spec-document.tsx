@@ -142,7 +142,7 @@ export function SpecDocument({
 }: SpecDocumentProps): ReactNode {
   const now = useNow();
   const daemon = useViewPlace()?.daemon;
-  const loopsOn = usePluginOffered(daemon, 'loops');
+  const loopsOn = usePluginOffered(daemon, 'rounds');
   // Moves after a refused yes: the board's answer for the task is read again, so the tab never keeps a version the daemon has left.
   const [turn, setTurn] = useState(0);
   const stateOf = useSpecState(store, machine, task, `${stamp}:${turn}`);
