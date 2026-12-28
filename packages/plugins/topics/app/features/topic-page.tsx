@@ -41,8 +41,17 @@ import { useTopic } from '../hooks/use-topic.ts';
 import { heldTabs, type TopicTabId, updatedAgo } from '../lib/topic-model.ts';
 import { pageAddress, readTabAddress, type TopicTabKey, tabAddress } from '../lib/topic-pages.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
-import { Button, ChangesSince, changeReads, PageTabs, PanelSlot, pagePanelId, pageTabId } from '../shell.ts';
-import { TopicPageList } from './topic-page-list.tsx';
+import {
+  Button,
+  ChangesSince,
+  changeReads,
+  GroupArrow,
+  PageGroupList,
+  PageTabs,
+  PanelSlot,
+  pagePanelId,
+  pageTabId,
+} from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
 
@@ -215,13 +224,7 @@ function ReadyTopic({
       key: pageAddress(target.id),
       title: groupTabLabel(each, inside ? openPage : undefined),
       spoken: groupSpoken(each, inside ? openPage : undefined),
-      badge: (
-        <span aria-hidden="true" className="fy-topic__tab-arrow">
-          <svg aria-hidden="true" focusable="false" height="14" role="presentation" viewBox="0 0 16 16" width="14">
-            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
-          </svg>
-        </span>
-      ),
+      badge: <GroupArrow />,
     };
   });
   const pageTabs = [builtInTab(first), ...pageEntries, ...rest.map(builtInTab)];
@@ -276,7 +279,7 @@ function ReadyTopic({
         tabs={pageTabs}
       />
       {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
-        <TopicPageList
+        <PageGroupList
           anchorId={anchorId()}
           group={listedGroup}
           onChoose={chooseIn}

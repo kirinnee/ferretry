@@ -292,6 +292,7 @@ export const STEP_UP_ACT_NAMES = [
   'export-accounts',
   'import-accounts',
   'copy-accounts',
+  'delete-older-copies',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -335,6 +336,7 @@ export const STEP_UP_ACTS = {
   exportAccounts: act('export-accounts'),
   importAccounts: act('import-accounts'),
   copyAccounts: act('copy-accounts'),
+  deleteOlderCopies: act('delete-older-copies'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
