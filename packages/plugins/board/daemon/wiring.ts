@@ -38,6 +38,7 @@ import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { KernelLoopDecisions } from './adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from './adapters/store/review-marks.ts';
+import type { DefaultOnFile } from '../contract/default-on-file.ts';
 import type { LoopsFile } from '../contract/loops-file.ts';
 import type { ReviewsFile } from '../contract/reviews-file.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
@@ -45,6 +46,7 @@ import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
 import {
   BoardFiles,
   BoardSwitchFiles,
+  DefaultOnSince,
   FerretProjectStamps,
   FerretsProjectFacts,
   GitRepositoryProbe,
@@ -120,6 +122,7 @@ import {
 /** The state files and config this half reads, from the manifest's own declarations. */
 export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
+  readonly defaultOn: StateFileDef<string, DefaultOnFile>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
   readonly heldLines: StateFileDef<string, HeldLinesFile>;
@@ -285,7 +288,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);
     return found?.archivedAt === undefined ? undefined : found.name;
   };
-  const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock, archived);
+  // Since when boards are on by default: written down by this start if none did before it, so a ferret that already runs is told apart.
+  const defaultOn = new DefaultOnSince(kernel.state, defs.defaultOn, clock, diagnostics);
+  void defaultOn.since();
+  const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock, archived, defaultOn);
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
   // Which tasks have a round run now, as Loops last said: a task at work with one stands under Doing (`round-runs.ts`).
@@ -637,8 +643,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     const read = await messages.tail(ferret, limit);
     return read.kind === 'read' ? read.events : [];
   };
-  const boardOn = async (ferret: string): Promise<boolean> =>
-    await switches.isOn(await projectBoards.projectOf(ferret));
+  const startedAt = async (ferret: string): Promise<string | undefined> => {
+    const id = FerretIdSchema.safeParse(ferret);
+    return id.success ? (await ferrets.get(id.data))?.createdAt : undefined;
+  };
+  const boardOn = async (ferret: string, taskMadeAt?: string): Promise<boolean> =>
+    await switches.remindsOf(await projectBoards.projectOf(ferret), [await startedAt(ferret), taskMadeAt]);
   // The turn-end check alone reads the Work switch (no nudge to make tasks the ferret may not make); built-first keeps boardOn: a task it still holds is still reviewed.
   const turnBoardOn = async (ferret: string): Promise<boolean> =>
     (await (needs.workOn?.(ferret) ?? true)) && (await boardOn(ferret));

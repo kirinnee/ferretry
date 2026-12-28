@@ -1,7 +1,12 @@
 import type { BoardProjectId, BoardSwitch } from '../../../contract/index.ts';
 import type { ProjectInfo, RegisterProjectRequest } from '@ferretry/plugin-projects/contract';
 
-/** The owner's switch per project. A board nobody switched is off. A damaged document is refused. */
+/** Since when a project's board is on without anybody switching it. Never rejects. */
+export interface DefaultOnMoment {
+  since(): Promise<string>;
+}
+
+/** The owner's switch per project: what the owner chose, or nothing (`board-switch.ts` says what that means). A damaged document is refused. */
 export interface BoardSwitchStore {
   /** `null` when nobody has switched this board. */
   read(projectId: BoardProjectId): Promise<BoardSwitch | null>;

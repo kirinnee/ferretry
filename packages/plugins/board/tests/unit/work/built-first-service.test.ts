@@ -88,9 +88,13 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
   const warned: string[] = [];
   const keys: string[] = [];
   const starts: boolean[] = [];
+  const madeTimes: (string | undefined)[] = [];
   const ports: BuiltFirstPorts = {
     ferret: async () => now.who,
-    boardOn: async () => now.boardOn,
+    boardOn: async (_ferret, madeAt) => {
+      madeTimes.push(madeAt);
+      return now.boardOn;
+    },
     stoppedSince: async () => now.stoppedAt,
     nowMs: () => now.clock,
     cases: async () => {
@@ -133,7 +137,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     },
     warn: message => void warned.push(message),
   };
-  return { now, heard, warned, keys, starts, service: new BuiltFirstService(ports) };
+  return { now, heard, warned, keys, starts, madeTimes, service: new BuiltFirstService(ports) };
 };
 const QUIET = { notes: [], told: [], raised: [], closed: [] };
 
@@ -164,6 +168,9 @@ describe('whose turn is judged', () => {
     skipped.now.skipped = true;
     expect([await off.service.turnEnded('f1'), await skipped.service.turnEnded('f1')]).toEqual([true, true]);
     expect([off.heard, skipped.heard]).toEqual([QUIET, QUIET]);
+    // The board is asked with the moment the task was made: on a board on by default, work from before that default is left alone.
+    expect(off.madeTimes).toEqual([off.now.task?.createdAt]);
+    expect(off.madeTimes[0]).toBeString();
   });
 });
 
