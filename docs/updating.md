@@ -82,7 +82,7 @@ as a switch, not as an update.
   releases GoReleaser publishes (see [Semantic Release](standards/semantic-release/index.md)). A stable build is offered the
   newest STABLE release of **its own major**: never an older or later major, a draft or a pre-release. It does not ask
   `releases/latest`, because while 5.x is held that stays on 4.x and a 5.x would hear "up to date" for ever. A test build
-  (`5.0.0-rc.1`) is offered the newest release of its major, pre-releases included. `fy daemon update` reads the same list
+  (`5.0.0-rc.1`) is offered the newest release of its major, pre-releases included. `fy update` reads the same list
   once and also hears of a later major (told, never installed unasked). One release is about 17 KB, so 20 are about 420 KB; the
   answer is capped at 1 MiB, in the daemon and in `fy`. **Only the newest 20 are read, on purpose:** once 5.x is being released
   the newest releases are 5.x, so the first page holds the newest of the running major; paging would cost megabytes for nothing.
@@ -186,7 +186,7 @@ It is built and run on Intel Linux. On ARM Linux the Nix install, the update and
 Nix needs its `nix-command` and `flakes` features switched on for the install line to work.
 The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
 
-**`fy update` (also spelled `fy daemon update`) takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
+**`fy update` takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
 
 - **A build from before Dec 26, 2026 has no such `fy update`:** it needs [the one line](#a-computer-that-is-too-old-for-the-press) once.
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
@@ -418,7 +418,7 @@ rolled back. After a successful switch, one `nix profile rollback` restores the 
 from the intermediate generation (the programs only). A shell switch installs the locked reference directly.
 
 **Nix updates leave a revision-pinned profile element, and guarded updates remain repeatable.**
-Plain `nix profile upgrade` cannot advance that immutable reference. `fy daemon update` and app updates
+Plain `nix profile upgrade` cannot advance that immutable reference. `fy update` and app updates
 recognise `github:kirinnee/ferretry/<40-hex-revision>` as the updater's own pin: they resolve the product
 flake again, read and guard the next revision's version, then replace the element by the same safe
 sequence. A second patch update works just like the first; a next-major candidate still requires its migration.
@@ -742,7 +742,7 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
 - **Who waits.** A ferret always does (`FY_SESSION_ID` is set): it only exists because a daemon ran
   it, so a daemon that refuses it is restarting. A person waits only while a restart is known to be
   underway — `fy daemon restart` (and so every update) leaves `<state home>/restarting.json`, which
-  expires on its own after two minutes — so `fy list` against a daemon somebody _stopped_ still fails at
+  expires on its own after two minutes — so `fy status` against a daemon somebody _stopped_ still fails at
   once. `fy daemon …` itself never waits: those verbs are the restart.
 - **How long.** Up to 60 seconds from the first failure, looking again after 250 ms, 500 ms, 1 s, then
   every 2 s. It says `fy: daemon restarting, retrying for up to 60s…` once, on stderr (never on the MCP
@@ -940,7 +940,7 @@ measurement on one machine is evidence for that behaviour, not the guard's claim
 so the constant moves only with the flake.
 
 - An update **past** the verified version needs an explicit yes: a second question in the app
-  ("Update anyway"), `--allow-unverified` for `fy harness update` (**`--yes` never implies it**), and
+  ("Update anyway"), `--allow-unverified` for `fy harness <claude-code|codex> update` (**`--yes` never implies it**), and
   `confirmUnverified: true` on the route, which otherwise answers `409 harness_update_unverified` with
   both versions.
 - A method that installs a chosen version (npm, pnpm, Bun, Volta, Claude's installer) is offered the
@@ -953,7 +953,7 @@ so the constant moves only with the flake.
   publish first. Homebrew and nixpkgs follow it, sometimes days later, which a result says
   ("This install method does not have 0.163.0 yet").
 - **When**: only when somebody looks — `GET /v1/harnesses/update` (the panel opening, the Machines
-  list's update dot on a Settings visit, `fy harness status`). An answer is reused for five minutes.
+  list's update dot on a Settings visit, `fy harness <claude-code|codex> status`). An answer is reused for five minutes.
   **There is no timer and no boot check**, and `FY_UPDATE_CHECK=off` switches the ask off.
 - **The installed version** comes from running the located file's `--version` with a throwaway `HOME`
   and every proxy pointed at a port nothing listens on, so it can read no login and reach no network.
@@ -979,13 +979,13 @@ outlive. One update per harness at a time (`409 harness_update_in_progress`).
 
 ### Surface
 
-| surface                                                                               | what                                                           |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `fy harness status [--json]`                                                          | each harness: path and rule, method, version, verified, newest |
-| `fy harness update [claude\|codex] [--to <v>\|verified] [--yes] [--allow-unverified]` | update one or both, waiting for the outcome                    |
-| `GET /v1/harnesses/update`                                                            | the `HarnessUpdateView`; asks npm when the last answer is old  |
-| `POST /v1/harnesses/update`                                                           | start one harness's update                                     |
-| Settings › Machine › **Agent CLIs**                                                   | the same, with the update dot on the machine list              |
+| surface                                                                                    | what                                                          |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `fy harness <claude-code\|codex> status [--json]`                                          | path and rule, method, version, verified, newest              |
+| `fy harness <claude-code\|codex> update [--to <v>\|verified] [--yes] [--allow-unverified]` | update that one, waiting for the outcome                      |
+| `GET /v1/harnesses/update`                                                                 | the `HarnessUpdateView`; asks npm when the last answer is old |
+| `POST /v1/harnesses/update`                                                                | start one harness's update                                    |
+| Settings › Machine › **Agent CLIs**                                                        | the same, with the update dot on the machine list             |
 
 Governance is the daemon update's own (`ownerOnly`): `fleet` `use` to read, `configure` plus a passkey
 step-up from a remote device to start, and never a ferret. The start is audited as `security.changed`

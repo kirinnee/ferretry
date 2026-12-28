@@ -2,7 +2,7 @@ import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import type { MoveCommandOptions } from './controller.ts';
 
 /**
- * `fy ferret move <id>` (today's `fy migrate`, §1.4): continue a ferret on another runtime (another harness only with
+ * `fy ferret move <id>` (§1.4): continue a ferret on another runtime (another harness only with
  * `--convert`). Today's options, same spellings:
  *
  *   -a, --agent <agent>          the runtime to move the ferret onto (required)

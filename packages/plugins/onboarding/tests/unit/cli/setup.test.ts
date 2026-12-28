@@ -152,12 +152,12 @@ function setup(client: PluginClient, prompt: SetupDeps['prompt']) {
 const flags = { dryRun: false, json: false };
 
 describe('daemon setup', () => {
-  test('V-0241 refuses with nobody to ask, names `daemon import`, and calls nothing', async () => {
+  test('V-0241 refuses with nobody to ask, names `runtime link`, and calls nothing', async () => {
     const fake = daemon({});
     const { deps, warn } = setup(fake.client, undefined);
     expect(await runDaemonSetup(deps, flags)).toBe(1);
     expect(warn).toEqual([
-      '`fy daemon setup` asks a few questions, so it needs a terminal. In a script, run `fy daemon import claude` or `fy daemon import codex` instead.',
+      '`fy daemon setup` asks a few questions, so it needs a terminal. In a script, run `fy runtime link claude` or `fy runtime link codex` instead.',
     ]);
     expect(fake.calls).toEqual([]);
   });

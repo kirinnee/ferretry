@@ -4,7 +4,7 @@ import { type Task, TaskEditFields, CardVisibilitySchema } from './wire.ts';
 import { PositiveIntegerSchema } from '@ferretry/std';
 
 /**
- * A TASK'S WORDS AS ONE EDITABLE DOCUMENT (`fy card patch`, docs/board.md § Patch: a task as one document).
+ * A TASK'S WORDS AS ONE EDITABLE DOCUMENT (`fy task patch`, docs/board.md § Patch: a task as one document).
  *
  * JSON Merge Patch (RFC 7386), as the agenda's (`agenda-patch.ts`): a key that is present replaces the field, an
  * absent key leaves it, `null` empties it; a list is replaced whole. Each field is the `edit` action's own schema

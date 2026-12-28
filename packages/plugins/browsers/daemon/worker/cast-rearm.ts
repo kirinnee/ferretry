@@ -5,6 +5,9 @@ const MAX_CAST_REARMS = 8;
 /** The wait before the nth ask is `n` times this, so a page still loading is given room to settle. */
 const CAST_REARM_STEP_MS = 250;
 
+/** What an ask waits beyond two paces of a paced cast: the time Chrome itself takes to hand over a frame once it may. */
+const CAST_REARM_PACE_MARGIN_MS = 50;
+
 export interface CastRearmPorts {
   /** Starts the page's screencast afresh (stop, prime the scan, start): Chrome then renders its first frame of the new cast. */
   readonly restart: (page: Page, id: string) => Promise<void>;
@@ -14,6 +17,11 @@ export interface CastRearmPorts {
   readonly queue: (id: string, work: () => Promise<void>) => Promise<unknown>;
   /** Every ask was used and the page still has no fresh picture: said once, and nothing more is asked for by itself. */
   readonly usedUp: (id: string) => void;
+  /**
+   * The time between pictures the page's cast is paced to (0 when it is not). A page that moves at a slow pace sends its next good frame
+   * later than the first ask would wait, so the ask waits for two paces and a little over: a restart then hits a page that is only slow, not stuck.
+   */
+  readonly pace?: (id: string) => number;
   /** The worker's timers: the worker is a process of its own, with no kernel clock to ask. */
   readonly timers: {
     readonly set: (work: () => void, milliseconds: number) => unknown;
@@ -72,21 +80,24 @@ export class CastRearm {
       return;
     }
     asks.attempts += 1;
-    asks.timer = this.ports.timers.set(() => {
-      asks.timer = undefined;
-      void this.ports
-        .queue(id, async () => {
-          if (this.asks.get(id) !== asks || this.ports.epoch(id) !== asks.epoch || page.isClosed()) return;
-          asks.restarting = true;
-          try {
-            await this.ports.restart(page, id);
-          } finally {
-            asks.restarting = false;
-            asks.epoch = this.ports.epoch(id) ?? asks.epoch;
-          }
-        })
-        .catch(() => undefined);
-    }, CAST_REARM_STEP_MS * asks.attempts);
+    asks.timer = this.ports.timers.set(
+      () => {
+        asks.timer = undefined;
+        void this.ports
+          .queue(id, async () => {
+            if (this.asks.get(id) !== asks || this.ports.epoch(id) !== asks.epoch || page.isClosed()) return;
+            asks.restarting = true;
+            try {
+              await this.ports.restart(page, id);
+            } finally {
+              asks.restarting = false;
+              asks.epoch = this.ports.epoch(id) ?? asks.epoch;
+            }
+          })
+          .catch(() => undefined);
+      },
+      Math.max(CAST_REARM_STEP_MS * asks.attempts, 2 * (this.ports.pace?.(id) ?? 0) + CAST_REARM_PACE_MARGIN_MS),
+    );
   }
 
   /** The asks of this cast: the page's own when they are for it (or their restart is starting it), else fresh ones. */

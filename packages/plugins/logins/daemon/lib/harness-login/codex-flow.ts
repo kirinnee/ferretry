@@ -33,7 +33,7 @@
  * At 0.145.0 `codex login --help` lists `--device-auth` with an **empty description**. A flag nobody
  * documents can disappear without a deprecation, so this flow is built to fail as ITSELF when it does:
  * no URL and no code recognised means the service ends the flow saying this host's harness did not offer
- * a remotable login, and names `fy credential signin`. What must not happen is a hang, or a bare exit code.
+ * a remotable login, and names `fy login signin`. What must not happen is a hang, or a bare exit code.
  *
  * ## Device codes can be turned off, so there is a SECOND sign-in
  *

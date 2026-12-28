@@ -1,7 +1,7 @@
 # Work search
 
 One search over every **board task** and every **agenda item**, across all projects and sessions. The PWA
-finder, `fy search`, the `search_work` agent tool and the related check that `fy task create` and
+finder, `fy search`, the `search_work` agent tool and the related check that `fy task new` and
 `fy agenda add` run before filing all ask the same daemon index, so they agree on what matches and what
 counts as a duplicate.
 
@@ -21,7 +21,7 @@ member's session never reaches this route table at all. Both answers are `no-sto
 The related check is a `POST` only because a title and an ask do not fit in a URL. It reads and changes
 nothing.
 
-`fy task create` lists the weaker related tasks it finds ([board.md § One task, one outcome](board.md#one-task-one-outcome)); `fy agenda add` does not call the check. The daemon itself asks it when
+`fy task new` lists the weaker related tasks it finds ([board.md § One task, one outcome](board.md#one-task-one-outcome)); `fy agenda add` does not call the check. The daemon itself asks it when
 it raises an input, to link it to the open agenda it strongly matches.
 
 Daemons that have these routes report `work.search.1` in `GET /v1/health` features. Against an older daemon,

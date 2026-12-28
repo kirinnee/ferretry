@@ -43,8 +43,8 @@ async function post(path: string, body: Record<string, string>, headers: Record<
 }
 
 describe('the connector on a real daemon, at its own address', () => {
-  test('S1: a file that turns the connector on is HELD for the owner: nothing listens, and `fy connector` says why', async () => {
-    const held = await daemon.fy(['connector', '--json']);
+  test('S1: a file that turns the connector on is HELD for the owner: nothing listens, and `fy mcp-server` says why', async () => {
+    const held = await daemon.fy(['mcp-server', '--json']);
     expect(held.json).toMatchObject({ enabled: false, switchedOn: false });
     expect((held.json as { disabledReason: string }).disabledReason).toContain('waiting for your confirmation');
     await expect(fetch(`${ORIGIN}/oauth/register`, { method: 'POST' })).rejects.toBeDefined();
@@ -66,8 +66,8 @@ describe('the connector on a real daemon, at its own address', () => {
     }
   });
 
-  test('`fy connector` says it is on, where, and that nothing is waiting', async () => {
-    const status = await daemon.fy(['connector', '--json']);
+  test('`fy mcp-server` says it is on, where, and that nothing is waiting', async () => {
+    const status = await daemon.fy(['mcp-server', '--json']);
     expect(status.code, status.err).toBe(0);
     expect(status.json).toMatchObject({
       enabled: true,
@@ -94,7 +94,7 @@ describe('the connector on a real daemon, at its own address', () => {
     expect(viaApi.status).toBe(404);
   });
 
-  test('a whole sign-in: DCR → authorize (S256) → the waiting page → `fy connector approve` → code+iss → token → refresh → reuse revokes → revoke', async () => {
+  test('a whole sign-in: DCR → authorize (S256) → the waiting page → `fy mcp-server approve` → code+iss → token → refresh → reuse revokes → revoke', async () => {
     const registered = await fetch(`${ORIGIN}/oauth/register`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.50' },
@@ -131,14 +131,14 @@ describe('the connector on a real daemon, at its own address', () => {
     expect(code, html).toBeDefined();
     expect(html).toContain('If nothing happens');
 
-    const waiting = await daemon.fy(['connector', '--json']);
+    const waiting = await daemon.fy(['mcp-server', '--json']);
     expect(waiting.json).toMatchObject({
       pending: [expect.objectContaining({ matchCode: code, clientName: 'E2E Claude' })],
     });
     // No handle, no code, no token in what the owner reads.
     expect(waiting.out).not.toContain(waitUrl.split('h=')[1] ?? 'missing');
 
-    const approved = await daemon.fy(['connector', 'approve', code ?? '']);
+    const approved = await daemon.fy(['mcp-server', 'approve', code ?? '']);
     expect(approved.code, approved.err).toBe(0);
     expect(approved.out).toContain('Approved "E2E Claude"');
 
@@ -193,7 +193,7 @@ describe('the connector on a real daemon, at its own address', () => {
     expect((await refresh(tokens.refresh_token)).status).toBe(400); // reuse: the grant ends
     expect((await mcp(rotated.access_token)).status).toBe(401);
 
-    const after = await daemon.fy(['connector', '--json']);
+    const after = await daemon.fy(['mcp-server', '--json']);
     expect(after.json).toMatchObject({
       grants: [expect.objectContaining({ clientName: 'E2E Claude', revokedAt: expect.any(String) })],
     });
@@ -246,13 +246,13 @@ describe('the connector on a real daemon, at its own address', () => {
       ).headers.get('location') ?? '';
     const html = await (await fetch(waitUrl)).text();
     const code = /<strong class="code">([A-Z0-9]{3}-[A-Z0-9]{3})<\/strong>/u.exec(html)?.[1] ?? '';
-    const denied = await daemon.fy(['connector', 'deny', code]);
+    const denied = await daemon.fy(['mcp-server', 'deny', code]);
     expect(denied.code, denied.err).toBe(0);
     const back = await fetch(waitUrl, { redirect: 'manual' });
     const target = new URL(back.headers.get('location') ?? '');
     expect(target.searchParams.get('error')).toBe('access_denied');
     expect(target.searchParams.get('error_description')).toContain('Settings > Connectors > Ferretry > Connect');
-    const again = await daemon.fy(['connector', 'approve', code]);
+    const again = await daemon.fy(['mcp-server', 'approve', code]);
     expect(again.code).toBe(1);
   }, 60_000);
 
@@ -274,7 +274,7 @@ describe('the connector on a real daemon, at its own address', () => {
       expect(refused.status, `${method} ${path}: ${refused.text}`).toBe(403);
       expect(refused.text).not.toContain('bad_credential');
     }
-    const after = await daemon.fy(['connector', '--json']);
+    const after = await daemon.fy(['mcp-server', '--json']);
     expect(after.json).toMatchObject({ enabled: true, switchedOn: true });
   });
 

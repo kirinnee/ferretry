@@ -2,7 +2,7 @@
 
 An owner who used Claude Code or Codex before Ferretry already has conversations on the machine. They
 can keep any of them "on" as a ferret from the import picker (onboarding's Claude Code / Codex steps, and
-Settings › Runtimes › Import conversations…). The CLI equivalent is `fy import conversations`.
+Settings › Runtimes › Import conversations…). The CLI equivalent is `fy link`.
 
 New ferret › Continue a past conversation picks up earlier work (`fy new --continue` searches the second source). It is a
 disclosure on the New ferret page itself, not a page or nav entry of its own: a conversation no ferret keeps is picked into
@@ -35,13 +35,13 @@ Settings › Machine › Agents › Conversations › **Keep in sync** is `machi
 `machine.yaml`, **on by default**. It governs LISTING only:
 
 - On: a `source=synced` listing also reads the computer's homes. They are read when the list is opened
-  (and on `fy import conversations` / `fy new --continue`); there is no timer, so a conversation begun in
+  (and on `fy link` / `fy new --continue`); there is no timer, so a conversation begun in
   the owner's own terminal a minute ago is simply there the next time the list opens. Read-only: the
   daemon never writes a computer home, and nothing is imported until the owner continues one.
 - Off: a `synced` listing reads Ferretry's history only and says `computerListed: false`, so the
   Continue list can say why nothing from the computer is shown. Continuing a conversation the owner names
   (`adopt`) still reads the computer's home; so does `source=computer` and a listing with no `source`
-  (onboarding's import picker and `fy import conversations` ask for both homes whatever the switch says).
+  (onboarding's import picker and `fy link` ask for both homes whatever the switch says).
 - Read fresh for every listing, so flipping it applies to the next open with no restart. Switching it on
   is not a "loosening" edit: it widens no agent's authority, only what the owner's own browser lists.
 - Deduped: an adopted conversation is one file under two names, so it is listed once, as Ferretry's

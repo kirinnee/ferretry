@@ -84,6 +84,8 @@ export type LoginChangeDoor = 'route' | 'port';
 /** What only an in-process caller can say (the port); a route never carries it. */
 export interface StageOptions {
   readonly usersMovedFirst?: readonly string[];
+  /** The paired device whose request stages it (a route says it; the port never does). */
+  readonly by?: string | undefined;
 }
 
 export interface LoginChangeServiceDeps {
@@ -99,6 +101,8 @@ export interface LoginChangeServiceDeps {
     readonly add: (name: string, value: string) => Promise<'stored' | 'exists'>;
     readonly takeBack: (name: string) => Promise<boolean>;
   };
+  /** Whether this machine's secret store holds a key of that name. Throws when that cannot be known. */
+  readonly savedKey: (name: string) => Promise<boolean>;
   /** The runtimes on a login, by name (`logins.used-by`). Throws when that cannot be known: a removal then fails closed. */
   readonly usedBy: (id: string) => Promise<readonly string[]>;
   /** The runtimes on the login as a change would leave them (`LoginUsers.after`); `undefined` when nothing can say. */
@@ -214,6 +218,7 @@ export class LoginChangeService {
         this.#held.open({
           revision: fingerprint(files),
           payload: { ...staged, run, addsSecretReferences },
+          by: options.by,
         }),
       );
       return this.#view(held);
@@ -245,8 +250,10 @@ export class LoginChangeService {
   }
 
   /** Forget a change that is still waiting (Runtimes, when what it moved first is done and the removal cannot follow). */
-  discard(id: string): void {
-    this.#held.discard(id);
+  discard(id: string, door: LoginChangeDoor = 'port', by?: string): void {
+    // The route gives back only a change the route itself could apply: one that waits for runtimes to move off its login is Runtimes' own.
+    if (door === 'route' && (this.#held.peek(id)?.payload.movedFirst.length ?? 0) > 0) return;
+    this.#held.discard(id, door === 'route' ? by : undefined);
   }
 
   /** `by`: the paired device whose request this is, when it is one's. `key`: the new key the change names, when it names one. */
@@ -268,7 +275,9 @@ export class LoginChangeService {
       }
       const { run } = held.payload;
       const name = newKeyOf(held.payload.change);
-      return name === undefined ? await this.#run(run, by) : await this.#withNewKey(name, key, run, by);
+      if (name !== undefined) return await this.#withNewKey(name, key, run, by);
+      await this.#needsSavedKey(held.payload.change);
+      return await this.#run(run, by);
     } catch (error) {
       // An apply that never reached the host leaves the change reviewable.
       if (error instanceof LoginChangeError && error.code !== 'login_change_failed') this.#held.restore(held);
@@ -319,6 +328,7 @@ export class LoginChangeService {
       usedBy: () => users,
       derived: () => derived,
     });
+    await this.#needsSavedKey(change);
     // A removal is refused while a runtime uses the login, so it has none to name; an add has none yet.
     const named =
       change.kind === 'login.label' ||
@@ -371,6 +381,23 @@ export class LoginChangeService {
         ? users
         : await this.#usersOf(change.id, []).catch(() => []);
     return names.map(name => ({ name }));
+  }
+
+  /** A tool is set up with a key that is there: a name nobody saved would only leave it without one, later and somewhere else. */
+  async #needsSavedKey(change: LoginChange): Promise<void> {
+    if (change.kind !== 'login.half' || !('secret' in change.choice) || change.choice.fresh === true) return;
+    const { secret } = change.choice;
+    const saved = await this.deps.savedKey(secret).catch(() => undefined);
+    if (saved === undefined)
+      throw new LoginChangeError(
+        'login_change_refused',
+        'The secret store on this machine cannot be read right now, so nothing was changed.',
+      );
+    if (!saved)
+      throw new LoginChangeError(
+        'login_change_refused',
+        `No key is saved as ${secret} on this machine, so nothing was changed. Save it first, or choose another key.`,
+      );
   }
 
   /**

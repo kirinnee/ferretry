@@ -58,6 +58,10 @@ const world = (
         return store.delete(name);
       },
     },
+    savedKey: async name => {
+      if (store.has('UNREADABLE')) throw new Error('the store does not open');
+      return store.has(name);
+    },
     usedBy: async () => [],
     view: async () => undefined,
     signOut: async () => ({ outcome: 'failed', reason: 'no', credential: {} as LoginView }),
@@ -187,6 +191,31 @@ describe('a new key and its login, one act', () => {
     } as LoginFile;
     expect(mayNameNewKey(token as never, 'codex', 'CLAUDE_TOKEN_DS_2')).toBe(false);
     expect(mayNameNewKey(LOGIN as never, 'codex', NAME)).toBe(true);
+    // The shared key has a number itself: the next one, never a number behind a number.
+    const second = {
+      ...LOGIN,
+      codex: { ...LOGIN.codex, env: { DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY_2}' } },
+    } as LoginFile;
+    expect(mayNameNewKey(second as never, 'codex', 'DEEPSEEK_API_KEY_3')).toBe(true);
+    expect(mayNameNewKey(second as never, 'codex', 'DEEPSEEK_API_KEY_2_2')).toBe(false);
+  });
+
+  it('a saved key is chosen by its name: one nobody saved, or that is gone by the apply, changes nothing', async () => {
+    const choice = { ...CHANGE, choice: { secret: 'OTHER_KEY' } } as LoginChange;
+    const none =
+      'No key is saved as OTHER_KEY on this machine, so nothing was changed. Save it first, or choose another key.';
+    expect(await why(world().service.stage(choice))).toBe(none);
+    const w = world(WRITTEN, { OTHER_KEY: OLD });
+    const { id } = await w.service.stage(choice);
+    w.store.delete('OTHER_KEY');
+    expect(await why(w.service.apply(id))).toBe(none);
+    expect(w.acts).toEqual([]);
+    // The change is still there to be pressed once the key is.
+    w.store.set('OTHER_KEY', OLD);
+    expect(await w.service.apply(id)).toEqual({ outcome: 'applied' });
+    expect(await why(world(WRITTEN, { OTHER_KEY: OLD, UNREADABLE: OLD }).service.stage(choice))).toBe(
+      'The secret store on this machine cannot be read right now, so nothing was changed.',
+    );
   });
 
   it('a store that does not take it, or no key at all: nothing is changed', async () => {

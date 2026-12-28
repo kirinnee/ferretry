@@ -279,7 +279,7 @@ const inOptionOrder = (
 
 /**
  * WHAT A TASK NEEDS FROM THE OWNER, AND SO HOW IT LOOKS — one shape per kind (docs/agenda.md, "What I need from
- * you"); `agenda-shape.ts` holds the words each is taught and drawn with:
+ * you"):
  *
  * - `choice`: ONE question, each option explained, the options as buttons.
  * - `yesno`: one question, Yes and No.

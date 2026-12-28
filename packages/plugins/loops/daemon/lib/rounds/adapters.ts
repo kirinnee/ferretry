@@ -111,13 +111,13 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
-    loopOf: async task => await board()?.work?.loopOf(task as never),
     words: async task => {
       const api = present('the Board', board());
       const view = await api.card(task as never);
       if (view === undefined) throw new Error(`${task} is gone from the board`);
       return await ownerWordsOf(view, async id => await api.card(id));
     },
+    ownerSaidNoLoop: async task => await board()?.work?.ownerSaidNoLoop(task as never),
     // The outcome is the BOARD's to apply, through its own stage rules (waits, deadline, spec version). A Board that is off, or one
     // without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
     built: async (task, sha, spec) => {
@@ -140,6 +140,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
         lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
         lastBy: moved?.actor,
         title: view.title,
+        purpose: [view.premise, view.summary].find(words => words.trim() !== ''),
         owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
       };
     },

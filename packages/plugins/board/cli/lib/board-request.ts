@@ -1,4 +1,9 @@
-import { askIdOfTopicReference, askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
+import {
+  askIdOfTopicReference,
+  askReference,
+  requireTopicId,
+  stripAskReferenceSigil,
+} from '@ferretry/core-asks/contract/v2';
 import type { z } from 'zod';
 import {
   type BoardActivityFilter,
@@ -141,14 +146,23 @@ export function createPrLinks(options: BoardCreateOptions): string[] {
   return trimmedAll(options.pr).map(requirePrUrl);
 }
 
-/** The ask `--approval` / `--thread` names, in any spelling `fy ask` takes (`^A12`, the older `!A12` / `?A12`, `A12`), or a topic (`T12`). */
-export const requireAgendaFlag = (flag: string, value: string): string => {
+/** The ask `--approval` / `--thread` names, as `fy ask` takes it (`^A12` or `A12`), or a topic (`T12`). */
+const requireAgendaFlag = (flag: string, value: string): string => {
   const parsed = AskIdTextSchema.safeParse(askIdOfTopicReference(value.trim()) ?? stripAskReferenceSigil(value));
   return parsed.success
     ? parsed.data
     : refuse(
         `${flag}: "${value.trim()}" is not an ask reference — they look like ${askReference('A3')} (see \`fy ask list\`)`,
       );
+};
+
+/** The topic a flag names (`T12`), as its id; `^A12` is an item's sign and names no topic. */
+export const requireTopicFlag = (value: string, label: string): string => {
+  try {
+    return requireTopicId(value);
+  } catch (error) {
+    return refuse(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 };
 
 export function buildBoardCreateRequest(

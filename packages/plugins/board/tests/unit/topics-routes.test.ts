@@ -64,10 +64,10 @@ const status = async (work: Promise<unknown>): Promise<number> =>
   );
 
 describe('the topic routes', () => {
-  test('read a topic by the ask id in the path, as a person types it', async () => {
+  test('read a topic by its number in the path, in small letters too', async () => {
     asked.length = 0;
     expect(await status(routes['GET /v1/board/topics/:ask'](call({ params: { ask: 'a7' } })))).toBe(200);
-    await routes['GET /v1/board/topics/:ask'](call({ params: { ask: '^A7' } }));
+    await routes['GET /v1/board/topics/:ask'](call({ params: { ask: 'A7' } }));
     expect(asked).toEqual([
       ['tree', 'A7'],
       ['tree', 'A7'],
@@ -120,12 +120,14 @@ describe('the topic routes', () => {
     asked.length = 0;
     await routes['GET /v1/board/work/decisions'](call());
     await routes['GET /v1/board/work/decisions'](call({ query: { topic: '' } }));
-    await routes['GET /v1/board/work/decisions'](call({ query: { topic: '^a7' } }));
+    await routes['GET /v1/board/work/decisions'](call({ query: { topic: 'a7' } }));
     expect(asked).toEqual([
       ['decisions', undefined],
       ['decisions', undefined],
       ['decisions', 'A7'],
     ]);
-    expect(await status(routes['GET /v1/board/work/decisions'](call({ query: { topic: 'seven' } })))).toBe(400);
+    for (const topic of ['seven', '^A7'])
+      expect(await status(routes['GET /v1/board/work/decisions'](call({ query: { topic } })))).toBe(400);
+    expect(await status(routes['GET /v1/board/topics/:ask'](call({ params: { ask: '^A7' } })))).toBe(400);
   });
 });

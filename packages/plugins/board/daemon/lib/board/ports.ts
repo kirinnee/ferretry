@@ -305,7 +305,7 @@ export interface FerretFocus {
    */
   anchorOf(ferret: string): Promise<TaskRef | null>;
   /**
-   * Records why the session's work has no task (`fy card skip`, `config.boardSkip`), replacing any earlier one.
+   * Records why the session's work has no task (`fy task skip`, `config.boardSkip`), replacing any earlier one.
    * `false` when there is no such session.
    */
   skip(ferret: string, skip: BoardSkip): Promise<boolean>;

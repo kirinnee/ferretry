@@ -10,7 +10,6 @@ import {
 } from '../../../../contract/snapshot/agenda.ts';
 import { agendaTaskAnswers, agendaShape } from '../../../../contract/snapshot/agenda-task.ts';
 import { formFieldName, formWords } from '../../../../contract/snapshot/agenda-form.ts';
-import { AGENDA_SHAPE_LINE, agendaShapeProblems } from '../../../../contract/snapshot/agenda-shape.ts';
 
 const region: AgendaFormField = {
   id: '1',
@@ -96,24 +95,6 @@ describe('a form card on the agenda', () => {
     should(AgendaResponseSchema.safeParse(answer).success).be.true();
     // Words alone go as an `other` answer (&F922), so a form answer names a field and older apps still read it.
     should(AgendaResponseSchema.safeParse({ kind: 'form', answers: [] }).success).be.false();
-  });
-
-  it('should name the form kind in the instruction line', () => {
-    should(AGENDA_SHAPE_LINE).containEql('form=');
-    should(AGENDA_SHAPE_LINE).containEql('--field');
-  });
-
-  it('should ask the ferret for fields when it raises a form without them', () => {
-    should(agendaShapeProblems({ kind: 'form' }).length).be.above(0);
-    should(agendaShapeProblems({ kind: 'form', fields: FIELDS })).deepEqual([]);
-  });
-
-  it('should keep the questions in the fields, not beside them', () => {
-    const asked = agendaShapeProblems({ kind: 'form', fields: FIELDS, questions: [{ question: 'Which?' }] });
-    const stepped = agendaShapeProblems({ kind: 'form', fields: FIELDS, steps: ['One'] });
-
-    should(asked.length).equal(1);
-    should(stepped.length).equal(1);
   });
 });
 

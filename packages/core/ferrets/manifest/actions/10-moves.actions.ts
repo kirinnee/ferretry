@@ -50,7 +50,6 @@ export default fragment({
     }),
   ],
   cli: [
-    // V-0329: `fy migrate <id>` → `fy ferret move <id>` (§1.4).
     verb('ferret move <id>', {
       summary: 'continue a ferret on another runtime (another harness only with --convert)',
       args: [{ name: 'id', help: 'session id or callsign' }],

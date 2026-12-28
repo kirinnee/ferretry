@@ -431,7 +431,6 @@ unit	0.0	packages/cli/tests/unit/plugin-context.test.ts
 unit	0.1	packages/cli/tests/unit/plugin-switch.test.ts
 unit	0.0	packages/cli/tests/unit/purge-verb.test.ts
 unit	0.0	packages/cli/tests/unit/reads.test.ts
-unit	0.0	packages/cli/tests/unit/renamed-verbs.test.ts
 unit	0.0	packages/cli/tests/unit/request.test.ts
 unit	0.0	packages/cli/tests/unit/restart.test.ts
 unit	0.1	packages/cli/tests/unit/run.test.ts
@@ -440,7 +439,6 @@ unit	0.0	packages/cli/tests/unit/s6-small.test.ts
 unit	0.0	packages/cli/tests/unit/send-files.test.ts
 unit	0.0	packages/cli/tests/unit/send-refusal-exit.test.ts
 unit	0.0	packages/cli/tests/unit/setup.test.ts
-unit	0.0	packages/cli/tests/unit/shell-aliases.test.ts
 unit	0.0	packages/cli/tests/unit/sleep.test.ts
 unit	0.0	packages/cli/tests/unit/slim-entry.test.ts
 unit	0.0	packages/cli/tests/unit/socket-client.test.ts

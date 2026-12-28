@@ -16,13 +16,14 @@ import {
   type LoginEnvironment,
   makersAddressSentence,
   namedAfterMaker,
+  newKeyName,
   ownKeyChoice,
   type RestingHalf,
 } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { keyTextIssue } from '../lib/secret-slot.ts';
-import { freeName, heldSecretNames } from '../lib/secrets-api.ts';
+import { heldSecretNames } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel, ChoiceCards, SecretInput, SelectBox, useSecretField } from '../ui.ts';
 import { LoginTest } from './login-test.tsx';
 
@@ -72,9 +73,11 @@ function HalfSetupForm({ loginId, part, preset, used, client, machineName, onDon
   }, [client]);
 
   const base = part.keys[0] ?? 'API_KEY';
-  const newName = freeName(base, new Set([...(held ?? []), ...used]));
+  const newName = newKeyName(base, new Set([...(held ?? []), ...used]));
   const host = /^\s*https?:\/\/[^\s/]/iu.test(address) ? hostOfAddress(address, {}) : undefined;
   // The shared key does not go to the maker: said as it is typed, and refused by the daemon too.
+  const typed = choice === 'address' ? URL.parse(address.trim()) : null;
+  const named = typed !== null && `${typed.username}${typed.password}` !== '';
   const atMaker = choice === 'address' && atMakerHost(preset, address.trim(), {});
   const sends =
     choice === 'address'
@@ -229,6 +232,11 @@ function HalfSetupForm({ loginId, part, preset, used, client, machineName, onDon
           {sends}
         </p>
       )}
+      {named ? (
+        <p role="alert" className="m-0 break-words text-cell leading-base text-err" data-half-setup-named="">
+          A name and a password in an address are not kept. Write the address without them.
+        </p>
+      ) : null}
       {atMaker ? (
         <p role="alert" className="m-0 break-words text-cell leading-base text-err" data-half-setup-refused="">
           {makersAddressSentence(part.maker)}

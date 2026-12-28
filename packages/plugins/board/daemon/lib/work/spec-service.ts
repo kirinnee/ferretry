@@ -217,6 +217,8 @@ export interface SpecEffects {
 export interface SpecRounds {
   /** Whether rounds are in use (Loops is on). Then a make spec the rounds cannot read is refused when it is written, before it is stored or shown to the owner. */
   inUse(): boolean;
+  /** Whether a loop could be started on the task later (Loops is on). Then the plan is put in the form a loop reads, so the owner is not asked twice about the same plan; one that cannot be put in it is taken as it was written. */
+  readable?(): boolean;
   /** The GitHub repository (`owner/name`) the project's folder names, `null` when the project names none (or the task has no project). */
   repositoryOf(project: BoardProjectId | undefined): Promise<string | null>;
 }
@@ -235,12 +237,6 @@ export interface SpecTold {
   /** The request the write was stamped with; for an answer of the owner's it names the answer. */
   readonly requestId?: string;
 }
-
-/**
- * Why the owner has no plan item after the loop answer turned: it was taken back and none took its place (raising it failed, or with the new
- * answer the plan needs no yes), or the owner's loop needs another plan first. The plan stands still until its ferret writes it again.
- */
-export type NotAsked = 'write-again' | 'needs-check';
 
 /** With `:after-A12` when the item took the place of an earlier one of the same version ({@link SpecApprovalDraft.after}). */
 const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)(?::after-A[1-9][0-9]*)?$/u;
@@ -303,15 +299,19 @@ const nodeOf = (root: Task, task: Task): TreeNode => ({
 
 /** The task's note when the Board put the plan in the form: what it did, so the lead knows what the owner is asked to approve. */
 const roundsNote = (changes: readonly string[], after = ''): string =>
-  [changes.length === 0 ? '' : `the board put the spec in the form the rounds read: ${changes.join('; ')}.`, after]
+  [changes.length === 0 ? '' : `the Board put the plan in order: ${changes.join('; ')}.`, after]
     .filter(part => part !== '')
     .join(' ');
 
-/** Why a tiny plan is taken at once where Loops is off. */
-const TINY_PLAN_TAKEN = 'it is tiny, low risk and clear: its short plan is taken at once';
-
 /** Why the plan of a ferret's own idea comes to the owner where topics are off: there is no topic whose word it could be. */
 const AGENT_PLAN_ASKS = 'a ferret’s own idea: its plan comes to the owner';
+
+/** How the note of the owner's "Change it" begins; the version follows. */
+const CHANGE_ASKED = 'the owner asked for changes to spec version ';
+
+/** The owner was shown a plan of this task and asked for another: the next one is shown to them, however small the task is. */
+const askedToChange = (task: Task): boolean =>
+  task.history.some(event => event.type === 'note' && event.text.startsWith(CHANGE_ASKED));
 
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
@@ -667,7 +667,7 @@ export class SpecService {
         held,
         {
           type: 'note',
-          text: `the owner asked for changes to spec version ${String(request.version)}${words}`.slice(0, 2000),
+          text: `${CHANGE_ASKED}${String(request.version)}${words}`.slice(0, 2000),
         },
         context,
       );
@@ -981,6 +981,7 @@ export class SpecService {
     markdown: string,
   ): Promise<{ readonly markdown: string; readonly changes: readonly string[]; readonly after: string }> {
     const rounds = this.effects.rounds;
+    if (rounds?.inUse() !== true && rounds?.readable?.() === true) return this.inOrder(work, markdown);
     if (rounds?.inUse() !== true || work.kind !== 'make' || work.triage?.quick === true)
       return { markdown, changes: [], after: '' };
     if (asksMergedGreen(markdown)) {
@@ -995,6 +996,14 @@ export class SpecService {
     const ready = readyForRounds(markdown, { repository });
     if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
     return { markdown: ready.markdown, changes: ready.changes, after: ready.after ?? '' };
+  }
+
+  /** The plan of a `make` task put in order for a loop somebody may start later: form alone, no refusal, and no word about a loop. */
+  private inOrder(work: WorkBlock, markdown: string) {
+    const asWritten = { markdown, changes: [], after: '' };
+    if (work.kind !== 'make' || work.triage?.quick === true || asksMergedGreen(markdown)) return asWritten;
+    const ready = readyForRounds(markdown);
+    return ready.refusal === undefined ? { ...asWritten, markdown: ready.markdown, changes: ready.changes } : asWritten;
   }
 
   /** His press on an item of the ferret that writes this plan, looked for only where one can count. */
@@ -1014,6 +1023,12 @@ export class SpecService {
       throw new BoardError('forbidden', `only the owner approves the spec of ${formatTaskRef(task)} (${words})`);
     if (standing === 'owner' || standing === 'ancestor') return;
     throw new BoardError('forbidden', `only the lead of ${formatTaskRef(task)}, or the owner, approves its spec`);
+  }
+
+  /** Whether no task of the four that still waits for the owner's yes stands above this one. */
+  private async wholeMayGo(task: Task): Promise<boolean> {
+    const whole = await wholeOfTheFour(task, async id => await this.ports.store.get(id));
+    return whole === undefined || whole.work.spec?.approved?.via === 'owner';
   }
 
   /** The topic of a task, the owner's word on it, and whether a task like this one comes to the owner whatever that word is. */
@@ -1124,26 +1139,33 @@ export class SpecService {
     const work = task.work as WorkBlock;
     const { topic, fields, always, noYesYet, word } = await this.wordOf(task);
     const unsettled = await this.unsettledDesign(task.id);
+    const idea = ideaOf(task, markdown, fields);
     const input = approvalInputOf(
       {
         kind: work.kind,
         subject: 'spec',
-        idea: ideaOf(task, markdown, fields),
+        idea,
         autonomy: word ?? 'ask',
         riskTags: work.triage?.risk.tags ?? [],
         // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
         crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
         // The task a triage made to mitigate an emergency (E2 records it): only what is hard to undo comes to the owner.
         mitigation: work.origin?.kind === 'mitigation',
-        // Tiny and clear WITH "loop: yes": the three-line plan is taken at once, then rounds build it. A decision that cannot be read, or
-        // none, is not "yes": the task takes the plan and the yes it always took.
-        tinyWithLoop: work.kind === 'make' && tinyAndClear(work.triage) && (await this.loopIsYes(task.id)),
+        // What the owner wished for needs no second yes when it is tiny and clear, also when a loop wants its three-line plan (the owner, 24 Dec: "if it
+        // thinks its tiny, it IS tiny"). A ferret's own idea goes by its topic's word, whatever its size.
+        // What is never tiny (sign-in, money, deleting, going live) keeps its yes, whoever sized it, and so does a part of it until the whole has that yes.
+        tinyWithLoop:
+          work.kind === 'make' &&
+          idea === 'owner' &&
+          tinyAndClear(work.triage) &&
+          !askedToChange(task) &&
+          (await this.staysTiny(task)) &&
+          (await this.wholeMayGo(task)),
       },
       markdown,
     );
     const result = whoApproves(input);
     const besidesNew = whoApproves({ ...input, decisions: input.decisions.filter(each => each !== 'new') }).reasons;
-    const off = this.loopsOff().loopsOff === true;
     const reasons = result.reasons.map(reason =>
       always !== undefined && reason.code === 'topic-asks'
         ? { ...reason, text: `it is about ${always.what}: such a task always comes to the owner` }
@@ -1151,9 +1173,7 @@ export class SpecService {
           ? { ...reason, text: AGENT_PLAN_ASKS }
           : noYesYet && reason.code === 'topic-asks'
             ? { ...reason, text: NO_FIRST_YES }
-            : off && reason.code === 'tiny-with-loop'
-              ? { ...reason, text: TINY_PLAN_TAKEN }
-              : reason,
+            : reason,
     );
     if (unsettled === undefined) return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
     const asked = { code: 'design-unsettled', text: unsettled.reason };
@@ -1165,6 +1185,15 @@ export class SpecService {
       autonomy: word,
       design: unsettled.item,
     };
+  }
+
+  /** Whether neither the task nor what the owner wrote beside their press speaks of one of the four. Words that cannot be read are not "no words": then they are asked. */
+  private async staysTiny(task: Task): Promise<boolean> {
+    try {
+      return neverTiny({ ...task, beside: await this.ports.beside?.(task) }) === undefined;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -1255,11 +1284,7 @@ export class SpecService {
    * question that cannot be raised never takes the spec down with it: the spec is written, so a note on the task says what failed.
    * Answers whether the owner's yes was asked for: not when it failed, and not when this plan needs none.
    */
-  private async ensureAsks(
-    task: Task,
-    caller: BoardCaller,
-    again?: { readonly after: string; readonly teller?: string },
-  ): Promise<boolean> {
+  private async ensureAsks(task: Task, caller: BoardCaller, after?: string): Promise<boolean> {
     const spec = task.work?.spec;
     if (spec === undefined) return false;
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return false;
@@ -1290,7 +1315,7 @@ export class SpecService {
           loop === undefined
             ? []
             : [
-                loopLine(loop, again?.teller),
+                loopLine(loop),
                 ...(byMerge && looped ? [LOOP_BUT_MERGE] : []),
                 ...(byMerge && looped && loop.by === 'ferret' ? [CHANGE_FOR_LOOP] : []),
               ];
@@ -1306,7 +1331,7 @@ export class SpecService {
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
           ...(byMerge ? { byMerge: true as const } : {}),
           ...this.loopsOff(),
-          ...(again === undefined ? {} : { after: again.after }),
+          ...(after === undefined ? {} : { after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
           ...(decided.design === undefined ? {} : { design: decided.design }),
           ...openPulls(task),
@@ -1321,62 +1346,6 @@ export class SpecService {
       );
     }
     return false;
-  }
-
-  /**
-   * Runs `write`, which turns the loop answer of a task round. While its plan waits for the owner, the item says the old answer ("No other
-   * ferret checks it"), and a yes to that would start what it does not say. So the item is taken back FIRST, and asked anew with the new
-   * line: never two, and never a yes to the old one. While the owner is just answering, nothing is changed and the caller is told so. One
-   * turn at a time for a task: the last one's words are the ones on the item. `notAsked`: written, but the owner has no item now.
-   * An owner who wants a loop for a plan no loop can read is not asked about that plan again: its ferret has to write another first.
-   */
-  async turnLoop(
-    id: TaskId,
-    caller: BoardCaller,
-    write: () => Promise<void>,
-  ): Promise<{ readonly notAsked?: NotAsked }> {
-    return await this.ports.serial.run(`board:loop:${id}`, async () => await this.turnedLoop(id, caller, write));
-  }
-
-  private async turnedLoop(
-    id: TaskId,
-    caller: BoardCaller,
-    write: () => Promise<void>,
-  ): Promise<{ readonly notAsked?: NotAsked }> {
-    const work = (await this.ports.store.get(id))?.work;
-    const { spec } = work ?? {};
-    const taken =
-      work?.stage === 'spec' && spec !== undefined && spec.approved === undefined
-        ? await this.asks.takeBack(
-            specEntry(id, spec.version),
-            'The loop answer changed: the plan is asked about again.',
-          )
-        : undefined;
-    if (taken === 'busy')
-      throw new BoardError(
-        'blocked-by',
-        `the owner is just answering the plan of ${formatTaskRef({ id })}, so the loop answer was not changed: look at the answer, then run it again if it is still true`,
-      );
-    let written = false;
-    let needsCheck = false;
-    let asked = false;
-    try {
-      await write();
-      written = true;
-      needsCheck =
-        caller.kind === 'ferret' &&
-        work?.stage === 'spec' &&
-        spec?.approved === undefined &&
-        work.triage?.quick !== true &&
-        asksMergedGreen(spec?.markdown) &&
-        (await this.ownerWantsLoop(id));
-    } finally {
-      // Also when the write failed: the plan still waits for its yes, with the answer that stands.
-      if (taken !== undefined && !needsCheck)
-        asked = await this.askAgain(id, caller, taken.id, written).catch(() => false);
-    }
-    if (needsCheck) return { notAsked: 'needs-check' };
-    return taken === undefined || asked ? {} : { notAsked: 'write-again' };
   }
 
   /**
@@ -1396,7 +1365,7 @@ export class SpecService {
         `the owner is just answering the plan of ${formatTaskRef(task)}, so it was not moved: look at the answer, then say it again if it is still true`,
       );
     return async () => {
-      if (taken !== undefined) await this.askAgain(task.id, caller, taken.id, false).catch(() => false);
+      if (taken !== undefined) await this.askAgain(task.id, caller, taken.id).catch(() => false);
     };
   }
 
@@ -1412,8 +1381,7 @@ export class SpecService {
     const last = await this.asks.last(specEntry(id, spec.version));
     if (last?.state === 'open') return undefined;
     if (last?.state === 'no') return `The owner did not say yes to spec version ${String(spec.version)}: ${write}.`;
-    const asked =
-      last === undefined ? await this.ensureAsks(task, caller) : await this.askAgain(id, caller, last.id, false);
+    const asked = last === undefined ? await this.ensureAsks(task, caller) : await this.askAgain(id, caller, last.id);
     if (!asked) return `Its plan has no yes that counts now: ${write}.`;
     const now = this.ports.clock.now();
     await this.host.write(id, async current => {
@@ -1430,14 +1398,10 @@ export class SpecService {
   }
 
   /** Asks about the version that stands once more, in the place of the item `after`. */
-  private async askAgain(id: TaskId, caller: BoardCaller, after: string, written: boolean): Promise<boolean> {
+  private async askAgain(id: TaskId, caller: BoardCaller, after: string): Promise<boolean> {
     const task = await this.ports.store.get(id);
     if (task === undefined) return false;
-    const actor = await this.ports.actorOf(caller);
-    return await this.ensureAsks(task, caller, {
-      after,
-      ...(written && actor.kind === 'ferret' ? { teller: actor.name } : {}),
-    });
+    return await this.ensureAsks(task, caller, after);
   }
 
   /** Whether the OWNER said "use a loop" for this task, where rounds are in use. */

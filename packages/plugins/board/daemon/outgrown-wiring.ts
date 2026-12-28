@@ -23,7 +23,6 @@ export interface OutgrownNeeds {
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda'>;
   /** The open tasks a ferret holds. */
   readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
-  readonly loops: () => boolean;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -48,14 +47,14 @@ export const outgrownWiring = (needs: OutgrownNeeds) => {
     get: async id => await needs.store.get(id, { tail: HISTORY }),
     // Since its work began: what the same ferret changed for a task before it is not this one's.
     count: async task => await count(task, workBegan(task)),
-    ...{ note: needs.note, loops: needs.loops, warn: needs.warn },
+    ...{ note: needs.note, warn: needs.warn },
   });
   /** To the task's lead: a helper triages nothing. It starts a ferret that ended with its done, for the answer is its next step. */
-  const say = async ({ task, words, quiet }: StillTiny): Promise<void> => {
+  const say = async ({ task, words, quiet }: StillTiny, wakes = true): Promise<void> => {
     if (quiet === true) return;
     // One key a sentence: the same one is one message, and the word about the commit is another one than the question.
     await needs
-      .tell(task.owner, words, `outgrown-${task.id}-${Bun.hash(words).toString(36)}`, { task: task.id, start: true })
+      .tell(task.owner, words, `outgrown-${task.id}-${Bun.hash(words).toString(36)}`, { task: task.id, start: wakes })
       .catch((error: unknown) =>
         needs.warn(`${task.owner} was not asked whether its task is still tiny: ${String(error)}`),
       );

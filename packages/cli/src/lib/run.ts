@@ -5,7 +5,7 @@
 import type { VerbHandler } from '@ferretry/kernel/manifest';
 import { declaredSwitches, flagNames, optionOn, parseArgs } from './argv.ts';
 import { runAddedCommand } from './added-commands.ts';
-import { renamedPointer } from './renamed-verbs.ts';
+import { goneWord } from './gone-words.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
 import { actsOnlyAsFerret, AS_OWNER_NOTE, FERRET_ONLY_REFUSAL, inPane, paneCredential } from './credential.ts';
 import { leadingFlags } from './entry/leading.ts';
@@ -142,14 +142,6 @@ function helpRequest(table: VerbTable, tokens: readonly string[]): HelpRequest |
 /** A known verb with sub-verbs and a word where its sub-verb belongs that is none of them (or no word at all). */
 function subverbRefusal(world: CliWorld, resolved: Subverb): number {
   const { io, identity } = world;
-  const renamed = renamedPointer(identity.binary, [
-    ...resolved.parent.words,
-    ...(resolved.word === undefined ? [] : [resolved.word]),
-  ]);
-  if (renamed !== undefined) {
-    io.err(`${renamed}\n`);
-    return EXIT.usage;
-  }
   const parent = resolved.parent.words.join(' ');
   const subs = resolved.subverbs.map(each => `  ${identity.binary} ${each.words.join(' ')}`);
   const said =
@@ -187,11 +179,6 @@ function whatIsOffAmong(table: VerbTable, words: readonly string[]): string | un
 
 function unknownVerb(world: CliWorld, resolved: Unknown): number {
   const { io, identity } = world;
-  const renamed = renamedPointer(identity.binary, resolved.typed);
-  if (renamed !== undefined) {
-    io.err(`${renamed}\n`);
-    return EXIT.usage;
-  }
   const typed = resolved.typed.join(' ');
   const near = resolved.nearby.map(entry => `  ${identity.binary} ${entry.words.join(' ')}`);
   io.err(
@@ -242,6 +229,16 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     io.out(`${renderRootHelp(identity.binary, listed, { ...surfaces.titles })}\n`);
     return EXIT.ok;
   }
+  // A word that is gone is refused with the whole new command, before anything is resolved or sent.
+  const gone = goneWord(identity.binary, leading.rest, words =>
+    table.entries.some(
+      entry => entry.words.length === words.length && words.every((word, at) => entry.words[at] === word),
+    ),
+  );
+  if (gone !== undefined) {
+    io.err(`${gone}\n`);
+    return EXIT.usage;
+  }
   if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? '')) {
     // An added command asks the daemon for its list first: the same early look as every other verb that connects.
     const beside = await sayWhenBesideAnOlderHome(world, false);
@@ -273,9 +270,6 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   let resolved = resolveVerb(table, tokens);
   for (let hops = 0; resolved.kind === 'verb' && resolved.entry.alias !== undefined; hops += 1) {
     if (hops >= 4) throw new ShellError(`the alias "${resolved.entry.line}" runs another alias too many times`);
-    // A hidden alias is an old spelling: it runs, and says on stderr what replaced it.
-    if (resolved.entry.hidden === true && resolved.entry.quiet !== true)
-      io.err(`\`${identity.binary} ${resolved.entry.line}\` is now \`${identity.binary} ${resolved.entry.alias}\`\n`);
     tokens = expandAlias(resolved.entry, resolved.rest) ?? tokens;
     resolved = resolveVerb(table, tokens);
   }

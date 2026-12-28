@@ -71,16 +71,16 @@ export class Fakes {
   /** The log lines that are no warning. */
   said: string[] = [];
 
-  /** Loop or no loop, as the Board answers it. */
-  loop: 'yes' | 'no' | 'throws' | undefined;
+  /** The owner's own "no loop", as the Board answers it. */
+  noLoop: { readonly words: string } | 'throws' | undefined;
 
   board: RoundBoard = {
     facts: async () => this.task,
-    loopOf: async () => {
-      if (this.loop === 'throws') throw new Error('the Board is off');
-      return this.loop;
-    },
     words: async () => this.words,
+    ownerSaidNoLoop: async () => {
+      if (this.noLoop === 'throws') throw new Error('the Board is off');
+      return this.noLoop?.words;
+    },
     built: async (task, sha) => {
       this.moved.push({ task, sha });
       return this.moveResult;

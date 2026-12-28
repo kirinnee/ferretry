@@ -249,6 +249,11 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(r.out.join('')).toBe(
       `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
     );
+    const full = rig({ ...row, messagesToday: 10 });
+    await full.run('watch heard', ['F1']);
+    expect(full.out.join('')).toBe(
+      `${row.task}'s watch starts fresh, but it sent 10 of 10 today: what the checks find next waits in the Log.\n`,
+    );
     await r.run('watch heard', ['F1'], { json: true });
     expect(JSON.parse(r.out.at(-1) ?? '')).toEqual(row);
     expect(await r.run('watch heard', [])).toBe(2);
@@ -284,6 +289,7 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
     brokenReported: false,
     window: { state: 'running', canProve: false },
+    messagesToday: 3,
     recent: [],
   };
   const show = async (extra: Record<string, unknown>) => {
@@ -292,12 +298,15 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     return r.out.join('');
   };
 
-  test('waiting with a readable folder (the agenda approval is off): only the owner approves, by typing it himself; never "for him"', async () => {
+  test('waiting with a readable folder: only the owner approves, on its agenda item or by typing it', async () => {
     const text = await show({ approval: 'pending', folder: '/srv/example/pine' });
-    expect(text).toContain('only the owner approves this, by typing fy watch approve F1 --digest');
-    expect(text).not.toContain('agenda');
-    expect(text).toContain('themselves');
-    expect(text).not.toContain('for him');
+    expect(text).toContain(
+      'only the owner approves this, on its agenda item or by typing fy watch approve F1 --digest',
+    );
+    expect(text).toContain('messages: 3 of 10 today\n');
+    expect(await show({ approval: 'approved', messagesToday: 10 })).toContain(
+      'messages: 10 of 10 today: what the checks find next waits in the Log\n',
+    );
     expect(text).toContain('started: ');
     expect(text).toContain('Pacific');
     expect(text).toContain('runs as fy-lead in /srv/example/pine');

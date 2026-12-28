@@ -147,7 +147,7 @@ describe('the watch timer: waking (D4, D7)', () => {
     expect(await r.store.get('F1')).toEqual(before);
     expect((await r.store.recent('F1', 5)).map(row => row.reason.match(/\(.*\)$/u)?.[0])).toEqual([
       '(heard)',
-      undefined,
+      '(told)',
     ]);
     expect([await check(), await check()]).toEqual([2, 2]);
     // A watch that was stopped, or another start of it, is not this one.

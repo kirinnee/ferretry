@@ -26,5 +26,17 @@ export default fragment({
       guard: { none: 'an outcome of writes; it carries no token, only a login as the list shows it' },
       naturallyIdempotent: 'the first apply consumes the staged change; a repeat finds it gone and applies nothing',
     }),
+    route('DELETE /v1/logins/changes/:changeId', {
+      minimum: 'operator',
+      caller: 'person',
+      // A NARROWING: giving a change back only closes it, so the grant and the device are asked but no passkey is: a
+      // cancelled passkey window must not open the next one.
+      capability: { ...cap('fleet', 'configure'), narrowing: true },
+      noStore: true,
+      audit: audit(LOGINS_AUDIT.changeDiscard),
+      guard: { none: 'the answer says only that the change is no longer held; it carries no login and no key' },
+      naturallyIdempotent:
+        'a change already applied, expired, discarded or never held is answered the same: nothing is held',
+    }),
   ],
 });

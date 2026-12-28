@@ -6,7 +6,7 @@ import type { ConnectorStore } from './oauth/model.ts';
 class ConnectorStoreError extends Error {
   constructor() {
     super(
-      'Connector state is unreadable or damaged; all connector access is refused. Restore state/connector/connector.json before enabling the connector.',
+      'The state of the MCP server is unreadable or damaged; every app is refused. Restore state/connector/connector.json before you switch it on.',
     );
   }
 }

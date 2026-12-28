@@ -4,6 +4,7 @@ import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/te
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { MAX_TASK_NOTE_LENGTH, RoundRoles } from '../../../contract/index.ts';
+import { REVIEWS } from '../../../contract/reviews-file.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -15,32 +16,15 @@ import { as, boot, makeTask } from './harness.ts';
 const TOPIC = { ferret: 'f1', id: 'A7' };
 
 const world = async () => {
-  const machine = { oneRuntime: true, down: false };
+  // Loops is on and could review: it changes nothing for a task no loop took.
   const rounds = implementDaemon(
     definePlugin({
-      id: 'rounds',
-      title: 'Rounds (fake)',
-      version: '5.0.0',
-      api: 5,
-      core: false,
-      kinds: [],
+      ...{ id: 'rounds', title: 'Rounds (fake)', version: '5.0.0', api: 5, core: false, kinds: [] },
       hooks: { takes: [{ hook: RoundRoles }] },
     }),
     {
       build: () => ({
-        hooks: {
-          'board.round-roles': () => [
-            {
-              id: 'rounds',
-              item: {
-                oneRuntime: async () => {
-                  if (machine.down) throw new Error('Runtimes is not up');
-                  return machine.oneRuntime;
-                },
-              },
-            },
-          ],
-        },
+        hooks: { 'board.round-roles': () => [{ id: 'rounds', item: { oneRuntime: async () => false } }] },
       }),
     },
   );
@@ -68,7 +52,7 @@ const world = async () => {
       return said(args.includes('HEAD') ? `${head.sha}\n` : '');
     },
   });
-  const made = await makeTask(base.host);
+  const made = await makeTask(base.host, { title: 'Change the paint price' });
   await base.store.write(made.id as never, async current => ({
     task: {
       ...(current as object),
@@ -94,30 +78,29 @@ const world = async () => {
     }
   };
   const task = async () => await base.store.get(made.id as never);
-  return { ...base, id: made.id, machine, head, changed, build, items, press, task };
+  return { ...base, id: made.id, head, changed, build, items, press, task };
 };
 
-describe('a task no review can run for', () => {
+describe('the one item about a task of the four, with Loops on and no loop on it', () => {
   test('a ferret’s move is refused, the owner has one item, and Accept builds the task as his act', async () => {
     const w = await world();
     const refused = await w.build();
     expect(refused.status).toBe(409);
-    expect(refused.body).toContain('no review can run here: only one runtime is set up');
-    expect(refused.body).toContain('ask nothing about it yourself');
+    expect(refused.body).toContain('nobody else has looked at');
+    expect(refused.body).not.toMatch(/\bloops?\b|\brounds?\b/iu);
     await w.build();
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
-    expect(item?.title).toBe('Built, not reviewed: Badge colour');
+    expect(item?.title).toBe('Needs your look: Change the paint price');
     // Each fact on a line of its own.
     expect(item?.context).toMatch(/^- Committed in its folder since the task began/mu);
-    expect(item?.why).toContain('nobody else has looked. No review can run here: only one runtime is set up');
+    expect(item?.why).toBe('Nobody else has looked at this yet.');
     // The item counts; the names stand in the task's history.
     expect(item?.context).toContain('4 lines in 1 file. The names are on the task.');
     const names = (await w.task())?.history.flatMap(event => (event.type === 'note' ? [event.text] : [])) ?? [];
     expect(names.filter(text => text.startsWith('what the owner is asked about'))).toEqual([
       'what the owner is asked about: files: src/badge.ts; commits: aaaaaaaaaa',
     ]);
-    expect(item?.context).toContain('add a second runtime in Settings');
 
     await w.press('accept', 'click-1');
     const built = await w.task();
@@ -134,7 +117,7 @@ describe('a task no review can run for', () => {
   test('the owner has the item also when the names are too long for a note, or the note cannot be written', async () => {
     const long = await world();
     long.changed.files = Array.from({ length: 16 }, (_, at) => `src/${String(at)}/${'long-folder/'.repeat(22)}a.ts`);
-    expect((await long.build()).body).toContain('ask nothing about it yourself');
+    expect((await long.build()).status).toBe(409);
     expect(long.items()).toHaveLength(1);
     const notes = (await long.task())?.history.flatMap(event => (event.type === 'note' ? [event.text] : [])) ?? [];
     const [names] = notes.filter(text => text.startsWith('what the owner is asked about: files: src/0/'));
@@ -152,30 +135,36 @@ describe('a task no review can run for', () => {
       ],
     });
     expect(refusing.ok).toBe(true);
-    expect((await broken.build()).body).toContain('ask nothing about it yourself');
+    expect((await broken.build()).status).toBe(409);
     expect(broken.items()).toHaveLength(1);
     expect(JSON.stringify((await broken.task())?.history)).not.toContain('what the owner is asked about');
     await broken.host.stop();
   });
 
-  test('Leave it open keeps it at work and says why on the task; a new commit asks again, once', async () => {
+  test('Leave it open keeps the task at work and the item open; a new commit asks in its place, once', async () => {
     const w = await world();
     await w.build();
-    await w.press('leave-open', 'click-1');
+    // Taken with `then`: `expect(…).rejects` holds the loop the press itself needs, and the row never ends.
+    const said = await w.press('leave-open', 'click-1').then(
+      () => 'taken',
+      (error: unknown) => String(error),
+    );
+    expect(said).toContain('It stays open, and this stays here.');
     const left = await w.task();
     expect(left?.work?.stage).toBe('work');
     expect(JSON.stringify(left?.history)).toContain('the owner leaves it open');
 
     const same = await w.build();
     expect(same.status).toBe(409);
-    expect(same.body).toContain('the owner has answered that already');
-    expect(w.items()).toHaveLength(1);
+    expect(same.body).toContain('ask nothing about it yourself');
+    expect(w.items().map(item => item.state)).toEqual(['open']);
 
     w.head.sha = 'b'.repeat(40);
     await new Promise(resolve => setTimeout(resolve, 0));
     await w.build();
     await w.build();
     expect(w.items()).toHaveLength(2);
+    expect(w.items().filter(item => item.state === 'open')).toHaveLength(1);
     await w.host.stop();
   });
 
@@ -199,64 +188,62 @@ describe('a task no review can run for', () => {
     await w.host.stop();
   });
 
-  test('accepted, put back, built again with the same commit: that yes counts and he is not asked; new work asks him anew', async () => {
+  test('what a loop passed is built with no question; sent back with the same plan, that old pass says nothing of the new work and the owner is asked', async () => {
     const w = await world();
-    const back = async () =>
-      await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
-        body: { stage: 'work', reason: 'the wrong folder' },
-        headers: as('ferret:f1'),
-      });
-    await w.build();
-    await w.press('accept', 'click-1');
-    expect((await back()).status).toBe(200);
+    w.host.state('board').plant(
+      REVIEWS as never,
+      JSON.stringify({
+        format: 1,
+        tasks: { [w.id]: { specVersion: 1, sha: 'a'.repeat(40), at: '2020-01-01T00:00:00.000Z' } },
+      }),
+    );
+    const passed = await w.build();
+    expect(passed.status, String(passed.body)).toBe(200);
+    expect(w.items()).toHaveLength(0);
 
-    const again = await w.build();
-    expect(again.status).toBe(200);
-    expect(again.body).toContain('The owner accepted the same work before');
-    expect((await w.task())?.work.stage).toBe('built');
-    expect((await w.task())?.history.findLast(event => event.type === 'staged')).toMatchObject({
-      actor: { kind: 'owner' },
-      reason: 'the owner accepted the same work without a review before',
+    const back = await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'work', reason: 'the wrong price' },
+      headers: as('owner'),
     });
-    expect(w.items()).toHaveLength(1);
-
-    // Its ferret says done instead: the same, and it is told nothing that is not so.
-    await back();
-    await w.host.request('POST', `/v1/board/tasks/${w.id}`, { body: { action: 'focus' }, headers: as('ferret:f1') });
-    await w.observe('ferret.done', { ferret: 'f1', message: 'it is finished' });
-    expect((await w.task())?.work.stage).toBe('built');
-    expect(w.items()).toHaveLength(1);
-
-    await back();
-    w.head.sha = 'd'.repeat(40);
+    expect(back.status, String(back.body)).toBe(200);
+    expect((await w.task())?.work.spec?.version).toBe(1);
+    w.head.sha = 'c'.repeat(40);
     expect((await w.build()).status).toBe(409);
     expect((await w.task())?.work.stage).toBe('work');
-    expect(w.items()).toHaveLength(2);
-    await w.host.stop();
-  });
-
-  test('with a second runtime there is no item, only the ordinary next step', async () => {
-    const w = await world();
-    w.machine.oneRuntime = false;
-    const refused = await w.build();
-    expect(refused.status).toBe(409);
-    expect(refused.body).toContain(`fy round start ${w.id}`);
-    expect(w.items()).toHaveLength(0);
-    await w.host.stop();
-  });
-
-  test('his item stays while nobody can say, closes itself once a second runtime is there, and the lead reads what comes next', async () => {
-    const w = await world();
-    await w.build();
-    w.machine.down = true;
-    await w.jobs.get('board-sweep')?.run(new AbortController().signal);
-    expect(w.items()[0]?.state).toBe('open');
-    expect((await w.build()).body).toContain('The owner is asked by itself to accept it without a review');
-    w.machine.down = false;
-    w.machine.oneRuntime = false;
-    expect((await w.build()).body).toContain(`fy round start ${w.id}`);
-    expect(w.items()[0]?.state).not.toBe('open');
     expect(w.items()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('accepted, sent back by the owner, built again with the same commit and with a new one: they are asked each time, on one open item', async () => {
+    const w = await world();
+    const open = () => w.items().filter(item => item.state === 'open');
+    await w.build();
+    await w.press('accept', 'click-1');
+    expect((await w.task())?.work.stage).toBe('built');
+    const back = async () =>
+      await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+        body: { stage: 'work', reason: 'the wrong price' },
+        headers: as('owner'),
+      });
+    const first = await back();
+    expect(first.status, String(first.body)).toBe(200);
+
+    const same = await w.build();
+    expect(same.status, String(same.body)).toBe(409);
+    expect((await w.task())?.work.stage).toBe('work');
+    expect(open(), 'the same commit').toHaveLength(1);
+    const asked = open()[0]?.id;
+
+    w.head.sha = 'd'.repeat(40);
+    expect((await w.build()).status).toBe(409);
+    expect((await w.build()).status).toBe(409);
+    expect((await w.task())?.work.stage).toBe('work');
+    expect(open(), 'a new commit').toHaveLength(1);
+    expect(open()[0]?.id).not.toBe(asked);
+
+    await w.press('accept', 'click-2');
+    expect((await w.task())?.work.stage).toBe('built');
+    expect(open()).toHaveLength(0);
     await w.host.stop();
   });
 

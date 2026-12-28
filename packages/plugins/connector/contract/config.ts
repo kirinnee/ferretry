@@ -68,11 +68,12 @@ export function connectorLoosens(
 ): readonly string[] {
   if (after === undefined) return [];
   const reasons: string[] = [];
-  if (after.enabled && before?.enabled !== true) reasons.push('Turns the Claude connector on.');
+  if (after.enabled && before?.enabled !== true)
+    reasons.push('Turns the MCP server on, so an AI app can reach your ferrets.');
   const known = new Set(before?.extraRedirectUris ?? []);
   for (const uri of after.extraRedirectUris)
-    if (!known.has(uri)) reasons.push(`Lets ${uri} complete a Claude connector sign-in.`);
+    if (!known.has(uri)) reasons.push(`Lets ${uri} finish a sign-in to the MCP server.`);
   if (after.publicUrl !== before?.publicUrl && (after.publicUrl !== undefined || before?.publicUrl !== undefined))
-    reasons.push('Changes the address the Claude connector is published at.');
+    reasons.push('Changes the address the MCP server is published at.');
   return reasons;
 }

@@ -39,7 +39,7 @@ describe('daemon-wide grants, per call', () => {
     const reply = await tool(r, 'list_ferrets', {});
     should(reply.isError).be.true();
     should(reply.text).equal(
-      'This machine cannot say what remote callers may do right now, so the connector is refusing.',
+      'This machine cannot say what remote callers may do right now, so the MCP server is refusing.',
     );
     should(r.delegate.calls.length).equal(0);
   });

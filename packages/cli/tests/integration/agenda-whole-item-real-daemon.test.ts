@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import should from 'should';
-import { type Board, bootAgendaDaemon, boardReader, type Item, raise } from './support/agenda-daemon.ts';
+import { type Board, bootAgendaDaemon, boardReader, type Item, olderItem } from './support/agenda-daemon.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
 
 /**
@@ -25,7 +25,7 @@ const FERRET = 'f5';
 
 describe('fy agenda put: a stored item of today, rewritten whole', () => {
   it('shows it, refuses a half rewrite naming the fields, takes the whole one with its answer, and refuses the old verbs', async () => {
-    const made = await daemon.fy(FERRET, raise('Relay plan'));
+    const made = await olderItem(daemon, FERRET, 'Relay plan');
     expect(made.code, made.err).toBe(0);
     const id = ((made.json as Board).items.at(-1) as Item).id;
 
@@ -67,16 +67,16 @@ describe('fy agenda put: a stored item of today, rewritten whole', () => {
 
     // 6. The removed verbs say what to run, and change nothing.
     const answer = await daemon.fy(FERRET, ['agenda', 'answer', id, 'hello']);
-    should(answer.code).equal(1);
+    should(answer.code).equal(2);
     should(answer.err).containEql('fy agenda put <id> --file f');
     const patch = await daemon.fy(FERRET, ['agenda', 'patch', id, '--file', file]);
-    should(patch.code).equal(1);
+    should(patch.code).equal(2);
     should(patch.err).containEql('fy agenda put');
     should(await openIds(FERRET)).containEql(id);
   });
 
   it('a wrong name in --still-true is refused with the reason, and the second try, as the sentence says, is written', async () => {
-    const made = await daemon.fy(FERRET, raise('Relay second try'));
+    const made = await olderItem(daemon, FERRET, 'Relay second try');
     expect(made.code, made.err).toBe(0);
     const id = ((made.json as Board).items.at(-1) as Item).id;
     const yaml = await daemon.fy(FERRET, ['agenda', 'show', id, '--yaml']);

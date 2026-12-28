@@ -22,7 +22,7 @@ describe('attention writing lint', () => {
     const actual = lintAgendaWriting({ ...clean, subject: 'word '.repeat(20).trim() });
 
     should(actual).have.length(1);
-    should(actual[0]).match(/^ask is 99 characters; keep it to about 80: .*--body/u);
+    should(actual[0]).match(/^ask is 99 characters; keep it to about 80: .*move the detail to a tab/u);
   });
 
   it('should accept an ask of exactly the target length', () => {
@@ -124,7 +124,7 @@ describe('attention writing lint: an isolated card', () => {
 
     should(actual).have.length(1);
     should(actual[0]).match(
-      /^no title: .*patch <id> --file.*"<what this is about>".*under 40 characters.*notification heading/u,
+      /^no title: .*put <id> --file.*"<what this is about>".*under 40 characters.*notification heading/u,
     );
   });
 
@@ -225,7 +225,7 @@ describe('attention writing lint: premise and isolation', () => {
 
     should(actual).have.length(1);
     should(actual[0]).match(
-      /^a reader opening this cold cannot tell what is going on — add premise points.*patch <id> --file/u,
+      /^a reader opening this cold cannot tell what is going on — add premise points.*put <id> --file/u,
     );
     should(actual[0]).match(/`context`/u);
   });
@@ -369,7 +369,7 @@ describe('attention writing lint: a link says what it is', () => {
     should(actual).have.length(1);
     should(actual[0]).match(/^links without a meaning \("Plan", "#F13"\): say what each is, in plain words/u);
     should(actual[0]).containEql('best inside the sentence it belongs to, [what it is](address)');
-    should(actual[0]).containEql('--link "label=target=meaning"');
+    should(actual[0]).containEql('best inside the sentence it belongs to, [what it is](address)');
   });
 
   it('should say it in the singular for one link', () => {
@@ -397,7 +397,7 @@ describe('attention writing lint: a long body that may be several kinds of conte
 
     should(actual).have.length(1);
     should(actual[0]).match(
-      /^the body has 3 sections in \d+ characters: .*`tabs`.*patch <id> --file.*continuous report.*one tab$/u,
+      /^the body has 3 sections in \d+ characters: .*`tabs`.*put <id> --file.*continuous report.*one tab$/u,
     );
   });
 

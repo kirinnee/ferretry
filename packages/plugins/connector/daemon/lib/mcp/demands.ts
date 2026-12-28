@@ -65,7 +65,7 @@ export const TOOL_DEMANDS: Readonly<Record<ConnectorToolName, readonly ToolDeman
 };
 
 export const UNDETERMINED_SENTENCE =
-  'This machine cannot say what remote callers may do right now, so the connector is refusing.';
+  'This machine cannot say what remote callers may do right now, so the MCP server is refusing.';
 
 const WORDS: Readonly<Record<CapabilityName, string>> = {
   fleet: 'fleet',
