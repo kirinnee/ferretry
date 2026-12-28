@@ -92,7 +92,6 @@ const issue = {
   },
   comments: [],
   truncated: false,
-  fromCache: false,
 };
 const watch = overview(
   view({
@@ -192,7 +191,7 @@ describe('the project panel’s tabs', () => {
       interact,
     );
     await mounted.render(scene(store, pressed(store, 3, ISSUE)));
-    await see('[data-issue-page]');
+    await see('[data-issue-header]');
     expect(tabs(store).map(([key]) => key)).toEqual([ROSES, RUN, ISSUE].map(thing => `${PANEL}:${thingId(thing)}`));
     // Choosing an earlier tab shows that one again.
     await interact(() => store.select(`${PANEL}:${thingId(ROSES)}`));
@@ -202,7 +201,7 @@ describe('the project panel’s tabs', () => {
   it('Escape goes back only when it was not used', async () => {
     const store = new WorkspaceInstances();
     mounted = await mount(scene(store, pressed(store, 1, ISSUE)));
-    await see('[data-issue-page]');
+    await see('[data-issue-header]');
     const back = must(q('[data-pull-back="list"]'), 'Back');
     await interact(() =>
       back.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),

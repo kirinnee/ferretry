@@ -206,7 +206,6 @@ const ISSUE_PAGE = {
     },
   ],
   truncated: false,
-  fromCache: false,
 };
 
 const REPO_AT = `/v1/pulls/${PROJECT}/octo-fake~garden`;
