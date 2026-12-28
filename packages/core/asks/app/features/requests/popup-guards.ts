@@ -11,7 +11,10 @@
  */
 import { useEffect, useState } from 'react';
 
-/** The two times, in ms. An object so a test can shorten them, the way `TAP_WAIT` is. */
+/**
+ * The two times, in ms. An object so a test can shorten them, the way `TAP_WAIT` is. `pauseMs: Infinity` is "somebody types without a
+ * pause": no card ever opens by itself (the quiet bar says so), which is how the rows of the old press-only rule still run.
+ */
 export const POPUP = { pauseMs: 2_000, liveAfterMs: 500 };
 
 let lastKeyAt = Number.NEGATIVE_INFINITY;
@@ -32,6 +35,9 @@ export const pressedHere = (now: number): boolean => now - Math.max(lastKeyAt, l
 
 /** The time since the last key was typed anywhere in this page (Infinity before any). */
 export const quietFor = (now: number): number => now - lastKeyAt;
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const isQuiet = (now: number): boolean => Number.isFinite(POPUP.pauseMs) && quietFor(now) >= POPUP.pauseMs;
 
 /** Counts keys while a host is mounted: `keydown` and `input` in the capture phase see every field, whatever stops them later. */
 function listenToKeys(): () => void {
@@ -54,17 +60,16 @@ function listenToKeys(): () => void {
  * somebody is typing it asks again when the pause would be over.
  */
 export function useTypingPause(wanted: boolean): boolean {
-  const [quiet, setQuiet] = useState(() => quietFor(Date.now()) >= POPUP.pauseMs);
+  const [quiet, setQuiet] = useState(() => isQuiet(Date.now()));
   useEffect(listenToKeys, []);
   useEffect(() => {
     if (!wanted) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = (): void => {
-      const gap = quietFor(Date.now());
-      if (gap >= POPUP.pauseMs) setQuiet(true);
+      if (isQuiet(Date.now())) setQuiet(true);
       else {
         setQuiet(false);
-        timer = setTimeout(check, POPUP.pauseMs - gap + 20);
+        timer = setTimeout(check, Math.min(POPUP.pauseMs - quietFor(Date.now()) + 20, MAX_TIMER_MS));
       }
     };
     check();
@@ -82,4 +87,10 @@ export function useLiveAfter(key: string | undefined): boolean {
     return () => clearTimeout(timer);
   }, [key]);
   return key !== undefined && liveKey === key;
+}
+
+/** For tests: forget every key and press heard so far (they are module state, shared by every test of a file). */
+export function forgetKeysAndPresses(): void {
+  lastKeyAt = Number.NEGATIVE_INFINITY;
+  lastPressAt = Number.NEGATIVE_INFINITY;
 }
