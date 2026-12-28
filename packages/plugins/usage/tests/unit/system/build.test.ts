@@ -59,6 +59,13 @@ describe('the headline, worst thing first', () => {
     should(build({ hold: undefined }).hold).be.null();
   });
 
+  it('should say what is free and what it waits for when the disk holds the starts', () => {
+    const hold = { ...held('disk'), disk: { freeBytes: 18 * GB, wantBytes: 24 * GB } };
+    should(build({ hold, strain: { disk: 0.01 } }).headline.text).equal(
+      'New automatic ferrets wait: the disk is nearly full: 18 GB free, they wait for 24 GB.',
+    );
+  });
+
   it('should name the one consequence and the one number of each hold, with the self-start line', () => {
     const cases: [MachineHold['reason'], Partial<SystemSources>, MachineStrain, string][] = [
       ['memory', { pressure: { ...pressure, freeMemoryRatio: 0.06 } }, { memory: 0.06 }, 'memory is low (6% free).'],
@@ -269,7 +276,8 @@ describe('"All fine" only when every reading was read and is fine (each hold mad
       daemonRssBytes: kind === 'rss' || kind === 'all' ? 5 * GB : GB,
     };
   };
-  const diskOf = (kind: Disk): number | undefined => (kind === 'fine' ? 0.4 : kind === 'bad' ? 0.02 : undefined);
+  const diskOf = (kind: Disk) =>
+    kind === 'unread' ? undefined : { freeBytes: (kind === 'fine' ? 40 : 2) * GB, totalBytes: 100 * GB };
   const ferretsOf = (kind: Ferrets): Partial<SystemSources> => {
     switch (kind) {
       case 'slowed':

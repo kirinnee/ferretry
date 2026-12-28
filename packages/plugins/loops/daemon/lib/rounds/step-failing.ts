@@ -26,7 +26,8 @@ export type BusyCause = 'disk' | 'memory' | 'daemon-memory' | 'load';
 
 /** The computer's own refusal, read back by its four known openings: anything else (a login that ended, a runtime that is gone) is not a busy computer. */
 export const busyCauseOf = (refusal: string): BusyCause | undefined =>
-  refusal.startsWith('The disk is nearly full;')
+  // This one goes on with what is free and what it waits for.
+  /^The disk is nearly full[;:]/u.test(refusal)
     ? 'disk'
     : refusal.startsWith('Memory is low;')
       ? 'memory'

@@ -2,8 +2,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runCheck } from '../../../host/check-run.ts';
 import { definePlugin, type DaemonImplementation } from '../../../manifest/index.ts';
+import { heldCheck } from '../../support/held-check.ts';
 
 // The real child of a check (`env` itself): the name filter is `tests/unit/host/check-run.test.ts`'s; here is what the child really sees.
 const scratch: string[] = [];
@@ -52,12 +52,8 @@ test("U1 a check's selftest child is started with PATH only: no token, API key o
   } as unknown as DaemonImplementation;
   const saved = Object.fromEntries(Object.keys(SEEDED).map(name => [name, process.env[name]]));
   Object.assign(process.env, SEEDED);
-  const write = process.stdout.write.bind(process.stdout);
-  const realExit = process.exit;
-  process.exit = (() => undefined) as unknown as typeof process.exit;
-  process.stdout.write = (() => true) as typeof process.stdout.write;
   try {
-    await runCheck({
+    await heldCheck({
       home: join(root, 'home'),
       host: '127.0.0.1',
       port: 1,
@@ -66,8 +62,6 @@ test("U1 a check's selftest child is started with PATH only: no token, API key o
       loadImplementations: async () => [implementation],
     });
   } finally {
-    process.stdout.write = write;
-    process.exit = realExit;
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

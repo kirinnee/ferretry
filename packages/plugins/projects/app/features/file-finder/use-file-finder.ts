@@ -8,8 +8,12 @@
  * STALE-WHILE-REVALIDATE IS THE DAEMON'S, AND THIS FOLLOWS IT. An answer carries `rebuilding: true` while a newer index is
  * being built; the page keeps showing the old one and asks the (cheap) status route until the build is over, then reads
  * again. The same is true after Rescan, which only starts a build.
+ *
+ * THE COMPUTER COMES BACK: words typed while the link was down, or in the very moment it came up, are asked for once more by the page itself,
+ * once, and only while the box still holds them. A read that was answered, or refused, is not asked again.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useComputerBack } from '@ferretry/app';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectFilesAnswer } from '../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
 import { filesStatus, findFiles, isRefusal, rescanFiles } from './finder-api.ts';
@@ -64,6 +68,27 @@ export function useFileFinder(
   const [tick, setTick] = useState(0);
   const [first, setFirst] = useState(true);
   const [showHidden, setShowHidden] = useState(false);
+  /** How the read of the words in the box stands, and when it was sent. */
+  const read = useRef<{ readonly stands: 'waiting' | 'asked' | 'failed' | 'done'; readonly at: number }>({
+    stands: 'waiting',
+    at: 0,
+  });
+  /** The computer is back and no read has been answered since: the first one that is lost is asked once more. */
+  const owed = useRef(false);
+  /** The next read is the page's own, never a person's: it opens no passkey prompt. */
+  const own = useRef(false);
+
+  const askAgain = useCallback(() => {
+    owed.current = false;
+    own.current = true;
+    setTick(value => value + 1);
+  }, []);
+  useComputerBack(before => {
+    const { stands, at } = read.current;
+    owed.current = true;
+    // Sent before the drop: its answer may never come. One sent since is left to answer.
+    if (stands === 'failed' || (stands === 'asked' && at < before)) askAgain();
+  });
 
   // A different project is a different list: nothing of the last one is kept.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `projectId` is the trigger; the body only resets
@@ -81,12 +106,18 @@ export function useFileFinder(
   useEffect(() => {
     const abort = new AbortController();
     setLoading(true);
+    read.current = { stands: 'waiting', at: 0 };
+    const quiet = own.current;
+    own.current = false;
     const timer = setTimeout(
       () => {
-        void findFiles(client, projectId, query, undefined, abort.signal, showHidden)
-          .then(read => {
+        read.current = { stands: 'asked', at: Date.now() };
+        void findFiles(client, projectId, query, undefined, abort.signal, showHidden, quiet)
+          .then(found => {
             if (abort.signal.aborted) return;
-            setAnswer(read);
+            read.current = { stands: 'done', at: 0 };
+            owed.current = false;
+            setAnswer(found);
             setAnsweredFor(query);
             setError(null);
             setLoading(false);
@@ -94,6 +125,12 @@ export function useFileFinder(
           })
           .catch((cause: unknown) => {
             if (abort.signal.aborted) return;
+            const refusal = isRefusal(cause);
+            read.current = { stands: refusal ? 'done' : 'failed', at: 0 };
+            if (owed.current && !refusal) {
+              askAgain();
+              return;
+            }
             setError(reasonOf(cause));
             setLoading(false);
             setFirst(false);
@@ -105,7 +142,7 @@ export function useFileFinder(
       clearTimeout(timer);
       abort.abort();
     };
-  }, [client, projectId, query, tick, debounceMs, first, showHidden]);
+  }, [client, projectId, query, tick, debounceMs, first, showHidden, askAgain]);
 
   const rebuilding = refused === null && (rescanning || answer?.rebuilding === true);
   useEffect(() => {

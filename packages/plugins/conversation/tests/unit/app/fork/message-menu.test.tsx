@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import { RowSlotProvider } from '../../../../app/chat/row-slots.tsx';
 import { LazyForkDialog } from '../../../../app/fork/fork-control.ts';
 import { MessageMenu } from '../../../../app/fork/message-menu.tsx';
@@ -49,6 +49,18 @@ const choose = async (view: Mounted, key: string): Promise<void> => {
   await interact(() => trigger(view).click());
   const item = must(view.container.querySelector<HTMLElement>(`[data-menu-key="${key}"]`), `the ${key} entry`);
   await interact(() => item.click());
+};
+/**
+ * Fork from here…, and then what it opens. The form is a piece of its own that is loaded when it is first asked for, so how many turns that takes is
+ * the computer's: the wait is for the thing itself (the form on its message, or the line that says why there is none).
+ */
+const fork = async (view: Mounted, shown = '[data-fork-picker] input:checked'): Promise<void> => {
+  await choose(view, 'fork');
+  await settleUntil(
+    () => view.container.querySelector(shown) !== null,
+    `${shown} after Fork from here…`,
+    callback => interact(callback),
+  );
 };
 
 describe('the ⋯ menu on a message', () => {
@@ -107,8 +119,7 @@ describe('the ⋯ menu on a message', () => {
     mounted.push(view);
     expect(client.calls).toEqual([]);
 
-    await choose(view, 'fork');
-    await settle();
+    await fork(view);
 
     const picked = must(
       view.container.querySelector('[data-fork-picker] input:checked'),
@@ -123,11 +134,10 @@ describe('the ⋯ menu on a message', () => {
     text,
     selectionBinding: `s2.${String(offset)}`,
   });
-  const clickFork = async (client: ReturnType<typeof fakeClient>, offsets: readonly number[]) => {
+  const clickFork = async (client: ReturnType<typeof fakeClient>, offsets: readonly number[], shown?: string) => {
     const view = await mount(withClient(client, inChat(offsets)));
     mounted.push(view);
-    await choose(view, 'fork');
-    await settle();
+    await fork(view, shown);
     return view;
   };
 
@@ -174,7 +184,7 @@ describe('the ⋯ menu on a message', () => {
   test("says so, and forks nothing, when the clicked row is not among the conversation's messages", async () => {
     const client = fakeClient({ [MESSAGES]: () => page });
 
-    const view = await clickFork(client, [999]);
+    const view = await clickFork(client, [999], '[role="alert"]');
 
     expect(view.container.querySelector('[data-fork-picker]')).toBeNull();
     expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('could not be found');
@@ -193,8 +203,7 @@ describe('the fork dialog a message opens', () => {
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
     await interact(() => trigger(view).focus());
-    await choose(view, 'fork');
-    await settle();
+    await fork(view);
 
     const dialog = must(view.container.querySelector<HTMLElement>('[data-fork-dialog]'), 'the dialog');
     expect(dialog.getAttribute('tabindex')).toBe('-1');
@@ -205,8 +214,7 @@ describe('the fork dialog a message opens', () => {
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
     await interact(() => trigger(view).focus());
-    await choose(view, 'fork');
-    await settle();
+    await fork(view);
     const dialog = must(view.container.querySelector<HTMLElement>('[data-fork-dialog]'), 'the dialog');
     expect(dialog.contains(document.activeElement)).toBe(true);
 
@@ -220,8 +228,7 @@ describe('the fork dialog a message opens', () => {
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
     await interact(() => trigger(view).focus());
-    await choose(view, 'fork');
-    await settle();
+    await fork(view);
 
     const close = must(view.container.querySelector<HTMLButtonElement>('[data-fork-dialog] header button'), 'Close');
     await interact(() => close.click());
@@ -270,8 +277,7 @@ describe('when the fork dialog chunk cannot be fetched', () => {
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
 
-    await choose(view, 'fork');
-    await settle();
+    await fork(view, '[data-lazy-piece-failed]');
 
     expect(loads.n).toBeGreaterThan(0);
     expect(must(alertOf(view), 'the inline line').textContent).toContain('Could not load the fork form.');
@@ -285,8 +291,7 @@ describe('when the fork dialog chunk cannot be fetched', () => {
     const loads = lose();
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
-    await choose(view, 'fork');
-    await settle();
+    await fork(view, '[data-lazy-piece-failed]');
     const before = loads.n;
 
     await press(view, 'Reload');
@@ -300,8 +305,7 @@ describe('when the fork dialog chunk cannot be fetched', () => {
     lose();
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
-    await choose(view, 'fork');
-    await settle();
+    await fork(view, '[data-lazy-piece-failed]');
 
     await press(view, 'Dismiss');
 
