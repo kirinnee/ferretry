@@ -264,6 +264,14 @@ describe('what changed since the question', () => {
     expect(await again(['pr', 'close', '41'], moved)).toMatchObject({ sent: 1, asked: 1 });
   });
 
+  test('an update of a branch asks anew when the pull request goes into another branch', async () => {
+    expect(
+      await again(['pr', 'update-branch', '41'], w => {
+        w.github['/repos/acme/app/pulls/41'] = { ...pull(w), base: { ...(pull(w)['base'] as object), ref: 'next' } };
+      }),
+    ).toMatchObject({ sent: 0, asked: 2 });
+  });
+
   test('a text an edit would write over, a label, a run that was repeated: asked anew', async () => {
     expect(
       await again(['pr', 'edit', '41', '--body', 'x'], w => {
@@ -280,6 +288,36 @@ describe('what changed since the question', () => {
         w.github['/repos/acme/app/actions/runs/900'] = { id: 900, name: 'Tests', run_attempt: 2 };
       }),
     ).toMatchObject({ sent: 0, asked: 2 });
+  });
+});
+
+describe('what the question says', () => {
+  test('a branch in another repository stays, whatever --delete-branch says', async () => {
+    const w = everyday();
+    const PULL = '/repos/acme/app/pulls/41';
+    w.github[PULL] = {
+      ...(w.github[PULL] as object),
+      head: { ref: 'main', sha: NEXT, repo: { full_name: 'birch/app' } },
+    };
+    await w.gh(['pr', 'close', '41', '-d']);
+    expect(w.last()?.why).toContain('Its branch `main` is in another repository and stays there');
+    expect(w.last()?.why).not.toContain('Deletes the branch');
+  });
+
+  test('a text that is only the word false is a text', async () => {
+    const w = everyday();
+    await w.gh(['pr', 'edit', '41', '--body', 'false']);
+    expect(w.last()?.why).toContain('Its text now: `Old words`');
+    await w.gh(['pr', 'close', '41', '--comment', 'false']);
+    expect(w.last()?.why).toContain('Seen by everybody, at once.');
+  });
+
+  test('a label without a colour gets one by chance', async () => {
+    const w = everyday();
+    await w.gh(['label', 'create', 'garden']);
+    expect(w.last()?.why).toContain('`gh` picks one by chance');
+    await w.gh(['label', 'create', 'pond', '--color', '00ff00']);
+    expect(w.last()?.why).not.toContain('by chance');
   });
 });
 
@@ -312,6 +350,8 @@ describe('nobody is asked', () => {
     [['pr', 'create', '--head', 'bench', '--recover', 'x'], '--recover works only at a terminal'],
     [['issue', 'create', '--title', 'B', '--body', 'b', '--recover', 'x'], '--recover works only at a terminal'],
     [['pr', 'edit', '41', '--title', ''], 'A title cannot be empty.'],
+    [['pr', 'close', '41', '-d=false'], 'Write -d without "="'],
+    [['pr', 'comment', '41', '-b=Hello'], 'Write -b without "="'],
     [['pr', 'edit', '41'], 'Say what to change'],
     [['issue', 'edit', '12', '-R', 'acme/app'], 'Say what to change'],
     [['label', 'edit', 'bug'], 'Say what to change: --color'],
@@ -362,6 +402,20 @@ describe('nobody is asked', () => {
     w.github[PULL] = { ...(w.github[PULL] as object), state: 'closed', merged: false, merged_at: null };
     expect(await w.gh(['pr', 'ready', '41'])).toEqual({ refused: expect.stringContaining('is not open') });
     expect(await w.gh(['pr', 'reopen', '41'])).toEqual({ refused: expect.stringContaining('Still waiting') });
+  });
+
+  test('a branch that is not there, or that has a pull request already', async () => {
+    const make = ['pr', 'create', '--head', 'bench', '--title', 'B', '--body', 'b'];
+    const w = everyday();
+    expect(await w.gh([...make, '--base', 'nowhere'])).toEqual({
+      refused: expect.stringContaining('GitHub has no branch "nowhere" here.'),
+    });
+    w.github['/repos/acme/app/pulls?state=open&head=acme%3Abench&base=main'] = [{ number: 41 }];
+    expect(await w.gh(make)).toEqual({
+      refused: expect.stringContaining('Pull request 41 is open from "bench" into "main" already.'),
+    });
+    expect(w.store.asks.size).toBe(0);
+    expect(await w.gh([...make, '--base', 'next'])).toEqual({ refused: expect.stringContaining('Still waiting') });
   });
 
   test('a new issue may have no text', async () => {
