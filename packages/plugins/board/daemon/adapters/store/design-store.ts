@@ -1,0 +1,301 @@
+/**
+ * The designs of the tasks in `designs.sqlite`, and their pages and pictures as files named by their sha-256 (`contract/designs-db.ts`).
+ *
+ * The order of every write: the bytes first, then the row that says the task has them, then the version that names them. A crash between two of
+ * them leaves a part nobody names, which is cleared after a day; never a version with a page that is not there.
+ */
+import { createHash } from 'node:crypto';
+import type { StatePort } from '@ferretry/kernel/contract';
+import { type DbResult, requestDigest, SELF_CALLER, type Statement } from '@ferretry/kernel/worker-db';
+import {
+  type DesignRead,
+  DesignApproverSchema,
+  DesignPictureTypeSchema,
+  DesignStateSchema,
+  type TaskId,
+} from '../../../contract/index.ts';
+import { DesignPartsState, StoredDesignSchema } from '../../../contract/designs-db.ts';
+import { BoardUnavailableError } from '../../lib/board/errors.ts';
+import type { SerialRun } from '../../lib/projects/serial.ts';
+import type {
+  DesignChange,
+  DesignRecord,
+  DesignRequest,
+  DesignRow,
+  DesignStore,
+  HeldPart,
+} from '../../lib/work/design-ports.ts';
+import type { BoardDb } from './lazy-db.ts';
+import { refusalOf } from './sqlite-task-store.ts';
+
+/** More versions of one design than anybody reads: the look at a task stays small. */
+const VERSIONS_READ = 500;
+/** How many shas one statement names. */
+const IN_CHUNK = 100;
+const PARTS = 'board:design-parts';
+
+interface Row {
+  readonly version: number;
+  readonly state: string;
+  readonly approver: string | null;
+  readonly at: string;
+}
+interface PartRow {
+  readonly sha: string;
+  readonly kind: string;
+  readonly type: string | null;
+  readonly bytes: number;
+}
+
+const shaOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+const unreadable = (what: string): BoardUnavailableError =>
+  new BoardUnavailableError(what, 'this design cannot be read on this computer');
+
+const rowOf = (task: TaskId, row: Row): DesignRow => {
+  const state = DesignStateSchema.safeParse(row.state);
+  const approver = DesignApproverSchema.nullable().safeParse(row.approver);
+  if (!state.success || !approver.success)
+    throw unreadable(`design ${task} v${String(row.version)} has a state this build does not know`);
+  return { version: row.version, state: state.data, approver: approver.data, at: row.at };
+};
+
+const partOf = (row: PartRow): HeldPart => {
+  if (row.kind === 'page') return { sha: row.sha, bytes: row.bytes, kind: 'page' };
+  const type = DesignPictureTypeSchema.safeParse(row.type);
+  if (row.kind !== 'picture' || !type.success)
+    throw unreadable(`part ${row.sha} is of a kind this build does not know`);
+  return { sha: row.sha, bytes: row.bytes, kind: 'picture', type: type.data };
+};
+
+export class SqliteDesignStore implements DesignStore {
+  constructor(
+    private readonly ports: {
+      readonly db: BoardDb;
+      readonly state: Pick<StatePort, 'read' | 'write' | 'remove'>;
+      readonly serial: SerialRun;
+      readonly mint: () => string;
+    },
+  ) {}
+
+  async rows(task: TaskId): Promise<readonly DesignRow[]> {
+    const rows = this.unwrap(
+      await this.ports.db.page<Row>(
+        `SELECT version, state, approver, at FROM designs WHERE task = ? ORDER BY version DESC LIMIT ${String(VERSIONS_READ)}`,
+        [task],
+      ),
+    );
+    return rows.map(row => rowOf(task, row));
+  }
+
+  async record(task: TaskId, version: number): Promise<DesignRecord | undefined> {
+    const [row] = this.unwrap(
+      await this.ports.db.read<Row & { readonly body: string }>(
+        'SELECT version, state, approver, at, body FROM designs WHERE task = ? AND version = ?',
+        [task, version],
+      ),
+    );
+    if (row === undefined) return undefined;
+    const body = StoredDesignSchema.safeParse(parsed(row.body));
+    if (!body.success) throw unreadable(`design ${task} v${String(version)}: ${body.error.message}`);
+    return { ...rowOf(task, row), body: body.data };
+  }
+
+  async madeBy(request: DesignRequest): Promise<number | undefined> {
+    const [row] = this.unwrap(
+      await this.ports.db.read<{ readonly digest: string; readonly result: string }>(
+        'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ?',
+        [request.caller, request.id],
+      ),
+    );
+    if (row === undefined || row.digest !== requestDigest(request.asked)) return undefined;
+    const version = Number(row.result);
+    return Number.isInteger(version) ? version : undefined;
+  }
+
+  async add(
+    task: TaskId,
+    made: DesignRecord,
+    replaced: readonly DesignChange[],
+    request: DesignRequest,
+  ): Promise<number> {
+    const shas = [...new Set([...made.body.content.pages, ...made.body.content.pictures].map(part => part.sha))];
+    const wrote = this.unwrap(
+      await this.ports.db.mutate({
+        request: {
+          caller: request.caller,
+          requestId: request.id,
+          digest: requestDigest(request.asked),
+          result: String(made.version),
+        },
+        statements: [
+          ...replaced.map(change => changeStatement(task, change, made.at)),
+          {
+            sql: 'INSERT INTO designs (task, version, state, approver, at, body) VALUES (?, ?, ?, ?, ?, ?)',
+            params: [task, made.version, made.state, made.approver, made.at, JSON.stringify(made.body)],
+          },
+          // Every part has to be there still: a clean-up that ran in between refuses the version, and nothing of it is written.
+          ...chunks(shas).map(chunk => ({
+            sql: `UPDATE design_parts SET version = COALESCE(version, ?) WHERE task = ? AND sha IN (${chunk.map(() => '?').join(', ')})`,
+            params: [made.version, task, ...chunk],
+            expectChanges: chunk.length,
+          })),
+        ],
+      }),
+    );
+    return wrote.replayed ? Number(wrote.result) : made.version;
+  }
+
+  async change(task: TaskId, changes: readonly DesignChange[], at: string): Promise<boolean> {
+    if (changes.length === 0) return true;
+    const wrote = await this.ports.db.mutate({
+      request: this.own(`change:${task}`),
+      statements: changes.map(change => changeStatement(task, change, at)),
+    });
+    if (!wrote.ok && wrote.error.kind === 'stale') return false;
+    this.unwrap(wrote);
+    return true;
+  }
+
+  async reads(task: TaskId): Promise<readonly DesignRead[]> {
+    return this.unwrap(
+      await this.ports.db.page<DesignRead>('SELECT page, sha, at FROM design_reads WHERE task = ? ORDER BY page', [
+        task,
+      ]),
+    );
+  }
+
+  async noteRead(task: TaskId, read: DesignRead): Promise<void> {
+    this.unwrap(
+      await this.ports.db.mutate({
+        request: this.own(`read:${task}`),
+        statements: [
+          {
+            sql: 'INSERT INTO design_reads (task, page, sha, at) VALUES (?, ?, ?, ?) ON CONFLICT (task, page) DO UPDATE SET sha = excluded.sha, at = excluded.at',
+            params: [task, read.page, read.sha, read.at],
+          },
+        ],
+      }),
+    );
+  }
+
+  async held(task: TaskId, shas: readonly string[]): Promise<readonly HeldPart[]> {
+    const found: HeldPart[] = [];
+    for (const chunk of chunks([...new Set(shas)])) {
+      const rows = this.unwrap(
+        await this.ports.db.read<PartRow>(
+          `SELECT sha, kind, type, bytes FROM design_parts WHERE task = ? AND sha IN (${chunk.map(() => '?').join(', ')})`,
+          [task, ...chunk],
+        ),
+      );
+      found.push(...rows.map(partOf));
+    }
+    return found;
+  }
+
+  async keep(task: TaskId, part: HeldPart, bytes: Uint8Array, at: string): Promise<void> {
+    await this.ports.serial.run(PARTS, async () => {
+      const read = await this.ports.state.read(DesignPartsState, part.sha);
+      // A file that is damaged is written again: the bytes sent now were just checked.
+      const there = read.ok && read.value instanceof Uint8Array && shaOf(read.value) === part.sha;
+      if (!there) await this.ports.state.write(DesignPartsState, bytes, part.sha);
+      this.unwrap(
+        await this.ports.db.mutate({
+          request: this.own(`part:${task}`),
+          statements: [
+            {
+              // A part that is sent again starts its day again, so the clean-up never takes what a version is about to name.
+              sql: `INSERT INTO design_parts (task, sha, kind, type, bytes, at, version) VALUES (?, ?, ?, ?, ?, ?, NULL)
+                    ON CONFLICT (task, sha) DO UPDATE SET at = excluded.at`,
+              params: [task, part.sha, part.kind, part.type ?? null, part.bytes, at],
+            },
+          ],
+        }),
+      );
+    });
+  }
+
+  async part(task: TaskId, sha: string): Promise<{ readonly part: HeldPart; readonly bytes: Uint8Array } | undefined> {
+    const [row] = this.unwrap(
+      await this.ports.db.read<PartRow>(
+        'SELECT sha, kind, type, bytes FROM design_parts WHERE task = ? AND sha = ? AND version IS NOT NULL',
+        [task, sha],
+      ),
+    );
+    return row === undefined ? undefined : { part: partOf(row), bytes: await this.bytesOf(sha) };
+  }
+
+  async bytes(task: TaskId, sha: string): Promise<Uint8Array> {
+    if ((await this.held(task, [sha])).length === 0) throw unreadable(`${task} has no design part ${sha}`);
+    return await this.bytesOf(sha);
+  }
+
+  async clearLoose(before: string): Promise<void> {
+    await this.ports.serial.run(PARTS, async () => {
+      const loose = this.unwrap(
+        await this.ports.db.page<{ readonly task: string; readonly sha: string }>(
+          `SELECT task, sha FROM design_parts WHERE version IS NULL AND at < ? ORDER BY at LIMIT ${String(IN_CHUNK)}`,
+          [before],
+        ),
+      );
+      for (const { task, sha } of loose) {
+        const wrote = this.unwrap(
+          await this.ports.db.mutate({
+            request: this.own(`clear:${task}`),
+            statements: [
+              {
+                sql: 'DELETE FROM design_parts WHERE task = ? AND sha = ? AND version IS NULL AND at < ?',
+                params: [task, sha, before],
+              },
+            ],
+          }),
+        );
+        if (wrote.statements[0]?.changes !== 1) continue;
+        const others = this.unwrap(
+          await this.ports.db.read<{ readonly task: string }>('SELECT task FROM design_parts WHERE sha = ? LIMIT 1', [
+            sha,
+          ]),
+        );
+        if (others.length === 0) await this.ports.state.remove(DesignPartsState, sha);
+      }
+    });
+  }
+
+  private async bytesOf(sha: string): Promise<Uint8Array> {
+    const read = await this.ports.state.read(DesignPartsState, sha);
+    if (!read.ok) throw unreadable(read.error.sentence);
+    if (!(read.value instanceof Uint8Array)) throw unreadable(`the file of design part ${sha} is gone`);
+    if (shaOf(read.value) !== sha) throw unreadable(`the file of design part ${sha} was changed`);
+    return read.value;
+  }
+
+  /** A write nobody asks for twice: it is guarded by the state it changes, so it needs no name of its own. */
+  private own(what: string): { caller: string; requestId: string; digest: string; result: string } {
+    return { caller: SELF_CALLER, requestId: `${what}:${this.ports.mint()}`, digest: requestDigest(what), result: '' };
+  }
+
+  private unwrap<V>(result: DbResult<V>): V {
+    if (result.ok) return result.value;
+    throw refusalOf(result.error);
+  }
+}
+
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+const chunks = (shas: readonly string[]): readonly (readonly string[])[] =>
+  Array.from({ length: Math.ceil(shas.length / IN_CHUNK) }, (_, at) => shas.slice(at * IN_CHUNK, (at + 1) * IN_CHUNK));
+
+/** One version from one state to another, or nothing at all when it is not in that state any more. */
+const changeStatement = (task: TaskId, change: DesignChange, at: string): Statement => ({
+  sql:
+    change.words === undefined
+      ? 'UPDATE designs SET state = ?, at = ? WHERE task = ? AND version = ? AND state = ?'
+      : "UPDATE designs SET state = ?, at = ?, body = json_set(body, '$.words', ?) WHERE task = ? AND version = ? AND state = ?",
+  params: [change.to, at, ...(change.words === undefined ? [] : [change.words]), task, change.version, change.from],
+  expectChanges: 1,
+});
