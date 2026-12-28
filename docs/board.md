@@ -497,9 +497,34 @@ task at work for good (`daemon/lib/board/missed-done.ts`).
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
 
+### Every wish gets its task
+
+**Triage always, for every message** (the owner, 28 Dec 2026). The road is the ferret's to choose (find out first, make, do once, watch), and it chooses again when
+something new turns up; that there IS a triaged task before the work is not. Three things hold it, and all three are there from the first start, with nothing to set:
+
+1. **The words**: `instructions/board.md` opens with them, and with the one command.
+2. **A reminder** beside every message of the owner's (`WorkRule.note`, `daemon/lib/ask-first/rule.ts`). It is added to what the agent reads, never to what the
+   owner typed, so History shows the message as it was. None beside a yes, a thank you, a slash command, a press on the agenda or another ferret's
+   message; words typed on an agenda item count like a message in the chat.
+3. **A lock** (`WorkRule.handOver`): `git commit`, `git push`, `gh pr create` and a plain `fy new` of a ferret with no triaged task are refused with one line that
+   holds the command; after it the same command goes at once, and nobody is asked. A task that is triaged and waits for its yes, a Discovery, and a task that
+   ended after the owner's last wish let it go ("commit it and push", a yes and a plain question are no new wish). Reading, writing files and every other command are never held.
+
+- **One command makes and triages**: `fy task triage --new --kind … --size … --risk … --title "…"` (`POST /v1/board/triage`, `daemon/lib/ask-first/new-task.ts`). The ask is the
+  owner's newest message that asks for something; `--ask "<words>"` names another one, and is refused when the words (three at least, or a whole message) stand in no message of the owner's.
+  A task that waits untriaged with the same words is triaged, so the command run twice makes one. A ferret nobody wrote to makes a task whose ask is its own.
+- **A start by the owner makes no task any more**: the first message may be a question. A helper's task is still made at its start.
+- **Whom it holds**: a ferret the owner started, where the board is on and its Work switch is on. A helper, a ferret of a loop and one of a schedule work on what they
+  were given, and are never held. A person is never held: a terminal, an editor and git itself know nothing of it.
+- **How it is asked**: a hook of Ferrets, `ferret.work-rule` (`packages/core/ferrets/contract/hooks/ferret-work-rule.hook.ts`), that any harness can ask: Claude Code and
+  Codex through their own hooks (`POST /v1/ferrets/hook-ask`, one word in, one sentence out), a harness whose loop runs in the daemon through `FerretsApi.workRule`.
+  **No answer is no lock**: a daemon that is away, late (1.5 s) or cannot read the board lets the command through.
+- **It is a guard rail, not a fence.** A script that commits, `sh -c`, an alias and git through another program go through. A message typed straight into the
+  pane of a harness is not in the send ledger: the reminder then goes by the last message that is.
+
 ### A plain question makes no task
 
-The daemon makes a task for the owner's first message to a ferret (its ask has the source `owner (first message)`). When the turn **only read** and gave an
+Until 28 Dec 2026 the daemon made a task for the owner's first message to a ferret (its ask has the source `owner (first message)`); such tasks are still on boards. When the turn **only read** and gave an
 answer, that task goes out of sight at the turn's end: on no board, in no list, in no count, and nobody is reminded of it (`daemon/lib/board/held-ready.ts`).
 
 - **Everything since the task was made is judged**, not the last turn alone: a message in the middle of a turn begins no new one. When what can be read (400
@@ -1290,6 +1315,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 | Write                         | CLI                                        | Route                                  |
 | ----------------------------- | ------------------------------------------ | -------------------------------------- |
 | write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage`  |
+| make a task and triage it     | `fy task triage --new --kind … [--ask …]`  | `POST /v1/board/triage`                |
 | end a Discovery               | `fy task answer <id> --text … [--next …]`  | `POST /v1/board/tasks/:taskId/answer`  |
 | ask something unknown         | `fy task unknown <id> "<question>"`        | `POST /v1/board/tasks/:taskId/unknown` |
 | move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`   |

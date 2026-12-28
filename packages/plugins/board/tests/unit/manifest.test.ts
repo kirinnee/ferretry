@@ -55,6 +55,7 @@ describe('board manifest', () => {
       ['POST /v1/board/cards/:cardId/start', 'task.started'],
       // Work (E2): the triage record and a stage move, audited as any other act on a task, with no former path.
       ['POST /v1/board/tasks/:taskId/triage', 'task.acted'],
+      ['POST /v1/board/triage', 'task.acted'],
       // The end of a Discovery, and something unknown on the way.
       ['POST /v1/board/tasks/:taskId/answer', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/unknown', 'task.acted'],
@@ -104,7 +105,7 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) session.archive-keeps and ferret.work-rule (what it hears beside a message and before a commit), Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
@@ -115,6 +116,7 @@ describe('board manifest', () => {
       'search.sources',
       'reference.catalog',
       'session.archive-keeps',
+      'ferret.work-rule',
       'agenda.context',
       'topic.activity',
       'launch.parts',

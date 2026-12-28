@@ -1695,6 +1695,7 @@ flag	task supersede --json
 flag	task supersede --session
 flag	task supersede --words
 flag	task supersede -f
+flag	task triage --ask
 flag	task triage --assume
 flag	task triage --assume-blocking
 flag	task triage --discovery
@@ -1707,6 +1708,7 @@ flag	task triage --less-risk
 flag	task triage --loop
 flag	task triage --loop-said
 flag	task triage --loop-why
+flag	task triage --new
 flag	task triage --no
 flag	task triage --perf
 flag	task triage --perf-mode
@@ -2546,6 +2548,7 @@ route	POST /v1/board/tasks/:taskId/supersede
 route	POST /v1/board/tasks/:taskId/triage
 route	POST /v1/board/tasks/:taskId/unknown
 route	POST /v1/board/topics/:ask/move
+route	POST /v1/board/triage
 route	POST /v1/browser/identities/:identity/stop
 route	POST /v1/browser/login
 route	POST /v1/browser/proxy/test
@@ -2642,6 +2645,7 @@ route	POST /v1/ferrets/:ferretId/unpin
 route	POST /v1/ferrets/:ferretId/waited
 route	POST /v1/ferrets/:id/runtime
 route	POST /v1/ferrets/auto-preview
+route	POST /v1/ferrets/hook-ask
 route	POST /v1/ferrets/hook-event
 route	POST /v1/gc
 route	POST /v1/git-accounts/:id/backup/restore

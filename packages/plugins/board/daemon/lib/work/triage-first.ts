@@ -55,7 +55,7 @@ const hisUntriaged = (top: Pick<Task, 'ask' | 'askedBy' | 'dropped' | 'work'>): 
   top.dropped === null && top.work.stage === 'triage' && top.work.triage === undefined && isHisAsk(top);
 
 /** Whether somebody triaged `task`, or it was at work before a triage was asked of everything. */
-const isTriaged = (task: Task): boolean =>
+export const isTriaged = (task: Task): boolean =>
   task.dropped === null && (task.work.triage !== undefined || rank(standsAt(task)) >= rank('work'));
 
 /** Whether a task ran its course (it is done, or failed after it had begun): it asks nothing any more, so it holds nothing under it, and nothing new is a part of it. */

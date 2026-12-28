@@ -2137,6 +2137,25 @@
     },
     {
       "audit": {
+        "skip": "a harness hook asks for a sentence about its own ferret, rate-limited per ferret, and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "takes one word and answers Ferretry’s own sentence, never any of the ferret’s text"
+      },
+      "key": "POST /v1/ferrets/hook-ask",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a read: it changes nothing, and a repeat answers how things stand then",
+      "noStore": true,
+      "path": "/v1/ferrets/hook-ask"
+    },
+    {
+      "audit": {
         "skip": "a restart is recorded in each ferret history, as today"
       },
       "caller": "any",

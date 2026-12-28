@@ -1,7 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { WorkMoveResponse, WorkStageRequestInput, WorkTriageRequestInput } from '../../../contract/index.ts';
+import type {
+  WorkMoveResponse,
+  WorkStageRequestInput,
+  WorkTriageNewRequestInput,
+  WorkTriageRequestInput,
+} from '../../../contract/index.ts';
 import { ClientWorkGateway, type TriageFlags, WorkController } from '../../../cli/lib/work-commands.ts';
 import { CliInputError } from '../../../cli/lib/errors.ts';
 import { boardTask, taskResponse } from './fixtures.ts';
@@ -33,6 +38,14 @@ class FakeWork {
 
   async triage(id: string, request: WorkTriageRequestInput) {
     this.triages.push({ id, request });
+    if (this.failure !== undefined) throw this.failure;
+    return this.reply;
+  }
+
+  readonly news: WorkTriageNewRequestInput[] = [];
+
+  async triageNew(request: WorkTriageNewRequestInput) {
+    this.news.push(request);
     if (this.failure !== undefined) throw this.failure;
     return this.reply;
   }
@@ -136,6 +149,33 @@ describe('WorkController.triage', () => {
       },
     });
     should(output.lines[0]).match(/&F7 triaged — next: discovery; made &F8\. Move it with `fy task stage F7 <stage>`/u);
+  });
+
+  it('should make and triage a new task in one step with --new, and say the same of it as of any other', async () => {
+    const { gateway, output, work } = controller();
+    gateway.reply = moveOf({ kind: 'find-out', stage: 'work' });
+
+    await work.triage(undefined, {
+      ...FLAGS,
+      kind: 'discovery',
+      title: 'Slow Pages',
+      ask: 'why is it slow? fix it',
+      topic: 'T3',
+    });
+    await work.triage(undefined, { ...FLAGS });
+
+    should(gateway.triages).eql([]);
+    should(gateway.news[0]).containEql({ title: 'Slow Pages', ask: 'why is it slow? fix it', topic: 'T3' });
+    should(gateway.news[0]?.triage).containEql({ kind: 'find-out', size: 'small' });
+    should(Object.keys(gateway.news[1] ?? {})).eql(['triage']);
+    should(output.lines[0]).startWith('&F7 is a Discovery and at work');
+  });
+
+  it('should keep the words of a new task and the reason for less risk each to its own kind of triage', async () => {
+    const { gateway, work } = controller();
+    should(await refusal(work.triage('F7', { ...FLAGS, ask: 'fix it' }))).match(/use it with --new and no id/u);
+    should(await refusal(work.triage(undefined, { ...FLAGS, lessRisk: 'only a word' }))).match(/never for a new one/u);
+    should([gateway.triages.length, gateway.news.length]).eql([0, 0]);
   });
 
   it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {
@@ -588,12 +628,16 @@ describe('ClientWorkGateway', () => {
     // Act
     const triaged = await gateway.triage('F7', { triage: {} as never });
     const staged = await gateway.stage('F7', { stage: 'spec' });
+    const made = await gateway.triageNew({ triage: {} as never, ask: 'fix it' });
 
     // Assert
     should(calls.map(call => call.route)).eql([
       'POST /v1/board/tasks/:taskId/triage',
       'POST /v1/board/tasks/:taskId/stage',
+      'POST /v1/board/triage',
     ]);
+    should(calls[2]?.init).eql({ body: { triage: {}, ask: 'fix it' } });
+    should(made.card.id).equal('F7');
     should(calls[1]?.init).eql({ params: { taskId: 'F7' }, body: { stage: 'spec' } });
     should(triaged.card.id).equal('F7');
     should(staged.card.id).equal('F7');
