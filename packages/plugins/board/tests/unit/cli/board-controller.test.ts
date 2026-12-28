@@ -524,6 +524,7 @@ describe('fy task new', () => {
 
     // Act
     await controller.create([], { ...base, thread: '^A12' });
+    await controller.create([], { ...base, thread: 'T12' });
     const error = await controller.create([], { ...base, thread: 'F12' }).then(
       () => undefined,
       (thrown: unknown) => thrown,
@@ -531,8 +532,9 @@ describe('fy task new', () => {
 
     // Assert
     should(gateway.createCalls[0]?.request).containEql({ thread: 'A12' });
+    should(gateway.createCalls[1]?.request).containEql({ thread: 'A12' });
     should((error as Error).message).startWith('--thread: "F12" is not an ask reference');
-    should(gateway.createCalls).have.length(1);
+    should(gateway.createCalls).have.length(2);
   });
 
   it('should refuse an approval that is not an agenda item before asking the daemon', async () => {

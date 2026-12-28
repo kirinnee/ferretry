@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { stopWatch } from '../../contract/index.ts';
-import { taskEndOf } from '../../daemon/lib/watch/wiring.ts';
+import { taskEndOf, topicClosedOf } from '../../daemon/lib/watch/wiring.ts';
 import type { TaskEnd } from '../../daemon/lib/watch/timer.ts';
 import { quiet, spec, T0, timerRig } from '../support/watch-rig.ts';
 
@@ -593,6 +593,53 @@ describe('an older owed wake of an approval that no longer matches', () => {
     expect((await r.store.get('F1'))?.state).toBe('stopped');
     expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
     expect(r.woke).toEqual([]);
+  });
+});
+
+describe('a closed topic', () => {
+  test('nothing is checked and nobody is woken, also not for what was owed; open again it goes on', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    alarming(r);
+    r.failWake();
+    await r.fire();
+    r.restoreWake();
+    r.closed.add('F1');
+    for (let i = 0; i < 3; i += 1) {
+      r.time.advance(MIN);
+      await r.fire();
+    }
+    expect([r.ran, r.woke]).toEqual([['F1'], []]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    r.closed.delete('F1');
+    r.time.advance(MIN);
+    await r.fire();
+    expect(r.ran).toHaveLength(2);
+    expect(r.woke).not.toEqual([]);
+  });
+
+  test('is the topic the task stands under, as Asks says it; no topic, no Board and no Asks are none', async () => {
+    const asked: string[] = [];
+    const ask = async (effectiveTopic: unknown, state?: string) =>
+      await topicClosedOf(
+        () => ({ card: async () => ({ effectiveTopic }) }) as never,
+        () => ({
+          readTopic: async (id: string) => {
+            asked.push(id);
+            return state === undefined ? undefined : ({ state } as never);
+          },
+        }),
+        'F1',
+      );
+    const topic = { ferret: 'fy-lead', id: 'A7' };
+    expect(await ask(topic, 'archived')).toBe(true);
+    expect(await ask(topic, 'open')).toBe(false);
+    expect(await ask(topic)).toBe(false);
+    expect(asked).toEqual(['A7', 'A7', 'A7']);
+    expect(await ask(null, 'archived')).toBe(false);
+    const board = () => ({ card: async () => ({ effectiveTopic: topic }) }) as never;
+    expect(await topicClosedOf(board, () => undefined, 'F1')).toBe(false);
+    expect(await topicClosedOf(() => undefined, () => undefined, 'F1')).toBe(false);
   });
 });
 

@@ -53,6 +53,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         changed: () => kickItems(),
         decisions: () => uses.decisions.current(),
         board: () => uses.board.current(),
+        asks: () => uses.asks.current(),
       });
 
       // E10: the round runner. A plugin that is off answers its port with a throw, so a tick leaves a run where it is.
