@@ -235,11 +235,16 @@ function Parts({
       topicPages={topicPages}
       topicTabTitle={topicTabTitle}
     >
-      {children}
-      {left === 0 ? null : (
-        <button className="fy-ask-need__below" data-acts-to-list="" onClick={() => onGo?.(TODO_TAB)} type="button">
-          {`To do: ${left} to read and approve`} →
-        </button>
+      {/* Alone when no act waits: an item with nothing to say here must stay without a "Now". */}
+      {left === 0 ? (
+        children
+      ) : (
+        <>
+          {children}
+          <button className="fy-ask-need__below" data-acts-to-list="" onClick={() => onGo?.(TODO_TAB)} type="button">
+            {`To do: ${left} to read and approve`} →
+          </button>
+        </>
       )}
     </ItemParts>
   );

@@ -65,7 +65,7 @@ describe('the acts of an item', () => {
     const acts = itemActsOf(
       read(['F1'], [act('F1', { id: 'A7', state: 'ended', ended: { said: 'no', words: 'Not now' } }), act('F1')]),
     );
-    expect(acts.each.map(each => each.id)).toEqual(['A10']);
+    expect(acts.each.map(each => String(each.id))).toEqual(['A10']);
   });
   it('one act has the bottom; several do not, by what the item HAS and not by how many wait', () => {
     const over = { state: 'ended', ended: { said: 'yes', words: 'Approve' } };
