@@ -341,7 +341,7 @@ describe('the ferrets cli half', () => {
       [FERRET_ROUTES.rename]: ferret,
       [FERRET_ROUTES.names]: ['ash'],
       [FERRET_ROUTES.resume]: { id: 'lead' },
-      [FERRET_ROUTES.get]: ferret,
+      [FERRET_ROUTES.get]: { ...ferret, state: 'stopped' },
     });
     expect(await verb('rename <session> [name]', ['lead', 'wren'])).toBe(0);
     expect(await verb('name', [], { n: '3' })).toBe(0);
@@ -353,6 +353,7 @@ describe('the ferrets cli half', () => {
       { route: 'GET /v1/names', init: { query: { count: '3' } } },
       { route: 'POST /v1/ferrets/:ferretId/resume', init: { params: { ferretId: 'wren' } } },
       { route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'lead' } } },
+      { route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'wren' } } },
       {
         route: 'POST /v1/ferrets/:ferretId/resume',
         init: { params: { ferretId: 'wren' }, body: { message: 'carry on' } },

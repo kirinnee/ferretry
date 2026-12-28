@@ -14,8 +14,9 @@ const QUESTION = 'Your turn is over and nothing of yours is running';
 /** How long the command runs that a helper told `BG_GO` leaves behind: well over the 5 s after which an idle helper is asked. */
 export const BACKGROUND_SECONDS = 20;
 
-/** What a helper does when the question reaches it: answer in words, say done, answer only once the test lets it, or ask its lead. */
-export type Mode = 'plain' | 'done' | 'hold' | 'asks';
+/** What a helper does when the question reaches it: answer in words, say done, answer only once the test lets it, or ask its lead. `waits`
+ *  and `tells` act in the FIRST turn: declare a wait that names nothing, or write to `lead` without knowing its name. */
+export type Mode = 'plain' | 'done' | 'hold' | 'asks' | 'waits' | 'tells';
 /** The last words of a helper that needs its lead. */
 export const NEEDS_LEAD = 'Which colour does the gate get, green or blue?';
 export type { Reply };
@@ -72,6 +73,8 @@ export class ScriptedModel {
     if (kind === 'question' && mode === 'hold') await this.#held.promise;
     if (kind === 'question' && mode === 'done') return { run: 'fy signal done "x"' };
     if (kind === 'question' && mode === 'asks') return { say: NEEDS_LEAD };
+    if (kind === 'first' && mode === 'waits') return { run: 'fy signal waiting' };
+    if (kind === 'first' && mode === 'tells') return { run: 'fy send lead "GO_ON says the helper" --kind blocker' };
     if (kind === 'first' && prompt.includes('BG_GO'))
       return { run: `sleep ${String(BACKGROUND_SECONDS)}`, background: true };
     return { say: `answer ${String(n)} of ${tag}` };
