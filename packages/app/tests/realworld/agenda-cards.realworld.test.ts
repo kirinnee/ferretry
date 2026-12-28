@@ -35,7 +35,9 @@ describe('a yes that can last, one of three items', () => {
   ] as const)
     it(`shows all four answers at ${width} px without a scroll, No beside Allow once`, () =>
       scene.open({ width, height, scheme: 'dark' }, async (page, run) => {
-        await run.goto('/d/ws/agenda/zoe/A1?asks=3&cards=gh-while');
+        // From the Inbox, where the item has the whole screen; over its ferret's chat it stands under the chat's head, and a row counts the answers below.
+        await run.goto('/d/ws/agenda?asks=3&cards=gh-while');
+        await page.locator('a[href*="/agenda/zoe/A1"]').first().click({ timeout: 60_000 });
         await page.waitForSelector('[data-answer]', { timeout: 60_000 });
         await page.waitForSelector('[data-ask-steps]', { timeout: 20_000 });
         await settled(page, { within: 30_000 });
