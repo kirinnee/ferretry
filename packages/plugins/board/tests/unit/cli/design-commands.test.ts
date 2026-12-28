@@ -177,6 +177,12 @@ test('the line `fy task show` says; nothing for a task without a design or a dae
   expect(await line({ shown: view({ state: 'waits' }) })).toBe(
     'design: version 2, 2 pages, it waits for the owner’s yes (fy task design C12)',
   );
+  const silent = {
+    get shown(): never {
+      throw new Error('no such route');
+    },
+  };
+  expect(await line(silent)).toBeUndefined();
   expect(await line({ shown: view({ approver: 'none' }) })).toContain('it counts, and needed no yes');
   expect(await line({ shown: view({ state: 'withdrawn' }) })).toContain('taken back');
   expect(await line({ shown: view({ state: 'draft' }) })).toContain('a draft');
