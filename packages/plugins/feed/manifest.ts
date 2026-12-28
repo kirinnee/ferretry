@@ -63,8 +63,8 @@ export default definePlugin({
   },
 
   ui: {
-    // Settings › This machine › Updates & models: the last read, its age, the sentence for a refused read, and Refresh.
-    settings: [settingsTab('feed', { icon: 'sparkles', group: 'machine', label: 'Updates & models', order: 61 })],
+    // Settings › This machine › Model list: the last read, its age, the sentence for a refused read, and Refresh.
+    settings: [settingsTab('feed', { icon: 'sparkles', group: 'machine', label: 'Model list', order: 61 })],
   },
 
   data: {

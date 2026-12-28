@@ -319,9 +319,10 @@ describe('NewFerretPage', () => {
     expect(post(harness)?.body).toMatchObject({ mode: 'interactive' });
   });
 
-  it('names no model in the Model box when no runtime has been chosen', () => {
+  it('names no model in the Model box when no runtime has been chosen: it says it waits for one', () => {
     const { view } = page();
-    expect(input(view, 'fy-new-ferret-model').props.placeholder).toBe('');
+    expect(input(view, 'fy-new-ferret-model').props.placeholder).toBe('Choose a runtime first');
+    expect(input(view, 'fy-new-ferret-model').props.disabled).toBe(true);
   });
 
   it('says why Start is unavailable, and wears the outline look until it is not', () => {
