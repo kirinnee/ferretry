@@ -21,7 +21,14 @@ import {
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
-import { type DesignFolderReading, type FolderFile, PAGES_FILE, pagesYaml, readDesignFolder } from './design-folder.ts';
+import {
+  type DesignFolderReading,
+  type FolderFile,
+  PAGES_FILE,
+  pagesYaml,
+  pictureType,
+  readDesignFolder,
+} from './design-folder.ts';
 import { refuse } from './errors.ts';
 import type { BoardOutput } from './ports.ts';
 
@@ -105,14 +112,6 @@ export interface DesignDeps {
 const TEXT = /(?:\.md|^pages\.yaml)$/u;
 const shaOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const pagesWord = (count: number): string => `${String(count)} page${count === 1 ? '' : 's'}`;
-/** What the ending of a picture says it is; the daemon looks at its bytes. */
-const pictureType = (path: string): DesignPicture['type'] | undefined => {
-  const ending = /\.([a-z]+)$/iu.exec(path)?.[1]?.toLowerCase();
-  if (ending === 'jpg') return 'jpeg';
-  return ending === 'png' || ending === 'jpeg' || ending === 'webp' || ending === 'gif' || ending === 'svg'
-    ? ending
-    : undefined;
-};
 
 export class DesignController {
   constructor(private readonly deps: DesignDeps) {}

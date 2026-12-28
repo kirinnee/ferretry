@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { pageParts, type PagePart } from '../../../app/lib/page-parts.ts';
-import { type DesignPicture, letterForLetter } from '../../../contract/index.ts';
+import { type DesignPicture, letterForLetter, type PagePart, pageParts } from '../../../contract/index.ts';
 
 const BED: DesignPicture = { path: 'pictures/bed.png', sha: 'a'.repeat(64), bytes: 10, type: 'png' };
 const parts = (text: string): readonly PagePart[] => pageParts(text, {}, [BED]);
@@ -21,7 +20,7 @@ describe('the parts of a page of a design', () => {
       // What the page shows of it as text, its word included.
       source: letterForLetter(drawing),
     });
-    expect(all[2]).toEqual({ kind: 'picture', words: 'A dry bed', picture: BED });
+    expect(all[2]).toEqual({ kind: 'picture', words: 'A dry bed', picture: BED, line: 10 });
     expect(all[0]).toMatchObject({ plain: '# Rain\n\nBefore.\n' });
     expect(all[3]).toMatchObject({ plain: '\nAfter.' });
   });
@@ -39,6 +38,25 @@ describe('the parts of a page of a design', () => {
     expect(
       all.map(part => (part.kind === 'picture' ? '' : part.kind === 'text' ? part.written : part.source)).join('\n'),
     ).toBe(letterForLetter(page));
+  });
+
+  it('close a drawing for its reader where the page closes it, however far in the mark stands', () => {
+    for (const end of [`    ${FENCE}`, `\t${FENCE}`, `${FENCE}\``]) {
+      const page = `${FENCE}mermaid\nflowchart TD\n${end}\n\nAfter.`;
+      expect(parts(page)).toMatchObject([
+        { kind: 'drawing', block: `${FENCE}mermaid\nflowchart TD\n${FENCE}`, plain: page.slice(0, -8), lines: 1 },
+        { kind: 'text', plain: '\nAfter.' },
+      ]);
+    }
+  });
+
+  it('give each part its own lines where code set in by four ends at a drawing', () => {
+    const page = `words\n\n    code\n${drawing}\nafter`;
+    expect(parts(page).map(part => (part.kind === 'picture' ? '' : part.plain))).toEqual([
+      'words\n\n    code',
+      drawing,
+      'after',
+    ]);
   });
 
   it('draw no block that another one quotes, that never ends, or that stands in a comment', () => {
@@ -73,6 +91,6 @@ describe('the parts of a page of a design', () => {
       '    ![A](pictures/bed.png)',
     ])
       expect(kinds(page), page).toEqual(['text']);
-    expect(kinds('![A](pictures/bed.png)\n\n![](pictures/bed.png)')).toEqual(['picture', 'picture']);
+    expect(kinds('![A](pictures/bed.png)\n\n![](./pictures/bed.png)')).toEqual(['picture', 'picture']);
   });
 });

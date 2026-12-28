@@ -23,6 +23,8 @@ import {
   discoveryDone,
   formatTaskRef,
   newDecisionsIn,
+  PICTURE_ALONE,
+  picturesOfPage,
   type Task,
   type TaskId,
 } from '../../../contract/index.ts';
@@ -184,6 +186,7 @@ export class DesignService {
       if (refused !== undefined) throw new BoardError('invalid', refused);
       const { content } = request;
       await this.requireParts(task, request);
+      await this.requireSeenPictures(id, content);
       const draft = request.draft === true;
       if (!draft && standing?.inForce === undefined) await this.requireSettled(task);
       const text = async (page: DesignPage): Promise<string> => await this.textOf(id, page.sha);
@@ -612,6 +615,21 @@ export class DesignService {
       if (Date.parse(body.since) <= Date.parse(writtenAt)) break;
     }
     return specOnOlder(task.id, { markdown: spec.markdown, writtenAt }, counted);
+  }
+
+  /** The yes is to what the person sees: a picture that would stay words, or that no page shows, is no part of it. */
+  private async requireSeenPictures(id: TaskId, { pages, pictures }: DesignWriteRequest['content']): Promise<void> {
+    const places: string[] = [];
+    const shown = new Set<string>();
+    for (const page of pages) {
+      const { unseen, drawn } = picturesOfPage(await this.textOf(id, page.sha), pictures);
+      for (const path of drawn) shown.add(path);
+      for (const line of unseen) places.push(`${page.id}, line ${String(line)}`);
+    }
+    for (const { path } of pictures) if (!shown.has(path)) places.push(`no page shows ${path}`);
+    if (places.length === 0) return;
+    const more = places.length > 10 ? ` and ${String(places.length - 10)} more` : '';
+    throw new BoardError('invalid', `${PICTURE_ALONE} Not so here: ${places.slice(0, 10).join('; ')}${more}`);
   }
 
   /** Every part of the version was sent, and is what the list says. */

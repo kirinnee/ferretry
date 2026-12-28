@@ -2,6 +2,7 @@
 export * from './approval.ts';
 export * from './design.ts';
 export * from './design-comments.ts';
+export * from './design-pictures.ts';
 export * from './discovery.ts';
 export * from './done.ts';
 export * from './fits.ts';
@@ -11,6 +12,7 @@ export * from './inquiry.ts';
 export * from './kinds.ts';
 export * from './open-work.ts';
 export * from './phases.ts';
+export * from './page-parts.ts';
 export * from './plan-letters.ts';
 export * from './repos.ts';
 export * from './round-spec.ts';

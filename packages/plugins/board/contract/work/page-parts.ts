@@ -6,10 +6,16 @@
  *    reader of an approved text (`writtenLines`), so a block that only quotes another stays the code it is. Its `source` is what the page would
  *    show of it as text.
  *  - A PICTURE is a line of its own, `![words](pictures/bed.png)`, that names a picture of this very version.
+ *
+ * The page is drawn by it, and `fy` and the daemon ask it which pictures the page would show (`design-pictures.ts`): one rule, never two.
  */
-import { type DesignPicture, type letterForLetter, type WrittenLine, writtenLines } from '../../contract/index.ts';
+import type { DesignPicture } from './design.ts';
+import { type letterForLetter, type WrittenLine, writtenLines } from './plan-letters.ts';
 
-export type PagePart =
+/** A picture as far as its place in a page goes. */
+type Named = Pick<DesignPicture, 'path'>;
+
+export type PagePart<P extends Named = DesignPicture> =
   /** `written`: as it goes to the page. `plain`: the same lines as their author wrote them. */
   | { readonly kind: 'text'; readonly written: string; readonly plain: string }
   /** `block`: the block alone, for the reader that draws it. `lines`: how many it holds. */
@@ -20,7 +26,8 @@ export type PagePart =
       readonly plain: string;
       readonly lines: number;
     }
-  | { readonly kind: 'picture'; readonly words: string; readonly picture: DesignPicture };
+  /** `line`: which line of the page it is, from 1 on. */
+  | { readonly kind: 'picture'; readonly words: string; readonly picture: P; readonly line: number };
 
 const DRAWN: ReadonlySet<string> = new Set(['mermaid', 'fy-render']);
 const PICTURE = /^!\[([^[\]]*)\]\(([^()<>"'\\&]+)\)[ \t]*$/u;
@@ -37,15 +44,15 @@ const inComment = (line: string, open: boolean): boolean => {
   }
 };
 
-export const pageParts = (
+export const pageParts = <P extends Named = DesignPicture>(
   markdown: string,
   live: Parameters<typeof letterForLetter>[1],
-  pictures: readonly DesignPicture[],
-): readonly PagePart[] => {
+  pictures: readonly P[],
+): readonly PagePart<P>[] => {
   const raw = markdown.split(/\r\n|\r|\n/u);
   const written = writtenLines(markdown, live);
   const named = new Map(pictures.map(picture => [picture.path, picture]));
-  const parts: PagePart[] = [];
+  const parts: PagePart<P>[] = [];
   let text: WrittenLine[] = [];
   const endText = (): void => {
     const first = text[0]?.at;
@@ -71,12 +78,15 @@ export const pageParts = (
         const source = [...text.slice(above), ...written.slice(index, upto + 1)];
         text = text.slice(0, above);
         endText();
-        const block = raw.slice(line.at, (written[upto] as WrittenLine).at + 1).join('\n');
+        const closed = (written[upto] as WrittenLine).at;
+        const plain = raw.slice(line.at, closed + 1).join('\n');
+        // The reader that draws knows only a mark at the edge for the end of a block. This one takes it further in too, so it is written anew.
+        const block = [...raw.slice(line.at, closed), line.opens.mark].join('\n');
         parts.push({
           kind: 'drawing',
           block,
           source: source.map(each => each.text).join('\n'),
-          plain: block,
+          plain,
           lines: upto - index - 1,
         });
       } else text.push(...written.slice(index, upto + 1));
@@ -85,10 +95,11 @@ export const pageParts = (
     }
     const own = raw[line.at] ?? '';
     const [, words = '', path = ''] = PICTURE.exec(own) ?? [];
-    const picture = hidden || !blank(line.at - 1) || !blank(line.at + 1) ? undefined : named.get(path);
+    const picture =
+      hidden || !blank(line.at - 1) || !blank(line.at + 1) ? undefined : named.get(path.replace(/^\.\//u, ''));
     if (picture !== undefined) {
       endText();
-      parts.push({ kind: 'picture', words, picture });
+      parts.push({ kind: 'picture', words, picture, line: line.at + 1 });
       continue;
     }
     if (line.names !== true) hidden = inComment(own, hidden);

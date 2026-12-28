@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { DesignPart, DesignPartRequest, DesignView, DesignWriteRequest } from '../../../contract/index.ts';
+import {
+  type DesignPart,
+  type DesignPartRequest,
+  type DesignView,
+  type DesignWriteRequest,
+  PICTURE_ALONE,
+} from '../../../contract/index.ts';
 import {
   ClientDesignGateway,
   DesignController,
@@ -62,7 +68,7 @@ const world = (
     },
   };
   const folder = options.folder ?? {
-    'overview.md': '# The garden\n![bed](pictures/bed.png)\n',
+    'overview.md': '# The garden\n\n![bed](pictures/bed.png)\n',
     'pictures/bed.png': 'bed',
   };
   const disk: DesignDisk = {
@@ -88,7 +94,7 @@ const world = (
 
 describe('--from', () => {
   test('sends what is missing, then the list that names it', async () => {
-    const page = '# The garden\n![bed](pictures/bed.png)\n';
+    const page = '# The garden\n\n![bed](pictures/bed.png)\n';
     const w = world({ held: [shaOf('bed')] });
     await w.run({ from: 'garden' });
     expect(w.sent).toEqual([{ sha: shaOf(page), request: { kind: 'page', text: page } }]);
@@ -115,9 +121,32 @@ describe('--from', () => {
     expect([w.sent, w.handed]).toEqual([[], []]);
     await expect(world().run({ from: 'gone' })).rejects.toThrow('there is no folder gone');
     await expect(
-      world({ folder: { 'a.md': '# A\n![x](a.txt)\n', 'a.txt': 'x' } }).run({ from: 'garden' }),
+      world({ folder: { 'a.md': '# A\n\n![x](a.txt)\n', 'a.txt': 'x' } }).run({ from: 'garden' }),
     ).rejects.toThrow('png, jpeg');
   });
+});
+
+test('a picture the page would leave as words is refused by --from and by --check, every place at once', async () => {
+  const w = world({
+    folder: {
+      'a.md': '# A\n![x](p.svg) ![y](p.svg)\n<IMG\n  src="p.svg">\n',
+      'b.dh.md': '# B\n\n- ![x](p.svg)\n',
+      'p.svg': '<svg/>',
+    },
+  });
+  for (const flags of [{ from: 'garden' }, { from: 'garden', draft: true }, { check: 'garden' }]) {
+    const words = await w.run(flags).then(
+      () => 'taken',
+      (error: unknown) => (error as Error).message,
+    );
+    for (const at of ['a.md:2', 'a.md:3', 'b.dh.md:3']) expect(words).toContain(`${at}: ${PICTURE_ALONE}`);
+  }
+  expect([w.sent, w.handed]).toEqual([[], []]);
+});
+test('a design without a picture goes, a drawing in words too', async () => {
+  const w = world({ folder: { 'a.md': '# A\n\n```mermaid\ngraph TD\n```\n\nIt is written `![x](y.png)`.\n' } });
+  await w.run({ from: 'garden' });
+  expect(w.handed).toHaveLength(1);
 });
 
 test('--check needs no task and sends nothing', async () => {
