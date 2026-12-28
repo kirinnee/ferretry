@@ -328,6 +328,9 @@ describe('git-accounts manifest', () => {
       'api.github.com',
       '*.actions.githubusercontent.com',
       '*.blob.core.windows.net',
+      // Ferretry's own gh: the two file hosts of GitHub's release page.
+      'release-assets.githubusercontent.com',
+      'objects.githubusercontent.com',
     ]);
     expect(manifest.privacy?.private).toEqual([
       'tokens.json',

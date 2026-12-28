@@ -20,18 +20,12 @@ import { nodeFs } from '@ferretry/kernel/host';
 import { bindProgram } from '../../../../../core/kernel/host/paths.ts';
 import { whichCommand } from '../../../../../core/kernel/host/which.ts';
 import { ghLocator } from '../../../daemon/lib/gh-locator.ts';
+import { noOwnGh } from '../../support/no-own-gh.ts';
 
 const clean: string[] = [];
 afterEach(() => {
   for (const path of clean.splice(0)) rmSync(path, { recursive: true, force: true });
 });
-
-/** Ferretry's own copy of `gh` has rows of its own (`own-gh-real.test.ts`); asked here, it means that the computer's was not taken. */
-const notOurs = {
-  program: async () => {
-    throw new Error('the gh of this computer was not taken');
-  },
-};
 
 /** A person's home whose programs came from our own Nix profile, and nothing on the system. */
 function computer(own = true) {
@@ -72,7 +66,7 @@ function computer(own = true) {
       own && (path === `${home}/.ferretry` || path.startsWith(`${home}/.ferretry/`)) ? `${home}/.ferretry` : undefined,
     bindProgram: async (path: string) => await bindProgram(fs, path),
   };
-  return { home, put, locate: ghLocator(ports, notOurs) };
+  return { home, put, locate: ghLocator(ports, noOwnGh) };
 }
 
 describe('gh from the setup’s own Nix way', () => {

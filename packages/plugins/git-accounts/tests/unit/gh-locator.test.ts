@@ -1,18 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import { ghLocator as locatorOf } from '../../daemon/lib/gh-locator.ts';
+import { noOwnGh } from '../support/no-own-gh.ts';
 import { testClient } from './run-folder.ts';
 import { userInfo } from 'node:os';
 
-/** The locator where Ferretry has no `gh` of its own to give: what these rows ask is only which program of the COMPUTER is taken. */
-const ghLocator = (
-  ports: Parameters<typeof locatorOf>[0],
-  own: Parameters<typeof locatorOf>[1] = {
-    program: async () => {
-      throw new Error('no gh of the computer');
-    },
-  },
-) => locatorOf(ports, own);
+/** The locator where Ferretry has no `gh` of its own to give, unless a row brings one. */
+const ghLocator = (ports: Parameters<typeof locatorOf>[0], own: Parameters<typeof locatorOf>[1] = noOwnGh) =>
+  locatorOf(ports, own);
 
 const HOME = '/h/.fy';
 
@@ -112,7 +107,7 @@ describe('which gh runs with a token', () => {
         home: () => '/home/synthetic',
         daemonPath: () => '/usr/bin',
         which: async name => (name === 'git' ? '/usr/bin/git' : undefined),
-        stateHomeHolding: inHome,
+        stateHomeHolding: async path => inHome(path),
         bindProgram: async program => testClient(program),
       },
       {

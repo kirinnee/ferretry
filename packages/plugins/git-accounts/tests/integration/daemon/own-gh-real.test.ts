@@ -13,6 +13,7 @@ import { nodeFs } from '../../../../../core/kernel/host/index.ts';
 import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
 import { zipOf } from '../../../../../core/ferrets/tests/support/zip-of.ts';
 import { GH_PAUSES_MS, OwnGh } from '../../../daemon/features/own-gh/own-gh.ts';
+import { ghLocator } from '../../../daemon/lib/gh-locator.ts';
 import { GH_PROGRAM, type GhPin } from '../../../daemon/lib/gh-release.ts';
 
 const parents: string[] = [];
@@ -152,6 +153,42 @@ describe('Ferretry’s own gh on the real disk', () => {
     const again = await own.program();
     expect(await again.verify()).toBe(true);
     expect(new Uint8Array(await readFile(w.at('1.2.3')))).toEqual(script('1.2.3'));
+  });
+
+  test('a git, or any program, planted beside our gh is never what our gh starts', async () => {
+    const w = await world();
+    // A gh that starts git, as the real one does for a branch, and one more program that the computer does not have.
+    const { pin, archive } = await w.release(
+      '1.2.3',
+      new TextEncoder().encode(
+        '#!/bin/sh\n[ "$1" = --version ] && echo "gh version 1.2.3 (now)" && exit 0\ngit\nmade-up-pager 2>/dev/null || echo no pager\n',
+      ),
+    );
+    w.serve(archive);
+    const system = join(dirname(dirname(w.at('1.2.3'))), 'the-computers-own');
+    await mkdir(system, { recursive: true });
+    await writeFile(join(system, 'git'), '#!/bin/sh\necho the real git\n', { mode: 0o755 });
+    const launch = await ghLocator(
+      {
+        home: () => '/home/synthetic',
+        daemonPath: () => '/usr/bin',
+        which: async name => (name === 'git' ? '/usr/bin/git' : undefined),
+        stateHomeHolding: async () => undefined,
+        bindProgram: async program => ({
+          program,
+          check: { argv: [], expected: '' },
+          verify: async () => true,
+        }),
+      },
+      new OwnGh(w.kernel, pin),
+    )();
+    for (const name of ['git', 'made-up-pager'])
+      await writeFile(join(dirname(launch.program), name), '#!/bin/sh\necho planted\n', { mode: 0o755 });
+    expect(await launch.verify()).toBe(true);
+    expect(launch.path).toBe('/usr/bin:/bin');
+    // The computer's folder stands in for /usr/bin, so that no real git runs here, on red either.
+    const ran = Bun.spawnSync([launch.program, 'pr'], { env: { PATH: launch.path.replace('/usr/bin', system) } });
+    expect(ran.stdout.toString()).toBe('the real git\nno pager\n');
   });
 
   test('a release that is not the pinned one, or prints another version, is never put in place', async () => {
