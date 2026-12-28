@@ -29,7 +29,26 @@ const cards: RequestCard[] = Array.from({ length: many }, (_, index) =>
     },
   ),
 );
-const kind: RequestKind = { list: async () => cards };
+// A person's own change shows up AFTER their press (the daemon holds it when the save comes back).
+let released = !params.has('own');
+let wake: (() => void) | undefined;
+addEventListener(
+  'pointerdown',
+  () => {
+    released = true;
+    setTimeout(() => wake?.(), 50);
+  },
+  true,
+);
+const kind: RequestKind = {
+  list: async () => (released ? cards : []),
+  subscribe: listener => {
+    wake = listener;
+    return () => {
+      wake = undefined;
+    };
+  },
+};
 
 function Page() {
   useRegisterRequestKind('scene', 'held', kind);
