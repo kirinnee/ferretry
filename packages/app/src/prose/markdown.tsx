@@ -91,6 +91,7 @@ import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
 import { ExternalLink } from '../ui/external-link.tsx';
 import { fenceLanguage, useHighlight } from './highlight.ts';
+import { CodeCopy } from './code-copy.tsx';
 import { CopyableFence, CopyableSpan } from './markdown-copy.tsx';
 import { MarkdownTable } from './markdown-table.tsx';
 import { remarkTableLabels } from './remark-table-labels.ts';
@@ -372,7 +373,7 @@ function MarkdownCode({ node: _node, className: fenceClassName, children, ...res
 
 /**
  * A fence: a location block draws as its chip, every other fence is the ordinary `<pre>` (highlighted or escaped by
- * `code`), with a Copy button where the surface asked for one. Markdown draws NO illustration: a `fy-render` fence is
+ * `code`), with a quiet Copy at its corner, or the louder one where the surface asked for it (`copyable`: a command to run). Markdown draws NO illustration: a `fy-render` fence is
  * code here, on every surface; Conversation's `HypermediaProse` is the one reader that draws them.
  */
 function MarkdownPre({ node, children, ...rest }: ElementProps<'pre'>) {
@@ -381,7 +382,13 @@ function MarkdownPre({ node, children, ...rest }: ElementProps<'pre'>) {
   const fix = locationBody === null ? null : parseLocationBlock(locationBody);
   if (fix !== null) return <LocationChip fix={fix} />;
   const fence = <pre {...rest}>{children}</pre>;
-  if (copyable === undefined) return fence;
+  if (copyable === undefined)
+    return (
+      <div className="fy-code">
+        {fence}
+        <CodeCopy text={fenceText(node)} />
+      </div>
+    );
   return (
     <CopyableFence text={fenceText(node)} write={copyable}>
       {fence}

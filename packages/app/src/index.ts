@@ -462,6 +462,7 @@ export {
   referenceHasTrustedOrigin,
 } from './prose/markdown.tsx';
 export { CopyableFence, CopyableSpan } from './prose/markdown-copy.tsx';
+export { CodeCopy } from './prose/code-copy.tsx';
 export { MarkdownTable, type MarkdownTableProps } from './prose/markdown-table.tsx';
 export { cellText, remarkTableLabels } from './prose/remark-table-labels.ts';
 export {

@@ -1,4 +1,5 @@
 import {
+  CodeCopy,
   type CodeNode,
   decoratedCodeNodes,
   REFERENCE_ARCHIVED_ATTRIBUTE,
@@ -201,6 +202,7 @@ export function HypermediaCode({ lang, text }: CodeSlotProps) {
           {nodes === null ? text : <CodeNodes nodes={nodes} path="code" proof={proof} />}
         </code>
       </pre>
+      <CodeCopy text={text} />
     </div>
   );
 }

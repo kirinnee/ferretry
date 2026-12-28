@@ -81,6 +81,12 @@ const summaryOf = (id: string) => ({
   quota: { fiveHourPercent: 12, weeklyPercent: 38, provider: 'claude' },
 });
 
+/** `?code=1`: the last answer of the chat, and the topic's page (`?topic=1`), end with a block of code. Made up. */
+const CODE_SAMPLE =
+  new URLSearchParams(globalThis.location?.search ?? '').get('code') === '1'
+    ? '\n\n```ts\nexport const expired = (savedAt: number, now: number): boolean =>\n  now - savedAt > EIGHT_HOURS_IN_MILLISECONDS; // both in ms\n```'
+    : '';
+
 /** Invented current conversation rows, shared by the mobile shell's sync surface. */
 export const CONVERSATION_ROWS = [
   {
@@ -129,7 +135,7 @@ export const CONVERSATION_ROWS = [
     id: 'invented:4',
     version: { epoch: 1, seq: 7 },
     kind: 'assistant-text',
-    text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.`,
+    text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.${CODE_SAMPLE}`,
     at: ago(2),
   },
 ];
@@ -2283,7 +2289,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
                 id: 'status',
                 title: 'Status',
                 type: 'status',
-                body: 'The new colour is chosen.\n\nThe badge is drawn in the menu and on the home page.',
+                body: `The new colour is chosen.\n\nThe badge is drawn in the menu and on the home page.${CODE_SAMPLE}`,
               },
             ],
             pinned: [],
