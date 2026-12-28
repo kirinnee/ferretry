@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { diffView } from '@ferretry/app/diff';
+import { diffView } from '@ferretry/app/ui';
 import { settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import { diffLinesMarked, fileQuoteAt, FileQuote, linesMarked } from '../../../../app/features/files/file-quote.tsx';
 import { parseUnifiedDiff } from '../../../../app/features/files/files-model.ts';

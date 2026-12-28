@@ -4,7 +4,7 @@
  */
 import { type OwnPage, showPullHere } from '@ferretry/app';
 import { createElement } from 'react';
-import { hasControls } from '@ferretry/app/diff';
+import { hasControls } from '@ferretry/app/ui';
 import { askThing } from '../features/project-side/open-things.ts';
 import { LinkLabel } from './link-label.tsx';
 import type { LinkNamesStore } from './link-names.ts';

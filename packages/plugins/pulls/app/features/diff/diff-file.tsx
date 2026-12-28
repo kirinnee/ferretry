@@ -1,6 +1,13 @@
 import { langFromPath } from '@ferretry/app';
-import { DiffLines, type DiffSide, type LineExtras, parsePatch, useDiffView, VisibleRuns } from '@ferretry/app/diff';
-import { ExternalLink } from '@ferretry/app/ui';
+import {
+  DiffLines,
+  type DiffSide,
+  ExternalLink,
+  type LineExtras,
+  parsePatch,
+  useDiffView,
+  VisibleRuns,
+} from '@ferretry/app/ui';
 import { Fragment, useMemo, useState } from 'react';
 import { isMarkdownPath, type PullFile } from '../../../contract/index.ts';
 import { safeGithubUrl } from '../threads/place.ts';

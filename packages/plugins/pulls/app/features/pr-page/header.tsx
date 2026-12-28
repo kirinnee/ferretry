@@ -1,4 +1,4 @@
-import { Badge, ContextMenu, ExternalLink, type MenuAnchor } from '@ferretry/app/ui';
+import { Badge, ContextMenu, ExternalLink, type MenuAnchor, VisibleText } from '@ferretry/app/ui';
 import { ArrowLeft, Ellipsis, ExternalLink as ExternalIcon, RefreshCw, SquareArrowOutUpRight } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { safeGithubUrl } from '../threads/place.ts';
@@ -7,7 +7,6 @@ import { CI_STATUS } from '../list/pull-row.tsx';
 import { agoLabel, CI_ROW_WORDS } from '../list/model.ts';
 import type { BadgeTone } from '@ferretry/app/ui';
 import type { CiState, PullDetail } from '../../../contract/index.ts';
-import { VisibleText } from '@ferretry/app/diff';
 import { CI_WORDS, localTime, REVIEW_WORDS, STATE_WORDS } from './format.ts';
 import { STAYS } from './way-back.tsx';
 

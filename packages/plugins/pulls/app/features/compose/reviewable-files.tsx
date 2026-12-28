@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { findLine, type LineExtras, type ParsedPatch, parsePatch } from '@ferretry/app/diff';
+import { findLine, type LineExtras, type ParsedPatch, parsePatch } from '@ferretry/app/ui';
 import type { PullDetail, PullFile } from '../../../contract/index.ts';
 import { PullFilesView, type Reach } from '../diff/index.ts';
 import { usePullFiles } from '../diff/use-pull-files.ts';

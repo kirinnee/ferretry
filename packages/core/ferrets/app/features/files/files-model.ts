@@ -1,4 +1,4 @@
-import type { DiffHunk, DiffLine as HunkLine } from '@ferretry/app/diff';
+import type { DiffHunk, DiffLine as HunkLine } from '@ferretry/app/ui';
 import { isOpenableName } from '../../../contract/file-reference.ts';
 import type { FsEntry } from './wire.ts';
 

@@ -14,7 +14,7 @@ import {
   SourceLines,
 } from '../../../../app/features/files/files-views.tsx';
 import { langFromPath } from '../../../../app/features/files/seams.tsx';
-import { diffView } from '@ferretry/app/diff';
+import { diffView } from '@ferretry/app/ui';
 import { settleUntil } from '@ferretry/app/testing';
 import { interact, mount, must } from '../support/dom.ts';
 

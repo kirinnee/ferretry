@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
-import { diffView, FIRST_LINES } from '@ferretry/app/diff';
+import { diffView, FIRST_LINES } from '@ferretry/app/ui';
 import { FILES_PER_PAGE } from '../../../app/features/diff/files-view.tsx';
 import { PullFilesView } from '../../../app/features/diff/index.ts';
 import type { PullsClient } from '../../../app/lib/client.ts';

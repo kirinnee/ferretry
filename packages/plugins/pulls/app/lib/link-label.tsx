@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { CI_ROW_WORDS } from '../features/list/model.ts';
 import { CI_STATUS } from '../features/list/pull-row.tsx';
 import { StatusIcon } from '../features/ci-run/ci-status.tsx';
-import { VisibleText } from '@ferretry/app/diff';
+import { VisibleText } from '@ferretry/app/ui';
 import type { LinkNamesStore } from './link-names.ts';
 import type { Thing } from './thing.ts';
 

@@ -1,5 +1,4 @@
-import { DiffViewBar, type LineExtras, useDiffView, useSplitRoom } from '@ferretry/app/diff';
-import { Button, Loading } from '@ferretry/app/ui';
+import { Button, DiffViewBar, type LineExtras, Loading, useDiffView, useSplitRoom } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ContentSide, PullFile, RepoRef } from '../../../contract/index.ts';
 import { DiffFile, type Reach } from './diff-file.tsx';

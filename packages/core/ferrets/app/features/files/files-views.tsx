@@ -16,8 +16,14 @@
 
 import { CornerLeftUp, FileText, Folder, Link2Off, Lock, RefreshCw, X } from 'lucide-react';
 import { useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { DiffLines, DiffViewBar, useDiffView, useSplitRoom } from '@ferretry/app/diff';
-import { Loading as LoadingMark, trustedHighlight } from '@ferretry/app/ui';
+import {
+  DiffLines,
+  DiffViewBar,
+  Loading as LoadingMark,
+  trustedHighlight,
+  useDiffView,
+  useSplitRoom,
+} from '@ferretry/app/ui';
 import {
   baseName,
   diffHunks,
