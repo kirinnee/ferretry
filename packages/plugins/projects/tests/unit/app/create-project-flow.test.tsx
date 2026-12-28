@@ -387,10 +387,14 @@ describe('the broad-root warning on the folder step (F6061 U4)', () => {
     const mounted = await mount(page(base([], { [FOLDERS]: broad })));
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    // Not on arrival: the warning comes when the person presses Next on it, and Next stays pressable.
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+    await press(button(mounted, 'Next'));
+    await settled(mounted, c => c.querySelector('[data-explorer-broad]') !== null, 'the warning after Next');
     expect(must(mounted.container.querySelector('[data-explorer-broad]'), 'the warning').textContent).toContain(
       BROAD_ROOT_WARNING,
     );
-    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
     await mounted.unmount();
     const plain = await mount(page(base([])));
     await press(must(plain.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
