@@ -31,6 +31,8 @@ import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
 import { startDecision } from './features/archive/start.ts';
 import { launchRoots } from './features/launch-roots.ts';
+import { folderToolsParts } from './features/folder-tools.ts';
+import { kernelDirenvPresent, kernelLinkedWorktree } from './adapters/folder-tools.ts';
 import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
@@ -168,6 +170,19 @@ export const implementProjects = (
             folder => machine.gitCommonDirectory(folder),
             () => machine.home(),
           ),
+          // ONE instruction for a ferret in a project folder with no repository of its own, or in a linked worktree (never required).
+          'launch.parts': () => [
+            {
+              id: 'projects-folder-tools',
+              item: folderToolsParts({
+                projects: () => registry.list(),
+                commonDirectoryOf: folder => machine.gitCommonDirectory(folder),
+                linkedWorktree: kernelLinkedWorktree(kernel),
+                home: () => machine.home(),
+                direnvPresent: kernelDirenvPresent(kernel),
+              }),
+            },
+          ],
           // The `+` menu of a ferret's composer (reference.catalog): the machine's projects, by handle.
           'reference.catalog:+': projectReferenceProvider(() => registry.list()),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
