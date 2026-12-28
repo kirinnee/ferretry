@@ -10393,6 +10393,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/pulls/:project/:repo/issues/:number/comment",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/pulls/:project/:repo/issues/:number/task",
       "minimum": "operator",
       "caller": "person",

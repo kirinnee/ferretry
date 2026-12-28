@@ -245,6 +245,19 @@ describe('a page that asks to draw illustrations', () => {
     await unmount();
   });
 
+  it('keeps it as source in a text of strangers, also when the page asks', async () => {
+    const tree = inShell(
+      <ReferenceSurfaceProvider surface={noDoor()}>
+        <ProvidedProse illustrations strangers={{ standIn: <em>by itself</em> }} text={diagram} />
+      </ReferenceSurfaceProvider>,
+    ) as ReactNode;
+    const { container, unmount } = await mount(tree as never);
+    await interact(() => Promise.resolve());
+    expect(container.querySelector('.fy-hm-mermaid-source code')).not.toBeNull();
+    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
+    await unmount();
+  });
+
   it('keeps a mermaid fence as source on a page that did not ask', async () => {
     const { container, unmount } = await page(diagram, false);
     expect(container.querySelector('.fy-hm-mermaid-source code')).not.toBeNull();

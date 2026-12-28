@@ -45,6 +45,55 @@ describe('a part in an assistant message', () => {
   });
 });
 
+describe('a text of strangers (a pull request, an issue)', () => {
+  const read = async (text: string) => {
+    const mounted = await mount(
+      inShell(
+        <ReferenceSurfaceProvider surface={{}}>
+          <DemotingProse demoteHeadings strangers={{ standIn: <em data-stand-in="">by itself</em> }} text={text} />
+        </ReferenceSurfaceProvider>,
+      ) as never,
+    );
+    await interact(() => Promise.resolve());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    return mounted;
+  };
+
+  it('is drawn with its tables and code, no picture, no spoken line, no reference, and no block that runs', async () => {
+    const { container, unmount } = await read(
+      [
+        '# Watering',
+        '',
+        '| bed | litres |',
+        '| - | - |',
+        '| roses | 12 |',
+        '',
+        '![a plan](https://example.com/plan.png) and <img src="https://example.com/x.png"> for :zelda, &F12 and /deploy',
+        '',
+        '<voice>Say this aloud.</voice>',
+        '',
+        fence('fy-render html', '<script>alert(1)</script><p>pressed</p>'),
+      ].join('\n'),
+    );
+    expect(container.querySelector('[data-stand-in]')).toBeNull();
+    expect(container.querySelectorAll('table td')).toHaveLength(2);
+    expect(container.querySelector('h1, h2')).toBeNull();
+    expect(container.querySelector('img, iframe, script, object')).toBeNull();
+    expect(container.querySelector('a[data-fy-reference]')).toBeNull();
+    // Nothing a stranger wrote vanishes.
+    for (const words of ['a plan', ':zelda', '&F12', '<voice>Say this aloud.</voice>', '<script>alert(1)</script>'])
+      expect(container.textContent).toContain(words);
+    await unmount();
+  });
+
+  it('is the surface’s own drawing when it cannot be read, never its raw marks', async () => {
+    const { container, unmount } = await read(Array.from({ length: 80 }, () => '[a](https://example.com/a)').join(' '));
+    expect(container.querySelector('[data-stand-in]')).not.toBeNull();
+    expect(container.textContent).not.toContain('](');
+    await unmount();
+  });
+});
+
 describe('the reference grammar is the app grammar: parity with the Markdown reader', () => {
   /** Every case of the existing grammar tests (`packages/app/tests/unit/references/grammar.test.ts`, `markdown.test.tsx`) that goes through prose. */
   const CORPUS: readonly string[] = [
