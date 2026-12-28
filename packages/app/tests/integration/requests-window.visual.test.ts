@@ -48,6 +48,8 @@ const shot = async (name: string, query: string, size: { width: number; height: 
   try {
     const page = await context.newPage();
     await page.goto(`${server.url.origin}/?${query}`);
+    // A change of the person's own opens only where they pressed: this is that press.
+    if (query.includes('own=1')) await page.click('[data-save]');
     if (typed) {
       await page.focus('[data-box]');
       await page.keyboard.type('Please look at the garden photo');
@@ -60,7 +62,7 @@ const shot = async (name: string, query: string, size: { width: number; height: 
       inert: [...document.body.children].some(node => node.hasAttribute('inert')),
       live: !document.querySelector('[data-requests-modal]')?.hasAttribute('inert'),
     }));
-    await page.screenshot({ path: join(SHOTS, `${name}.jpg`), type: 'jpeg', quality: 85 });
+    await page.screenshot({ path: join(SHOTS, `${name}.png`) });
     return state;
   } finally {
     await context.close();
