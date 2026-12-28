@@ -1,6 +1,15 @@
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { DaemonCallError, type ViewPlace } from '@ferretry/app';
-import { ensureDom, interact, mount, must, RouterProvider, WithViewPlace } from '@ferretry/app/testing';
+import {
+  ARRIVING,
+  arrived,
+  ensureDom,
+  interact,
+  mount,
+  must,
+  RouterProvider,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import type { AppHalf, PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
 import { type ReactNode, Suspense, useState } from 'react';
@@ -157,16 +166,12 @@ describe('the Warden half, bound to the shell', () => {
     const Screen = half.screens.warden as () => ReactNode;
     const view = await mount(
       <RouterProvider>
-        <Suspense fallback={<p>loading</p>}>
+        <Suspense fallback={ARRIVING}>
           <Screen />
         </Suspense>
       </RouterProvider>,
     );
-    // The screen is a Suspense boundary over a lazily loaded module: six zero-length turns were not enough on a loaded
-    // runner (CI run 42935121742 found no page after 11 ms), so wait for the page itself, bounded under bun's 5 s.
-    for (let waited = 0; view.container.querySelector('[data-warden-page]') === null && waited < 2_000; waited += 10) {
-      await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
-    }
+    await arrived(view, 'the Warden page');
     await settle();
     expect(must(view.container.querySelector('[data-warden-page]'), 'the Warden page')).toBeDefined();
     expect(client.calls).toContain('GET /v1/warden/status');
@@ -180,11 +185,12 @@ describe('the Warden half, bound to the shell', () => {
     const Needs = half.panels['warden-needs'] as () => ReactNode;
     const Foot = half.panels['warden-foot'] as () => ReactNode;
     const view = await mount(
-      <Suspense fallback={null}>
+      <Suspense fallback={ARRIVING}>
         <Needs />
         <Foot />
       </Suspense>,
     );
+    await arrived(view, 'the Warden’s lines on the first page');
     await settle();
     expect(client.calls.filter(call => call === 'GET /v1/warden/status')).toHaveLength(1);
     await view.unmount();
@@ -196,11 +202,12 @@ describe('the Warden half, bound to the shell', () => {
     const Settings = half.settings.warden as () => ReactNode;
     const view = await mount(
       <RouterProvider>
-        <Suspense fallback={null}>
+        <Suspense fallback={ARRIVING}>
           <Settings />
         </Suspense>
       </RouterProvider>,
     );
+    await arrived(view, 'the Warden’s settings tab');
     await settle();
     expect(must(view.container.querySelector('[data-testid="warden-config-card"]'), 'the settings card')).toBeDefined();
     expect(client.calls).toContain('GET /v1/warden/config');
@@ -217,11 +224,12 @@ describe('the Warden half, bound to the shell', () => {
     const Settings = half.settings.warden as () => ReactNode;
     const view = await mount(
       <RouterProvider>
-        <Suspense fallback={null}>
+        <Suspense fallback={ARRIVING}>
           <Settings />
         </Suspense>
       </RouterProvider>,
     );
+    await arrived(view, 'the Warden’s settings tab');
     await settle();
     return view;
   };

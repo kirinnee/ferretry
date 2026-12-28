@@ -3,7 +3,7 @@
  * `tar` programs that write every call into one log. PATH holds the stubs and the plain tools only: no case can reach a real
  * Ferretry of the machine it runs on, and nothing is asked of the network.
  */
-import { afterEach, describe as describeAnywhere, expect, test as testAnywhere } from 'bun:test';
+import { afterEach, describe as describeAnywhere, expect, setDefaultTimeout, test as testAnywhere } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { insideFence } from '../../../packages/core/kernel/contract/home.ts';
@@ -14,6 +14,8 @@ const describe = describeAnywhere.skipIf(process.platform !== 'linux');
 const test = testAnywhere.skipIf(process.platform !== 'linux');
 
 afterEach(cleanUp);
+// A case runs the real script up to five times: on a busy computer more than the usual five seconds.
+setDefaultTimeout(60_000);
 
 const INSTALLED = 'installer v5-preview preview service=1 pair=0 yes=0';
 

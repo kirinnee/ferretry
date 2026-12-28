@@ -25,6 +25,7 @@ import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import kernelPlugin from '../../../plugin.ts';
 import { fixedClock } from '../../../testing/clock.ts';
+import { unwatched } from './no-watcher.ts';
 import { noWorkers } from './no-workers.ts';
 
 const roots: string[] = [];
@@ -138,7 +139,7 @@ async function boot(options: { readonly switches?: Switches } = {}) {
     home,
     version: '5.0.0',
     adapters: {
-      ...realAdapters(home, () => {}, { binary: 'fy' }),
+      ...unwatched(realAdapters(home, () => {}, { binary: 'fy' })),
       workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
