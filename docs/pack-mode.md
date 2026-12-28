@@ -456,8 +456,9 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   is cut (a masking that fails is a 503 and no text), cut to **65,536 characters** with a last line that says how many more there were and to ask the ferret,
   never cached, and a read changes nothing: it brings no archived ferret back. A ferret revived after it said done, or
   stopped by its owner, has no result, whatever `summary.md` still holds. Pack mode's own `PacksApi.result` stays for Clean up.
-- A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when the ferret
-  asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
+- A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when an
+  interactive ferret asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`;
+  an autonomous ferret, and so every helper, is STOPPED by `signal help`, and the wait ends with 1);
   a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,
   **4 its turn is over and it never said done**, 69 daemon lost, 124 `--timeout`.
 - **A helper whose turn ended without done.** An idle helper is between turns, not finished, so a wait goes on. But a helper
@@ -467,8 +468,10 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   ferret may call it for itself or for a helper of its own, and a ferret that waits for one that is not its helper is refused on
   each poll and waits as it always did. Only while that lease holds, and only for a helper (it has a parent, mode `auto`, on this
   machine), does the daemon ask ONE question for each piece of new work, through `ferrets.wake` (Mailbox delivers it): "Your turn
-  is over and nothing of yours is running. Finished: `fy signal done "<result>"`. Waiting for something: `fy signal waiting`.
-  Otherwise go on." It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
+  is over and nothing of yours is running. Finished: `fy signal done "<result>"`. Need an answer or a decision from your lead: write it
+  here as your last words and end your turn without a signal, your lead gets them. Waiting for something that comes by itself:
+  `fy signal waiting`. Otherwise go on." So a helper that needs its lead ends the lead's wait with **exit 4** and its question, stays
+  alive, and goes on at the lead's `fy send`. It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
   state has been `idle` for 5 s without a break, no declared wait or long work, no question, permission, dialog, usage limit or
   unsent draft on its screen, no message queued or being typed (Mailbox's answer), no live helper of its own at any depth (one
   that cannot be read counts as live), and nothing running in the background. **A fact that cannot be read means no question

@@ -27,25 +27,28 @@ import { FromDiscovery, WhatItChanges } from './detail/from-discovery.tsx';
 import { TaskEmbed } from './embed.tsx';
 import type { BoardRuntime } from './runtime.ts';
 import { SpecDocument, type SpecSeen } from './spec-document.tsx';
-import { documentText, TaskDocument } from './task-document.tsx';
+import { documentText, TaskDocument as TaskDocumentView } from './task-document.tsx';
 
 /** What the Agenda hands the panel, written out as it names it (`AgendaItemWorkSlotProps`). Board imports nothing of Agenda's, and `scripts/gen/tests/plugins-that-pair.test.ts` pairs the two. */
 export interface ItemWorkProps {
   readonly item: string;
   readonly task: string;
-  readonly kind: 'design' | 'spec' | 'plans' | 'discovery' | 'result' | 'cards' | 'from-discovery' | 'documents';
+  readonly kind: TaskDocument | 'result' | 'cards' | 'documents';
+  /** With `documents`: told which the task has, in the order they are read; `null`: the task cannot be read here. */
+  readonly onDocuments?: (documents: readonly TaskDocumentNamed[] | null) => void;
   readonly stamp: string;
   readonly approve?: 'here' | 'host';
   readonly onSpec?: (seen: SpecSeen | null) => void;
-  /** With `documents`: told which the task has, in the order they are read; `null`: the task cannot be read here. */
-  readonly onDocuments?: (documents: readonly NamedDocument[] | null) => void;
   /** Given the empty place at the foot of a spec or a design where the item stands its own answers, and `null` when it goes. */
   readonly onActions?: (place: HTMLElement | null) => void;
 }
 
-/** One document a task has, by the name its tab gets. */
-export interface NamedDocument {
-  readonly kind: 'from-discovery' | 'discovery' | 'design' | 'spec' | 'plans';
+/** What a task may have to read, in the order it is written. */
+type TaskDocument = 'from-discovery' | 'discovery' | 'design' | 'spec' | 'plans';
+
+/** One the task has, by the name its tab gets. */
+export interface TaskDocumentNamed {
+  readonly kind: TaskDocument;
   readonly name: string;
   /** The task it is read from, where that is another one: the Discovery this task came from. */
   readonly task?: string;
@@ -146,7 +149,7 @@ function Documents({
   const own = designs.get(task.id);
   // A Discovery that is gone, or not to be seen, has no design to show: its own tab says why.
   const theirs = origin === undefined || noTaskSentence(origin, source) !== null ? false : designs.get(origin);
-  const has: readonly NamedDocument[] | null =
+  const has: readonly TaskDocumentNamed[] | null =
     own === undefined || theirs === undefined
       ? null
       : [
@@ -263,7 +266,7 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
       );
     if (slot.kind !== 'spec')
       return (
-        <TaskDocument
+        <TaskDocumentView
           kind={slot.kind}
           none={sentence(id, missing(id, slot.kind))}
           store={runtime.store}

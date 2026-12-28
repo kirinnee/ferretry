@@ -3,7 +3,7 @@
  *
  * One column, always in this order (`ask-view.ts` decides the words, this file only places them):
  *
- *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who, when or its number
+ *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who or when; its number stands beside the topic, on a phone under it
  *   about   one short part (its first lines, with "More"), so the need stands in the first screen
  *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it, all the same size, my pick marked (Skip, Later and Not needed are the clock and "…" on top)
  *   look up where we are · background (closed when long) · links · tasks, then the ferret's further tabs. The first two have no heading on screen: where they stand says what they are
@@ -96,6 +96,7 @@ import {
   composerQuoteTarget,
   daemonFerretScope,
   AddressesStay,
+  ItemNumber,
   PageStripPlace,
   PanelSlot,
   LinkPlaceProvider,
@@ -129,6 +130,7 @@ import {
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
+import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
@@ -567,6 +569,9 @@ export function AskPage({
   const goTo = (tab: string): void => setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1 }));
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
   const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
+  /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
+  const noteCard = useRef<HTMLDivElement | null>(null);
+  const [noteSeen, setNoteSeen] = useState(false);
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),
@@ -1642,6 +1647,7 @@ export function AskPage({
       : createPortal(
           <div className="fy-ask-at-foot" data-ask-at-foot="">
             <div className="fy-ask-at-foot__note">{note}</div>
+            {holdsNote(once.where) ? <NoteLine card={noteCard} inSight={noteSeen} /> : null}
             <AskChoices
               choices={choices}
               disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
@@ -1651,6 +1657,10 @@ export function AskPage({
           atFoot,
         );
 
+  const number =
+    subject.type === 'topic'
+      ? ({ kind: 'topic', text: topicReference(subject.id) } as const)
+      : ({ kind: 'ask', text: askReference(subject.id), facts: askNumberFacts(subject) } as const);
   return (
     // Escape closes the page, unless a field in it has the focus.
     <section
@@ -1666,11 +1676,7 @@ export function AskPage({
       <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
         <AskHead
           closeLabel={closeLabel}
-          number={
-            subject.type === 'topic'
-              ? { kind: 'topic', text: topicReference(subject.id) }
-              : { kind: 'ask', text: askReference(subject.id), facts: askNumberFacts(subject) }
-          }
+          number={number}
           onClose={onBack}
           title={title}
           tools={tools}
@@ -1678,6 +1684,8 @@ export function AskPage({
         />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
+          {/* On a phone the number stands here, where it takes no room from the title. */}
+          <ItemNumber className="fy-ask-state__number" kind={number.kind} text={number.text} />
           {namesFerret && who !== undefined && !beginsWithName(title, who) ? (
             <p className="fy-ask-page__meta" data-ask-ferret="">
               {who}
@@ -1809,13 +1817,15 @@ export function AskPage({
                   // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Overview" alone.
                   overPlan={
                     planOn === undefined || !open || once.where === undefined ? undefined : (
-                      <AskSection
-                        docKey={`agenda:${id}:where`}
-                        label="Where we are"
-                        part="where"
-                        text={once.where}
-                        whole
-                      />
+                      <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
+                        <AskSection
+                          docKey={`agenda:${id}:where`}
+                          label="Where we are"
+                          part="where"
+                          text={once.where}
+                          whole
+                        />
+                      </NoteBeforeYes>
                     )
                   }
                   onRefresh={() => setRoundTurn(turn => turn + 1)}

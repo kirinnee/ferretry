@@ -137,6 +137,7 @@ export function buildSystem(sources: SystemSources): SystemView {
       freeRatio,
       freeMemoryBytes: memoryFree,
       diskFreeRatio: disk === undefined ? undefined : disk.freeBytes / disk.totalBytes,
+      diskHold: decision?.disk,
       loadPercent: load === null ? undefined : Math.round(load * 100),
       daemonRssBytes: rss,
       p99Ms: p99,

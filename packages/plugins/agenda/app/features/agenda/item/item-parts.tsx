@@ -20,7 +20,7 @@ import {
   groupTabs,
   pageToOpen,
 } from '@ferretry/core-asks/contract/v2';
-import { Fragment, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   AGENDA_ITEM_WORK_SLOT,
   type AgendaItemWorkSlotProps,
@@ -476,6 +476,15 @@ export function ItemParts({
     if (go !== undefined) setShown(go.tab);
   }, [turn]);
   useEffect(() => onOpen?.(selected), [selected, onOpen]);
+  // Approve stands in sight all the while, so a document that waits for a yes opens at its TOP, where what to look at before it stands: all tabs
+  // share one box that scrolls, and it would keep the place of the tab before. A mere re-read of the item is no opening.
+  const panel = useRef<HTMLDivElement>(null);
+  const asksYes = plan !== undefined && read.state === 'open' && asked.some(each => each.id === selected);
+  const yesFor = asksYes ? `${read.id}:${selected}:${plan.plan.version}` : undefined;
+  useLayoutEffect(() => {
+    const sheet = yesFor === undefined ? null : panel.current?.closest<HTMLElement>('.fy-ask-sheet');
+    if (sheet !== null && sheet !== undefined) sheet.scrollTop = 0;
+  }, [yesFor]);
   // A topic page titled "Plan / Costs" lies under "Plan", as on the topic's own page: one tab for the group, its pages in a small list.
   const taken = tabs.flatMap(each =>
     each.kind === 'own' && each !== byPanel ? [each.title.trim().toLowerCase()] : [],
@@ -595,6 +604,7 @@ export function ItemParts({
       <div
         className="fy-item__panel"
         id={pagePanelId(base)}
+        ref={panel}
         {...(count < 2 ? {} : { 'aria-labelledby': pageTabId(base, current), role: 'tabpanel' })}
       >
         {parts.map(each => (

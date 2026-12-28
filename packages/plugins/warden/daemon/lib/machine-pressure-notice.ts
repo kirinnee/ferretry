@@ -11,8 +11,9 @@ export const MACHINE_PRESSURE_INDEX = 'warden:machine-pressure';
 /** Kept beside the episode id: the episode named the disk, so an unreadable disk can never end it. */
 const DISK_MARK = 'disk';
 const GIB = 1024 ** 3;
-/** A reading must move this many points (or 0.5 GiB) before the item is re-worded: a wobble writes nothing. */
+/** A reading must move this many points (or 0.5 GiB of Ferretry's memory, or 2 GiB of the disk) before the item is re-worded: a wobble writes nothing. */
 const REWORD_POINTS = 2;
+const REWORD_DISK_GIB = 2;
 
 /** The item's own key: one per episode, so a closed item never comes back for the same episode. */
 const pressureRef = (episode: string): string => `warden:pressure:${episode}`;
@@ -28,6 +29,8 @@ export interface MachinePressurePorts {
 
 interface Reading {
   readonly disk?: number;
+  /** The disk in GiB, while it holds starts: free, and wanted before they go on. */
+  readonly diskRoom?: { readonly free: number; readonly want: number };
   readonly memory?: number;
   readonly daemon?: number;
   readonly holdStarts: boolean;
@@ -40,6 +43,9 @@ const freePoints = (free: number): number => 100 - usedPoints(free);
 function readingOf(hold: MachineHold, strain: MachineStrain): Reading {
   return {
     ...(strain.disk === undefined ? {} : { disk: strain.disk }),
+    ...(hold.disk === undefined
+      ? {}
+      : { diskRoom: { free: hold.disk.freeBytes / GIB, want: hold.disk.wantBytes / GIB } }),
     ...(strain.memory === undefined ? {} : { memory: strain.memory }),
     ...(strain.daemonMemoryBytes === undefined ? {} : { daemon: strain.daemonMemoryBytes / GIB }),
     holdStarts: hold.holdStarts,
@@ -53,6 +59,9 @@ function moved(before: Reading, now: Reading): boolean {
   if ((before.memory === undefined) !== (now.memory === undefined)) return true;
   if ((before.daemon === undefined) !== (now.daemon === undefined)) return true;
   return (
+    (before.diskRoom !== undefined &&
+      now.diskRoom !== undefined &&
+      Math.abs(before.diskRoom.free - now.diskRoom.free) >= REWORD_DISK_GIB) ||
     (before.disk !== undefined &&
       now.disk !== undefined &&
       Math.abs(usedPoints(before.disk) - usedPoints(now.disk)) >= REWORD_POINTS) ||
@@ -77,7 +86,14 @@ function wordsOf(now: Reading): MachineRaise {
   const titles: string[] = [];
   if (now.disk !== undefined) {
     titles.push('the disk is nearly full');
-    lines.push(`Disk: ${usedPoints(now.disk)}% full (${freePoints(now.disk)}% free).`);
+    const room = now.diskRoom;
+    lines.push(
+      `Disk: ${usedPoints(now.disk)}% full (${freePoints(now.disk)}% free).${
+        room === undefined
+          ? ''
+          : ` ${room.free.toFixed(1)} GB are free, new automatic ferrets wait for ${room.want.toFixed(1)} GB.`
+      }`,
+    );
     remedies.push('Free disk space: delete old worktrees, caches and build output you do not need.');
   }
   if (now.memory !== undefined) {

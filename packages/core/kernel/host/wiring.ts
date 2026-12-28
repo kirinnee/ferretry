@@ -13,7 +13,7 @@ import { nodeSelfCounters } from './adapters/self-counters.ts';
 import { hostProcessFacts } from './adapters/process-facts.ts';
 import { helperChannelPort } from './helper-channel.ts';
 import { machinePressure } from './adapters/machine-pressure.ts';
-import { diskFreeFraction } from './disk-pressure.ts';
+import { readDiskSpace } from './disk-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { PROC_CPU_PRESSURE_PATH, PROC_MEMORY_PRESSURE_PATH, procIoPressure } from './adapters/proc-io-pressure.ts';
@@ -213,7 +213,7 @@ function loopHealthFor(
 ): NonNullable<HostAdapters['loopHealth']> {
   return {
     pressure: machinePressure,
-    disk: () => diskFreeFraction(facts, home),
+    disk: () => readDiskSpace(facts, home),
     diskSpace: () => facts.diskSpace(home),
     machine: { cpus: facts.cpus, totalMemoryBytes: facts.totalMemoryBytes },
     ioPressure: procIoPressure(clock),

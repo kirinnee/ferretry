@@ -1,3 +1,4 @@
+import type { MachineHold } from '@ferretry/kernel/contract';
 import { bytesText, type SystemView } from '../../../contract/index.ts';
 
 /** Whole percent of a ratio, never above 100 or below 0. */
@@ -14,6 +15,8 @@ export interface HeadlineFacts {
   readonly freeRatio: number | undefined;
   readonly freeMemoryBytes: number | null;
   readonly diskFreeRatio: number | undefined;
+  /** What the kernel says of a disk that holds starts: free, and wanted before they go on. */
+  readonly diskHold: MachineHold['disk'];
   readonly loadPercent: number | undefined;
   readonly daemonRssBytes: number | null;
   readonly p99Ms: number | null;
@@ -62,7 +65,10 @@ export function headlineOf(facts: HeadlineFacts): SystemView['headline'] {
       'daemon-memory': `Ferretry itself holds ${facts.daemonRssBytes === null ? 'a lot of' : bytesText(facts.daemonRssBytes)} memory.`,
       load: `the machine is busy${facts.loadPercent === undefined ? '' : ` (${facts.loadPercent}% load per core)`}.`,
       delay: `Ferretry is slow to answer${facts.p99Ms === null ? '' : ` (${Math.round(facts.p99Ms)} ms delay)`}.`,
-      disk: `the disk is nearly full${facts.diskFreeRatio === undefined ? '' : `: ${percent(facts.diskFreeRatio)}% free`}.`,
+      disk:
+        facts.diskHold === undefined
+          ? `the disk is nearly full${facts.diskFreeRatio === undefined ? '' : `: ${percent(facts.diskFreeRatio)}% free`}.`
+          : `the disk is nearly full: ${bytesText(facts.diskHold.freeBytes)} free, they wait for ${bytesText(facts.diskHold.wantBytes)}.`,
     }[winner ?? 'delay'];
     const rest = [
       ...facts.causes.filter(each => each !== winner).map(each => ALSO[each]),

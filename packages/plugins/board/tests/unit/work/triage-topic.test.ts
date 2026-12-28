@@ -11,6 +11,7 @@ const ASKS: Readonly<Record<string, object>> = {
   A7: { raisedBy: 'ferret', raisedByFerret: 'lead', gate: false, notice: false, card: null, topic: true },
   A8: { raisedBy: 'ferret', raisedByFerret: 'lead', gate: false, notice: false, card: null, topicId: 'A7' },
   A9: { raisedBy: 'ferret', raisedByFerret: 'f7', gate: false, notice: false, card: null, topic: true },
+  A10: { raisedBy: 'owner', gate: false, notice: false, card: null, topic: true },
 };
 const world = (work = {}, over = {}, options = {}) =>
   workWorld([workTask({ stage: 'triage', ...work }, { id: 'F1' as never, owner: 'lead', ...over })], {
@@ -37,13 +38,26 @@ describe('the topic of a task, given with its triage', () => {
   });
 
   test.each([
-    ['A1', /\^A1 is not an open ask of yours/],
-    ['A8', /\^A8 is no topic/],
-    ['A9', /\^A9 is not an ask you raised/],
-  ])('%s is none of its own open topics: refused, and nothing is written', async (topic, words) => {
+    ['A1', 'one that is not there, or closed', '#T1 is not an open topic you raised'],
+    ['A9', 'one of another ferret', '#T9 is not an open topic you raised'],
+    ['A10', 'one of the owner', '#T10 is not an open topic you raised'],
+    ['A8', 'an item that is no topic', '^A8 is no topic'],
+  ])('%s, %s: refused, nothing is written, and the same triage goes without it', async (topic, _which, words) => {
     const its = world();
-    await expect(triaged(its, topic)).rejects.toThrow(words);
-    expect(its.store.cards.get('F1' as never)?.work.triage).toBeUndefined();
+    const before = its.store.cards.get('F1' as never);
+    const refused = await triaged(its, topic).then(
+      () => 'taken',
+      (error: Error) => error.message,
+    );
+    expect(refused).toContain(words);
+    if (topic !== 'A8')
+      expect(refused).toEndWith(': triage without --topic, and ask in your item whether &F1 belongs there');
+    expect(its.store.cards.get('F1' as never)).toEqual(before as never);
+
+    await its.work.triage('F1' as never, { triage: WATCH }, lead);
+    const task = its.store.cards.get('F1' as never);
+    expect(task?.work.triage?.kind).toBe('watch');
+    expect(task?.work.topic).toBeUndefined();
   });
 
   test('never from one topic to another, and never a task under another one', async () => {
@@ -72,7 +86,7 @@ describe('the topic of a task, given with its triage', () => {
       '--topic names a thread on a ferret',
     );
     await expect(triaged(world({}, {}, { threads: undefined }), 'A7')).rejects.toThrow(
-      '^A7 is not an open ask of yours',
+      '#T7 is not an open topic you raised',
     );
   });
 });

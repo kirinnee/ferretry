@@ -52,6 +52,15 @@ test('loops and the warden read a task’s pull requests through Board’s liveP
       expect(raw.test(text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gmu, '')), path).toBe(false);
 });
 
+test('Board begins the note before a yes with the words the item looks for', () => {
+  const [board, agenda] =
+    texts('board/daemon/lib/work/plan-item.ts', 'agenda/app/features/agenda/before-yes.tsx') ?? [];
+  if (board === undefined) return;
+  const begins = named(agenda, /const NOTE = '([^']+)'/u);
+  expect(begins).toBeDefined();
+  expect(board).toContain(`\`${begins} `);
+});
+
 // ─── Agenda and Topics: the page of a topic ─────────────────────────────────────────────────────────────────────
 
 const TOPIC_PAGE_SLOTS = [

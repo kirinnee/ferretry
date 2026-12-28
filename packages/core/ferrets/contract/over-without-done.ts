@@ -71,9 +71,12 @@ export type TurnQuestionClaim = 'taken' | 'held' | 'unknown';
 /**
  * The words of the question, said once per launch and turn. `binary` is the CLI's own name, from its one source: the caller
  * passes it, this file names none.
+ *
+ * A helper that needs its lead writes the question as its last words and gives NO signal: that ends the lead's wait with those words
+ * (exit 4) and leaves the helper alive. A declared wait would keep both waiting for each other, and `signal help` STOPS an autonomous ferret.
  */
 export const overQuestionText = (binary: string): string =>
-  `Your turn is over and nothing of yours is running. Finished: \`${binary} signal done "<result>"\`. Waiting for something: \`${binary} signal waiting\`. Otherwise go on.`;
+  `Your turn is over and nothing of yours is running. Finished: \`${binary} signal done "<result>"\`. Need an answer or a decision from your lead: write it here as your last words and end your turn without a signal, your lead gets them. Waiting for something that comes by itself: \`${binary} signal waiting\`. Otherwise go on.`;
 
 /**
  * The key of one question: ferret, launch count and the instant its claim was written (the stored record's `at`), so a restart

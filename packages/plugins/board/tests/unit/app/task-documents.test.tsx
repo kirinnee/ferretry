@@ -68,6 +68,26 @@ describe('the discovery', () => {
     expect(discoveryText(boardTask('F1'))).toBeNull();
   });
 
+  it('never says that one still runs whose task has ended, though nobody closed its record', () => {
+    const ended = (kind: string, stage: string) =>
+      discoveryText(
+        boardTask('F1', {
+          work: {
+            kind,
+            stage,
+            discovery: { outcome: null, assumptions: [{ text: 'the plug fits', blocking: false }] },
+          },
+        }),
+      );
+    for (const stage of ['built', 'proven', 'done'])
+      expect(ended('find-out', stage)).toContain('It is done. What was found stands in its History.');
+    expect(ended('make', 'done')).toContain('It ended without an answer.');
+    for (const stage of ['superseded', 'dropped', 'failed'])
+      expect(ended('find-out', stage)).toContain('It ended without an answer.');
+    for (const stage of ['work', 'parked', 'stalled'])
+      expect(ended('find-out', stage)).toContain('It is still running.');
+  });
+
   it('begins with the answer', () => {
     const answer = { text: 'The lid lets the steam out.\n', at: CREATED.at, by: 'owner' };
     const answered = discoveryText(

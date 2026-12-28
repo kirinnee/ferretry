@@ -289,7 +289,12 @@ describe('comments on a design', () => {
   });
 
   it('are gone to beside the page where the view is wide, with nothing laid over it', async () => {
+    await show(world([]));
+    expect(document.querySelector('.fy-work-doc__main[data-beside]')).toBeNull();
+    await view?.unmount();
     await show(world([comment(1), comment(2)]));
+    // The room beside the page is there for the comments, and only then.
+    expect(document.querySelector('.fy-work-doc__main[data-beside] > .fy-work-doc__beside')).not.toBeNull();
     await press(find('[data-comment-mark="2"]'));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(thread(2).contains(document.activeElement)).toBe(true);

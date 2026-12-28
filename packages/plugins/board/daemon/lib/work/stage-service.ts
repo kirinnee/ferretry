@@ -361,9 +361,9 @@ export class WorkService {
           if (taken !== undefined) throw new BoardError('invalid', taken);
           const decided = await this.triagedOf(topic === undefined ? held : { ...held, topic }, record, caller);
           if (!decided.ok) throw refusal(decided.error);
-          // A title somebody set stays, whoever triages: judged here, on the row this write holds.
+          // A title somebody set stays, whoever triages: judged on the row as it is stored, for `held` may have the name of a later message.
           const named =
-            request.title !== undefined && request.title !== held.title && isBornTitle(held.title, held.ask.text)
+            request.title !== undefined && request.title !== held.title && isBornTitle(read.title, read.ask.text)
               ? { ...held, title: request.title }
               : held;
           const child = triageChildOf(named, decided.value.route);

@@ -132,6 +132,16 @@ const headings = (root: HTMLElement, words: string): number =>
   [...root.querySelectorAll('h2')].filter(each => each.textContent?.trim() === words).length;
 
 describe('an item on the ask page', () => {
+  it('its number stands beside the title, and once more in the small line under it, which only a phone shows', async () => {
+    const { root } = await open(agendaOf(todoPage()));
+    expect([...root.querySelectorAll('[data-item-number="ask"]')].map(each => each.textContent)).toEqual([
+      '^A9',
+      '^A9',
+    ]);
+    expect(root.querySelector('.fy-ask-state > .fy-ask-state__number')?.textContent).toBe('^A9');
+    expect(root.querySelector('h1')?.textContent).not.toContain('^A9');
+  });
+
   it('says every part once', async () => {
     const { root } = await open(agendaOf(todoPage()));
     expect(root.querySelectorAll('[data-step]')).toHaveLength(2);

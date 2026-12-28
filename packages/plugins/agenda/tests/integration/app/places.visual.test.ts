@@ -827,8 +827,8 @@ for (const boxed of [false, true])
       const first = await measure();
       await page.click('[data-item-tab="item:more"]');
       const more = await measure();
-      expect(first.names).toHaveLength(3);
-      expect(more.names).toEqual(['The ferret\u2019s own idea']);
+      expect(first.names).toEqual(['Context', 'The ferret\u2019s own idea', 'Where we are']);
+      expect(more.names).toEqual(['What happens after your answer', 'Based on']);
       for (const seen of [first, more]) {
         expect(seen.least).toBeGreaterThanOrEqual(-1);
         expect(seen.leftest).toBeLessThanOrEqual(14);
