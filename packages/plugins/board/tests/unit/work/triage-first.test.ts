@@ -94,7 +94,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
 
   it.each([
     ['done', { kind: 'make', stage: 'done', triage: triage() }],
-    ['failed', { kind: 'make', stage: 'failed', triage: triage() }],
+    ['failed at work', { kind: 'make', stage: 'failed', triage: triage(), resumeTo: 'work' }],
     ['an answered Discovery', { kind: 'find-out', stage: 'done', triage: triage({ kind: 'find-out' }) }],
   ] as const)(
     'should not hold what stands under a task that is over (%s): it is triaged, and a tiny one begins',
@@ -109,6 +109,15 @@ describe('his own ask is triaged before a helper starts on it', () => {
       expect(stored(world, F2).work.stage).toBe('work');
     },
   );
+
+  it('should hold the pieces of a wish that failed before it ever began: nobody said yes to it', async () => {
+    const world = workWorld([
+      his({ work: { kind: 'make', stage: 'failed', triage: triage(), resumeTo: 'spec' } }),
+      boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } }),
+    ]);
+    await world.work.triage(F2, { triage: tiny() }, LEAD);
+    expect(stored(world, F2).work.stage).toBe('triage');
+  });
 
   it.each([
     [

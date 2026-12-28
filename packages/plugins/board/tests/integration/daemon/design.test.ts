@@ -11,7 +11,7 @@ import {
 } from '../../../contract/index.ts';
 import { DesignPartsState } from '../../../contract/designs-db.ts';
 import { PNG, shaOf } from '../../support/design-world.ts';
-import { as, boot, makeTask } from './harness.ts';
+import { as, boot, makeTask, triagedBefore } from './harness.ts';
 
 const RECORD = {
   kind: 'make',
@@ -59,12 +59,7 @@ const inDiscovery = async (world: World): Promise<string> => {
     } as never,
     result: undefined,
   }));
-  await world.host.request('POST', `/v1/board/tasks/${id}/triage`, { body: { triage: RECORD }, ...owner });
-  const moved = await world.host.request('POST', `/v1/board/tasks/${id}/stage`, {
-    body: { stage: 'discovery' },
-    ...owner,
-  });
-  if (moved.status !== 200) throw new Error(moved.body);
+  await triagedBefore(world.store, id, RECORD);
   return id;
 };
 const at = (id: string, rest = ''): string => `/v1/board/tasks/${id}/design${rest}`;
