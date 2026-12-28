@@ -648,6 +648,15 @@ describe('pages and pictures', () => {
     await send(PNG);
     await send('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     expect((await refusal(send('<html><svg></svg></html>'))).message).toContain('no picture');
+    // Cut off or damaged, a browser would show an empty box and call it drawn.
+    for (const bytes of [
+      PNG.subarray(0, 45),
+      PNG.subarray(0, PNG.length - 20),
+      PNG.map((byte, at) => (at === 45 ? byte ^ 1 : byte)),
+    ]) {
+      const no = await refusal(send(bytes));
+      expect([no.code, no.message]).toEqual(['invalid', 'this picture is cut off or damaged: make it again']);
+    }
     const list = await world.send(F1, { start: '# A\n\n![bed](pictures/bed.png)\n' }, LEAD);
     const picture = { path: 'pictures/bed.png', sha: shaOf(PNG), bytes: PNG.byteLength };
     const wrong = await refusal(
