@@ -146,7 +146,7 @@ function Row({
 
 const RepoGroup = memo(function RepoGroup({
   client,
-  source,
+  source: given,
   project,
   listedElsewhere,
   onListed,
@@ -161,7 +161,12 @@ const RepoGroup = memo(function RepoGroup({
   /** False until the reads the person sees first (the ferret list) have answered: the herd of worktree reads starts after them. */
   readonly start: boolean;
 }) {
-  const { commonDir, name } = source;
+  const { name, folder, commonDir, project: own } = given;
+  // Each change of the project's record makes every source anew. The same repository keeps its read, and its turn in the line.
+  const source = useMemo<WorktreeSource>(
+    () => ({ name, folder, commonDir, ...(own === undefined ? {} : { project: own }) }),
+    [name, folder, commonDir, own],
+  );
   const memory = keptLists(client);
   const place = `${project}\n${commonDir}`;
   // The last list of this repository, when the page was open before: drawn at once, and read again behind it.
@@ -175,6 +180,8 @@ const RepoGroup = memo(function RepoGroup({
   const [touch] = useState(ferretTouch);
   /** Something may have changed since the last read was sent (or none was): read when the repository is near the screen. */
   const due = useRef(true);
+  /** Reads now if the repository is near the screen and something is due; there is none while nothing may be read. */
+  const look = useRef<(() => void) | undefined>(undefined);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -203,8 +210,11 @@ const RepoGroup = memo(function RepoGroup({
         },
         (cause: unknown) => {
           due.current = true;
-          // Taken out of the line because nobody looks: it says nothing about the repository.
-          if (signal?.aborted === true && cause === signal.reason) return;
+          // Taken out of the line: it says nothing about the repository. When it is still looked at, its read takes a new turn.
+          if (signal?.aborted === true && cause === signal.reason) {
+            look.current?.();
+            return;
+          }
           if (!current()) return;
           // Rows read since the page opened stay when a later read fails. Rows kept from before stand for nothing once the first read
           // fails (the folder may be gone): the reason is shown instead, and they are not kept any longer.
@@ -230,7 +240,11 @@ const RepoGroup = memo(function RepoGroup({
   useEffect(() => {
     if (!start) return undefined;
     const left = new AbortController();
-    if (near && due.current) void read(left.signal);
+    const ask = (): void => {
+      if (near && due.current) void read(left.signal);
+    };
+    look.current = ask;
+    ask();
     // A ferret's turn starting or ending changes who is working here: read again, one read at a time.
     let reading = false;
     let again = false;
@@ -256,6 +270,7 @@ const RepoGroup = memo(function RepoGroup({
     return () => {
       // A change that was still to be read stays due for the next time this repository is near the screen.
       if (again) due.current = true;
+      look.current = undefined;
       left.abort();
       stop?.();
     };

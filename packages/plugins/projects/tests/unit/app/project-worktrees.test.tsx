@@ -142,6 +142,80 @@ describe('a project of a hundred repositories asks only for what is on the scree
     expect(asked(calls)).toHaveLength(10);
   });
 
+  /** A machine that holds every list until `answerAll`, which goes on until no read is left waiting. */
+  const holding = (calls: Call[], project: ProjectInfo) => {
+    const held: (() => void)[] = [];
+    const client = page(
+      {
+        [LIST]: async (call: Call) => {
+          await new Promise<void>(resolve => held.push(resolve));
+          return listAnswer(call.query?.commonDir ?? '/work/main/.git', []);
+        },
+      },
+      calls,
+      project,
+    );
+    const answerAll = async (): Promise<void> => {
+      while (held.length > 0)
+        await interact(async () => {
+          for (const go of held.splice(0)) go();
+          await pause();
+        });
+    };
+    return { client, held, answerAll };
+  };
+  const readyIn = (mounted: Mounted): number =>
+    mounted.container.querySelectorAll('[data-project-worktree-state="ready"]').length;
+  const drawnAs = (client: ReturnType<typeof scripted>, project: ProjectInfo) => (
+    <RouterProvider>
+      <main data-project-detail={project.id}>
+        <ProjectWorktrees client={client} project={project} />
+      </main>
+    </RouterProvider>
+  );
+
+  it.each([
+    ['the name', 20, { ...many(20), name: 'other' }],
+    ['one repository more', 21, many(21)],
+  ] as const)(
+    'a record that changes (%s) while reads wait leaves no repository unread, and reads none twice',
+    async (_, count, changed) => {
+      const calls: Call[] = [];
+      const { client, held, answerAll } = holding(calls, many(20));
+      const mounted = await mount(drawnAs(client, many(20)));
+      await settleUntil(() => held.length === 10, 'the first ten', interact);
+      await interact(async () => await mounted.render(drawnAs(client, changed)));
+      await answerAll();
+      expect(readyIn(mounted)).toBe(count);
+      expect(asked(calls).toSorted()).toEqual(Array.from({ length: count }, (_, n) => `r${String(n)}`).toSorted());
+      await mounted.unmount();
+    },
+  );
+
+  it('a repository whose own place changes while its read waits is asked for at the new one', async () => {
+    const screen = new Screen();
+    restore();
+    restore = using(screen.watcher());
+    const calls: Call[] = [];
+    const own = (path: string): ProjectInfo =>
+      ProjectInfoSchema.parse({ ...many(10), path, git: { commonDirectory: '/work/main/.git' } });
+    const { client, held, answerAll } = holding(calls, own('/work/ferretry'));
+    const mounted = await mount(drawnAs(client, own('/work/ferretry')));
+    await interact(() => screen.show(element => element.getAttribute('data-project-worktree-repo') !== 'ferretry'));
+    await settleUntil(() => held.length === 10, 'ten others are being read', interact);
+    await interact(() => screen.show(() => true));
+    await interact(async () => await mounted.render(drawnAs(client, own('/work/moved'))));
+    await interact(() => screen.show(() => true));
+    await answerAll();
+    expect(
+      mounted.container
+        .querySelector('[data-project-worktree-repo="moved"]')
+        ?.getAttribute('data-project-worktree-state'),
+    ).toBe('ready');
+    expect(calls.filter(call => call.query?.project !== undefined)).toHaveLength(1);
+    await mounted.unmount();
+  });
+
   it('a repository scrolled away before its turn stays unread, says no failure, and is read when it is back', async () => {
     const screen = new Screen();
     restore();
