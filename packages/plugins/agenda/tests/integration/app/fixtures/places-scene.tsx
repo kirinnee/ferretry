@@ -206,7 +206,7 @@ const RISKY = {
     rounds: [{ action: RISKY_ACTION, request: RISKY_REQUEST, after: 'I draw it on the plan.' }],
   },
 };
-/** `?item=3`: the same item as a ferret wrote it WITH a page: its parts are the four coloured segments (What you wanted, Based on, Context, Where we are). */
+/** `?item=3`: the same item as a ferret wrote it with the page of before: its long wish, what it was based on and its context all stand in "Now". */
 const PAGED_ACTION = { ...ITEM_ACTION, recommended: 'wall' };
 const PAGED = {
   ...ITEM,

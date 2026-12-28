@@ -42,7 +42,7 @@ const runtimeOf = (body: unknown | (() => unknown)) => {
     client: {
       call: async (route: string) => {
         calls.push(route);
-        const answer = typeof body === 'function' ? (body as () => unknown)() : body;
+        const answer = await (typeof body === 'function' ? (body as () => unknown)() : body);
         if (answer instanceof Error) throw answer;
         // The route always says whether still older answers are gone for good: a body that leaves it out is `older: false`.
         return typeof answer === 'object' && answer !== null && 'entries' in answer
@@ -317,8 +317,7 @@ describe('History, what a reader found', () => {
     expect(root.querySelector('[data-item-talk-reading]')).toBeNull();
     expect(root.textContent).toContain('First.');
     release();
-    await wait();
-    await wait();
+    for (let turn = 0; turn < 50 && !root.textContent?.includes('Second.'); turn += 1) await wait();
     expect(calls).toHaveLength(2);
     expect(root.textContent).toContain('Second.');
   });

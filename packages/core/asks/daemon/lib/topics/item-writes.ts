@@ -583,7 +583,11 @@ export async function replaceItem(
         const was = comparedOfStored(topic, row, stored);
         const now = comparedOfItem(item);
         const changed = wordingOfObject(write) !== row.wording || pageChanged;
-        const claimed = (parsed.stillTrue ?? []).filter(name => !name.startsWith('step:')).map(toCompared);
+        // Lines that stay true through every rewrite are not compared (`comparedOfItem`): naming them is right, and asks nothing.
+        const claimed = (parsed.stillTrue ?? [])
+          .filter(name => !name.startsWith('step:'))
+          .map(toCompared)
+          .filter(name => name !== 'premise' || (was.premise ?? now.premise) !== undefined);
         const unchanged = unchangedFields(was, now);
         // The owner answered: an item that comes back saying word for word what they read before has not heard them, whatever else moved.
         const unsaid =

@@ -178,7 +178,7 @@ describe('an item is written whole and read in both versions', () => {
     // the first write of the request happened (the topic), the second did not
     const half = await topics.createTopic(
       'asks',
-      { topic: { title: 'Half made shed', premise: item.about, context: '', tabs: [] }, urgency: 1 },
+      { topic: { title: 'Half made shed', premise: 'The frame needs three jobs.', context: '', tabs: [] }, urgency: 1 },
       { requestId: itemTopicRequestId('req-half'), by: LEAD },
     );
     const finished = await send('POST', '/v1/agendas', agentIn(LEAD), { item }, { id: 'req-half' });
@@ -663,7 +663,7 @@ describe('the checks a ferret meets (checks on)', () => {
     await topics.finishAgenda(made.id as never, 'The frame is done.', { requestId: 'based-done', by: LEAD });
     const done = await read(made.id);
     expect(done.page.overview).toEqual([{ label: 'You wanted', text: 'The frame needs three jobs.' }]);
-    expect(done.agenda.whereWeAre).toBe('The frame is done.');
+    expect(done.agenda.whereWeAre).toBe('You did not answer this: Three jobs on the frame. The frame is done.');
   });
 
   test('an item near an open one of the same ferret is refused with the item verbs; --new with its reason passes and the reason stands on the item', async () => {
