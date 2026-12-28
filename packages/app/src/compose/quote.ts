@@ -33,6 +33,7 @@
  * menu opens and passes it in — nothing here reads the selection itself.
  */
 
+import { saidUnseen } from '@ferretry/std';
 import { formatCodeReference, formatReference, parseReferenceToken } from '../references/grammar.ts';
 import { type DaemonFerretScope, daemonFerretKey, getForegroundPinScope } from './ferret-scope.ts';
 
@@ -102,49 +103,12 @@ export const surfaceQuoteFrom = (surface: 'terminal' | 'browser', key: string, m
 /** The most characters one quote carries; a longer one is cut and says so. */
 export const MAX_QUOTE_CHARS = 8_000;
 
-/** One emoji as it is drawn: a picture, its skin, how it is shown, and the further pictures joined to it (a family, a red heart). */
-const EMOJI = String.raw`\p{Extended_Pictographic}\p{Emoji_Modifier}?[\ufe0e\ufe0f]?`;
-/** The scripts whose letters take another shape beside a joiner. */
-const JOINING = [
-  'Arabic',
-  'Syriac',
-  'Mongolian',
-  'Devanagari',
-  'Bengali',
-  'Gurmukhi',
-  'Gujarati',
-  'Oriya',
-  'Tamil',
-  'Telugu',
-  'Kannada',
-  'Malayalam',
-  'Sinhala',
-  'Khmer',
-  'Myanmar',
-]
-  .map(script => `\\p{Script_Extensions=${script}}`)
-  .join('');
 /**
- * What draws nothing. Some of it counts as a letter of a script above, so a letter that keeps its joiner is asked for this too.
- */
-const UNSEEN = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800`;
-/**
- * First what stays whole although a part of it draws nothing by itself (a joined emoji, a digit in its key, ONE joiner after a letter of a script
- * that needs it, the line break, the tab), then every character that draws nothing: the same class as `packages/std/src/held-words.ts`.
- */
-const DRAWN_OR_UNSEEN = new RegExp(
-  String.raw`(${EMOJI}(?:\u200d${EMOJI})*|[0-9#*]\ufe0f\u20e3|(?![${UNSEEN}])[${JOINING}][\u200c\u200d]|[\n\t])|[${UNSEEN}]`,
-  'gu',
-);
-
-/**
- * The marked text as it is SHOWN: without every character that draws nothing, or that makes a line read as something it is not. Every kind of line
+ * The marked text as it is SHOWN: without every character that draws nothing (`saidUnseen` says which), or that makes a line read as something it is not. Every kind of line
  * end is a line break, so no line stands outside the quote; every kind of blank is a plain one, and none stands at the end of a line.
  */
 export const cleanQuotedText = (text: string): string =>
-  text
-    .replace(/\r\n?|[\p{Zl}\p{Zp}]/gu, '\n')
-    .replace(DRAWN_OR_UNSEEN, (_char, drawn: string | undefined) => drawn ?? '')
+  saidUnseen(text.replace(/\r\n?|[\p{Zl}\p{Zp}]/gu, '\n'), () => '')
     .replace(/\p{Zs}/gu, ' ')
     // Only from the first blank of a run: asked from each of them, one long run would take the square of its length.
     .replace(/(?<![ \t])[ \t]+$/gmu, '');
