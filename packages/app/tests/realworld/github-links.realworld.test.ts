@@ -26,8 +26,8 @@ const open = async (page: Page, goto: (path: string) => Promise<void>, path: str
   await settled(page, { within: 30_000 }).catch(() => undefined);
 };
 /** Presses the link and waits for what it leads to, in view. */
-const press = async (page: Page, href: string, lands: string) => {
-  await page.locator(`a[data-own-page][href="${href}"]`).first().click();
+const press = async (page: Page, href: string, lands: string, within = '') => {
+  await page.locator(`${within} a[data-own-page][href="${href}"]`).first().click();
   const place = page.locator(lands).first();
   await place.waitFor({ timeout: 20_000 });
   await page.waitForTimeout(400);
@@ -120,8 +120,13 @@ describe('the red check of a pull request', () => {
       scene.open({ width, scheme }, async (page, run) => {
         await open(page, run.goto, CHAT, scheme);
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
-        await page.getByRole('tab', { name: /^CI/u }).first().click();
-        await press(page, `${HOME}/actions/runs/1002/job/5`, '[data-ci-job="5"] [data-ci-log-ready]');
+        await page.locator('[data-pull-tab="ci"]').first().click();
+        await press(
+          page,
+          `${HOME}/actions/runs/1002/job/5`,
+          '[data-ci-job="5"] [data-ci-log-ready]',
+          '[data-pull-ci-tab]',
+        );
         const line = (words: string) => page.locator('[data-ci-log-line]', { hasText: words }).first();
         await line('The pump test ended with exit code 1.').waitFor({ timeout: 20_000 });
         // Its box stands at the end: the last line is inside the box's own window.
