@@ -1841,9 +1841,10 @@ a.kt-btn {
    open leaves a panel of 212px, where a wide control (a segmented one, 288px) and the (i) beside the name cannot share a line, and a
    resized drawer leaves a 1440px window with a cramped panel. The row is the container; its parts follow its width in three steps:
    600px and over the name column is 40% (never under 220px) and a preview sits beside the control; under 600px the name takes what is
-   left and a preview takes its own line; under 520px a wide control takes its own line too and every other control keeps its size;
-   under 360px the (i) drops under a wide control instead of squeezing it. */
+   left and a preview takes its own line; under 520px a wide control takes its own line too, its (i) goes up beside the name (it never
+   squeezes the control or takes a line of its own), and every other control keeps its size. */
 .fy-setting-row {
+  position: relative;
   container-type: inline-size;
 }
 .fy-setting-row [data-setting-label] {
@@ -1879,13 +1880,19 @@ a.kt-btn {
   .fy-setting-row [data-setting-controls][data-wide] [data-setting-spacer] {
     display: none;
   }
-}
-@container (max-width: 359.98px) {
-  /* The (i) drops under a wide control instead of squeezing it (a segmented control's labels never shrink). */
-  .fy-setting-row [data-setting-controls][data-wide] {
-    flex-wrap: wrap;
+  /* The name keeps the room of it free. */
+  .fy-setting-row [data-setting-controls][data-wide] [data-setting-info] {
+    position: absolute;
+    inset-block-start: 0.25rem;
+    inset-inline-end: 0.25rem;
+  }
+  .fy-setting-row [data-setting-label][data-wide]:has(~ [data-setting-controls] [data-setting-info]) {
+    justify-content: center;
+    min-height: 44px;
+    padding-inline-end: 44px;
   }
 }
+
 /* A real border on the row's list item, not a pseudo-element: it is the separation a divided list
    promises, and the Machines geometry gate reads it as one. */
 .kt-groupcard > li + li {
