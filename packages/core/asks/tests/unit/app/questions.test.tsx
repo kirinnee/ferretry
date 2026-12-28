@@ -42,10 +42,31 @@ const press = async (root: Element, label: string): Promise<void> => {
   await interact(() => must(button, `a button "${label}"`).click());
   await settle();
 };
+/**
+ * A browser tells a text when its box changes size (`ResizeObserver`): a shut card that is opened is looked at then. The test DOM has none, so this one is told
+ * by hand when a row opens.
+ */
+const resized = new Set<() => void>();
+class TestResizeObserver {
+  readonly #told: () => void;
+  constructor(told: () => void) {
+    this.#told = told;
+    resized.add(this.#told);
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {
+    resized.delete(this.#told);
+  }
+}
+globalThis.ResizeObserver = TestResizeObserver as never;
 /** The card on "Waiting on you" stands shut under its row: nothing shut can be looked at, so its presses wait until the row is opened. */
 const openRow = async (root: Element): Promise<void> => {
   const open = root.querySelector<HTMLElement>('[data-request-open]');
   if (open !== null) await interact(() => open.click());
+  await interact(() => {
+    for (const told of resized) told();
+  });
   await settle();
 };
 const type = async (box: HTMLTextAreaElement | HTMLInputElement, text: string): Promise<void> => {
