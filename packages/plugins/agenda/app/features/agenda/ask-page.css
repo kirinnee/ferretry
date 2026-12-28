@@ -45,7 +45,8 @@
   border-bottom: var(--divider-width) solid var(--divider-color);
   background: inherit;
 }
-.fy-ask-sheet {
+.fy-ask-sheet,
+.fy-ask-foot {
   --ask-inset: max(var(--pad-panel), 1rem);
 }
 /* Whose it is and how it stands: the first small line of the text. */
@@ -610,6 +611,13 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
 }
+/* No message box: the line stands alone at the foot, on the edges of the item's words and clear of the screen's own. */
+.fy-ask-foot {
+  --ask-dock-gutter: var(--ask-inset);
+}
+.fy-ask-foot > .fy-dock-asked {
+  padding-block-end: max(var(--gap-md), env(safe-area-inset-bottom, 0px));
+}
 .fy-dock-asked > .fy-ask-need__below {
   align-self: center;
   flex: none;
@@ -658,7 +666,8 @@
   .fy-ask-page {
     gap: var(--gap-sm);
   }
-  .fy-ask-sheet {
+  .fy-ask-sheet,
+  .fy-ask-foot {
     --ask-inset: max(var(--pad-panel), 0.875rem);
   }
   /* The question on a line of its own, its two answers side by side under it. */
