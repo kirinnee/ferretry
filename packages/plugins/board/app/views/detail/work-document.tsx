@@ -194,11 +194,12 @@ export function WorkDocument({
     setLanding({ page: id, top: places.current.get(id) ?? 0 });
     before?.back();
   };
-  /** Puts `target` under the row that stays in sight. */
+  /** Puts `target` under what stays in sight: the head of the page around it, if it has one, and this document's own row. */
   const bring = useCallback((target: Element, onlyUp: boolean): void => {
     const scroller = scrollerOf(target);
     if (scroller === null) return;
-    const room = (bar.current?.offsetHeight ?? 0) + AIR;
+    const head = Number.parseFloat(getComputedStyle(scroller).getPropertyValue('--fy-head-over')) || 0;
+    const room = head + (bar.current?.offsetHeight ?? 0) + AIR;
     const by = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - room;
     if (by < 0 || !onlyUp) scroller.scrollTop += by;
   }, []);

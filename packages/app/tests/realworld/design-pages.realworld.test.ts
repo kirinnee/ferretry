@@ -386,12 +386,12 @@ test('in its item the answers stay in sight while the pages are read', async () 
     expect(await approve.count(), 'Approve stands once').toBe(1);
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
     /** Nothing lies over it: what is at its middle is the button itself. */
-    const free = async (what: string): Promise<void> => {
-      const box = await approve.boundingBox();
-      expect((box?.y ?? 9_999) + (box?.height ?? 0), `Approve is in sight at ${width}, ${what}`).toBeLessThanOrEqual(
+    const free = async (what: string, button = approve): Promise<void> => {
+      const box = await button.boundingBox();
+      expect((box?.y ?? 9_999) + (box?.height ?? 0), `in sight at ${width}, ${what}`).toBeLessThanOrEqual(
         page.viewportSize()?.height ?? 0,
       );
-      const over = await approve.evaluate(button => {
+      const over = await button.evaluate(button => {
         const { x, y, width: wide, height } = button.getBoundingClientRect();
         const top = document.elementFromPoint(x + wide / 2, y + height / 2);
         if (button.contains(top)) return 'nothing';
@@ -400,7 +400,7 @@ test('in its item the answers stay in sight while the pages are read', async () 
         return `${Math.round(x)},${Math.round(y)} ${Math.round(wide)}x${Math.round(height)}: ${names(top)}`;
       });
       if (over !== 'nothing') await shot(page, `covered-${width}`);
-      expect(over, `over Approve at ${width}, ${what}`).toBe('nothing');
+      expect(over, `over it at ${width}, ${what}`).toBe('nothing');
     };
     if (width > 1000) {
       const left = async (what: string): Promise<number> => (await page.locator(what).first().boundingBox())?.x ?? -1;
@@ -412,13 +412,21 @@ test('in its item the answers stay in sight while the pages are read', async () 
         .locator('[data-doc-page="bed-1"]')
         .getByText(`Line ${line} of bed 1: it is watered before sunrise.`)
         .evaluate(each => each.scrollIntoView({ block: 'center' }));
-      await free(`line ${line}`);
+      await free(`Approve, line ${line}`);
+      // The head of the item stays whole and can be pressed; what sticks in the document stands right under it, and is not gone.
+      await free(`the X, line ${line}`, page.locator('[data-ask-close]'));
+      const head = await page.locator('.fy-ask-head').boundingBox();
+      const stuck = page.locator(width > 1000 ? '.fy-work-doc__pages' : '.fy-work-doc__bar');
+      const gap = ((await stuck.boundingBox())?.y ?? -99) - ((head?.y ?? 0) + (head?.height ?? 0));
+      expect(gap, `under the head at ${width}, line ${line}`).toBeGreaterThanOrEqual(-1);
+      expect(gap, `right under the head at ${width}, line ${line}`).toBeLessThan(24);
+      await free(`its first button, line ${line}`, stuck.locator('button, input').first());
       if (line === 18) await shot(page, `item-${width}`);
     }
     // What a press asks for stands over the answers, and they stay in sight with it.
     await page.locator('[data-answer="change"]').click();
     await page.locator('[data-ask-at-foot] textarea').waitFor();
-    await free('with words to write');
+    await free('Approve, with words to write');
     await shot(page, `item-change-${width}`);
   }
 });
@@ -636,6 +644,14 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(over?.height ?? 99, 'one line, never more').toBeLessThanOrEqual(48);
     expect(await lead.evaluate(each => each.scrollWidth <= each.clientWidth), `the whole line at ${width}`).toBe(true);
     await pictures('note-line');
+    const close = page.locator('[data-ask-close]');
+    expect(
+      await close.evaluate(each => {
+        const { x, y, width: wide, height } = each.getBoundingClientRect();
+        return each.contains(document.elementFromPoint(x + wide / 2, y + height / 2));
+      }),
+      `the X is free over a long spec at ${width}`,
+    ).toBe(true);
     await lead.click();
     await page.locator('[data-note-line="in-sight"]').waitFor({ state: 'attached' });
     expect(await lead.isVisible()).toBe(false);

@@ -142,6 +142,20 @@ describe('a document of several pages', () => {
     expect(document.querySelector('.fy-work-doc__back')).toBeNull();
   });
 
+  it('opens the next page under the head of the page around it, never behind it', async () => {
+    const lands = async (head: string): Promise<number> => {
+      await show(<Host first="when" pages={GARDEN} />);
+      const scroller = find('[data-scroller]');
+      if (head !== '') scroller.style.setProperty('--fy-head-over', head);
+      scroller.scrollTop = 500;
+      await press(find('[data-page="rain"]'));
+      const top = scroller.scrollTop;
+      await view?.unmount();
+      return top;
+    };
+    expect((await lands('')) - (await lands('49px'))).toBe(49);
+  });
+
   it('puts the focus on the new page when the control that was pressed is gone with the old one', async () => {
     await show(<Host first="one-bed" pages={GARDEN} />);
     const next = find('[data-step="Next"]');
