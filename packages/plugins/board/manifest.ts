@@ -922,10 +922,6 @@ export default definePlugin({
             flag: '--title <text>',
             help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
           },
-          // Read only to be refused with one sentence: a ferret that runs over the update still types them.
-          { flag: '--loop <answer>', help: 'gone: a task knows no loop', hidden: true },
-          { flag: '--loop-why <text>', help: 'gone: a task knows no loop', hidden: true },
-          { flag: '--loop-said <text>', help: 'gone: a task knows no loop', hidden: true },
           {
             flag: '--topic <topic>',
             help: 'the topic of yours the task belongs to (T12), when the wish names one or continues one; only while the task stands on none',

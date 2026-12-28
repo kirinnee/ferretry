@@ -347,6 +347,13 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
   // A small one: no answer is asked for.
   const small = await wish('Kitchen clock', 'Make the kitchen clock green.');
   clean('triage', await lead('task', 'triage', small, ...sized('small', 'low')));
+  // An old word, typed from memory: refused with the whole new line, and the task is as it was.
+  const before = await daemon.fy('owner', ['task', 'show', small, '--json']);
+  const old = await lead('task', 'triage', small, ...sized('large', 'high'), '--loop', 'yes', '--loop-why', 'it hurts');
+  expect(old.code).toBe(2);
+  expect(old.err).toContain(`Type: fy task triage ${small} --kind make --size large --risk high`);
+  expect((await lead('task', 'loop', small, 'yes', '--why', 'it hurts')).code).toBe(2);
+  expect((await daemon.fy('owner', ['task', 'show', small, '--json'])).out).toBe(before.out);
   await planned(small, 'Kitchen clock');
   clean('the task', await daemon.fy('owner', ['task', 'show', small]));
 

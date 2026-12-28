@@ -11,6 +11,7 @@
  * `fy help card` and `fy card --help` get the sentence too. The lists belong to the owners of the words and are only gathered
  * here; the mechanism knows no word of any of them.
  */
+import { GONE_BOARD_WORDS } from './gone-board.ts';
 import { GONE_LOOP_WORDS } from './gone-loops.ts';
 
 /** What was typed after the program name, taken apart once for every sentence. */
@@ -43,7 +44,7 @@ export interface GoneWord {
   readonly command?: (typed: TypedLine) => string;
 }
 
-const goneList = (): readonly GoneWord[] => [...GONE_LOOP_WORDS];
+const goneList = (): readonly GoneWord[] => [...GONE_LOOP_WORDS, ...GONE_BOARD_WORDS];
 
 const isFlag = (token: string): boolean => token.startsWith('-') && token !== '-' && !/^-\d/u.test(token);
 const nameOf = (token: string): string => token.replace(/^-+/u, '').split('=')[0] as string;
