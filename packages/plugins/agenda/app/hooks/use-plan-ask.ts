@@ -105,7 +105,7 @@ export function usePlanAsk(
     };
   }, [over, key, client]);
   if (plan === undefined) return undefined;
-  const known = found.key === key ? found : { looked: false };
+  const known: { readonly next?: NextPlan; readonly looked: boolean } = found.key === key ? found : { looked: false };
   const stands = known.next?.version ?? version;
   return {
     plan,

@@ -251,6 +251,7 @@ export function AskPage({
   onSkip,
   closeLabel: listLabel = 'Back to the agenda',
   ofRequest,
+  onItem,
   onTopic,
   deck,
 }: AskPageProps) {

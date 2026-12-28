@@ -57,6 +57,13 @@ const roundOf = (tabs: unknown[], over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** The newer item is looked for on a timer of no length: the page has to live through it. */
+const settle = async (): Promise<void> => {
+  await spin();
+  await interact(async () => await new Promise(resolve => setTimeout(resolve, 5)));
+  await spin();
+};
+
 const open = async (
   options: {
     readonly says?: SpecSeen | null | 'nothing';
@@ -135,7 +142,7 @@ const open = async (
       </RouterProvider>
     </ShellContext.Provider>,
   );
-  await spin(20);
+  await settle();
   const root = mounted.container;
   return {
     root,
@@ -143,7 +150,7 @@ const open = async (
     went,
     tell: async (seen: SpecSeen | null) => {
       await interact(() => tell?.(seen));
-      await spin(20);
+      await settle();
     },
     yes: () => root.querySelector<HTMLButtonElement>('[data-answer="approve"]'),
     change: () => root.querySelector<HTMLButtonElement>('[data-answer="change"]'),
@@ -160,7 +167,7 @@ describe('the plan in its item', () => {
     expect(yes()?.disabled).toBe(false);
     await click(root, '[data-answer="approve"]');
     expect(answers()).toHaveLength(1);
-    expect(answers()[0]?.body).toMatchObject({ choice: 'approve' });
+    expect(answers()[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } });
   });
 
   it('holds the yes until the text is on the screen; Change it is free all the while', async () => {
