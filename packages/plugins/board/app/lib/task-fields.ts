@@ -3,17 +3,12 @@
  * the task has nothing in is left out. Pure.
  */
 import { absoluteTime } from '@ferretry/app';
-import { formatTaskRef, isNonCardOpen, type TaskView } from '../../contract/index.ts';
+import { formatTaskRef, isNonCardOpen, kindWord, type TaskView } from '../../contract/index.ts';
 import { kindLabel, laneNameOf } from './board-detail.ts';
 import type { FerretNames } from './board-present.ts';
+import { WORK_KIND_HINT } from './board-work-lanes.ts';
+import { laneWords } from './discovery-links.ts';
 import type { FactRow } from './work-detail.ts';
-
-const WORK_KINDS: Readonly<Record<TaskView['work']['kind'], string>> = {
-  make: 'make something',
-  'find-out': 'find something out',
-  act: 'do something once',
-  watch: 'watch something',
-};
 
 export const taskFields = (
   task: TaskView,
@@ -26,8 +21,8 @@ export const taskFields = (
     ['Number', formatTaskRef({ id: task.id })],
     ['Project', projectName(task.projectId)],
     ['Type', kindLabel(task.kind)],
-    ['Work', WORK_KINDS[work.kind]],
-    ['Stage', laneNameOf(task.lane)],
+    ['Work', `${kindWord(work.kind)}: ${WORK_KIND_HINT[work.kind].toLowerCase()}`],
+    ['Stage', laneWords(task, laneNameOf(task.lane))],
     ['Priority', work.priority],
     ['Deadline', work.deadline === undefined ? null : absoluteTime(work.deadline)],
     ['Emergency', work.emergency === true ? 'yes' : null],
