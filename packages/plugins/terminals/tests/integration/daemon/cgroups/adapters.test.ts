@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GIBIBYTE } from '../../../../daemon/lib/protocol/limits.ts';
@@ -19,7 +19,8 @@ import {
   SysfsDiskScheduler,
   unmeasuredHostFacts,
 } from '../../../../daemon/adapters/cgroups/index.ts';
-import { ferretSliceName, runCgroupCommand } from '../../../../daemon/lib/cgroups/index.ts';
+import { raiseEndNumber } from '../../../../daemon/adapters/host/fs.ts';
+import { ferretSliceName, ownerStep, runCgroupCommand } from '../../../../daemon/lib/cgroups/index.ts';
 import { bunSpawn, systemClock } from '@ferretry/kernel/host';
 import { milliseconds } from '@ferretry/std';
 
@@ -143,6 +144,26 @@ describe('running one host-manager command', () => {
   });
 });
 
+describe.skipIf(process.platform !== 'linux')('the end order of a process that runs already', () => {
+  it('should raise it, never lower it, and leave a process that is gone alone', async () => {
+    // Arrange
+    const child = Bun.spawn(['sleep', '60']);
+    const number = async (): Promise<number> =>
+      Number((await readFile(`/proc/${child.pid}/oom_score_adj`, 'utf8')).trim());
+    try {
+      // Act / Assert
+      await raiseEndNumber(child.pid, 800);
+      should(await number()).equal(800);
+      await raiseEndNumber(child.pid, 500);
+      should(await number()).equal(800);
+    } finally {
+      child.kill('SIGKILL');
+      await child.exited;
+    }
+    await raiseEndNumber(child.pid, 1000);
+  });
+});
+
 describe('measuring the host', () => {
   async function tree(
     files: Readonly<Record<string, string>>,
@@ -201,6 +222,24 @@ describe('measuring the host', () => {
     should(facts.ceilingCap?.unit).equal('user-1000.slice');
     should(facts.ceilingCap?.file).equal('memory.high');
     should(facts.ceilingCap?.dropIn).match(/etc\/user-1000\.slice\.d\/70-later\.conf$/u);
+  });
+
+  it('should read a container’s own limit, which stands on the group that is its root', async () => {
+    // Arrange: a container sees `0::/` as its place, and the host's RAM as the machine's.
+    const places = await tree({
+      'sys/cgroup.controllers': 'cpu memory',
+      'proc/self/cgroup': '0::/\n',
+      'sys/memory.max': `${4 * GIBIBYTE}\n`,
+    });
+
+    // Act
+    const facts = await hostCgroupFacts({ platform: 'linux', cpus: 4, physicalBytes: 64 * GIBIBYTE }, places);
+
+    // Assert
+    should(facts.memoryCeilingBytes).equal(4 * GIBIBYTE);
+    should(facts.ceilingSource).equal('memory.max of the root cgroup');
+    // Nothing inside a container lifts it, so no command is offered.
+    should(ownerStep(facts, 1000)).equal(undefined);
   });
 
   it('should use the machine’s RAM when nothing above the daemon is capped', async () => {

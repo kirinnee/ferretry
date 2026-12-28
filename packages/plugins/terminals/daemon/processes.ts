@@ -27,7 +27,7 @@ import {
   SysfsDiskScheduler,
   unmeasuredHostFacts,
 } from './adapters/cgroups/index.ts';
-import { hostNamedEnvironment, hostPid, hostPlatform, hostUid } from './adapters/host/fs.ts';
+import { hostNamedEnvironment, hostPid, hostPlatform, hostUid, raiseEndNumber } from './adapters/host/fs.ts';
 import { TmuxPaneObserver } from './adapters/session/attach/index.ts';
 import {
   HarnessProcessProvenance,
@@ -40,6 +40,7 @@ import { processTreeFor } from './adapters/session/processes/process-tree.ts';
 import {
   type CgroupHostFacts,
   CgroupLaunchPlanner,
+  EndOrder,
   EnforcementRuntime,
   FerretLocks,
   FleetMemoryWatcher,
@@ -60,6 +61,8 @@ import {
   guardAwaiting,
   placementSentence,
   probeEnforcement,
+  raiseRunningFerrets,
+  resolveFleetExemption,
   type SessionSpawnFactsPort,
   TmuxServerPlacement,
   type TmuxServerPlacementOutcome,
@@ -152,6 +155,8 @@ interface LaunchLimits {
   command(ferret: string, command: readonly string[], kind?: LaunchKind): Promise<readonly string[]>;
   /** The shared agent browser's argv (Browsers): one bounded slice. */
   browserCommand(command: readonly string[]): Promise<readonly string[]>;
+  /** The shell of a terminal a person opened: as it is, after the ferrets in the end order. */
+  personCommand(command: readonly string[]): Promise<readonly string[]>;
 }
 
 export interface Processes {
@@ -263,25 +268,24 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       sessions: spawnFacts,
       enforcement,
       nonce,
+      endOrder: new EndOrder({ platform: host.platform, commands, now: nowMs }),
       managerEnvironment: () => hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES),
       // A ferret that had to start unconfined says so in the daemon log, not only in the status.
       warn: message => log.warn(message),
     });
+    const ledger = new RunnerCgroupPaneLedger(
+      {
+        live: async () =>
+          (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
+        paneOf: deps.paneOf,
+      },
+      observer,
+    );
     const watcher = new FleetMemoryWatcher({
       fleet: new CgroupFleetMemory(host, undefined, undefined, undefined, async () =>
         (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
       ),
-      memory: new PaneSessionMemory(
-        new RunnerCgroupPaneLedger(
-          {
-            live: async () =>
-              (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
-            paneOf: deps.paneOf,
-          },
-          observer,
-        ),
-        tree,
-      ),
+      memory: new PaneSessionMemory(ledger, tree),
       notes: {
         // A ferret slowed or killed for memory is said in the daemon log (its journal is Ferrets').
         note: async (sessionId, kind) =>
@@ -324,7 +328,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       now: nowMs,
       warn: message => log.warn(message),
     });
-    return { host, planner, watcher, service, reaper, enforcement };
+    return { host, planner, watcher, service, reaper, enforcement, ledger };
   });
   // The kernel's own counters are read on THIS timer only — never per request.
   kernel.jobs.add({
@@ -336,6 +340,28 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       if (!resolved.enabled) return;
       if (host.platform === 'darwin') await watcher.tickWatch(resolved);
       else if (host.platform === 'linux' && host.unifiedHierarchy) await watcher.tickLinux();
+    },
+  });
+
+  // Ferrets that ran before this daemon get their place in the end order once, with limits on or off (`end-first.ts`).
+  let raised = false;
+  kernel.jobs.add({
+    id: 'ferret-end-order',
+    schedule: { every: milliseconds(LIMITS_TICK_MS) },
+    run: async () => {
+      if (raised) return;
+      const { host, ledger } = await built;
+      raised =
+        host.platform !== 'linux' ||
+        (await raiseRunningFerrets({
+          panes: async () => await ledger.live(),
+          exempt: async ferret => (await resolveFleetExemption(ferret, spawnFacts)) === 'exempt',
+          under: async pid => {
+            const read = await tree.tree(pid);
+            return read.kind === 'read' ? read.rows.map(row => row.pid) : [];
+          },
+          raise: raiseEndNumber,
+        }));
     },
   });
 
@@ -492,6 +518,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     limits: {
       command: async (ferret, command, kind) => await (await built).planner.command(ferret, command, kind),
       browserCommand: async command => await (await built).planner.browserCommand(command),
+      personCommand: async command => await (await built).planner.personCommand(command),
     },
     look,
   };
