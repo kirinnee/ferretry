@@ -11,6 +11,7 @@ import {
 } from '../../contract/v2/index.ts';
 import { type Plan, searchedId } from '../lib/store/queries.ts';
 import { GOT_IT_ROUNDS, ROW_COLUMNS, SAID_AT } from '../lib/store/rows.ts';
+import { HUNG_ROW_SQL, openActsSql } from '../lib/hung/statements.ts';
 
 /**
  * How much of an ask's `why` a read takes (characters), so the reader can mask it and THEN cut the summary from it. The
@@ -52,7 +53,7 @@ export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
 /** The list columns, whether it is a Got it, and the head of `why` that a masked summary is built from. */
-export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${headOf('why')} AS why_head`;
+export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${openActsSql('asks.id')} AS open_acts, ${HUNG_ROW_SQL} AS on_item, ${headOf('why')} AS why_head`;
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {
@@ -117,7 +118,7 @@ const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN j
 export const TOLD_SQL = `(NOT CASE WHEN json_valid(o.body_json) AND json_extract(o.body_json, '$.page.type') = 'todo'
     THEN EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.steps') s
       WHERE NOT EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.ticks.done') d WHERE d.key = json_extract(s.value, '$.id')))
-    ELSE o.action IS NOT 'got-it' END)`;
+    ELSE o.action IS NOT 'got-it' OR ${openActsSql('o.ask_id')} > 0 END)`;
 
 /**
  * Every (open question, task) pair an agent or the program raised, after the pair (`id`, `task`) the caller has read, in that order, `limit` rows: the
@@ -181,9 +182,15 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
     where.push('id IN (SELECT ask_id FROM raise_keys WHERE raiser = ? AND raise_key >= ? AND raise_key < ?)');
     params.push(caller, query.keyPrefix, `${query.keyPrefix}\u007f`);
   }
+  // An act on an item is no row of its own: the item is. Its raiser finds it by its key; a delta reads it too and says that it left the list.
+  if (!forDelta && !findsByKey(query)) where.push(`NOT ${HUNG_ROW_SQL}`);
   if (query.requests !== undefined) where.push(query.requests === 'only' ? REQUEST_ROW_SQL : `NOT ${REQUEST_ROW_SQL}`);
   return { where, params };
 }
+
+/** A read by a raise key: only the raiser itself can ask it, and it finds its question wherever it stands. */
+export const findsByKey = (query: Pick<AskFindParsed, 'key' | 'keyPrefix'>): boolean =>
+  query.key !== undefined || query.keyPrefix !== undefined;
 
 const isFerretScope = (query: AskFindParsed): boolean => query.in?.startsWith('ferret:') === true;
 

@@ -6,6 +6,7 @@ import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
 import { type RequestRead, RequestInputSchema } from './requests.ts';
 import { requireOwner } from './authority.ts';
 import type { ItemPage } from './item-page.ts';
+import type { HungAct } from './hung.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
@@ -520,6 +521,12 @@ export interface AgendaRead {
   readonly request?: RequestRead;
   /** The item's own page (type, parts left out, steps and his ticks), when the agenda was written as an item; absent on every other agenda. Beside `agenda`, never inside it. */
   readonly page?: ItemPage;
+  /** The acts on the item (`hung.ts`): the ones that wait first, then the ones that are over. Absent: none ever stood on it. */
+  readonly hung?: readonly HungAct[];
+  /** There are more acts than came. */
+  readonly hungMore?: true;
+  /** It is an act itself, and this is the item it stands on. */
+  readonly on?: AskId;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
   /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */

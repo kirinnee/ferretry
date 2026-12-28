@@ -84,7 +84,7 @@ export class AsksSpecAsks implements SpecAsks {
       pulls: draft.pulls,
     });
     const entry = specEntry(draft.task.id, draft.version);
-    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
+    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, draft.task.owner, {
       agenda: {
         title: `Approve the spec: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
         ...(draft.topic === undefined ? {} : { topic: AskIdSchema.parse(draft.topic.id) }),
@@ -125,7 +125,7 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   async autonomy(draft: AutonomyDraft): Promise<void> {
-    await this.raise(autonomyEntry(draft.topic), {
+    await this.raise(autonomyEntry(draft.topic), undefined, {
       agenda: {
         title: 'How should this topic run?',
         topic: AskIdSchema.parse(draft.topic.id),
@@ -217,10 +217,11 @@ export class AsksSpecAsks implements SpecAsks {
     return [...own.rows, ...later.rows];
   }
 
-  private async raise(entry: string, input: AgendaRaise): Promise<void> {
+  /** `ferret`: whose item the question stands on, when one shows the spec; the key alone says what the yes is for. */
+  private async raise(entry: string, ferret: string | undefined, input: AgendaRaise): Promise<void> {
     const key = boardKeyOf(entry);
     // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key });
+    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key }, ferret);
   }
 }

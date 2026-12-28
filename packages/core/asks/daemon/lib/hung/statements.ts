@@ -1,0 +1,210 @@
+/**
+ * WHERE AN ACT STANDS (contract/v2/hung.ts), in SQL. NO TABLE OF ITS OWN: an older program would call a store with one more table damaged. The
+ * key ledger (`raise_keys`: who, key, ask) holds it under names no caller can have. An older program reads none of them: there a question on an
+ * item is a question alone, as it always was.
+ *
+ *   #offered  `<ferret>/<kind>/<thing>`        → the OPEN question about it. Written by its raiser with the question, gone when it is over.
+ *   #on       `<question>`                     → the item it stands on. Stays when the question is over: history.
+ *   #holds    `<item>/<question>/<offer key>`  → the question. The same the other way round, for a read of the item.
+ *   #rests    `<question>`                     → itself. The person wrote to the item and its ferret has not answered yet.
+ *
+ * EVERY COMMIT of the store carries {@link settleHung} for each ask it changes, in its own transaction: so a question is let go in the same write that
+ * closes its item, and stands on an item in the same write that shows it, whichever door the write came through.
+ */
+import type { Statement } from '@ferretry/kernel/worker-db';
+import type { Plan } from '../store/queries.ts';
+
+const OFFERED = '#offered';
+const ON = '#on';
+const HOLDS = '#holds';
+const RESTS = '#rests';
+
+/** What an item shows, as offer keys: only an agenda its ferret wrote itself. `item` is SQL for its id. */
+const shown = (item: string): string =>
+  `SELECT s.from_ferret || '/' || CASE WHEN t.type = 'object' THEN json_extract(t.value, '$.fromWork') END || '/' || CASE WHEN t.type = 'object' THEN json_extract(t.value, '$.task') END
+   FROM asks s JOIN ask_objects so ON so.ask_id = s.id, json_each(CASE WHEN json_valid(so.body_json) THEN so.body_json ELSE '{}' END, '$.page.tabs') t
+   WHERE s.id = ${item} AND s.kind = 'agenda' AND s.raised_by = 'agent' AND t.type = 'object' AND json_extract(CASE WHEN t.type = 'object' THEN t.value END, '$.fromWork') IS NOT NULL`;
+
+/** The questions an item holds: `h` is the ledger row. A range of the primary key ('0' follows '/'). */
+const held = (item: string): string =>
+  `h.raiser = '${HOLDS}' AND h.raise_key > ${item} || '/' AND h.raise_key < ${item} || '0'`;
+const heldKey = (item: string, question: string, offer: string): string =>
+  `${item} || '/' || printf('%012d', ${question}) || '/' || ${offer}`;
+/** The offer key inside a `#holds` key: after the item, a slash, twelve digits and a slash. */
+const offerOf = (key: string, item: string): string => `substr(${key}, length(${item}) + 15)`;
+
+/**
+ * Whether the row of `asks` stands on an item: false (never NULL) for every other, so `NOT` is safe. THE ONE RULE of every list. A question that still waits
+ * counts only while its item is there: one whose item an older program closed is seen at once, not only after the next sweep.
+ */
+export const onItemSql = (ask: string): string =>
+  `EXISTS (SELECT 1 FROM raise_keys hung CROSS JOIN asks act ON act.id = ${ask} LEFT JOIN asks host ON host.id = hung.ask_id
+    WHERE hung.raiser = '${ON}' AND hung.raise_key = CAST(${ask} AS TEXT) AND (act.state <> 'open' OR host.state IN ('open', 'answered')))`;
+export const HUNG_ROW_SQL = onItemSql('asks.id');
+
+/** How many acts wait on an item, resting ones too: what a list says beside it. */
+export const openActsSql = (item: string): string =>
+  `(SELECT count(*) FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held(item)} AND q.state = 'open')`;
+
+export const insertOffer = (ferret: string, kind: string, thing: string, question: number): Statement => ({
+  sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES ('${OFFERED}', ?, ?) ON CONFLICT (raiser, raise_key) DO UPDATE SET ask_id = excluded.ask_id`,
+  params: [`${ferret}/${kind}/${thing}`, question],
+});
+
+/** The questions of an item that changed hands may move to another item: they are read before the write, so that they are placed again in it. */
+export const planHeldOpen = (item: number): Plan => ({
+  sql: `SELECT h.ask_id AS id FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held('?1')} AND q.state = 'open' LIMIT 200`,
+  params: [item],
+});
+
+/** The item a question stands on. */
+export const planItemOf = (question: number): Plan => ({
+  sql: `SELECT ask_id AS id FROM raise_keys WHERE raiser = '${ON}' AND raise_key = CAST(?1 AS TEXT) LIMIT 1`,
+  params: [question],
+});
+
+/** The questions that are offered and wait, with their key: few, for a row goes when its question is over. */
+export const OFFERS: Plan = {
+  sql: `SELECT raise_key AS key, ask_id AS id FROM raise_keys WHERE raiser = '${OFFERED}' LIMIT 500`,
+  params: [],
+};
+
+/**
+ * Puts every question that ask `id` touches where it belongs, in this order: what it held and holds no longer is let go; when it is a question that is over,
+ * its item goes back to its ferret (only an item that asks nothing else) and its offer ends; then each offered question that stands nowhere goes onto
+ * the newest open item of its ferret that shows its thing. `freed`: the open questions `id` held before this write. `overdue`: let go of them whatever it shows.
+ */
+export function settleHung(id: number, freed: readonly number[], overdue = false): Statement[] {
+  const list = JSON.stringify(freed);
+  return [
+    {
+      sql: `DELETE FROM raise_keys WHERE raiser = '${ON}' AND raise_key IN (
+              SELECT CAST(h.ask_id AS TEXT) FROM raise_keys h JOIN asks q ON q.id = h.ask_id
+              WHERE ${held('?1')} AND q.state = 'open' AND (?2 = 1 OR NOT EXISTS (SELECT 1 FROM asks i WHERE i.id = ?1 AND i.state IN ('open', 'answered'))
+                OR ${offerOf('h.raise_key', '?1')} NOT IN (${shown('?1')})))`,
+      params: [id, overdue ? 1 : 0],
+    },
+    {
+      sql: `DELETE FROM raise_keys AS h WHERE ${held('?1')} AND NOT EXISTS (SELECT 1 FROM raise_keys o WHERE o.raiser = '${ON}' AND o.raise_key = CAST(h.ask_id AS TEXT) AND o.ask_id = ?1)`,
+      params: [id],
+    },
+    {
+      sql: `UPDATE asks SET waiting = 'ferret' WHERE id = (SELECT ask_id FROM raise_keys WHERE raiser = '${ON}' AND raise_key = CAST(?1 AS TEXT))
+              AND state = 'open' AND kind = 'agenda' AND raised_by = 'agent'
+              AND EXISTS (SELECT 1 FROM raise_keys f WHERE f.raiser = '${OFFERED}' AND f.ask_id = ?1) AND EXISTS (SELECT 1 FROM asks q WHERE q.id = ?1 AND q.state <> 'open')
+              AND EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks.id AND o.action = 'got-it' AND json_extract(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.page.type') IS NOT 'todo')
+              AND NOT EXISTS (SELECT 1 FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held('asks.id')} AND q.state = 'open')`,
+      params: [id],
+    },
+    {
+      sql: `DELETE FROM raise_keys WHERE (raiser = '${OFFERED}' OR (raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT))) AND ask_id = ?1 AND EXISTS (SELECT 1 FROM asks q WHERE q.id = ?1 AND q.state <> 'open')`,
+      params: [id],
+    },
+    {
+      sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) SELECT '${ON}', CAST(placed.question AS TEXT), placed.item FROM (
+              SELECT f.ask_id AS question, (SELECT i.id FROM asks i WHERE i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open'
+                AND i.kind = 'agenda' AND i.raised_by = 'agent' AND (?3 = 0 OR i.id <> ?1) AND f.raise_key IN (${shown('i.id')}) ORDER BY i.id DESC LIMIT 1) AS item
+              FROM raise_keys f JOIN asks q ON q.id = f.ask_id
+              WHERE f.raiser = '${OFFERED}' AND q.state = 'open' AND NOT EXISTS (SELECT 1 FROM raise_keys o WHERE o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT))
+                AND (f.ask_id = ?1 OR f.ask_id IN (SELECT value FROM json_each(?2)) OR f.raise_key IN (${shown('?1')}))) placed WHERE placed.item IS NOT NULL
+            ON CONFLICT (raiser, raise_key) DO NOTHING`,
+      params: [id, list, overdue ? 1 : 0],
+    },
+    // A question that comes onto an item wakes it, whether it sleeps or is on Later.
+    {
+      sql: `UPDATE asks SET waiting = 'owner', snoozed_until = NULL WHERE state = 'open' AND id IN (${FRESH('o.ask_id')})`,
+      params: [],
+    },
+    {
+      sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) ${FRESH(`'${HOLDS}', ${heldKey('o.ask_id', 'f.ask_id', 'f.raise_key')}, f.ask_id`)} ON CONFLICT (raiser, raise_key) DO NOTHING`,
+      params: [],
+    },
+  ];
+}
+
+/** The newest open item of the offer's ferret that shows its thing: where {@link settleHung} puts it. */
+export const planShowing = (key: string): Plan => ({
+  sql: `SELECT i.id FROM asks i WHERE i.from_ferret = substr(?1, 1, instr(?1, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND ?1 IN (${shown('i.id')}) ORDER BY i.id DESC LIMIT 1`,
+  params: [key],
+});
+
+/** The offers a write itself makes. */
+export const offersIn = (
+  statements: readonly Pick<Statement, 'sql' | 'params'>[],
+): readonly { readonly key: string; readonly id: number }[] =>
+  statements.flatMap(({ sql, params = [] }) =>
+    sql.startsWith(`INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES ('${OFFERED}'`)
+      ? [{ key: String(params[0]), id: Number(params[1]) }]
+      : [],
+  );
+
+/** The offers that were placed in this very transaction: on an item that does not hold them yet. */
+function FRESH(columns: string): string {
+  return `SELECT ${columns} FROM raise_keys f JOIN raise_keys o ON o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT)
+    WHERE f.raiser = '${OFFERED}' AND NOT EXISTS (SELECT 1 FROM raise_keys h WHERE h.raiser = '${HOLDS}' AND h.raise_key = ${heldKey('o.ask_id', 'f.ask_id', 'f.raise_key')})`;
+}
+
+/** The person answered the item itself: what still waits on it rests, until its ferret writes again or the person asks for the button. */
+export const restHung = (item: number): Statement => ({
+  sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) SELECT '${RESTS}', CAST(h.ask_id AS TEXT), h.ask_id FROM raise_keys h JOIN asks q ON q.id = h.ask_id
+        WHERE ${held('?1')} AND q.state = 'open' ON CONFLICT (raiser, raise_key) DO NOTHING`,
+  params: [item],
+});
+
+/** Its ferret wrote the item again and still shows the thing: the button is back. What it took off goes on resting, wherever it stands then. */
+export const wakeHung = (item: number): Statement => ({
+  sql: `DELETE FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key IN (SELECT CAST(h.ask_id AS TEXT) FROM raise_keys h WHERE ${held('?1')} AND ${offerOf('h.raise_key', '?1')} IN (${shown('?1')}))`,
+  params: [item],
+});
+
+/** The person asks for the button of one question now. */
+export const showButton = (question: number): Statement => ({
+  sql: `DELETE FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT)`,
+  params: [question],
+});
+
+export const planRests = (question: number): Plan => ({
+  sql: `SELECT ask_id AS id FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT) LIMIT 1`,
+  params: [question],
+});
+
+/** One act as the store holds it. */
+export interface HeldDb {
+  readonly id: number;
+  readonly state: string;
+  readonly title: string;
+  readonly version: number;
+  readonly raiser: string;
+  readonly raise_key: string | null;
+  readonly closed_at: string | null;
+  readonly answered_by: string | null;
+  readonly answer_json: string | null;
+  readonly rests: number;
+  /** The label of the option that was pressed. */
+  readonly label: string | null;
+}
+
+/** What stands on an item, the open ones first, each half in the order it was asked; one more than `limit` says that there are more. */
+export const planHeld = (item: number, limit: number): Plan => ({
+  sql: `SELECT q.id, q.state, q.title, q.version, q.raiser, q.raise_key, q.closed_at, q.answered_by, q.answer_json,
+          EXISTS (SELECT 1 FROM raise_keys r WHERE r.raiser = '${RESTS}' AND r.raise_key = CAST(q.id AS TEXT)) AS rests,
+          (SELECT json_extract(p.value, '$.label') FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.rounds[#-1].action.options') p
+            WHERE o.ask_id = q.id AND p.type = 'object' AND json_extract(CASE WHEN p.type = 'object' THEN p.value END, '$.id') = json_extract(CASE WHEN json_valid(q.answer_json) THEN q.answer_json END, '$.choice') LIMIT 1) AS label
+        FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held('?1')} ORDER BY q.state <> 'open', q.id LIMIT ?2`,
+  params: [item, limit],
+});
+
+/**
+ * The items whose questions must be looked at again: gone while an older program ran, or answered before `before` with no word of their ferret since. A question
+ * is never lost because nobody came back to it.
+ */
+export const planStray = (before: string): Plan => ({
+  sql: `SELECT DISTINCT o.ask_id AS id, i.state = 'answered' AS overdue FROM raise_keys f JOIN raise_keys o ON o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT)
+        LEFT JOIN asks i ON i.id = o.ask_id WHERE f.raiser = '${OFFERED}' AND (i.id IS NULL OR i.state NOT IN ('open', 'answered') OR (i.state = 'answered' AND i.closed_at <= ?1)) LIMIT 100`,
+  params: [before],
+});
+/** The offers whose question is over: an older program answered it. */
+export const planSpentOffers: Plan = {
+  sql: `SELECT f.ask_id AS id FROM raise_keys f JOIN asks q ON q.id = f.ask_id WHERE f.raiser = '${OFFERED}' AND q.state <> 'open' LIMIT 100`,
+  params: [],
+};

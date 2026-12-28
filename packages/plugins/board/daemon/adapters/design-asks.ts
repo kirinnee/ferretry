@@ -61,6 +61,7 @@ export class AsksDesignAsks implements DesignAsks {
         tabs,
       },
       { requestId: requestIdOf('design', key), raiseKey: key },
+      item.task.owner,
     );
   }
 

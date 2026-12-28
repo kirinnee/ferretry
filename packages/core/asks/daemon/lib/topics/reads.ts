@@ -14,11 +14,14 @@ import {
   answeredInChat,
   AskForbiddenError,
   etagOf,
+  HUNG_ACTS_READ,
   readOfRequest,
   requestMark,
   StoredRequestSchema,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
+import { actsRead } from '../hung/reads.ts';
+import { type HeldDb, planHeld, planItemOf } from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
 import {
@@ -192,12 +195,14 @@ export async function readAgenda(
       ? {}
       : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),
     ...(closedAs === undefined ? {} : { closedAs }),
+    ...snapshot.acts,
     ...(options.inChat === true
       ? {
           answeredInChat: answeredInChat({
             raisedBy: row.raised_by,
             raiser: row.raiser,
             raiseKey: row.raise_key,
+            acts: snapshot.acts.hung?.filter(act => act.state !== 'ended').length,
           }),
         }
       : {}),
@@ -340,20 +345,36 @@ async function snapshotOf(
       readonly object: ObjectDb | undefined;
       /** What the row says of the version it replaced ({@link previousOf}). */
       readonly previous: ReturnType<typeof previousOf>;
+      readonly acts: ReturnType<typeof actsRead>;
       readonly listing: readonly (readonly unknown[])[] | undefined;
     }
   | undefined
 > {
   // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
-  const [rows, objects, stamps, ...pages] = (await ctx.deps.store.together([
+  const [rows, objects, stamps, held, on, ...pages] = (await ctx.deps.store.together([
     planAskRow(id),
     planObject(id),
     planPreviousStamp(id),
+    planHeld(id, HUNG_ACTS_READ + 1),
+    planItemOf(id),
     ...(listing ? listPlans(id) : []),
-  ])) as [readonly AskDb[], readonly ObjectDb[], readonly unknown[], ...(readonly unknown[])[]];
+  ])) as [
+    readonly AskDb[],
+    readonly ObjectDb[],
+    readonly unknown[],
+    readonly HeldDb[],
+    readonly { id: number }[],
+    ...(readonly unknown[])[],
+  ];
   const row = rows[0];
   if (row === undefined) return undefined;
   const object = objects[0];
   if ((row.kind === 'topic' || row.kind === 'agenda') && object === undefined) throw noDocument(id);
-  return { row, object, previous: previousOf(idText(id), stamps), listing: listing ? pages : undefined };
+  return {
+    row,
+    object,
+    previous: previousOf(idText(id), stamps),
+    acts: actsRead(held, on),
+    listing: listing ? pages : undefined,
+  };
 }

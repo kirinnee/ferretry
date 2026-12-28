@@ -17,6 +17,7 @@ import {
   AskSearchQuerySchema,
   type AskSearchQuery,
 } from '../../contract/v2/index.ts';
+import { onItemSql } from '../lib/hung/statements.ts';
 import type { FerretReach } from '../lib/routes/visibility.ts';
 import { AskUnavailableError, type AsksStorePort } from '../lib/store/ports.ts';
 import type { Plan } from '../lib/store/queries.ts';
@@ -140,6 +141,8 @@ export function searchPlans(
       where.push(`(${own} OR EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks_fts.rowid AND o.topic_id = ?))`);
       params.push(...(at < 0 ? [id] : [id, board, board]), id);
     }
+    // An act on an item is found as its item, never beside it.
+    where.push(`NOT ${onItemSql('asks_fts.rowid')}`);
     if (query.kind !== undefined) {
       // `topic` is the topic rows; `agenda` is every ask that is NOT a topic: the items `fy agenda add` raises keep answering `agenda`
       // as they did before topics existed, and the agenda objects are added to them.

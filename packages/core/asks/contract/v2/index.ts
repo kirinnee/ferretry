@@ -115,5 +115,17 @@ export { agendaNotificationPath, requestNotificationPath } from '../snapshot/not
 
 // What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
 export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';
+export {
+  HUNG_ACTS_READ,
+  HUNG_KINDS,
+  type HungAct,
+  HungActSchema,
+  type HungKind,
+  type HungThing,
+  hungThingOf,
+  nothingPressed,
+  PRESS_FIRST,
+  WORDS_FIRST,
+} from './hung.ts';
 export { clipLines } from './clip-lines.ts';
 export { ferretSaysOf } from './ferret-says.ts';

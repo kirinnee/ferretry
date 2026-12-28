@@ -138,6 +138,12 @@ export default definePlugin({
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
+      // The button of an act that rests while its ferret reads what the person wrote on the item (`contract/v2/hung.ts`).
+      route('POST /v1/agendas/:id/show-button', {
+        ...read,
+        capability: ANSWER_RIGHT,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
       route('POST /v1/requests/:id/end', {
         ...read,
         capability: ANSWER_RIGHT,
