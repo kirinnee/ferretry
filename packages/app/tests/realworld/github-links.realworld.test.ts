@@ -347,7 +347,22 @@ describe('the text of a pull request and of an issue', () => {
         await durianDiffStyles(page);
         await settled(page, { within: 30_000 }).catch(() => undefined);
         // The file's own bar over a change: Code or Rendered.
-        await page.locator('[data-diff-bar]').first().getByText('Rendered', { exact: true }).click();
+        await page
+          .locator('[data-diff-bar]')
+          .first()
+          .getByText('Rendered', { exact: true })
+          .click({ timeout: 20_000 })
+          .catch(async (error: unknown) => {
+            await run.shot(page, `${String(width)}-${scheme}-changes-not-found`);
+            const said = await page
+              .locator('body')
+              .innerText()
+              .catch(() => '');
+            throw new Error(
+              `no Rendered bar: ${said.slice(0, 900)} | ${told.slice(0, 4).join(' // ')} | asked ${asked.filter(url => url.includes('/fs')).join(' ')}`,
+              { cause: error },
+            );
+          });
         const viewer = page.locator('[data-md-diff="own"]');
         await viewer
           .locator('.dh-doc')
