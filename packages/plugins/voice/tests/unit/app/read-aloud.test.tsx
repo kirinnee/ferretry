@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ReadAloudControl } from '../../../app/components/read-aloud.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import { createReadAloud, type ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
@@ -221,7 +222,7 @@ describe('<ReadAloudControl>', () => {
   /** Read REPLY with the layout faked (lines of 30px, the box six lines high) and answer where the box was told to scroll. */
   const scrolledTo = async (reducedMotion: boolean): Promise<unknown[]> => {
     const proto = HTMLElement.prototype as { getClientRects: () => unknown };
-    const original = proto.getClientRects;
+    const putRectsBack = rememberOwn(proto, 'getClientRects');
     const originalMatch = window.matchMedia;
     const originalStyle = window.getComputedStyle;
     const scrolls: unknown[] = [];
@@ -257,7 +258,7 @@ describe('<ReadAloudControl>', () => {
       expect(root.querySelector('[data-current]')?.textContent).toContain('Code block');
       return scrolls;
     } finally {
-      proto.getClientRects = original;
+      putRectsBack();
       window.matchMedia = originalMatch;
       window.getComputedStyle = originalStyle;
     }
