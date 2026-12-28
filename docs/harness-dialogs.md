@@ -65,7 +65,9 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
 
 The hash covers our text, not the `curl` it runs, so the text takes `curl` only from `/usr/bin`, `/bin` and NixOS's system folder,
 which only an administrator can write, and never from the ferret's `PATH` (a hook runs outside the sandbox of Auto mode). On a
-machine with no `curl` there the hooks do nothing, and the daemon says once in its log that Codex's reports are off.
+machine with no `curl` there the state reports send nothing, and the daemon says once in its log that Codex's reports
+are off. The task look allows the command and says once per session that it could not ask; prompt context stays as it
+was. See [launch-settings.md](launch-settings.md#a-claude-ferrets-own-hooks-report-its-state).
 
 ## What is recognised
 

@@ -39,7 +39,7 @@ export const codexSignalCommand = (kind: FerretSignalKind): string =>
 const report = (kind: FerretSignalKind) =>
   ({ hooks: [{ type: 'command', command: codexSignalCommand(kind) }] }) as const;
 
-/** Only native events: PermissionRequest observes the prompt and prints no approval decision. */
+/** Native state events remain observations; task asks add context or relay the daemon's refusal, never an approval. */
 export const CODEX_SIGNAL_HOOKS = {
   Stop: [report('turn-done')],
   PermissionRequest: [report('waiting-permission')],
@@ -47,7 +47,9 @@ export const CODEX_SIGNAL_HOOKS = {
   PostCompact: [report('compaction-done')],
   UserPromptSubmit: [{ hooks: [{ type: 'command', command: taskAskCommand('prompt', SYSTEM_FOLDERS.join(':')) }] }],
   // core/src/tools/hook_names.rs (0.170–0.174): exec_command and legacy shell use the canonical hook name Bash.
-  PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: taskAskCommand('hand-over', SYSTEM_FOLDERS.join(':')) }] }],
+  PreToolUse: [
+    { matcher: 'Bash', hooks: [{ type: 'command', command: taskAskCommand('hand-over', SYSTEM_FOLDERS.join(':')) }] },
+  ],
 } as const;
 
 type SignalEvent = keyof typeof CODEX_SIGNAL_HOOKS;

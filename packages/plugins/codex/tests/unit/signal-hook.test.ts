@@ -15,7 +15,12 @@ describe('Codex native Warden readings', () => {
   test('installs no SessionStart hook at all, so nothing is printed into a Codex conversation after /clear (declared gap)', () => {
     expect(Object.keys(CODEX_SIGNAL_HOOKS)).not.toContain('SessionStart');
     // State reports remain silent. The two task hooks can add context or refuse a hand-over.
-    for (const groups of [CODEX_SIGNAL_HOOKS.Stop, CODEX_SIGNAL_HOOKS.PermissionRequest, CODEX_SIGNAL_HOOKS.PreCompact, CODEX_SIGNAL_HOOKS.PostCompact])
+    for (const groups of [
+      CODEX_SIGNAL_HOOKS.Stop,
+      CODEX_SIGNAL_HOOKS.PermissionRequest,
+      CODEX_SIGNAL_HOOKS.PreCompact,
+      CODEX_SIGNAL_HOOKS.PostCompact,
+    ])
       for (const group of groups) for (const hook of group.hooks) expect(hook.command).toContain('--output /dev/null');
   });
 
@@ -83,10 +88,17 @@ describe('Codex native Warden readings', () => {
     expect(theirs.Stop).toEqual([own]);
   });
 
-  test.each(['UserPromptSubmit', 'PreToolUse'] as const)('keeps the person’s %s hook first and approves only ours', event => {
-    const result = overlay(['-c', `hooks.${event}=${tomlInline([own])}`]);
-    expect(result.hooks).toEqual({ ...CODEX_SIGNAL_HOOKS, [event]: [own, ...CODEX_SIGNAL_HOOKS[event]], state: ourTrust({ [event]: 1 }) });
-  });
+  test.each(['UserPromptSubmit', 'PreToolUse'] as const)(
+    'keeps the person’s %s hook first and approves only ours',
+    event => {
+      const result = overlay(['-c', `hooks.${event}=${tomlInline([own])}`]);
+      expect(result.hooks).toEqual({
+        ...CODEX_SIGNAL_HOOKS,
+        [event]: [own, ...CODEX_SIGNAL_HOOKS[event]],
+        state: ourTrust({ [event]: 1 }),
+      });
+    },
+  );
 
   test('combines dotted keys in every config flag spelling, with repeated keys taking the last value', () => {
     for (const flags of [

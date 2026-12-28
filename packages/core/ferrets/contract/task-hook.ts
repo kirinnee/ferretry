@@ -42,15 +42,20 @@ while IFS= read -r item; do
 done`;
 
 // Decode JSON escapes simultaneously: the placeholder is a literal control byte that cannot occur in JSON strings.
-const DECODE = String.raw`s/^"//
+const DECODE =
+  String.raw`s/^"//
 s/"$//
-s/\\\\/` + '\x01' + String.raw`/g
+s/\\\\/` +
+  '\x01' +
+  String.raw`/g
 s/\\"/"/g
 s/\\\//\//g
 s/\\n/\
 /g
 s/\\[trbf]/ /g
-s/` + '\x01' + String.raw`/\\/g`;
+s/` +
+  '\x01' +
+  String.raw`/\\/g`;
 
 /** Shell text is tokenised, never evaluated. Quoted words become opaque; here-document bodies are skipped below. */
 const SHELL_QUOTES = String.raw`:all
@@ -178,7 +183,7 @@ const INSPECT = [
   // Legacy shell argv is either a direct program or [shell, -c/-lc, text]. Keep other argv words opaque.
   '  IFS= read -r first; IFS= read -r second',
   '  case $first:$second in',
-  `    '\"sh\":\"-c\"'|'\"bash\":\"-lc\"'|'\"bash\":\"-c\"'|'\"/bin/bash\":\"-lc\"'|'\"/bin/sh\":\"-c\"'|'\"zsh\":\"-c\"'|'\"/bin/zsh\":\"-lc\"') IFS= read -r script; cat >/dev/null; printf '%s\\n' "$script" | LC_ALL=C sed ${quote(DECODE)} | LC_ALL=C sed -E ${quote(SHELL_QUOTES)} | LC_ALL=C sed -nE ${quote(SHELL_TOKENS)} ;;`,
+  `    '"sh":"-c"'|'"bash":"-lc"'|'"bash":"-c"'|'"/bin/bash":"-lc"'|'"/bin/sh":"-c"'|'"zsh":"-c"'|'"/bin/zsh":"-lc"') IFS= read -r script; cat >/dev/null; printf '%s\\n' "$script" | LC_ALL=C sed ${quote(DECODE)} | LC_ALL=C sed -E ${quote(SHELL_QUOTES)} | LC_ALL=C sed -nE ${quote(SHELL_TOKENS)} ;;`,
   `    *) { printf '%s\\n%s\\n' "$first" "$second"; cat; } | LC_ALL=C sed ${quote(DECODE + '\ns/^/V/')} ;;`,
   '  esac',
   'else',
@@ -190,34 +195,41 @@ const INSPECT = [
 const AWAY = '{"systemMessage":"Ferretry did not answer, so this went through without a look at its task."}';
 
 /** Best-effort two-second ask. A prompt is drained in a separate job, including all early exits. */
-export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: string): string => [
-  'set +x',
-  ...(systemPath === undefined ? [] : [`PATH=${quote(systemPath)}`]),
-  'exec 2>/dev/null',
-  ...(event === 'prompt'
-    ? ['( : <&0 ) && [ ! -t 0 ] && { exec 3<&0; cat <&3 3<&- >/dev/null & }']
-    : [
-        'input=; while IFS= read -r line || [ -n "$line" ]; do input="$input$line\n"; done',
-        '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
-        'case $input in *commit*|*push*|*create*) ;; *) exit 0 ;; esac',
-        `look=$(printf '%s\\n' "$input" | ${INSPECT})`,
-        '[ "$look" = yes ] || exit 0',
-      ]),
-  '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
-  'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
-  `away() { ${event === 'prompt' ? ':' : [
-    'session="${FY_SESSION_ID:-}"',
-    'case $session in',
-    "  ''|*[!A-Za-z0-9_-]*) ;;",
-    `  *) (set -C; : > "$home/${FERRET_SESSIONS_FOLDER}/$session/task-hook-away") || exit 0 ;;`,
-    'esac',
-    `printf '%s\\n' ${quote(AWAY)}`,
-  ].join('\n')}; exit 0; }`,
-  '[ -n "$token" ] && [ -n "$home" ] || exit 0',
-  'command -v curl >/dev/null 2>&1 || away',
-  'case "$token" in *[!A-Za-z0-9_-]*) away ;; esac',
-  `answer=$({ printf 'header = "Authorization: Bearer %s"\\n' "$token" | curl --disable --config - --unix-socket "$home/run/fyd.sock" --url http://localhost/v1/ferrets/hook-ask --request POST --header 'Content-Type: application/json' --data '{"event":"${event}"}' --connect-timeout 1 --max-time 2 --silent --write-out '\\n%{http_code}'; }) || away`,
-  "case $answer in *'\n200') answer=${answer%'\n200'} ;; *) away ;; esac",
-  'printf \'%s\\n\' "$answer"',
-  'exit 0',
-].join('\n');
+export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: string): string =>
+  [
+    'set +x',
+    ...(systemPath === undefined ? [] : [`PATH=${quote(systemPath)}`]),
+    'exec 2>/dev/null',
+    ...(event === 'prompt'
+      ? [
+          '( : <&0 ) && [ ! -t 0 ] && { exec 3<&0; { if command -v cat >/dev/null 2>&1; then cat; else while IFS= read -r line || [ -n "$line" ]; do :; done; fi; } <&3 3<&- >/dev/null & }',
+        ]
+      : [
+          'input=; while IFS= read -r line || [ -n "$line" ]; do input="$input$line\n"; done',
+          '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
+          'case $input in *commit*|*push*|*create*) ;; *) exit 0 ;; esac',
+          `look=$(printf '%s\\n' "$input" | ${INSPECT})`,
+          '[ "$look" = yes ] || exit 0',
+        ]),
+    '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
+    'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
+    `away() { ${
+      event === 'prompt'
+        ? ':'
+        : [
+            'session="${FY_SESSION_ID:-}"',
+            'case $session in',
+            "  ''|*[!A-Za-z0-9_-]*) ;;",
+            `  *) (set -C; : > "$home/${FERRET_SESSIONS_FOLDER}/$session/task-hook-away") || exit 0 ;;`,
+            'esac',
+            `printf '%s\\n' ${quote(AWAY)}`,
+          ].join('\n')
+    }; exit 0; }`,
+    '[ -n "$token" ] && [ -n "$home" ] || exit 0',
+    'command -v curl >/dev/null 2>&1 || away',
+    'case "$token" in *[!A-Za-z0-9_-]*) away ;; esac',
+    `answer=$({ printf 'header = "Authorization: Bearer %s"\\n' "$token" | curl --disable --config - --unix-socket "$home/run/fyd.sock" --url http://localhost/v1/ferrets/hook-ask --request POST --header 'Content-Type: application/json' --data '{"event":"${event}"}' --connect-timeout 1 --max-time 2 --silent --write-out '\\n%{http_code}'; }) || away`,
+    "case $answer in *'\n200') answer=${answer%'\n200'} ;; *) away ;; esac",
+    'printf \'%s\\n\' "$answer"',
+    'exit 0',
+  ].join('\n');

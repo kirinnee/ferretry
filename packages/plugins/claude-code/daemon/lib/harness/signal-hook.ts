@@ -13,6 +13,8 @@
  * - `SessionStart` (every source) and `UserPromptSubmit` -> `conversation-seen` with the conversation id Claude hands every
  *   hook (`session_id`), so Ferretry can read the conversation the ferret is REALLY in when Claude goes on in another one by
  *   itself (its "Copy and continue" screen, `/clear`). See `claudeConversationCommand`.
+ * - `UserPromptSubmit` also asks for task context; `PreToolUse` on `Bash` asks before a recognised hand-over. Their
+ *   shared command lives in the Ferrets contract (`taskAskCommand`); only an event word leaves the hook.
  *
  * The hooks live in the same per-launch `--settings` overlay as the compaction ones (`./fixed-layer.ts`), so they exist
  * only in a ferret's own launch and never in the owner's `~/.claude` or in a repo's settings.
@@ -31,7 +33,12 @@
  * from the credential and WHEN from its own clock, and refuses a body that says anything more.
  */
 
-import { OWN_KILL_ENV, OWN_KILL_LOOK_ENV, taskAskCommand, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import {
+  OWN_KILL_ENV,
+  OWN_KILL_LOOK_ENV,
+  taskAskCommand,
+  type FerretSignalKind,
+} from '@ferretry/core-ferrets/contract';
 import { turnDoneCommand } from './turn-done-hook.ts';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
@@ -340,7 +347,7 @@ export const CLAUDE_SIGNAL_HOOKS = {
 
 /**
  * The one hook that does nothing (see {@link claudeCallRecordCommand}), on the Bash tool only. Only in a launch that can be asked at all
- * (not bypass mode): a bypass ferret is never asked, so it gets no process spawned for every call.
+ * (not bypass mode). The independent task look remains in every launch.
  */
 const CLAUDE_CALL_RECORD_HOOKS = {
   [CLAUDE_CALL_RECORD_EVENT]: [
@@ -360,7 +367,10 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  */
 export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
   const added: Hooks = askable
-    ? { ...CLAUDE_SIGNAL_HOOKS, PreToolUse: [...CLAUDE_CALL_RECORD_HOOKS.PreToolUse, ...CLAUDE_SIGNAL_HOOKS.PreToolUse] }
+    ? {
+        ...CLAUDE_SIGNAL_HOOKS,
+        PreToolUse: [...CLAUDE_CALL_RECORD_HOOKS.PreToolUse, ...CLAUDE_SIGNAL_HOOKS.PreToolUse],
+      }
     : CLAUDE_SIGNAL_HOOKS;
   const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
   return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));

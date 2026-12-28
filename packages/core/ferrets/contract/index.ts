@@ -73,7 +73,7 @@ export * from './assigned-task.ts';
  * the app's chat parses the same shapes.
  */
 export { type FerretContext, FerretContextSchema, type FerretView, FerretViewSchema } from './view/ferret-view.ts';
-export { type OutdatedReason } from './view/ferret-view.ts';
+export type { OutdatedReason } from './view/ferret-view.ts';
 export {
   compactionFreed,
   type FerretCompactionDone,
