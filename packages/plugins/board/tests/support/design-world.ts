@@ -141,7 +141,7 @@ export const designWorld = (tasks: readonly Task[], options: Parameters<typeof w
   const told: DesignTold[] = [];
   const warned: string[] = [];
   /** What a test makes go wrong, once or for good. */
-  const fail: { move?: Error; told?: Error; raise?: Error; busy?: true } = {};
+  const fail: { move?: Error; told?: Error; raise?: Error; close?: Error; busy?: true } = {};
   const open = (version: number): boolean =>
     items.some(item => item.version === version) && !closed.some(each => each.version === version);
   let minted = 0;
@@ -167,6 +167,7 @@ export const designWorld = (tasks: readonly Task[], options: Parameters<typeof w
       },
       open: async (_task, version) => (open(version) ? `A${String(version)}` : undefined),
       close: async (_task, version, reason) => {
+        if (fail.close !== undefined) throw fail.close;
         if (open(version)) closed.push({ version, reason });
       },
       takeBack: async (_task, version) => {

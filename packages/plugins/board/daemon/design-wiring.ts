@@ -82,7 +82,7 @@ export const designLine = (told: DesignTold): string => {
       return `The owner approved ${design}, but ${ref} could not go on by itself: ${sentence(told.holds)} Settle that, then go on.`;
     if (told.task.work.kind === 'find-out')
       return `The owner approved ${design}: it is the result, and the task is done.`;
-    return `The owner approved ${design}: now write the spec from it (fy task spec ${id} --file <file>), and name the pages it stands on, like &${id}/<page>.`;
+    return `The owner approved ${design}: now write the spec from it (fy task spec ${id} --file <file>). ${namePages(id)}`;
   }
   const words = (told.words ?? '').trim();
   return words === ''
