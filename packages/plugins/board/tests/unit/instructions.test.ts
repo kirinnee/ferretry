@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
+import { TINY_FILES, TINY_FILES_LINES, TINY_LINES } from '../../daemon/lib/work/outgrown.ts';
 import { BOARD_COMPACTION, boardCompactionParts } from '../../daemon/lib/compaction.ts';
 import manifest from '../../manifest.ts';
 
@@ -69,6 +70,10 @@ describe('the Board instruction', () => {
 
   test('tiny is what the ferret says is tiny: no yes and no plan; the four kinds keep their spec and their yes', () => {
     expect(BOARD_RULE).toContain('do it, check it, tell the result. No yes, no plan.');
+    // A real ferret called a wish tiny, and five minutes later it was rebuilding the server.
+    expect(BOARD_RULE).toContain(
+      `It turns out larger (tests aside: over ${TINY_FILES} file and ${TINY_FILES_LINES} lines, or over ${TINY_LINES} lines; or another way than you meant): triage it again before you go on.`,
+    );
     expect(BOARD_RULE).toContain(
       "Never tiny: sign-in, money, deleting, going live. These always get a spec and the owner's yes, also when the idea is yours",
     );
