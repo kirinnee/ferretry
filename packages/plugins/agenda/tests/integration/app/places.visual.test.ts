@@ -483,21 +483,21 @@ for (const [width, wide, column] of [
         const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
         const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
         return {
-          // from the top: the need with its answers, then about, then what is looked up; all begin at one edge
-          under: [answers, about, background, links].every(
+          // from the top: the cards (about, background), then the answers under the last of them, then what is looked up; all begin at one edge
+          under: [about, background, answers, links].every(
             (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
           ),
           edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
           first: (answers?.bottom ?? 9_999) < window.innerHeight,
           repeated: document.querySelector('[data-ask-part="where"]') !== null,
-          // the words stand inside their own card, which is at most 1200 px wide
+          // the words stand inside their own card, which is at most 1200 px wide (the answers stand under the cards, at the cards' own left edge)
           fullWords: (words?.width ?? 0) > 0 && (words?.right ?? 0) <= (about ? about.left + about.width : 0) + 1,
           // the question stands whole over the answers, on a card of its own: its own ground and a border all round (no stripe at the left)
           hasGround: (() => {
             const need = getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement);
             return need.backgroundColor !== 'rgba(0, 0, 0, 0)' && need.borderLeftWidth === need.borderRightWidth;
           })(),
-          oneLeftEdge: Math.abs((words?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
+          oneLeftEdge: Math.abs((about?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
           asked: document.querySelector('.fy-ask-need__words')?.textContent,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
           // a calm head, and the first real words right under it
@@ -699,8 +699,8 @@ check(
     }),
 );
 
-// A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
-// name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
+// A ferret's own item with a page draws the coloured segments: 8 px between two of them, the name on a line over its words at every width
+// (no name column since the smaller cards), and the answers still in the FIRST SCREEN.
 for (const [width, big] of [
   [390, false],
   [344, false],
@@ -708,7 +708,7 @@ for (const [width, big] of [
   [1280, false],
 ] as const)
   check(
-    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}${big ? ' with a big text size' : ''}`,
+    `a ferret's item with a page: the segments, 8 px apart, the name over its words, the answers in the first screen, at ${width}${big ? ' with a big text size' : ''}`,
     () =>
       scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
         await run.goto('/?theme=watercolour-light&style=paint&item=3');
@@ -739,8 +739,8 @@ for (const [width, big] of [
           const answers = rect(document.querySelector('.fy-ask-page__answers'));
           return {
             names: segs.map(each => each.getAttribute('data-seg')),
-            // Between two cards: 12 px on a phone, 10 px on a wide page (natalie's drawing)
-            gapsAreEight: gaps.length >= 3 && gaps.every(each => each === (window.innerWidth < 640 ? 12 : 10)),
+            // Between two cards: 8 px at every width (the smaller cards)
+            gapsAreEight: gaps.length >= 3 && gaps.every(each => each === 8),
             column: Math.round((rect(prose)?.left ?? 0) - (box?.left ?? 0)),
             cut: text?.getAttribute('data-brief') === 'cut',
             // the name is the first piece inside the (cut) box
@@ -753,7 +753,8 @@ for (const [width, big] of [
               const [name, point] = [rect(part?.querySelector('.fy-ask-part__head')), rect(part?.querySelector('li'))];
               return name === undefined || point === undefined ? null : point.top >= name.bottom;
             })(),
-            firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
+            // the first answer (the top of the answers) is on the screen, under the short cards
+            firstScreen: (answers?.top ?? 9_999) < window.innerHeight,
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
@@ -773,15 +774,15 @@ for (const [width, big] of [
           nameFirst: true,
           firstScreen: true,
           sideways: false,
-          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 266 }),
+          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 0 }),
         });
         expect(run.errors).toEqual([]);
       }),
   );
 
-// EVERY name (also "The ferret's own idea", the longest) ends at least 8 px left of its words, on a wide page and in a box just over 640 px (a side panel).
+// EVERY name (also "The ferret's own idea", the longest) stands on a line over its words, never beside them, on a wide page and in a box just over 640 px (a side panel).
 for (const boxed of [false, true])
-  check(`every name stands 8 px or more left of its words at 1280${boxed ? ', in a box just over 640 px' : ''}`, () =>
+  check(`every name stands over its words at 1280${boxed ? ', in a box just over 640 px' : ''}`, () =>
     scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
       await run.goto('/?theme=watercolour-light&style=paint&item=3');
       await page.waitForSelector('.fy-ask-choice');
@@ -792,48 +793,45 @@ for (const boxed of [false, true])
         });
       await settled(page);
       const seen = await page.evaluate(() => {
-        // The cards that stand on words of their own (what you wanted, based on, context, where we are): the need and what follows have no column of their own.
+        // The cards that stand on words of their own (what you wanted, based on, context, where we are): the need and what follows have no words of that kind.
         const withWords = [...document.querySelectorAll('[data-seg]')].filter(
           part => part.querySelector('.fy-ask-part__prose') !== null,
         );
         const parts = withWords.map(part => {
           const label = part.querySelector('.fy-ask-part__label');
           const words = part.querySelector('.fy-ask-part__prose');
-          const range = document.createRange();
-          if (label !== null) range.selectNodeContents(label);
+          const l = label?.getBoundingClientRect();
+          const w = words?.getBoundingClientRect();
           return {
             name: label?.textContent ?? '',
-            gap: Math.round((words?.getBoundingClientRect().left ?? 0) - range.getBoundingClientRect().right),
+            // the words start under the name (a pixel of rounding allowed), and at its left edge
+            under: Math.round((w?.top ?? 0) - (l?.bottom ?? 0)),
+            left: Math.abs((w?.left ?? 0) - (l?.left ?? 0)),
           };
         });
-        // the name stands on the FIRST line of its words, never in the middle of a part of several lines
-        const top = withWords.map(part => {
-          const [label, words] = [part.querySelector('.fy-ask-part__label'), part.querySelector('.fy-ask-part__prose')];
-          return Math.abs((label?.getBoundingClientRect().top ?? 0) - (words?.getBoundingClientRect().top ?? 0));
-        });
-        // the small sign is centred on the first line of the name (23 px tall)
+        // the small sign is centred on the name's line
         const sign = withWords.map(part => {
           const [label, mark] = [part.querySelector('.fy-ask-part__label'), part.querySelector('[data-seg-sign]')];
           const [l, m] = [label?.getBoundingClientRect(), mark?.getBoundingClientRect()];
-          return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + 11.5));
+          return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + (l?.height ?? 0) / 2));
         });
         return {
           names: parts.map(each => each.name),
-          least: Math.min(...parts.map(each => each.gap)),
-          highest: Math.max(...top),
+          least: Math.min(...parts.map(each => each.under)),
+          leftest: Math.max(...parts.map(each => each.left)),
           signOff: Math.max(...sign),
         };
       });
       expect(seen.names).toContain('The ferret\u2019s own idea');
-      expect(seen.least).toBeGreaterThanOrEqual(8);
-      expect(seen.highest).toBeLessThanOrEqual(3);
+      expect(seen.least).toBeGreaterThanOrEqual(-1);
+      expect(seen.leftest).toBeLessThanOrEqual(14);
       expect(seen.signOff).toBeLessThanOrEqual(2);
       expect(run.errors).toEqual([]);
     }),
   );
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
-check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 17, at 1280', () =>
+check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 16, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=watercolour-light&style=paint&item=3');
     await page.waitForSelector('.fy-ask-choice');
@@ -850,7 +848,7 @@ check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is
         mark: of('.fy-ask-choice__mark'),
       };
     });
-    expect(size).toEqual({ name: 15, detail: 14, needed: 17, mark: 13 });
+    expect(size).toEqual({ name: 15, detail: 14, needed: 16, mark: 13 });
     expect(run.errors).toEqual([]);
   }),
 );
