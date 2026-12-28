@@ -1,7 +1,7 @@
 import type { RepoWorktreeListResponse } from '@ferretry/core-ferrets/contract';
 
 /** What the daemon says when a ferret changed: who, and the state it is in now. */
-export interface FerretChange {
+interface FerretChange {
   readonly ferret: string;
   readonly state?: string;
 }
