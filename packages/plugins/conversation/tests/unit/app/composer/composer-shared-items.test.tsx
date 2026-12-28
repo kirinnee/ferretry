@@ -216,6 +216,25 @@ describe('useSharedComposerItems', () => {
     expect(both.items().attachmentNames).toEqual(['picture-2-gate.png']);
   });
 
+  test('the same file added again some seconds later, once the first is up and in the draft, is dropped as well', async () => {
+    const told: string[] = [];
+    const first = entry('v1', 'ready', view('clip', 'file-1-clip.mp4', 'video/mp4'));
+    const m = mountWithAlready(told, { entries: [], items: [] });
+    m.world.setEntries?.([first]);
+    await settle();
+    await settle();
+    // The second copy goes up for a while (not ready), then is ready with the same content.
+    const again = entry('v2', 'uploading');
+    m.world.setEntries?.([first, again]);
+    await settle();
+    m.world.setEntries?.([first, entry('v2', 'ready', view('clip', 'file-2-clip.mp4', 'video/mp4'))]);
+    await settle();
+    await settle();
+    expect(m.removedLocally).toEqual(['v2']);
+    expect(told).toEqual(['file-1-clip.mp4']);
+    expect(m.items().entries.length).toBe(1);
+  });
+
   test('a file this device already held when the chat is opened is its own, never "added again", even though the draft shows it', async () => {
     const told: string[] = [];
     const { removedLocally } = mountWithAlready(told, {
