@@ -100,6 +100,7 @@ import { readCourse } from './lib/work/course.ts';
 import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
+import { waitingOn } from './lib/work/dependencies.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { AnswerService } from './lib/work/answer-service.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
@@ -747,6 +748,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       warn: diagnostics.warn,
     },
     ...{ unreviewed, outgrown },
+    moves: {
+      waiting: async task => await waitingOn(task, workPorts),
+      begin: async (id, ferret, still) => await service.beginWork(id, ferret, still),
+      write: async (id, next) => await service.byItself(id, next),
+    },
     standing: async task => await reviewStandingOf(task, reviews),
     resultTold: async id => {
       if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);

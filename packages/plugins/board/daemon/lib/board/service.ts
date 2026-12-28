@@ -46,6 +46,7 @@ import {
   newTask,
   requireLocalTask,
   requireStanding,
+  withEvent,
 } from './task-actions.ts';
 import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
 import { doneWithWords } from '../work/answer-rules.ts';
@@ -654,6 +655,35 @@ export class BoardService {
       await this.settlePending(follow);
       return assigned;
     });
+  }
+
+  /**
+   * The ferret that owns the task was seen working on it (`work/work-begins.ts`): it is on it from now. `still` is asked of the task this write holds, so a hand
+   * that was faster wins and nothing is written.
+   */
+  async beginWork(id: TaskId, ferret: string, still: (task: Task) => boolean): Promise<void> {
+    await this.byItself(id, current => {
+      if (!still(current)) return null;
+      const context = { now: this.ports.clock.now(), actor: { kind: 'daemon' } as const };
+      const assigned = withEvent(current, { type: 'assigned', from: current.assignee, to: ferret }, context);
+      return { ...assigned, assignee: ferret };
+    });
+  }
+
+  /** One act of the Board itself on one task: `next` gets the task this write holds; `null` writes nothing. */
+  async byItself(id: TaskId, next: (task: Task) => Task | null): Promise<void> {
+    const written = await this.write<Task | null>(
+      id,
+      async current => {
+        const stepped = current === undefined ? null : next(current);
+        if (stepped === null) return { task: null, result: null };
+        const task = requireValidTask(stepped);
+        return { task, result: task };
+      },
+      undefined,
+      { archived: 'maintain' },
+    );
+    if (written !== null) await this.afterWrite({ kind: 'daemon' }, written, [written.projectId]);
   }
 
   private async focusOn(task: Task, session: string): Promise<Task> {

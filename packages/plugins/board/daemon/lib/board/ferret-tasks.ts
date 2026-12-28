@@ -639,7 +639,7 @@ export class FerretTasks {
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
-        `${formatTaskRef(task)} is still in Triage, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
+        `${formatTaskRef(task)} ${task.work.stage === 'spec' ? 'has no plan yet' : 'is still in Triage'}, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
         `still-new-${task.id}-${held.kind}`,
         // The ferret that said done has ended its launch by that very done: this notice is what wakes it to triage the task, so it
         // starts an ended ferret again (never one the owner or the Warden stopped: then it is a note on the task).

@@ -10,7 +10,12 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
-import { asksMergedGreen, githubMoved, mayBeBuiltByMerge } from '../../../daemon/lib/work/github-moves.ts';
+import {
+  asksMergedGreen,
+  githubMoved,
+  mayBeBuiltByMerge,
+  namesNoCheck,
+} from '../../../daemon/lib/work/github-moves.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
@@ -486,10 +491,75 @@ describe('githubMoved: a spec that does not ask for the build', () => {
       makeTask({}, [pr({ checks: 'pending' })], SPEC.replace('merged green', 'run the suite')),
     );
 
-    // Assert
-    should(said).deepEqual({ task: null, nudges: [], declinedBuild: true });
+    // Assert: the ferret is told once why it stays, and how it ends; the task's own history remembers it
+    should(said.task?.work.stage).equal('work');
+    should(said.task?.history.at(-1)).match({
+      type: 'note',
+      actor: { kind: 'daemon' },
+      text: 'Merged with green checks. Its plan names a check of its own, so it stays in Doing (plan 1).',
+    });
+    should(said.nudges.map(each => each.reason)).deepEqual(['merged-at-work']);
+    should(said.nudges[0]?.message).containEql('fy task stage F1 built');
+    should(await moved(said.task as Task)).deepEqual({ task: null, nudges: [], declinedBuild: true });
     should(asked.declinedBuild).equal(undefined);
     should(notYet.declinedBuild).equal(undefined);
+  });
+});
+
+describe('githubMoved: a merge that is not the end', () => {
+  const OWN = SPEC.replace('merged green', 'run the suite');
+  const SMALL = '## Goal\n\nShip it.\n\n## Done when\n\n- G1: it is there';
+  const into = (branch: string, intoDefault?: boolean) =>
+    pr({ baseRefName: branch, ...(intoDefault === undefined ? {} : { intoDefault }) });
+
+  it('should tell once for each version of the plan, whatever merges after it', async () => {
+    const told = (await moved(makeTask({}, [pr()], OWN))).task as Task;
+    const more: Task = {
+      ...told,
+      links: { ...told.links, prs: [...told.links.prs, pr({ number: 2, url: 'https://github.com/o/r/pull/2' })] },
+    };
+    should((await moved(more)).nudges).deepEqual([]);
+    const second = { ...told, work: { ...told.work, spec: workSpecOf({ version: 2, markdown: OWN }) } } as Task;
+    const linked = { ...second, links: { ...second.links, prs: [pr({ specVersion: 2 })] } };
+    should((await moved(linked)).nudges.length).equal(1);
+  });
+
+  it('should tell nothing where rounds end the task', async () => {
+    const task = makeTask({}, [pr()], OWN);
+    const quiet = await githubMoved(
+      task,
+      { task: null, nudges: [] },
+      context,
+      async () => [],
+      undefined,
+      async () => true,
+    );
+    should(quiet).deepEqual({ task: null, nudges: [], declinedBuild: true });
+  });
+
+  it('should build a plan that names no check from a green merge into the branch it is for, and only then', async () => {
+    const stage = async (link: PrLink, spec = SMALL) => (await moved(makeTask({}, [link], spec))).task?.work.stage;
+    should(await stage(into('main', true))).equal('built');
+    should(await stage(into('main', false))).equal('work');
+    // Never named by GitHub: nobody can say it is in.
+    should(await stage(pr())).equal('work');
+    should(await stage(into('main'))).equal('work');
+    const next = `${SMALL}\n\n## Repos\n\n- o/r into next`;
+    should(await stage(into('next', false), next)).equal('built');
+    should(await stage(into('main', true), next)).equal('work');
+    should(namesNoCheck(undefined)).equal(false);
+    should(namesNoCheck(`${SMALL}\n\n**Built-check**: the suite`)).equal(false);
+  });
+
+  it('should not build from a merge into another pull request’s branch, also where the plan asks for the merge', async () => {
+    const both = [
+      into('main', true),
+      pr({ number: 2, url: 'https://github.com/o/r/pull/2', baseRefName: 'feat/x', intoDefault: false }),
+    ];
+    const said = await moved(makeTask({}, both));
+    should(said.task?.work.stage).equal('work');
+    should(said.nudges[0]?.message).containEql('It went into feat/x, and that is not the branch this task is for');
+    should((await moved(makeTask({}, [into('main', true)]))).task?.work.stage).equal('built');
   });
 });
 

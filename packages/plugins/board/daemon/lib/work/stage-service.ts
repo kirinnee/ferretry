@@ -78,6 +78,7 @@ import {
 import {
   chainOf,
   discoveryPromotion,
+  planPromotion,
   holdSentence,
   type PartOf,
   partOf,
@@ -387,6 +388,12 @@ export class WorkService {
               ? holder
               : undefined;
           if (promotion !== null) await this.ports.designGo?.(held, 'work', false);
+          // It needs a plan: from this write on it stands at its spec. Where a design has to be agreed first it stays, and its ferret is told by the move.
+          const toPlan =
+            promotion === null && waitsAbove === undefined
+              ? await this.toItsPlan(held, decided.value, now, waiting)
+              : null;
+          const begun = promotion ?? toPlan;
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
@@ -399,7 +406,12 @@ export class WorkService {
                     type: 'staged',
                     from: read.work.stage,
                     to: 'triage',
-                    reason: back === undefined ? 'it had no triage: it gets one now' : GREW_REASON,
+                    reason:
+                      back !== undefined
+                        ? GREW_REASON
+                        : read.work.triage === undefined
+                          ? 'it had no triage: it gets one now'
+                          : 'triaged again before its plan was written',
                     lane,
                   },
                   { now, actor },
@@ -442,16 +454,10 @@ export class WorkService {
             );
           // The parent waits for what its route made: a mitigation or a scoping find-out is finished work or the parent is not.
           for (const made of born) written = this.waitingOn(written, made.id, now, actor);
-          if (promotion !== null)
+          if (begun !== null)
             written = withEvent(
-              { ...written, work: promotion.work, laneId: promotion.lane },
-              {
-                type: 'staged',
-                from: promotion.from,
-                to: promotion.to,
-                reason: promotion.reason,
-                lane: promotion.lane,
-              },
+              { ...written, work: begun.work, laneId: begun.lane },
+              { type: 'staged', from: begun.from, to: begun.to, reason: begun.reason, lane: begun.lane },
               { now, actor },
             );
 
@@ -478,6 +484,19 @@ export class WorkService {
     // Whatever the size, the tasks a helper holds under it were waiting for this triage: they are its parts, and start now.
     await this.startHeldUnder(done.task);
     return done.response;
+  }
+
+  /** The move to its spec that a triage makes by itself ({@link planPromotion}), unless a design has to be agreed before. */
+  private async toItsPlan(held: Task, decided: TriagedWork, now: string, waiting: readonly Waiting[]) {
+    const change = planPromotion(held, decided, now, waiting, await this.holdsOn(held));
+    if (change === null) return null;
+    try {
+      await this.ports.designGo?.(held, 'spec', false);
+      return change;
+    } catch {
+      // Not agreed, or the designs cannot be read: the triage stands, and the task waits where it is.
+      return null;
+    }
   }
 
   /** What the owner wrote since the task of a first message was made. It is part of the ask, so words that cannot be read refuse the triage. */
