@@ -1,33 +1,17 @@
 /**
- * THE FIRST TAB OF AN ITEM IS SHORT, over the real store and its real routes, with the item's page drawn from what those routes answered. A
- * ferret's own item over 90 words is sent back; an item from before the rule keeps every word and is answered as ever; and what a person ALLOWS
- * has what it rests on at its button, never in the tab "More". Made-up words only.
+ * THE FIRST TAB OF AN ITEM IS SHORT, over the real store and its real routes. A ferret's own item over 90 words is sent back; an item from
+ * before the rule keeps every word and is answered as ever; and what the routes answer is what the contract says, which the page's own rows
+ * (`plugins/agenda/tests/unit/app/features/short-first-tab.test.tsx`) are drawn from. Made-up words only.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
-import { topicRoutes } from '../../../../../core/asks/daemon/lib/routes/topic-routes.ts';
-import {
-  CHOICE,
-  bodyOf,
-  minutes,
-  type RequestsRig,
-  requestsRig,
-} from '../../../../../core/asks/tests/unit/daemon/requests/support.ts';
-import { agentIn, human, routeDispatcher } from '../../../../../core/asks/tests/unit/daemon/routes/support.ts';
-import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
-import { mountShell, tableOf } from '../../support/app/agenda-mount.tsx';
-import { askWorld, full } from '../../support/app/ask-world.ts';
-import { parkLongWaits } from '../../support/app/park-long-waits.ts';
-
-ensureDom();
-parkLongWaits();
+import { AgendaBodySchema, AgendaRoundSchema, ItemPageSchema } from '../../../contract/v2/index.ts';
+import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
+import { CHOICE, bodyOf, minutes, type RequestsRig, requestsRig } from '../../unit/daemon/requests/support.ts';
+import { agentIn, human, routeDispatcher } from '../../unit/daemon/routes/support.ts';
 
 let rig: RequestsRig | undefined;
-let mounted: Mounted | undefined;
 afterEach(async () => {
-  await mounted?.unmount();
   await rig?.dispose();
-  mounted = undefined;
   rig = undefined;
 });
 
@@ -51,7 +35,12 @@ const itemOf = (words: number, over: Record<string, unknown> = {}) => {
   };
 };
 
-type Read = { readonly id: string; readonly etag: string; readonly agenda: unknown; readonly page?: object };
+type Read = {
+  readonly id: string;
+  readonly etag: string;
+  readonly agenda: { readonly rounds: readonly unknown[] };
+  readonly page?: object;
+};
 
 const world = async () => {
   const made = await requestsRig({ topicsLive: () => false });
@@ -84,25 +73,6 @@ const world = async () => {
       return (await made.rig.store().rows<{ n: number }>({ sql, params: [] }))[0]?.n ?? -1;
     },
   };
-};
-
-/** The page of the item, drawn from what the daemon answered. */
-const draw = async (read: Read, over: Parameters<typeof full>[1] = {}): Promise<HTMLElement> => {
-  const machine = askWorld();
-  const n = Number(read.id.slice(1));
-  machine.daemon.asks[read.id] = full(n, { type: 'agenda', title: 'The map of the garden', ...over });
-  machine.daemon.agendas[read.id] = read;
-  mounted = await mountShell(<AskPage ask={read.id} onBack={() => undefined} runtime={tableOf(machine).runtime} />);
-  return mounted.container as HTMLElement;
-};
-/** Whether `words` stand on the page above the answers, and in no tab that is not open. */
-const readBeforeTheButton = (root: HTMLElement, words: string): boolean => {
-  const holder = [...root.querySelectorAll<HTMLElement>('[data-ask-part]')].find(each =>
-    each.textContent?.includes(words),
-  );
-  const answers = root.querySelector('.fy-ask-page__answers');
-  if (holder === undefined || answers === null || holder.closest('[hidden]') !== null) return false;
-  return Boolean(answers.compareDocumentPosition(holder) & Node.DOCUMENT_POSITION_PRECEDING);
 };
 
 test('91 words of a ferret are sent back, new and anew, with the words of each part, and nothing is stored; 90 go', async () => {
@@ -138,7 +108,7 @@ test('91 words of a ferret are sent back, new and anew, with the words of each p
   expect([theirs.status, theirs.status === 200 ? '' : theirs.body]).toEqual([200, '']);
 });
 
-test('an item from before the rule keeps every word: read, drawn on the first tab and answered as ever', async () => {
+test('an item from before the rule keeps every word: read, refused when written anew, and answered as ever', async () => {
   const w = await world();
   const context = `${CONTEXT} ${'The beds by the wall get no water after noon. '.repeat(7).trim()}`;
   const old = itemOf(150, { context });
@@ -149,12 +119,6 @@ test('an item from before the rule keeps every word: read, drawn on the first ta
       expect({ name, whole: words.includes(old[name]) }).toEqual({ name, whole: true });
   }
   const read = await w.read(id);
-  const root = await draw(read);
-  const first = root.querySelector('[data-item-pane="item:overview"]') as HTMLElement;
-  expect(first.hidden).toBe(false);
-  for (const name of ['context', 'about', 'where', 'need'] as const)
-    expect({ name, drawn: first.textContent?.includes(old[name]) }).toEqual({ name, drawn: true });
-
   // Written anew by its ferret it has to be short, and until then the old words stand.
   const anew = await w.ask('PUT', `/v1/agendas/${id}`, ferret, { etag: read.etag, item: { ...old, why: 'Shorter.' } });
   expect([anew.status, anew.body.includes('the first tab has 150 words')]).toEqual([400, true]);
@@ -168,14 +132,14 @@ test('an item from before the rule keeps every word: read, drawn on the first ta
   expect([said.status, said.status === 200 ? '' : said.body]).toEqual([200, '']);
 });
 
-test('what a press ALLOWS is read at its button; of a plain question "Based on" stands in the tab "More"', async () => {
+test('what the routes answer, of an item and of a Request, is what the contract says', async () => {
   const w = await world();
+  const stored = AgendaBodySchema.extend({ rounds: AgendaRoundSchema.array() });
   const made = await w.ask('POST', '/v1/agendas', ferret, { item: itemOf(80) });
   const plain = await w.read((bodyOf(made) as { id: string }).id);
-  const page = await draw(plain);
-  expect(page.querySelector('[data-item-pane="item:more"]')?.textContent).toContain(BASIS);
-  expect(readBeforeTheButton(page, BASIS)).toBe(false);
-  await mounted?.unmount();
+  expect(stored.parse(plain.agenda)).toEqual(plain.agenda as never);
+  expect(ItemPageSchema.parse(plain.page)).toEqual(plain.page as never);
+  expect(plain.page).toMatchObject({ need: NEED, basis: BASIS, around: CONTEXT });
 
   const premise = 'The ferret wants to open the garden shed for one hour.';
   const raised = await w.raiseRequest.raise(
@@ -190,14 +154,7 @@ test('what a press ALLOWS is read at its button; of a plain question "Based on" 
     { requestId: 'may-it' as never },
   );
   const asked = await w.read((raised as { id: string }).id);
-  const over = { title: 'May it open the shed?', raisedBy: 'daemon', raiser: 'logins' } as const;
-  const alone = await draw(asked, over);
-  expect(readBeforeTheButton(alone, premise)).toBe(true);
-  expect(alone.querySelector('[data-item-pane="item:more"]')).toBeNull();
-  await mounted?.unmount();
-
-  // The same question with a "Based on" of its own.
-  const rests = await draw({ ...asked, page: { ...plain.page, need: 'May it?' } }, over);
-  expect(readBeforeTheButton(rests, BASIS)).toBe(true);
-  expect(rests.querySelector('[data-item-pane="item:more"]')).toBeNull();
+  expect(stored.parse(asked.agenda)).toEqual(asked.agenda as never);
+  expect(asked).toMatchObject({ agenda: { premise }, request: { place: 'request', yes: ['allow'], default: 'deny' } });
+  expect(asked.page).toBeUndefined();
 });
