@@ -1,5 +1,6 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import type { FerretWaiting } from './ids.ts';
 
 /**
  * A HELPER'S TURN IS OVER AND IT NEVER SAID DONE: the one word core/ferrets gives `fy wait` (and, later, the rounds).
@@ -74,10 +75,20 @@ export type TurnQuestionClaim = 'taken' | 'held' | 'unknown';
  *
  * A helper that needs its lead writes the question as its last words and gives NO signal: that ends the lead's wait with those words
  * (exit 4) and leaves the helper alive. `signal help` STOPS an autonomous ferret. A wait is told with what it waits for and
- * until when: one that names nothing ends the lead's wait as well (`daemon/lib/over/open-wait.ts`).
+ * until when: one that names nothing ends the lead's wait as well ({@link isOpenWait}).
  */
 export const overQuestionText = (binary: string): string =>
   `Your turn is over and nothing of yours is running. Finished: \`${binary} signal done "<result>"\`. Need an answer or a decision from your lead: write it here as your last words and end your turn without a signal, your lead gets them. Waiting for something that comes by itself: \`${binary} signal waiting --on "<what>" --until <how long, like 45m>\`. Otherwise go on.`;
+
+/**
+ * Whether a declared wait names nothing that could end it: no time, no condition, and no other ferret. Its own LEAD does not count
+ * as one: the lead sits in `fy wait` for this very ferret, so the two would wait for each other. The judge ends the lead's wait on
+ * it, and `fy wait` says so beforehand.
+ */
+export const isOpenWait = (waiting: FerretWaiting, lead: string | undefined): boolean =>
+  waiting.until === undefined &&
+  waiting.condition === undefined &&
+  (waiting.peer === undefined || waiting.peer === lead);
 
 /**
  * The key of one question: ferret, launch count and the instant its claim was written (the stored record's `at`), so a restart

@@ -1,7 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { FerretWaiting } from '../../../../../contract/index.ts';
-import { isOpenWait } from '../../../../../daemon/lib/over/open-wait.ts';
+import { type FerretWaiting, isOpenWait } from '../../../contract/index.ts';
 
 const wait = (more: object = {}) => ({ since: '2026-12-28T09:00:00.000Z', ...more }) as FerretWaiting;
 
