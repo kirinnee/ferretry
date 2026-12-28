@@ -111,6 +111,11 @@ export interface UseSharedComposerItemsInput {
   readonly location: LocationDraft | null;
   readonly setLocation: (location: LocationDraft | null) => void;
   readonly urls?: PreviewUrls;
+  /**
+   * A picture that is already in this message was added again: ONE picture has ONE chip and ONE number in a message, on every device, so the
+   * new one is dropped and this is told with the name the chip already has (its number is what the words need).
+   */
+  readonly onAlready?: (existingName: string) => void;
 }
 
 export interface SharedComposerItems {
@@ -192,8 +197,12 @@ export function useSharedComposerItems({
   location,
   setLocation,
   urls = browserUrls,
+  onAlready,
 }: UseSharedComposerItemsInput): SharedComposerItems {
   const { changeItems, items, reportUploading, uploads } = shared;
+  // The chips as every device shows them now (numbers settled), for the name an added-again picture already has.
+  const shownNow = useRef<readonly PendingAttachment[]>([]);
+  const claimed = useRef(new Map<string, string>());
   /**
    * This device's files that joined the draft, and whether the draft has shown them back yet. Only one
    * that was seen and then went missing was removed elsewhere — one not seen yet is still on its way.
@@ -213,6 +222,7 @@ export function useSharedComposerItems({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the scope is the reset trigger, not an input
   useEffect(() => {
     shared_.current = new Map();
+    claimed.current = new Map();
     syncedFix.current = null;
     if (firstScope.current) {
       firstScope.current = false;
@@ -229,6 +239,24 @@ export function useSharedComposerItems({
       const item = attachmentItem(entry);
       if (item === undefined || before.current.has(item.id)) continue;
       const seen = shared_.current.get(item.id);
+      // The same picture again: a chip of this content stands already (an earlier one here, or one another device put in the draft).
+      const first = claimed.current.get(item.id);
+      const heldBefore =
+        first !== undefined
+          ? first !== entry.localId && attachments.entries.some(other => other.localId === first)
+          : seen === undefined && shown.has(item.id);
+      if (heldBefore) {
+        const there = shownNow.current.find(
+          each =>
+            each.localId !== entry.localId &&
+            (each.view?.id === item.id || each.localId === `${REMOTE_PREFIX}${item.id}`),
+        );
+        attachments.remove(entry);
+        onAlready?.(there?.file.name ?? items.find(each => each.id === item.id)?.name ?? entry.file.name);
+        continue;
+      }
+      if (first === undefined || !attachments.entries.some(other => other.localId === first))
+        claimed.current.set(item.id, entry.localId);
       if (seen === undefined) {
         shared_.current.set(item.id, false);
         add.push(item);
@@ -239,7 +267,7 @@ export function useSharedComposerItems({
       }
     }
     if (add.length > 0) changeItems({ add });
-  }, [attachments, changeItems, items]);
+  }, [attachments, changeItems, items, onAlready]);
 
   // The others see what this device is still uploading.
   const uploadingNames = attachments.entries
@@ -347,6 +375,7 @@ export function useSharedComposerItems({
       return [{ id, name: entry.file.name, differs }];
     });
   }, [entries]);
+  shownNow.current = entries;
   const attachmentIds = useMemo(() => sendRefs.map(ref => ref.id), [sendRefs]);
   const attachmentNames = useMemo(
     () => (sendRefs.some(ref => ref.differs) ? sendRefs.map(ref => ref.name) : undefined),
@@ -387,6 +416,7 @@ export function useSharedComposerItems({
 
   const sent = useCallback((): void => {
     shared_.current = new Map();
+    claimed.current = new Map();
     syncedFix.current = null;
   }, []);
 

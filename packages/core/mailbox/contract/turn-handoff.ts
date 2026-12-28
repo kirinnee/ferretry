@@ -100,6 +100,8 @@ export function assignedTaskDocument(prompt: string): string {
 export interface DeliveredAttachment {
   readonly path: string;
   readonly mime: string;
+  /** A large file lies once under its first name; this is the name THIS message called it by, when that is another. Said on its line. */
+  readonly named?: string;
 }
 
 /** The line that introduces the delivered files, after a blank line below the person's message. */
@@ -180,7 +182,8 @@ export function parseOpeningAttachments(
 export function messageWithAttachments(message: string, files: readonly DeliveredAttachment[]): string {
   if (files.length === 0) return message;
   const lines = files.map(
-    file => `- ${file.path} (${file.mime})${cannotLookDirectly(file.mime) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
+    file =>
+      `- ${file.path} (${file.mime})${file.named === undefined ? '' : ` — In this message it is ${file.named}`}${cannotLookDirectly(file.mime) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
   );
   return `${message}${ATTACHED_FILES}${lines.join('\n')}`;
 }

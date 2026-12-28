@@ -568,11 +568,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
     };
     const source = deps.attachments;
     if (source === undefined) return refuse(NO_ATTACHMENTS);
-    const big = await splitLarge(source, ferrets, ferret, wanted);
+    const big = await splitLarge(source, ferrets, ferret, wanted, names);
     const files: { name: string; folder: string; contents: Uint8Array; mime: string }[] = [];
     // The names go with the ids by place; the large ones are left out of `rest`, so their names are skipped with them.
     const restNames =
-      names === undefined ? undefined : wanted.flatMap((id, at) => (big.byId.has(id) ? [] : [names[at] ?? '']));
+      names === undefined ? undefined : wanted.flatMap((_id, at) => (big.largeAt.has(at) ? [] : [names[at] ?? '']));
     for (const [at, id] of big.rest.entries()) {
       const found = await source.download(ferret, id).catch((error: unknown) => {
         return refuse(error instanceof Error ? error.message : 'it could not be read');

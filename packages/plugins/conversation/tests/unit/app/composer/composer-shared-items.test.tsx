@@ -60,6 +60,7 @@ const mount = (
     readonly items?: readonly SharedDraftItem[];
     readonly uploads?: readonly SharedDraftRemoteUpload[];
     readonly call?: CallHandler;
+    readonly onAlready?: (existingName: string) => void;
   } = {},
 ) => {
   const client = fakeClient(options.call);
@@ -111,6 +112,7 @@ const mount = (
       },
       location,
       setLocation,
+      ...(options.onAlready === undefined ? {} : { onAlready: options.onAlready }),
       urls: {
         create: () => `blob:preview-${++urls.made}`,
         revoke: url => urls.revoked.push(url),
@@ -125,6 +127,9 @@ const mount = (
   };
   return { world, items, changes, reported, removedLocally, urls, root };
 };
+
+const mountWithAlready = (told: string[], options: Parameters<typeof mount>[0] = {}) =>
+  mount({ ...options, onAlready: name => told.push(name) });
 
 const download = (id: string) => ({ attachment: view(id), base64: 'aGk=' });
 
@@ -202,6 +207,23 @@ describe('useSharedComposerItems', () => {
     ).toEqual(['picture-1-shed.png', 'picture-2-gate.png']);
     expect(both.items().attachmentIds.length).toBe(2);
     expect(both.items().attachmentNames).toContain('picture-2-gate.png');
+  });
+
+  test('the same picture added again is ONE chip: the new one is dropped and the number the first already has is reported; one added when another device already put it in the draft too', async () => {
+    const told: string[] = [];
+    const first = entry('a1', 'ready', view('lamp', 'picture-1-lamp.png'));
+    const again = entry('a2', 'ready', view('lamp', 'picture-2-lamp.png'));
+    const { removedLocally } = mountWithAlready(told, { entries: [first, again], items: [] });
+    await settle();
+    expect(removedLocally).toEqual(['a2']);
+    expect(told).toEqual(['picture-1-lamp.png']);
+    // Another device already put it in the draft as number 3: this device's copy of it is dropped and 3 is what its words need.
+    const told2: string[] = [];
+    const mine = entry('b1', 'ready', view('shed', 'picture-4-shed.png'));
+    const other = mountWithAlready(told2, { entries: [mine], items: [photo('shed', 'picture-3-shed.png')] });
+    await settle();
+    expect(other.removedLocally).toEqual(['b1']);
+    expect(told2).toEqual(['picture-3-shed.png']);
   });
 
   test('removing a chip removes it on every device; a file removed elsewhere goes from here too', async () => {

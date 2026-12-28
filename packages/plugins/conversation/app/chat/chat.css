@@ -1738,6 +1738,10 @@ button.fy-receipt {
   color: var(--err);
   margin: 8px 0 0;
 }
+.fy-composer-note {
+  color: var(--muted);
+  margin: 8px 0 0;
+}
 .fy-composer-gone {
   color: var(--warn);
   margin: 8px 0 0;

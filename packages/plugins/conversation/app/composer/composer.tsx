@@ -761,7 +761,12 @@ export function Composer({
   useLateWords(scope, draft, setDraft, shared.contact);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
-  const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation });
+  // The same picture added again: ONE picture has ONE chip and ONE number in a message, so the new one is dropped, its number is put in the
+  // words where the caret is, and the box says so.
+  const alreadyHere = useRef<(name: string) => void>(() => undefined);
+  const onAlready = useCallback((name: string) => alreadyHere.current(name), []);
+  const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation, onAlready });
+  const [already, setAlready] = useState<string | null>(null);
   const keyboardOpen = useKeyboardOpen();
   const inputModality = useInputModality();
   const bareEnterAction = composerEnterAction(
@@ -1193,6 +1198,12 @@ export function Composer({
     setDraft(done.text);
     draftChange.current?.(done.text);
     input?.focus();
+  };
+  alreadyHere.current = name => {
+    const held = numberOfName(name);
+    if (held === undefined) return;
+    putMark(held.kind, held.number);
+    setAlready(labelOf(held.kind, held.number));
   };
   // A file taken out takes its number with it, and the other numbers stay: its marks in the words turn into plain words, and the box says
   // so. Only HERE, where the person takes one out: never from a look at the list (it is empty for a moment when a chat is opened).
@@ -1666,6 +1677,11 @@ export function Composer({
           onRemove={takeOut}
           onRetry={attachments.retry}
         />
+      )}
+      {already === null ? null : (
+        <p className="fy-composer-note" data-composer-already="" role="status">
+          That picture is already in this message as {already}; its number is in your words.
+        </p>
       )}
       {takenOut.length === 0 || draft === '' ? null : (
         <p className="fy-composer-gone" data-composer-taken-out="" role="status">

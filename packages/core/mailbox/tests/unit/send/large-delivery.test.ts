@@ -65,7 +65,7 @@ describe('the words that hand files to the agent', () => {
     const two = { path: '/s/att_c/c.png', mime: 'image/png' };
     const ordered = inTheOrderGiven(
       ['att_a', 'att_b', 'att_c'],
-      { byId: new Map([['att_b', big]]), rest: ['att_a', 'att_c'] },
+      { largeAt: new Map([[1, big]]), rest: ['att_a', 'att_c'] },
       [one, two],
     );
     expect(ordered).toEqual([one, big, two]);
@@ -100,6 +100,27 @@ describe('files above 32 MiB are handed over by path, never copied', () => {
     expect(answer.delivered).toEqual([{ path: '/s/F1/attachments/large/att_big/clip.mov', mime: 'video/quicktime' }]);
     expect(answer.rest).toEqual(['att_small']);
     expect(calls).toEqual([]);
+  });
+
+  test('a large file called by another number in this message says so on its line; the same video twice gives two lines', async () => {
+    const answer = await splitLarge(
+      source([]),
+      ferrets('/s/F1/attachments/large/att_big/clip.mov'),
+      'F1',
+      ['att_big', 'att_big'],
+      ['clip.mov', 'file-2-clip.mov'],
+    );
+    expect(answer.delivered).toEqual([
+      { path: '/s/F1/attachments/large/att_big/clip.mov', mime: 'video/quicktime' },
+      { path: '/s/F1/attachments/large/att_big/clip.mov', mime: 'video/quicktime', named: 'file-2-clip.mov' },
+    ]);
+    const text = messageWithAttachments('see', answer.delivered);
+    expect(text).toContain('(video/quicktime) — In this message it is file-2-clip.mov — You cannot look');
+    // The line still reads back as two files by path.
+    expect(parseMessageAttachments(text).files.map(file => file.path)).toEqual([
+      '/s/F1/attachments/large/att_big/clip.mov',
+      '/s/F1/attachments/large/att_big/clip.mov',
+    ]);
   });
 
   test('a large file that is not there any more refuses the send in one sentence', async () => {
@@ -190,7 +211,7 @@ describe('a file that is only named by a token is handed over by its path', () =
       { path: '/f/b/y.jpg', mime: 'image/jpeg' },
       { path: '/f/a/picture-2-x.jpg', mime: 'image/jpeg' },
     ];
-    expect(inTheOrderGiven(['a', 'b', 'a'], { byId: new Map(), rest: ['a', 'b', 'a'] }, copies)).toEqual(copies);
+    expect(inTheOrderGiven(['a', 'b', 'a'], { largeAt: new Map(), rest: ['a', 'b', 'a'] }, copies)).toEqual(copies);
   });
 
   test('a file that cannot be handed over takes no other file with it', async () => {

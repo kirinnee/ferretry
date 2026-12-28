@@ -119,7 +119,8 @@ export interface OutboxSender {
     },
     requestId: string,
   ): Promise<unknown>;
-  upload(ferretId: string, file: OutboxFile): Promise<string>;
+  /** The id of the stored file; with the name the store gave it when that is known (a message names its files only when the store knows one by another name). */
+  upload(ferretId: string, file: OutboxFile): Promise<string | { readonly id: string; readonly filename: string }>;
 }
 
 /** The machine's sender, or `null` when this browser has no way to dial it right now. */
@@ -588,11 +589,17 @@ export class SendOutbox {
     let current = entry;
     for (const file of entry.files) {
       try {
-        const attachmentId = await (sender as OutboxSender).upload(entry.ferretId, file);
+        const uploadedAs = await (sender as OutboxSender).upload(entry.ferretId, file);
+        const attachmentId = typeof uploadedAs === 'string' ? uploadedAs : uploadedAs.id;
+        // Named only when the store knows the file by another name: an older daemon refuses a field it does not know.
+        const calledByStore = typeof uploadedAs === 'string' ? undefined : uploadedAs.filename;
         current = {
           ...current,
           attachmentIds: [...current.attachmentIds, attachmentId],
-          attachmentNames: [...(current.attachmentNames ?? current.attachmentIds.map(() => '')), file.name],
+          attachmentNames: [
+            ...(current.attachmentNames ?? current.attachmentIds.map(() => '')),
+            calledByStore === undefined || calledByStore === file.name ? '' : file.name,
+          ],
           uploaded: [...(current.uploaded ?? []), { id: attachmentId, name: file.name, type: file.type }],
           files: current.files.filter(candidate => candidate !== file),
         };
@@ -620,7 +627,9 @@ export class SendOutbox {
         {
           message: withReferences(current.message, current.references ?? []),
           ...(current.attachmentIds.length === 0 ? {} : { attachmentIds: [...current.attachmentIds] }),
-          ...(current.attachmentNames === undefined ? {} : { attachmentNames: [...current.attachmentNames] }),
+          ...(current.attachmentNames === undefined || current.attachmentNames.every(name => name === '')
+            ? {}
+            : { attachmentNames: [...current.attachmentNames] }),
           ...(current.now ? { now: true } : {}),
           ...(current.sharedDraft === undefined ? {} : { sharedDraft: current.sharedDraft }),
         },

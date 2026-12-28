@@ -14,16 +14,18 @@ export async function splitLarge(
   ferrets: Pick<FerretsApi, 'turns'>,
   ferret: string,
   ids: readonly string[],
+  /** The name each of `ids` goes by in this message (same order); `''` or absent: its stored name. */
+  names?: readonly string[],
 ): Promise<{
   readonly delivered: readonly DeliveredAttachment[];
-  /** The large ones by id, so the caller can put every file back in the order the person gave. */
-  readonly byId: ReadonlyMap<string, DeliveredAttachment>;
+  /** The large ones by their PLACE in `ids` (a file may stand twice, under two names), so the caller can put every file back in the order given. */
+  readonly largeAt: ReadonlyMap<number, DeliveredAttachment>;
   readonly rest: readonly string[];
 }> {
   const delivered: DeliveredAttachment[] = [];
-  const byId = new Map<string, DeliveredAttachment>();
+  const largeAt = new Map<number, DeliveredAttachment>();
   const rest: string[] = [];
-  for (const id of ids) {
+  for (const [at, id] of ids.entries()) {
     const found = await source.lookup(ferret, id).catch(() => undefined);
     if (found?.large !== true) {
       rest.push(id);
@@ -36,11 +38,17 @@ export async function splitLarge(
         'invalid',
         'an attached file could not be handed to the agent: it is not on this computer any more',
       );
-    const file = { path, mime: found.mime };
+    // A large file lies once, under its first name, and is never copied: when this message calls it by another number, its line says so.
+    const called = names?.[at] ?? '';
+    const named =
+      called !== '' && deliveredFilename(called) !== deliveredFilename(found.filename)
+        ? deliveredFilename(called)
+        : undefined;
+    const file = { path, mime: found.mime, ...(named === undefined ? {} : { named }) };
     delivered.push(file);
-    byId.set(id, file);
+    largeAt.set(at, file);
   }
-  return { delivered, byId, rest };
+  return { delivered, largeAt, rest };
 }
 
 /**
@@ -49,13 +57,13 @@ export async function splitLarge(
  */
 export function inTheOrderGiven(
   wanted: readonly string[],
-  big: Pick<Awaited<ReturnType<typeof splitLarge>>, 'byId' | 'rest'>,
+  big: Pick<Awaited<ReturnType<typeof splitLarge>>, 'largeAt' | 'rest'>,
   written: readonly DeliveredAttachment[],
 ): readonly DeliveredAttachment[] {
   // By place, not by id: the same file may stand twice (under two names), and `written` has one copy for each of them, in order.
   let next = 0;
-  return wanted.flatMap(id => {
-    const large = big.byId.get(id);
+  return wanted.flatMap((_id, at) => {
+    const large = big.largeAt.get(at);
     if (large !== undefined) return [large];
     const file = written[next];
     next += 1;
