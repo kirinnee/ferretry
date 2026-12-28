@@ -10,7 +10,7 @@ import {
 } from '@ferretry/app';
 import { implementApp, type AppContext } from '@ferretry/kernel/manifest';
 import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
+import { type LinkModePort, type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
 import { CarrierRouter, directAddresses } from './carriers/router.ts';
@@ -102,7 +102,14 @@ export function connectFor(ports: ConnectPorts): Connect {
   const known = built.get(ports);
   if (known !== undefined) return known.connect;
   const fresh = buildConnect(ports);
-  built.set(ports, { connect: fresh, withdrawLinkMode: publishLinkMode(fresh.linkMode) });
+  // The mode and the round trip as ever, and the carrier the newest ping crossed: what a picture is paced for (the browser tab reads it).
+  const published: LinkModePort = {
+    linkMode: fresh.linkMode.linkMode,
+    medianRttMs: fresh.linkMode.medianRttMs,
+    subscribe: fresh.linkMode.subscribe,
+    carrierKind: () => fresh.stats.read().carrier,
+  };
+  built.set(ports, { connect: fresh, withdrawLinkMode: publishLinkMode(published) });
   connect = fresh;
   return fresh;
 }
