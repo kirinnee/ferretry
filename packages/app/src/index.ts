@@ -482,6 +482,7 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
 export { type ChangeBlock, type ChangeSegment, changeSegments } from './prose/change-segments.ts';
 export { ChangesSince } from './prose/changes-since.tsx';
