@@ -128,7 +128,7 @@ const FILES = {
       status: 'modified',
       additions: 1,
       deletions: 1,
-      patch: '@@ -1,1 +1,1 @@\n-# The beds\n+# The beds and their hours',
+      patch: '@@ -1,1 +1,1 @@\n-# The old beds\n+# The beds and their hours',
     },
   ],
   truncated: false,
@@ -286,7 +286,7 @@ const BEDS = [
 ].join('\n');
 
 /** The same page BEFORE the pull request: an older heading, and a link that led to another address behind the same words (a change a picture cannot show). */
-const BEDS_BEFORE = BEDS.replace('# The beds and their hours', '# The beds').replace(
+const BEDS_BEFORE = BEDS.replace('# The beds and their hours', '# The old beds').replace(
   'https://example.com/pump-book',
   'https://example.com/old-pump-book',
 );
@@ -330,7 +330,7 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
     if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
       return json({
         kind: 'text',
-        text: request.path.includes('side=base') ? BEDS_BEFORE : BEDS,
+        text: request.query?.side === 'base' ? BEDS_BEFORE : BEDS,
         sha: 'c'.repeat(40),
       });
     const answer = ANSWERS[request.path];
