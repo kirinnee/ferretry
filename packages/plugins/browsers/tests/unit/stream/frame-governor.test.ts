@@ -472,4 +472,40 @@ describe('browser frame governor', () => {
     should(sink.written).deepEqual(['frame-1']);
     should(governor.snapshot().heldAcknowledgements).equal(1);
   });
+
+  it('should look again at a waiting frame under a shorter interval, and send it as soon as that one is over', () => {
+    // Arrange — the first frame went out, the second waits out most of 66 ms
+    const { clock, sink, governor } = build();
+    governor.bind('session-1');
+    governor.capture('session-1', 'frame-1', () => undefined);
+    clock.advance(10);
+    governor.capture('session-1', 'frame-2', () => undefined);
+    should(clock.armedDelay).equal(MIN_FRAME_INTERVAL_MS - 10);
+
+    // Act — a viewer wants 30 a second
+    governor.setMinInterval(33);
+
+    // Assert — the wait is now what is left of 33 ms, and the frame goes out then
+    should(clock.armedDelay).equal(23);
+    clock.advance(23);
+    should(sink.written).deepEqual(['frame-1', 'frame-2']);
+  });
+
+  it('should keep the new interval for the frames after it, and never a negative one', () => {
+    // Arrange
+    const { clock, sink, governor } = build();
+    governor.bind('session-1');
+    governor.setMinInterval(200);
+    governor.capture('session-1', 'frame-1', () => undefined);
+    clock.advance(10);
+    governor.capture('session-1', 'frame-2', () => undefined);
+    should(clock.armedDelay).equal(190);
+
+    // Act — back to nothing at all between frames
+    governor.setMinInterval(-5);
+    clock.advance(10);
+
+    // Assert — the frame waiting went out the moment the interval allowed it
+    should(sink.written).deepEqual(['frame-1', 'frame-2']);
+  });
 });

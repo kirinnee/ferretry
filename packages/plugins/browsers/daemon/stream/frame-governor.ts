@@ -30,7 +30,7 @@ interface PendingFrame<TFrame> {
  * belongs to the process, so a rebind must not lose the pending drain that is the only wakeup left.
  */
 export class BrowserFrameGovernor<TFrame> {
-  private readonly minIntervalMs: number;
+  private minIntervalMs: number;
   private readonly acknowledgementLimit: number;
   private activeSession?: string;
   private pending?: PendingFrame<TFrame>;
@@ -52,6 +52,17 @@ export class BrowserFrameGovernor<TFrame> {
       1,
       Math.floor(options.maxHeldAcknowledgements ?? MAX_HELD_FRAME_ACKNOWLEDGEMENTS),
     );
+  }
+
+  /**
+   * The least time between two frames, from now on: a viewer that wants more pictures a second (or fewer) moves it. A frame waiting for its turn
+   * is looked at again under the new interval, so a shorter one does not wait out the old.
+   */
+  setMinInterval(milliseconds: number): void {
+    this.minIntervalMs = Math.max(0, milliseconds);
+    if (this.timer === undefined) return;
+    this.clearTimer();
+    this.schedule();
   }
 
   /**

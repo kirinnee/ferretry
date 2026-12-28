@@ -480,6 +480,30 @@ describe('browser worker client — screencast', () => {
     should(second.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
   });
 
+  it("should take a viewer's wish for the pace of its page's cast, from a viewer that is in it only, and drop it when the viewer leaves", async () => {
+    // Arrange — the cast keeps its own pace (no fixed floor), two viewers on one page
+    const client = await connect({ frameIntervalMs: undefined });
+    const quick: BrowserScreencastFrame[] = [];
+    const other: BrowserScreencastFrame[] = [];
+    const quickListener = (frame: BrowserScreencastFrame): void => void quick.push(frame);
+    const otherListener = (frame: BrowserScreencastFrame): void => void other.push(frame);
+    await client.startScreencast('p1', VIEWPORT, quickListener);
+    await client.startScreencast('p1', VIEWPORT, otherListener);
+
+    // Act — a wish from a viewer that is in the cast, from one that is not, and from a page that has no cast
+    client.setScreencastPace('p1', quickListener, 34);
+    client.setScreencastPace('p1', () => undefined, 34);
+    client.setScreencastPace('p2', quickListener, 34);
+    await client.navigate('p1', 'emit-frames');
+    await waitFor(() => quick.length === 2 && other.length === 2, "both viewers to receive the cast's frames");
+
+    // Assert — every viewer of the page still gets every frame; the quick one leaves, and takes its wish along
+    should(quick.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    await client.stopScreencast('p1', quickListener);
+    client.setScreencastPace('p1', quickListener, 34);
+    should((await client.location()).activePageId).equal('p1');
+  });
+
   it('should give a viewer that joins a running screencast of a still page a frame of its own', async () => {
     // Arrange: the worker sends one frame when a cast starts and none after, as Chrome does for a page that is not moving.
     const client = await connect({ endpoint: 'frame-on-start' });

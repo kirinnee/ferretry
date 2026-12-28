@@ -124,6 +124,12 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
     stopped?: () => void,
   ): Promise<void>;
   stopScreencast(pageId: string, listener: (frame: BrowserScreencastFrame) => void): Promise<void>;
+  /**
+   * The time between pictures one viewer of a page's stream wishes its cast to keep (33 to 200 ms). The page's cast keeps the quickest wish of
+   * its viewers, changed at most once a second; a viewer that never says is counted at the ordinary 15 a second. A driver that cannot pace its
+   * cast leaves this out.
+   */
+  setScreencastPace?(pageId: string, listener: (frame: BrowserScreencastFrame) => void, castMs: number): void;
   dispatchInput(pageId: string, input: BrowserInputEvent): Promise<void>;
   close(): Promise<void>;
 }

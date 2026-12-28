@@ -238,6 +238,55 @@ describe('browser viewer stream — the picture a device asks for', () => {
     should(downstream.sent.length).be.above(count);
   });
 
+  it('should tell the host again when the way falls behind and when it comes back, and say nothing twice', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    const asked: number[] = [];
+    host.pictureMode = (_session, _viewer, castMs) => {
+      asked.push(castMs);
+    };
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    should(asked).deepEqual([34]);
+
+    // Act — the transport drops a picture: this viewer is behind
+    downstream.result = 0;
+    host.onFrame?.(frame({ dataBase64: btoa('lost') }));
+    downstream.result = undefined;
+
+    // Assert — the cast is asked to slow down once
+    should(asked).deepEqual([34, 200]);
+
+    // Act — two quiet seconds, then the next picture
+    clock.advance(2_500);
+    host.onFrame?.(frame({ dataBase64: btoa('again') }));
+
+    // Assert — and told that it may go quick again, once
+    should(asked).deepEqual([34, 200, 34]);
+    host.onFrame?.(frame({ dataBase64: btoa('and-again') }));
+    should(asked).deepEqual([34, 200, 34]);
+  });
+
+  it('should tell the host a viewer is behind when bytes held a picture for 200 ms, never for a shorter hold', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    const asked: number[] = [];
+    host.pictureMode = (_session, _viewer, castMs) => {
+      asked.push(castMs);
+    };
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    downstream.buffered = 1_000;
+
+    // Act — held for less than 200 ms, then for 200 ms
+    host.onFrame?.(frame({ dataBase64: btoa('held') }));
+    clock.advance(100);
+    should(asked).deepEqual([34]);
+    clock.advance(150);
+
+    // Assert
+    should(asked).deepEqual([34, 200]);
+  });
+
   it('should drop a choice with an unknown mode: no input, and the stream stays open', async () => {
     // Arrange
     const { host, stream } = await connect();
