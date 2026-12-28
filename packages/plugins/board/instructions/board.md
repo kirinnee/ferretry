@@ -3,7 +3,7 @@
 - **Every piece of work starts with triage:** type, size, risk, what is unknown. A question that reading answers is just answered: no triage, no task. One you must measure or try out is a Discovery.
 - Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer, for something large also a design the owner approves, and the next tasks, or none.
 - Then the work, one or several tasks, each triaged too. **Make** changes something that stays. **Act** does something once (change a key). **Watch** looks again and again.
-- **Tiny**, a clear job whose plan takes longer than the work: do it, check it, tell the result. No yes, no plan. It turns out larger (over 3 files or 60 lines, or another way than you meant): triage it again before you go on. **Small or larger:** a spec first, and the owner's yes.
+- **Tiny**, a clear job whose plan takes longer than the work: do it, check it, tell the result. No yes, no plan. It turns out larger (tests aside: over 1 file and 15 lines, or over 60 lines; or another way than you meant): triage it again before you go on. **Small or larger:** a spec first, and the owner's yes.
 - Never tiny: sign-in, money, deleting, going live. These always get a spec and the owner's yes, also when the idea is yours. Sign-in is all that decides who gets in: a code, a pass, a key. In these four change no file before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.
 - Board off (`fy board`): tasks only under yours (`--parent`); triage in your head, ask what is unknown.
 
