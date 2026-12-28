@@ -13,6 +13,7 @@ import {
 import { FakeHarness, FakeRunner, T0 } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
+import { ok } from '@ferretry/std';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { daemonImplementations } from '../../../src/generated/plugins.ts';
 import { testHost } from '../../../testing/index.ts';
@@ -53,6 +54,53 @@ const turn = (inputTokens: number, outputTokens: number): TurnUsage => ({
   model: 'claude-sonnet-4-5',
   inputTokens,
   outputTokens,
+});
+
+/**
+ * Conversation's per-turn read over the turns a test handed each ferret: Usage builds a finished ferret's row from Context's
+ * fold of exactly this read (one usage event per request). A ferret named in `unreadable` answers a refusal: it has no row figures.
+ */
+const conversationOver = (
+  spentOf: (ferret: string) => readonly TurnUsage[] | undefined,
+  unreadable: (ferret: string) => boolean = () => false,
+) => ({
+  ...fakeConversation(),
+  events: async (ferret: string, options?: { readonly from?: number }) => {
+    const turns = unreadable(ferret) ? undefined : spentOf(ferret);
+    if (turns === undefined)
+      return { ok: false as const, error: { code: 'unreadable', message: 'transcript unreadable' } };
+    const from = options?.from ?? 0;
+    return ok({
+      v: 1,
+      file: `transcript-${ferret}`,
+      from,
+      end: 100 * turns.length,
+      size: 100 * turns.length,
+      checkpoint: 'c',
+      spendFromOffset: 0,
+      events:
+        from > 0
+          ? []
+          : turns.map((each, index) => ({
+              kind: 'usage' as const,
+              offset: 100 * index,
+              length: 100,
+              at: String(each.at),
+              messageId: `m-${ferret}-${String(index)}`,
+              cachePolicy: 'write-ttl' as const,
+              model: each.model,
+              input: each.inputTokens,
+              output: each.outputTokens,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cacheWrite5m: 0,
+              cacheWrite1h: 0,
+              reasoning: 0,
+              contextTokens: each.inputTokens,
+              contextWindow: 200_000,
+            })),
+    });
+  },
 });
 
 const CALLER_HEADER = 'x-test-caller';
@@ -98,7 +146,10 @@ const world = async (unreadableVictim = false) => {
       gate: new FakeGate(),
       vault: new FakeVault(),
       asks: new StubAsksV2(),
-      conversation: fakeConversation(),
+      conversation: conversationOver(
+        ferret => harness.spent.get(ferret),
+        ferret => harness.unreadable.has(ferret),
+      ),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });

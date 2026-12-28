@@ -1,0 +1,159 @@
+/**
+ * THE DAY'S SPEND LIMIT over what ended Claude ferrets REALLY spent: the real Usage and Conversation halves read a made-up
+ * transcript, Board asks them its one question (`UsageSpend`), and its scheduler decides over the answer. A request that Claude Code
+ * writes as several lines counts once, and a cache write costs what its lifetime costs, so a task is neither held back by money
+ * nobody spent nor let through past the limit. Made-up ferrets and prices only.
+ */
+import { describe, expect, test } from 'bun:test';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import type { AccountingTranscriptBytes, FerretId } from '@ferretry/core-ferrets/contract';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
+import { instantFromEpochMs } from '@ferretry/std';
+import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
+import { FakeMailbox } from '../../../../core/mailbox/contract/testing/index.ts';
+import { FakeVault } from '../../../../core/vault/contract/testing/index.ts';
+import { fakeLogins, sampleLogin } from '../../../logins/contract/testing/index.ts';
+import { UsageSpend } from '../../daemon/adapters/usage-spend.ts';
+import { plan } from '../../daemon/lib/work/index.ts';
+import { cap, card, input, NOW } from '../unit/work/support.ts';
+
+const { daemonImplementations } = await realDaemonRegistry();
+const real = (id: string) => {
+  const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
+  if (found === undefined) throw new Error(`the generated registry has no ${id} half`);
+  return found;
+};
+
+const START = Date.UTC(2026, 11, 20, 9);
+const at = (seconds: number) => instantFromEpochMs(START + seconds * 1_000);
+const MODEL = 'claude-sonnet-5-5';
+const PRICES = [
+  {
+    id: 'anthropic',
+    claude: {
+      models: [
+        {
+          id: MODEL,
+          price: {
+            provider: 'anthropic' as const,
+            input: 3,
+            output: 15,
+            cacheRead: 0.3,
+            cacheWrite5m: 3.75,
+            cacheWrite1h: 6,
+            source: 'https://prices.example.test/catalog',
+            verified: '2026-01-01',
+          },
+        },
+      ],
+    },
+  },
+];
+
+/** One request of 1,200 input and 400 output tokens ($0.0096), written as `lines` lines, `written` tokens into the 5-minute cache. */
+const transcript = (lines: number, written: number): Uint8Array =>
+  new TextEncoder().encode(
+    `${[
+      {
+        type: 'user',
+        uuid: 'u-0',
+        sessionId: 's',
+        timestamp: at(0),
+        message: { role: 'user', content: 'Invented brief.' },
+      },
+      ...Array.from({ length: lines }, (_, line) => ({
+        type: 'assistant',
+        uuid: `a-${String(line)}`,
+        sessionId: 's',
+        timestamp: at(2 + line),
+        message: {
+          id: 'one-request',
+          model: MODEL,
+          role: 'assistant',
+          type: 'message',
+          content: [{ type: 'text', text: 'Invented reply.' }],
+          usage: {
+            input_tokens: 1_200,
+            output_tokens: 400,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: written,
+            cache_creation: { ephemeral_5m_input_tokens: written, ephemeral_1h_input_tokens: 0 },
+          },
+        },
+      })),
+    ]
+      .map(record => JSON.stringify(record))
+      .join('\n')}\n`,
+  );
+
+/** What Board reads as spent today, on the machine and in the project, after one ferret with this transcript ended. */
+const spentAfter = async (bytes: Uint8Array) => {
+  const ferrets = Object.assign(new FakeFerrets(), {
+    reading: async (_id: FerretId) =>
+      ({
+        transcriptBytes: async (): Promise<AccountingTranscriptBytes> => ({
+          format: 'claude',
+          file: 'invented-file',
+          size: bytes.length,
+          mtimeMs: 1,
+          ownerCreatedAt: at(0),
+          spendFromOffset: 0,
+          read: async (offset: number, length: number) => bytes.slice(offset, offset + length),
+          stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
+          close: async () => undefined,
+        }),
+      }) as never,
+  });
+  ferrets.add({ id: ferretId('ended'), harness: 'claude-code', state: 'stopped', login: 'work', createdAt: at(0) });
+  const logins = fakeLogins([sampleLogin('work')]);
+  logins.setModelPrices(PRICES);
+  const host = await testHost({
+    plugins: [real('conversation'), real('usage')],
+    clock: fixedClock(at(600)),
+    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
+  });
+  try {
+    await host.runJob('usage-ingest');
+    const spend = new UsageSpend({
+      usage: host.provided(UsagePort),
+      folderOf: async () => '/work/project',
+      zone: 'UTC',
+    });
+    const spent = await spend.spent({ machine: true, projects: ['p' as never] });
+    expect(spent.unread).toEqual({ machine: false, projects: new Set() });
+    return { machine: spent.machineMicros ?? 0, project: spent.byProjectMicros.get('p') ?? 0 };
+  } finally {
+    await host.stop();
+  }
+};
+
+/** Whether the next task (it costs $0.001) starts today, with `spent` already spent and `limit` allowed, all in micros. */
+const starts = (spent: number, limit: number): boolean =>
+  plan(
+    input([card('next', { costMicros: 1_000 })], {
+      machine: cap(9, { usdPerDayMicros: limit, spentMicrosToday: spent }),
+    }),
+    NOW,
+  ).assign.length === 1;
+
+describe('the day limit after a Claude ferret ended', () => {
+  test('one request, one line: $0.0096 is spent, so a task starts under $0.012 and waits under $0.010', async () => {
+    const spent = await spentAfter(transcript(1, 0));
+    expect(spent).toEqual({ machine: 9_600, project: 9_600 });
+    expect([starts(spent.machine, 12_000), starts(spent.machine, 10_000)]).toEqual([true, false]);
+  });
+
+  test('one request written as two lines is spent ONCE: the task is not held back by money nobody spent', async () => {
+    const spent = await spentAfter(transcript(2, 0));
+    expect(spent).toEqual({ machine: 9_600, project: 9_600 });
+    expect(starts(spent.machine, 12_000)).toBe(true);
+  });
+
+  test('a cache write is spent at the price of its lifetime, never $0: the task waits once the limit is reached', async () => {
+    const spent = await spentAfter(transcript(1, 1_000));
+    expect(spent).toEqual({ machine: 13_350, project: 13_350 });
+    expect([starts(spent.machine, 14_000), starts(spent.machine, 15_000)]).toEqual([false, true]);
+  });
+});

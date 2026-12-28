@@ -41,7 +41,12 @@ const route = (members: readonly CostSession[]): LiveCost =>
 const money = (
   members: readonly CostSession[],
   own: { micros: number | null } | undefined,
-  hints: { finalRows?: ReadonlyMap<string, number | null>; treeIncomplete?: boolean } = {},
+  hints: {
+    finalRows?: ReadonlyMap<string, number | null>;
+    floorRows?: ReadonlySet<string>;
+    oldRows?: ReadonlySet<string>;
+    treeIncomplete?: boolean;
+  } = {},
 ): SessionMoney => {
   const cost = routeWithOwn(route(members), 'root', own?.micros ?? null);
   const out = sessionMoney(cost, 'root', {
@@ -64,6 +69,36 @@ describe('the live panel rule', () => {
     expect([exact.totalMicros, exact.totalFloor, exact.children]).toEqual([4_500_000, false, 1]);
     expect(childrenWords(exact.children, exact.childrenPartial)).toBe('1 child');
     expect(childrenWords(0, false)).toBe('');
+  });
+
+  it('a child whose final row is only a floor makes the sum one, named by the route or not', () => {
+    for (const members of [
+      [member('root', 'stopped', 1_000_000), member('kid', 'stopped', 1)],
+      [member('root', 'stopped', 1_000_000)],
+    ]) {
+      const floor = money(
+        members,
+        { micros: 1_000_000 },
+        { finalRows: new Map([['kid', 2_000_000]]), floorRows: new Set(['kid']) },
+      );
+      expect([floor.totalMicros, floor.totalFloor]).toEqual([3_000_000, true]);
+    }
+  });
+
+  it('a child not counted again yet costs what the route says; its old row stands only where the route has none', () => {
+    const old = { finalRows: new Map([['kid', 4_000_000]]), oldRows: new Set(['kid']) };
+    const named = money(
+      [member('root', 'stopped', 1_000_000), member('kid', 'stopped', 2_000_000)],
+      { micros: 1_000_000 },
+      old,
+    );
+    expect([named.totalMicros, named.totalFloor]).toEqual([3_000_000, false]);
+    const pending = money(
+      [member('root', 'stopped', 1_000_000), member('kid', 'stopped', null)],
+      { micros: 1_000_000 },
+      old,
+    );
+    expect(pending.totalMicros).toBe(5_000_000);
   });
 
   it('the route answers WITHOUT this ferret (archived): its own row is put in its place, exact, nothing read again', () => {

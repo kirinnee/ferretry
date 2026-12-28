@@ -16,6 +16,7 @@ import {
   type AnalyticsRawSession,
   type CostFigure,
   figureKind,
+  costFloorReason,
   costFloorSentence,
   costOfLoginWords,
   partlyRead,
@@ -354,6 +355,8 @@ export function FerretUsageInfoPanel({
     ];
   });
 
+  const floor = row === null ? undefined : costFloorReason(row);
+
   return (
     <section aria-label="Usage" className="grid min-w-0 gap-sm px-panel py-3" data-info-usage={read.kind}>
       {read.kind === 'failed' ? <Muted>Couldn’t read: {read.reason}</Muted> : null}
@@ -387,21 +390,19 @@ export function FerretUsageInfoPanel({
             {row.equivalentApiCostUsdMicros === null ? (
               <Muted>
                 {costGapReason(row.costGap ?? 'unknown_pricing_model', {
-                  model: row.pricingModel,
+                  model: row.pricingModel ?? row.unpricedModel,
                   harness: row.harness,
                 })}
               </Muted>
             ) : (
               <>
                 {costOfLoginWords(
-                  `${row.costFloor === undefined ? '' : 'at least '}${formatUsd(row.equivalentApiCostUsdMicros)}`,
+                  `${floor === undefined ? '' : 'at least '}${formatUsd(row.equivalentApiCostUsdMicros)}`,
                   quota?.billing,
                   row.harness,
                 )}
                 <Muted>this ferret</Muted>
-                {row.costFloor === undefined ? null : (
-                  <Muted>{costFloorSentence(row.costFloor, { model: row.pricingModel })}</Muted>
-                )}
+                {floor === undefined ? null : <Muted>{costFloorSentence(floor, { model: row.pricingModel })}</Muted>}
               </>
             )}
           </Row>
