@@ -119,7 +119,9 @@ function offsetAt(at: number, zone: string | undefined): number {
 const dayStart = (at: number, zone: string | undefined): number => {
   const offset = offsetAt(at, zone);
   const local = at + offset;
-  return local - (((local % DAY_MS) + DAY_MS) % DAY_MS) - offset;
+  const midnight = local - (((local % DAY_MS) + DAY_MS) % DAY_MS);
+  // On the day the clocks change, midnight has another offset than `at` has: ask again at the midnight that was found.
+  return midnight - offsetAt(midnight - offset, zone);
 };
 
 /** The start of the viewer's hour that holds `at`. Whole-hour zones and half-hour zones both land on their own hour. */
