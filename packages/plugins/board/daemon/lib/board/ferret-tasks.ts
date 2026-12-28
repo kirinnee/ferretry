@@ -12,7 +12,7 @@
  *   assigned to the child, and so is the lead's own open task with the same title, so a delegation never
  *   leaves a twin. The task's id is reserved BEFORE the start, because the child's brief names it.
  *
- * **Only where the board is on** (`board-switch.ts`): the board is opt-in. On a board that is off a start makes
+ * **Only where the board is on** (`board-switch.ts`: a project's is, unless the owner turned it off). On a board that is off a start makes
  * no task, and a `fy new` makes one only when the lead holds a task to put it under (the brief names one, or
  * the lead's focus) or hands one over (`--task`): a lead may always give its helpers tasks.
  *
@@ -265,8 +265,8 @@ export class FerretTasks {
    * `inLeadFolder` says the child runs where the lead does, so it inherits the lead's board and the footer can
    * name it; otherwise `cwd` is the folder it runs in. No delegation when the board can do nothing (the child then
    * starts with no task, and `notes` is what to say) or when `--task` named a task that cannot be handed over
-   * (`refusal`). The board is opt-in, and asked of the board the CHILD will work on: a task is made there only when
-   * it is on, or under a parent the lead holds on that same board (docs/board.md § The board is opt-in).
+   * (`refusal`). Whether a board is on is asked of the board the CHILD will work on: a task is made there only when
+   * it is on, or under a parent the lead holds on that same board (docs/board.md § A project's board is on unless you turn it off).
    */
   async delegate(
     lead: string,
@@ -469,10 +469,10 @@ export class FerretTasks {
       const from = delegation?.lead ?? start.parent;
       const brief = delegation?.brief ?? start.brief;
       if (delegation?.existing === true) return await this.handOver(delegation, start.ferret);
-      // A start with no delegation makes its own task only where the board is on.
+      // A start with no delegation makes its own task only where the board is on and takes tasks (an archived project's does not).
       if (
         delegation === undefined &&
-        !(await this.ports.switches.isOn(await this.ports.projectBoards.projectOf(start.ferret)))
+        !(await this.ports.switches.takesStarts(await this.ports.projectBoards.projectOf(start.ferret)))
       )
         return { notes: [] };
       const placed = await this.place(start.ferret);

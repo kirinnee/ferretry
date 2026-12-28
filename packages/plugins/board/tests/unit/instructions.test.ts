@@ -19,10 +19,10 @@ const HELPER_RULE = textOf('board-helper');
 const declared = new Set<string>(manifest.actions?.cli?.map(entry => entry.verb) ?? []);
 
 describe('the Board instruction', () => {
-  test('keeps the rules that hold the board down: opt-in, the owner never works on it, a task asks nothing, and the steps of a lead', () => {
+  test('keeps the rules of the board: on unless the owner turned it off, the owner never works on it, a task asks nothing, and the steps of a lead', () => {
     expect(BOARD_RULE.split('\n')[0]).toBe('## Tasks: the state of work');
     for (const word of [
-      "Make a task only if the project's board is on",
+      'New work has a task. Board off (`fy board`): only under your task',
       'The owner never works on the board',
       'a task (&F<n>) asks nothing',
       '### From a wish to work',

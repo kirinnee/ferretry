@@ -44,7 +44,9 @@ export interface FerretStartedPorts {
 export async function ferretStartedTask(ports: FerretStartedPorts, started: FerretStartedPayload): Promise<void> {
   const { tasks, ferrets, diagnostics } = ports;
   // The board's own start assigned its task already; a daemon worker (a learning miner, a guide builder) is not work
-  // on a board. GAP: a warden's lineage is not in the payload, so a warden's helper is not told apart.
+  // on a board; and a seat of a round (`by: 'loop'`, no task named) works on the round's task, so it gets none of its own.
+  // GAP: a warden's lineage is not in the payload, so a warden's helper is not told apart.
+  if (started.by === 'loop' && started.card === undefined) return;
   if (started.by === 'board' || (started.label !== undefined && DAEMON_WORKER_LABELS.has(started.label))) return;
   try {
     if (started.card !== undefined) {
