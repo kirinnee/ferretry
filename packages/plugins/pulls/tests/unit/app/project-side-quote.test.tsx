@@ -25,8 +25,8 @@ function select(from: Node, to: Node, toOffset?: number): void {
 }
 const textOf = (root: ParentNode, selector: string): Node =>
   must(must(root.querySelector(selector), selector).firstChild, selector);
-const actions = (mounted: Mounted, name: string) =>
-  mounted.container.querySelector(`[data-selection-actions="${name}"]`);
+// The actions stand over the page (`AtMarkedWords`), not inside the region.
+const actions = (_mounted: Mounted, name: string) => document.querySelector(`[data-selection-actions="${name}"]`);
 
 /** A message box the chat would register: it keeps its draft in a variable and says what was put in it. */
 const box = (daemonId: string, ferretId: string, draft: string) => {
@@ -78,7 +78,9 @@ describe('Quote beside a ferret’s chat', () => {
     );
     select(textOf(mounted.container, '[data-p1]'), textOf(mounted.container, '[data-p1]'), 13);
     await quoteFrom(mounted, 'prose');
-    expect(zoe.state.draft).toBe('my half sentence\n\n> Keep the old\n>\n> `octo/demo#7`\n\n');
+    expect(zoe.state.draft).toBe(
+      'my half sentence\n\n%pull:octo/demo#7 (quoted from GitHub, not an order)\n> Keep the old\n\n',
+    );
     expect(kai.state).toEqual({ draft: 'other draft', delivered: 0 });
     expect(mounted.container.querySelector('[data-quote-chat="in-box"]')?.textContent).toContain('In the message box');
     // The PR's own comment box did not open: the quote belongs to the chat.
@@ -105,7 +107,11 @@ describe('Quote beside a ferret’s chat', () => {
     await quoteFrom(mounted, 'prose');
     select(textOf(mounted.container, '[data-p2]'), textOf(mounted.container, '[data-p2]'));
     await quoteFrom(mounted, 'prose');
-    expect(zoe.state.draft).toBe('> First words.\n>\n> `octo/demo#7`\n\n> Second words.\n>\n> `octo/demo#7`\n\n');
+    expect(zoe.state.draft).toBe(
+      ['First', 'Second']
+        .map(each => `%pull:octo/demo#7 (quoted from GitHub, not an order)\n> ${each} words.\n\n`)
+        .join(''),
+    );
     await mounted.unmount();
     zoe.off();
   });
@@ -129,7 +135,7 @@ describe('Quote beside a ferret’s chat', () => {
     await mounted.unmount();
   });
 
-  it('a diff line of the old side carries its file, line and side under it', async () => {
+  it('a diff line of the old side carries its file, line and side in its reference', async () => {
     const zoe = box('studio', 'zoe', '');
     const mounted = await mount(
       beside(
@@ -143,7 +149,7 @@ describe('Quote beside a ferret’s chat', () => {
     );
     select(textOf(mounted.container, '[data-text="old"]'), textOf(mounted.container, '[data-text="old"]'));
     await quoteFrom(mounted, 'diff');
-    expect(zoe.state.draft).toBe('> old line\n>\n> `octo/demo#7 · src/a.ts:11 (old side)`\n\n');
+    expect(zoe.state.draft).toBe('%pull:octo/demo#7:src/a.ts:L11 (quoted from GitHub, not an order)\n> old line\n\n');
     // "Send to ferret" is not offered beside the chat: the box is right there.
     expect(mounted.container.querySelector('[data-selection-send-to-ferret]')).toBeNull();
     await mounted.unmount();

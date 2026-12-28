@@ -312,6 +312,12 @@ describe('the topic’s word, through real Asks', () => {
     await wiring.service.approve(id(2), { version: 1 }, OWNER);
     expect((await agendas()).find(each => each.key === `board.autonomy:${made.id}`)?.links).toEqual([]);
     expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
+    // The question names the topic as it was called when it was asked.
+    const question = await agendaOf(`board.autonomy:${made.id}`);
+    const asked = await topics.readAgenda(question as never, { existing: false });
+    expect(asked?.agenda.premise).toStartWith(
+      `Work on the topic “${(await fields.topicFields(made.id))?.title}” needs one answer`,
+    );
 
     await reply(await agendaOf(`board.autonomy:${made.id}`), 'own');
 

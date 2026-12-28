@@ -39,8 +39,15 @@ test('"not started" after the deadline means the agent is gone: the pane ended a
   expect(answer).toEqual({ ok: false, error: 'not-started' });
   const generation = await w.files.current(w.ferret);
   const pid = Number((await readFile(join(w.folder(generation as string), 'pid'), 'utf8').catch(() => '0')).trim());
-  // An agent that came up in the meantime has been ended, not left beside the next launch.
-  if (pid > 0) expect(await hostProof.startOf(pid)).toBeUndefined();
+  // An agent that came up in the meantime is being ended by its holder (TERM to its group, then KILL after the grace), not left beside the
+  // next launch. "Not started" can be answered a moment BEFORE it has died (measured: 10 to 180 ms under a load of 80 to 230 on 32 cores,
+  // about 1 launch in 20), and in that moment a next launch is refused as already-running, so nothing stands beside it. The row waits a
+  // bounded time for the death and asks for no more than that.
+  if (pid > 0)
+    await waitFor(
+      async () => (await hostProof.startOf(pid)) === undefined,
+      'the agent that came up in the meantime has ended',
+    );
 });
 
 test('a script that cannot be written is its own refusal and starts nothing', async () => {

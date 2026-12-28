@@ -5,6 +5,7 @@ import {
   NOTICE_ONLY_TO_READ,
   NOTICE_READ_THEN_GOT_IT,
 } from '@ferretry/core-asks/contract/v2';
+import { sourcedQuote } from '@ferretry/app';
 import {
   aboutOf,
   backgroundOf,
@@ -28,6 +29,18 @@ describe('quotesPart', () => {
   it('knows a question about a part by the quote Ask writes', () => {
     expect(quotesPart('Hello\n\n> Background: old\n\nwhy?')).toBe(true);
     expect(quotesPart('a > b')).toBe(false);
+  });
+
+  it('knows marked words by the quote the Quote button writes, also when every line starts with spaces or a tab', () => {
+    for (const marked of [
+      'the bench',
+      '    const a = 1;',
+      '\tconst a = 1;',
+      '  if (a) {\n    b();\n  }',
+      '\n    after an empty line',
+    ])
+      expect(quotesPart(`${sourcedQuote(marked, { token: '^A1' })}\n\nWhy is this 1?`)).toBe(true);
+    for (const own of ['Use 1.', '>5 people', '> ', '>', 'a >  b']) expect(quotesPart(own)).toBe(false);
   });
 });
 

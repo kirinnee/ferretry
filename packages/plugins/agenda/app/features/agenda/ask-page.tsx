@@ -289,8 +289,6 @@ export function AskPage({
   const [hint, setHint] = useState<string | null>(null);
   /** The round whose earlier words were brought forward by this page. */
   const brought = useRef<string | undefined>(undefined);
-  /** "Not needed" was pressed on this version: the item is closed by the next press, and a rewrite takes the question away. */
-  const [sureOf, setSureOf] = useState<number | null>(null);
   /** The Later this page sent, for "Back at … · Change · Undo". */
   const [later, setLater] = useState<LaterState | null>(null);
   /** A Later's own refusal or doubt, in words. */
@@ -555,7 +553,9 @@ export function AskPage({
   useEffect(() => {
     if (wasAway.current && !away) {
       const went = wentAlong.current;
-      if (refusal === undefined && went !== undefined) setText(typed => (typed === went ? '' : typed));
+      // Taken back before it was sent: its words are a draft again, and stand in the box.
+      if (runtime.answers.wasUndone(daemon, id)) setText(typed => typed || peekKept(runtime.store, wordsKey));
+      else if (refusal === undefined && went !== undefined) setText(typed => (typed === went ? '' : typed));
       readAgain();
     }
     if (!away) wentAlong.current = undefined;
@@ -970,7 +970,7 @@ export function AskPage({
    */
   const deckLater: LaterAct | null =
     deck === undefined || !open || !takesLater || tabs.state === 'reading' ? null : laterWith;
-  const sure = shown !== undefined && sureOf === shown.version && sendable;
+  /** Not needed closes at this press; the line that says so holds the Undo (`not-needed.ts`). */
   const closeAsNotNeeded = (): void => {
     if (shown === undefined) return;
     const held = heldBack();
@@ -979,7 +979,7 @@ export function AskPage({
       return;
     }
     const said = shown.type === 'input' ? '' : words();
-    void give('not-needed', notNeededBody(shown, said), said, choiceSent('Not needed'));
+    void give('not-needed', notNeededBody(shown, said), said, { sent: 'closed' });
   };
   const copyLink = (): void => {
     // The item's own address: in a deck the page's is the list's.
@@ -1007,9 +1007,7 @@ export function AskPage({
               ? at => deck?.laterAt?.({ id, version: seenVersion }, at)
               : undefined
         }
-        onNotNeeded={
-          putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
-        }
+        onNotNeeded={putOff && (!agenda || readyRound !== undefined) && sendable ? closeAsNotNeeded : undefined}
         onOwnTime={() => setOwn(true)}
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
         onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
@@ -1035,7 +1033,6 @@ export function AskPage({
     shown !== undefined &&
     shown.type !== 'topic' &&
     (itemPage !== undefined ||
-      sure ||
       owned ||
       choices.length > 0 ||
       need !== undefined ||
@@ -1377,17 +1374,6 @@ export function AskPage({
         asWords={inDock}
         disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
         titled={needTitled}
-        closing={
-          sure
-            ? {
-                close: () => {
-                  setSureOf(null);
-                  closeAsNotNeeded();
-                },
-                keep: () => setSureOf(null),
-              }
-            : undefined
-        }
         confirm={
           match === undefined || heldChange || readyRound === undefined
             ? undefined

@@ -150,6 +150,8 @@ describe('the spending bars of a maker', () => {
     days,
     unit: 'one Ultra week',
     unknown: [],
+    hourLabels: Array.from({ length: 24 }, (_, index) => `Hour ${String(index)}`),
+    dayLabels: Array.from({ length: 14 }, (_, index) => `Day ${String(index)}`),
     hourFrom: 0,
     dayFrom: 0,
     ...over,

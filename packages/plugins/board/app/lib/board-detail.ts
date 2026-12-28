@@ -214,7 +214,8 @@ const describe = (event: TaskEvent, names: FerretNames): Pick<HistoryRow, 'text'
     case 'spec-approved':
       return {
         text: `approved spec version ${String(event.version)}`,
-        detail: event.via === 'none' ? 'needed no yes' : `by the ${event.via}`,
+        detail:
+          event.via === 'none' ? 'needed no yes' : event.via === 'owner' ? 'approved by you' : `by the ${event.via}`,
         minor: false,
       };
     case 'superseded':

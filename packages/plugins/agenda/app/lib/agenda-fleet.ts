@@ -12,7 +12,7 @@ import { type AgendaCall, DaemonResponseError } from './agenda-call.ts';
 import { type AgendaRuntime, createAgendaRuntime, type RuntimeClient } from './agenda-runtime.ts';
 import { AgendaAnswers } from './ask-answers.ts';
 import { AskStore } from './ask-store.ts';
-import { watchOnline } from '../features/outbox/agenda-outbox-triggers.ts';
+import { watchLeaving, watchOnline } from '../features/outbox/agenda-outbox-triggers.ts';
 import type { DaemonId } from './machine.ts';
 
 /** What a call to a machine this device holds no client for answers. */
@@ -46,6 +46,7 @@ export class AgendaFleet {
     // The answers a previous page left in the outbox are tried now, and again whenever the browser says it is online.
     void this.answers.start();
     watchOnline(this.answers.outbox);
+    watchLeaving(this.answers.outbox);
   }
 
   /**

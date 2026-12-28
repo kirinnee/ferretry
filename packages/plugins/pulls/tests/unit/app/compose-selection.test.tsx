@@ -25,8 +25,8 @@ function select(from: Node, to: Node, toOffset?: number): void {
 }
 const textOf = (root: ParentNode, selector: string): Node =>
   must(must(root.querySelector(selector), selector).firstChild, selector);
-const actions = (mounted: Mounted, name: string) =>
-  mounted.container.querySelector(`[data-selection-actions="${name}"]`);
+// The actions stand over the page (`AtMarkedWords`), not inside the region.
+const actions = (_mounted: Mounted, name: string) => document.querySelector(`[data-selection-actions="${name}"]`);
 const buttons = (mounted: Mounted, name: string) =>
   [...(actions(mounted, name)?.querySelectorAll('button') ?? [])].map(button => button.textContent);
 

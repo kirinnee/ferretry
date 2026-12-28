@@ -81,6 +81,12 @@ const summaryOf = (id: string) => ({
   quota: { fiveHourPercent: 12, weeklyPercent: 38, provider: 'claude' },
 });
 
+/** `?code=1`: the last answer of the chat, and the topic's page (`?topic=1`), end with a block of code. Made up. */
+const CODE_SAMPLE =
+  new URLSearchParams(globalThis.location?.search ?? '').get('code') === '1'
+    ? '\n\n```ts\nexport const expired = (savedAt: number, now: number): boolean =>\n  now - savedAt > EIGHT_HOURS_IN_MILLISECONDS; // both in ms\n```'
+    : '';
+
 /** Invented current conversation rows, shared by the mobile shell's sync surface. */
 export const CONVERSATION_ROWS = [
   {
@@ -129,7 +135,7 @@ export const CONVERSATION_ROWS = [
     id: 'invented:4',
     version: { epoch: 1, seq: 7 },
     kind: 'assistant-text',
-    text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.`,
+    text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.${CODE_SAMPLE}`,
     at: ago(2),
   },
 ];
@@ -2394,6 +2400,33 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     current: null,
   }),
   ...cardRoutes(),
+  // `?topic=1`: the machine keeps the one invented topic the invented agenda item stands in.
+  ...(new URLSearchParams(globalThis.location?.search ?? '').get('topic') === '1'
+    ? {
+        'GET /v1/topics/A7': () => ({
+          id: 'A7',
+          etag: 'e1',
+          state: 'open',
+          lead: 'zoe',
+          topic: {
+            title: 'A quieter badge',
+            premise: 'The badge in the corner should inform and not alarm.',
+            context: 'Two colours were tried in spring.',
+            tabs: [
+              {
+                id: 'status',
+                title: 'Status',
+                type: 'status',
+                body: `The new colour is chosen.\n\nThe badge is drawn in the menu and on the home page.${CODE_SAMPLE}`,
+              },
+            ],
+            pinned: [],
+          },
+          agendas: [],
+          updatedAt: ago(30),
+        }),
+      }
+    : {}),
 };
 
 const FERRET_PATH = /^\/v1\/ferrets\/([^/]+)(\/.*)?$/u;
@@ -2406,6 +2439,12 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
   if (task !== null) {
     const found = CARDS.find(entry => entry.id === task[1]);
     if (found !== undefined) return json({ card: found, laneSet });
+    const row = BOARD_ROWS.find(entry => entry.id === task[1]);
+    if (row !== undefined)
+      return json({
+        card: { ...row, premise: 'Customers pay through this queue, so a dropped charge is money chased by hand.' },
+        laneSet,
+      });
     return json({ code: 'not-found', error: 'no such card on the fake board' }, 404);
   }
   const match = FERRET_PATH.exec(request.path);
