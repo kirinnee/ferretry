@@ -128,6 +128,8 @@ interface ContextMessageEvent extends ContextEventPlace {
   readonly bytes: number;
   /** Text the harness wrote into the user channel itself, never something a person said. */
   readonly harness: boolean;
+  /** On an answer the harness wrote itself: the request was turned away before any model ran, so it cost nothing. */
+  readonly turnedAway?: true;
   /**
    * On a USER message: who wrote it. `ferret` when Ferretry's banner opens the text; that is the harness's own record where it
    * has one (Claude's channel origin writes the same banner), and otherwise a GUESS, since a person can type a banner.
@@ -161,6 +163,14 @@ interface ContextTurnEvent extends ContextEventPlace {
   readonly state: 'started' | 'completed' | 'aborted';
 }
 
+/**
+ * A model or a try left something the other kinds do not carry: thinking, or a try that failed (Claude Code writes those apart from
+ * its last failed answer). It has no figures: it says only that not everything asked was turned away at the door.
+ */
+interface ContextOtherEvent extends ContextEventPlace {
+  readonly kind: 'other';
+}
+
 export type ContextEvent =
   | ContextUsageEvent
   | ContextToolCallEvent
@@ -168,7 +178,8 @@ export type ContextEvent =
   | ContextMessageEvent
   | ContextCompactionEvent
   | ContextSettingsEvent
-  | ContextTurnEvent;
+  | ContextTurnEvent
+  | ContextOtherEvent;
 
 export interface ContextEventsOptions {
   /** The byte to read from: `0` (or absent) for the whole file, a page's `end` to read on. It starts on the next whole record. */

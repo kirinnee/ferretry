@@ -410,6 +410,7 @@ describe('an answer carries the ask it was given to (finding 4)', () => {
     const gateway = {
       ferrets: async () => [LIZ],
       openAgenda: async () => [{ sessionId: LIZ.id, item: item(1, 'Which?') }],
+      wholeAgenda: async () => undefined,
       resolveAgenda: async () => {
         throw boom;
       },

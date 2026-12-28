@@ -120,10 +120,13 @@ describe('Status: what is left, over all logins', () => {
       return { ...base, status: { ...base.status, ...(planType === undefined ? {} : { planType }) } };
     };
     const weighed = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, 'pro')));
-    expect(weighed).toContain('Weighed by plan size: Ultra 10, Pro 1.');
+    // The credits are the one number: weighed by plan (Ultra 10, Pro 1) with the unit said, and no second percent beside it.
+    expect(weighed).toContain('2.8 of 11 credits left');
+    expect(weighed).toContain('1 credit = a week of Pro');
     expect(weighed).not.toContain('Counted as equal');
     const equal = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, undefined)));
-    expect(equal).toContain('Counted as equal: the plan of small is not known.');
+    // A login whose plan is not known stands apart, named, in no total.
+    expect(equal).toContain('Size not known for Claude · small: counted apart');
     expect(equal).not.toContain('Weighed by plan size');
   });
 

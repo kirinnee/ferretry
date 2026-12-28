@@ -68,6 +68,11 @@ export interface TranscriptEventMetadata {
 export interface TranscriptMessageEvent extends TranscriptEventMetadata {
   readonly kind: 'message';
   readonly text: string;
+  /**
+   * On an answer Claude Code wrote itself (`inputSource: 'harness'`): the request was turned away before any model ran (the
+   * login, billing or a usage limit), so it cost nothing. Never set for a failure that can come in the middle of an answer.
+   */
+  readonly turnedAway?: true;
 }
 
 interface TranscriptReasoningEvent extends TranscriptEventMetadata {

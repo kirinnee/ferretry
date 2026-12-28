@@ -12,7 +12,7 @@ import { endsByItself, toldAtWork, workBegan, workIsThere } from './tiny-done.ts
 
 export interface TinyDonePorts {
   readonly get: (id: TaskId) => Promise<Task | undefined>;
-  /** Every task at work; read once after a start. */
+  /** Every task at work or waiting to go on there; read once after a start. */
   readonly atWork: () => Promise<readonly Task[]>;
   /** The open tasks this ferret holds itself. */
   readonly heldBy: (ferret: string) => Promise<readonly TaskId[]>;

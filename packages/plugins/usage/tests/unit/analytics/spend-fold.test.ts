@@ -55,6 +55,44 @@ describe('the Insights row from Context’s fold', () => {
     });
   });
 
+  it('stores a total of 0 dollars, with no gap, for a ferret whose every request was turned away before a model ran', () => {
+    const nothing = read({
+      calls: 0,
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      outputTokens: 0,
+      cost: { usdMicros: 0, unpricedCalls: 0 },
+    });
+    const { usage, activity } = foldFromSpend({ spend: nothing, model: undefined, turnedAway: true });
+    expect(usage).toEqual({
+      kind: 'usage',
+      usage: {
+        pricingModel: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedInputTokens: 0,
+        cacheWriteInputTokens: 0,
+        cacheWrite5mInputTokens: null,
+        cacheWrite1hInputTokens: null,
+        reasoningTokens: null,
+        costUsdMicros: 0,
+      },
+    });
+    expect(activity).toEqual({ activeDurationMs: null, turns: 1 });
+    // Never for a read that is a floor, and never against requests that are on record.
+    const partial = foldFromSpend({
+      spend: { ...nothing, status: 'partial', note: 'a floor' },
+      model: undefined,
+      toEnd: true,
+      turnedAway: true,
+    });
+    expect(partial.usage).toEqual({ kind: 'refused', reason: 'no_usage_evidence' });
+    expect(foldFromSpend({ spend: read(), model: undefined, turnedAway: true }).usage).toMatchObject({
+      usage: { costUsdMicros: 41_250 },
+    });
+  });
+
   it('refuses what the fold did not read to its end, instead of storing a floor or a zero', () => {
     const refused = (whole: Parameters<typeof foldFromSpend>[0]) => {
       const fold = foldFromSpend(whole);

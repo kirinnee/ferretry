@@ -155,11 +155,12 @@ describe('get_attention — the whole item', () => {
     should(reply.text).containEql('State: snoozed until 2026-11-25T11:00:00.000Z.');
   });
 
-  it('makes no request but the two reads list_attention makes, and is not logged as a write', async () => {
+  it('makes no request but the reads list_attention makes, and is not logged as a write', async () => {
     const r = world([full()]);
     await tool(r, 'get_attention', { item: 'A12' });
     should(r.delegate.calls.map(entry => `${entry.call.method} ${entry.call.path}`).sort()).eql([
       'GET /v1/agenda/open',
+      'GET /v1/agendas/A12',
       'GET /v1/ferrets',
       'GET /v1/machine/agenda',
     ]);

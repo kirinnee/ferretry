@@ -307,8 +307,12 @@ function projected(
           // A compaction's summary is the harness tidying its own context, and its size is already the compaction's `tokensAfter`.
           bytes: event.compactSummary === true ? 0 : bytesOf(event.text),
           harness: event.inputSource === 'harness' || event.compactSummary === true,
+          ...(event.turnedAway === true ? { turnedAway: true as const } : {}),
         },
       };
+    case 'reasoning':
+    case 'error':
+      return { event: { kind: 'other', ...place } };
     case 'compaction':
       return {
         event: {

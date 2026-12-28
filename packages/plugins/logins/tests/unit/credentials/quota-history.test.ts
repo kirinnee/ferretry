@@ -163,6 +163,9 @@ describe('burnOf', () => {
       { at: NOW - 2 * HOUR, points: 10 },
     ]);
     expect(claude?.unknownSize).toEqual(['Odd login']);
+    expect(claude?.sized).toEqual(['Ultra login', 'Max login']);
+    // The odd login read 10 then 90: its climb stands by itself, in points of ITS OWN week, never weighed, never dropped.
+    expect(claude?.apart).toEqual([{ at: NOW - 2 * HOUR, points: 80 }]);
   });
   it('"you have" holds only the logins that were handed in as counting: 1 Ultra + 0.5 Max, the unknown one adds none', () => {
     expect(burn.makers.find(maker => maker.kind === 'claude')?.held).toBe(1.5);

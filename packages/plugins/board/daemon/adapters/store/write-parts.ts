@@ -1,7 +1,7 @@
 /**
  * The statements and rows every task write of the board's store is made of: the request row (a stamped write's small
  * answer, or the daemon's own deterministic key), the counter move, one row per history entry and the
- * link rows. They are pure: a write assembles them into ONE mutation (`sqlite-task-store.ts`, `task-write.ts`).
+ * link rows. They touch no database: a write assembles them into ONE mutation (`sqlite-task-store.ts`, `task-write.ts`).
  */
 import type { TaskEvent } from '../../../contract/index.ts';
 import { requestDigest, SELF_CALLER } from '@ferretry/kernel/worker-db';
@@ -20,12 +20,15 @@ export const stampOf = (
   result: JSON.stringify(answer),
 });
 
-/** A request the store makes for itself: its id is deterministic (what it does, to which card, from which version). */
+/**
+ * A request the store makes for itself: its id is deterministic (what it does, to which card, from which version), so two writes that both moved
+ * from one version carry the same id. Its result is this write's own mark: by it the lazy database knows its own write from that other one.
+ */
 export const self = (key: string) => ({
   caller: SELF_CALLER,
   requestId: key,
   digest: requestDigest({ key }),
-  result: 'null',
+  result: JSON.stringify({ own: crypto.randomUUID() }),
 });
 
 export const staleError = (): BoardError =>

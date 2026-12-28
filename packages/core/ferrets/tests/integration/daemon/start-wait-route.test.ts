@@ -32,6 +32,7 @@ const standingFor = (request: ApiRequest): CallStanding =>
 
 test('a helper held by the load is told why, a running ferret is told nothing, and a device that may not read ferrets is refused', async () => {
   let hold = true;
+  const harness = new FakeHarness();
   const heldFerrets: typeof ferrets = {
     ...ferrets,
     build: ctx =>
@@ -52,7 +53,7 @@ test('a helper held by the load is told why, a running ferret is told nothing, a
       heldFerrets,
       implementDaemon(
         definePlugin({ ...fakePlugin('claude-code'), hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] } }),
-        { build: () => ({ hooks: { 'harnesses:claude-code': new FakeHarness() } }) },
+        { build: () => ({ hooks: { 'harnesses:claude-code': harness } }) },
       ),
       implementDaemon(
         definePlugin({ ...fakePlugin('terminals'), hooks: { takes: [{ hook: Runners, key: 'tmux' }] } }),
@@ -94,6 +95,19 @@ test('a helper held by the load is told why, a running ferret is told nothing, a
     await host.runJob(START_QUEUE_JOB);
     await host.runJob(START_QUEUE_JOB);
     expect((await host.request('GET', `/v1/ferrets/${waiting.value}/start-wait`)).json()).toEqual({});
+
+    // A start that failed: its message is kept, and the answer is that one yes, never the message.
+    harness.prepareHome = async () => {
+      throw new Error('made up');
+    };
+    const known = new Set((await port.list()).map(each => each.id));
+    expect((await port.start({ folder: '/work/late', by: 'owner', prompt: 'water it' }, PERSON_ORIGIN)).ok).toBe(false);
+    const late = (await port.list()).find(each => !known.has(each.id));
+    expect(late?.cause).toEqual({
+      kind: 'start_failed',
+      explained: "the claude-code harness could not prepare this ferret's home, so it was not started",
+    });
+    expect((await host.request('GET', `/v1/ferrets/${late?.id}/start-wait`)).json()).toEqual({ messageKept: true });
   } finally {
     await host.stop();
   }

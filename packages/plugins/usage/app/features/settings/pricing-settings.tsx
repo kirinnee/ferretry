@@ -17,6 +17,7 @@ import type { DaemonConnection } from '../../shell.ts';
 import { PricingEditor } from './pricing-editor.tsx';
 import { CatalogLedger, ModelCatalogRates } from './pricing-ledger.tsx';
 import {
+  beforeTheDay,
   blankDraft,
   draftRate,
   errorMessage,
@@ -143,7 +144,7 @@ export function PricingSettings({
 
   const saveDraft = async (): Promise<void> => {
     if (draft === null || state.status !== 'ready') return;
-    const parsed = draftRate(draft);
+    const parsed = draftRate(draft, new Date().toISOString());
     setFieldErrors(parsed.errors);
     setMutationFailure(null);
     if (parsed.rate === undefined) return;
@@ -352,6 +353,7 @@ export function PricingSettings({
               errors={fieldErrors}
               busy={mutationBusy}
               failure={mutationFailure}
+              before={beforeTheDay(draft, state.view)}
               onChange={setDraft}
               onCancel={() => {
                 setDraft(null);

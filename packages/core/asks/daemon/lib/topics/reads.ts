@@ -10,8 +10,12 @@ import {
   type AskRef,
   type TopicPreviousRead,
   type TopicRead,
+  ANSWER_IN_APP,
+  answeredInChat,
+  AskForbiddenError,
   etagOf,
   readOfRequest,
+  requestMark,
   StoredRequestSchema,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
@@ -117,11 +121,21 @@ export async function previousAgendaRead(ctx: TopicsContext, ref: AskRef): Promi
     : undefined;
 }
 
-/** An agenda: its words, thread and links, and the current action. An old ask reads as an agenda too (its own topic). */
+/** A Request, whoever made it: it says so itself, or the owner's Requests know it by its raiser and key (a held setting). */
+const isRequest = (row: AskDb, object: ObjectDb): boolean =>
+  object.request_json !== null ||
+  requestMark({ type: 'agenda', raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }) !== undefined;
+
+/**
+ * An agenda: its words, thread and links, and the current action. An old ask reads as an agenda too (its own topic).
+ *
+ * `inChat`: the read of an app that reaches this computer over the MCP server. It hears whether the item may be answered there. A
+ * Request is not read there at all: nothing of what stands in it goes out.
+ */
 export async function readAgenda(
   ctx: TopicsContext,
   ref: AskRef,
-  options: { readonly existing: boolean },
+  options: { readonly existing: boolean; readonly inChat?: boolean },
 ): Promise<AgendaRead | undefined> {
   const snapshot = await snapshotOf(ctx, numberOf(ref));
   if (snapshot === undefined) return undefined;
@@ -129,6 +143,11 @@ export async function readAgenda(
   if (row.kind !== 'agenda')
     return options.existing && row.kind !== 'topic' ? existingAgenda(row, ctx.deps.clock.now()) : undefined;
   const object = snapshot.object as ObjectDb;
+  if (options.inChat === true && isRequest(row, object)) {
+    // The program's own is listed nowhere there, so it reads as an id that is not there.
+    if (row.raised_by !== 'agent') return undefined;
+    throw new AskForbiddenError(ANSWER_IN_APP);
+  }
   const stored = JSON.parse(object.body_json) as StoredAgenda;
   // The owner's reply is stamped on the round it answered, and stays there once the agenda is archived: only a real answer is a
   // reply (a dismissal is not, and a dismissed agenda is read as one: `closedAs`).
@@ -173,6 +192,15 @@ export async function readAgenda(
       ? {}
       : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),
     ...(closedAs === undefined ? {} : { closedAs }),
+    ...(options.inChat === true
+      ? {
+          answeredInChat: answeredInChat({
+            raisedBy: row.raised_by,
+            raiser: row.raiser,
+            raiseKey: row.raise_key,
+          }),
+        }
+      : {}),
   };
 }
 

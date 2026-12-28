@@ -4,6 +4,7 @@ import {
   type AnalyticsPricingRate,
   AnalyticsPricingRateSchema,
   normalizeAnalyticsModelIdentity,
+  PRICE_FROM_ALWAYS,
 } from '../../../contract/index.ts';
 
 /** The comparable identity of a model id, as a turn's spelling of it would normalize. */
@@ -44,10 +45,8 @@ export function effectiveAnalyticsPricing(
 // catalog by id, so the answer never depends on file order. Claude Code records the short names `opus`, `sonnet`, `haiku`;
 // Anthropic's own catalog pins each to a model, so they are ALIASES of that model (one model, one row, one price). Only the
 // MAKER's catalog may do that: a gateway re-pins the same slot names to its own models. Operator rates still win per model
-// (`unclaimedModelCatalogRates`). Pure.
-
-/** A list price applies to every session however old: the "equivalent API cost" of the tokens, not the record of a bill. */
-const MODEL_CATALOG_PRICE_VALID_FROM = '1970-01-01T00:00:00.000Z';
+// (`unclaimedModelCatalogRates`). A list price applies to every session however old (`PRICE_FROM_ALWAYS`): it is the "equivalent API
+// cost" of the tokens, not the record of a bill. Pure.
 
 /** The catalog each maker publishes its own prices in. */
 const MAKER_CATALOGS: Readonly<Record<AnalyticsPricingRate['provider'], string>> = {
@@ -205,8 +204,7 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
                   },
                 }),
           },
-          validFrom:
-            price.introductory === undefined ? MODEL_CATALOG_PRICE_VALID_FROM : dayAfter(price.introductory.until),
+          validFrom: price.introductory === undefined ? PRICE_FROM_ALWAYS : dayAfter(price.introductory.until),
           validThrough: null,
           verifiedAt: `${price.verified}T00:00:00.000Z`,
           lastSyncedAt: null,
@@ -228,7 +226,7 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
                 },
                 // The introductory rate holds for the days before the list price; the long-context tier is the list price's own.
                 source: { ...parsed.data.source, longContext: undefined },
-                validFrom: MODEL_CATALOG_PRICE_VALID_FROM,
+                validFrom: PRICE_FROM_ALWAYS,
                 validThrough: `${intro.until}T23:59:59.999Z`,
               });
         if (earlier !== undefined && !earlier.success) continue;

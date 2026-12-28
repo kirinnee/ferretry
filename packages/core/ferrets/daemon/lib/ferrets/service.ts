@@ -153,6 +153,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
+import { FILES_NOT_KEPT, type FirstMessageKept, firstMessageKept, startExplanation } from './start-explanation.ts';
 import { untypedStart, type UntypedStart } from './untyped-start.ts';
 import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
@@ -954,12 +955,38 @@ export class FerretsService
         result = failed('failed', DETACHED_LAUNCH_FAILED);
       }
       // A start that did not go on leaves a `starting` record with no pane: settle it as a detached start's failure is.
-      if (!result.ok) await this.finishDetached(id, Promise.resolve(result));
+      if (!result.ok) {
+        // Its words stand only in the waiting request, which goes below: a start refused before its own first write keeps them here.
+        if (queued !== undefined)
+          await this.serial.run(
+            id,
+            async () => await this.keepWaitingWords(id, requestOf(queued), queued.notInWardenTree),
+          );
+        await this.finishDetached(id, Promise.resolve(result));
+      }
       return { left, result };
     } finally {
       this.queuedDecisions.delete(id);
       await line.finish(id);
     }
+  }
+
+  /**
+   * The words of a start that waited and will not run now: written where a start writes them (the assigned task, its files, the stamp), so
+   * a Resume still sends them, once. Only for a ferret that is still waiting to begin: one its launch reached has them there already, and
+   * one somebody stopped was given up. Files that cannot be taken any more leave the words, which then say so. It never changes how the start ends.
+   */
+  private async keepWaitingWords(id: FerretId, request: StartRequest, notInWardenTree?: true): Promise<void> {
+    const record = this.registry.get(id);
+    if (record?.state !== 'starting' || record.handle !== undefined) return;
+    // Only a request with files can be refused here.
+    const alone = { prompt: `${request.prompt ?? ''}\n\n${FILES_NOT_KEPT}`, files: [] };
+    const { prompt, files } = await this.openingFor(id, request.prompt, request.options?.initialAttachments).then(
+      opening => (opening.ok ? opening.value : alone),
+      () => alone,
+    );
+    // The start has failed already: words that cannot be written change nothing about that, and its page then promises nothing.
+    await this.sessionStep(record, 'start', prompt, undefined, files, notInWardenTree).catch(() => undefined);
   }
 
   bindRemote(bind: (seat: MachineSeat) => BoundRemote): void {
@@ -1615,7 +1642,10 @@ export class FerretsService
     } catch {
       this.queuedDecisions.delete(record.id);
       await line.finish(record.id);
-      await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed' }).catch(() => undefined);
+      await this.keepWaitingWords(record.id, request, admission.notInWardenTree);
+      await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed', explained: QUEUE_UNAVAILABLE }).catch(
+        () => undefined,
+      );
       return failed('failed', QUEUE_UNAVAILABLE);
     }
   }
@@ -1640,11 +1670,8 @@ export class FerretsService
       failure = { code: 'failed', reason: DETACHED_LAUNCH_FAILED };
     }
     if (failure === undefined) return;
-    // A runner that said it cannot run now gave a fixed sentence of its own: it is the explanation, so the person reads it.
-    const said =
-      failure.code === 'runner_unavailable' && failure.reason.length <= START_EXPLAINED_MAX
-        ? failure.reason
-        : undefined;
+    // Nobody was waiting for the answer, so the record is the one place where the reason can still be read.
+    const refused = failure;
     let settled: boolean;
     try {
       settled = await this.serial.run(id, async () => {
@@ -1653,7 +1680,7 @@ export class FerretsService
         if (current.handle !== undefined) return false;
         await this.settle(current, 'stopped', 'stopped', {
           kind: 'start_failed',
-          ...(said === undefined ? {} : { explained: said }),
+          ...startExplanation(refused, current.folder),
         });
         return true;
       });
@@ -3152,6 +3179,16 @@ export class FerretsService
   }
 
   /**
+   * Whether a ferret whose start failed still holds the message it was started with, never typed: a Resume sends it, once. The same proof
+   * the resume makes, asked without doing anything; a doubt is a no. It says so too when the files of that message are gone.
+   */
+  async firstMessageKept(ferret: FerretId): Promise<FirstMessageKept> {
+    const record = this.registry.get(ferret);
+    if (record?.state !== 'stopped' || record.handle !== undefined || record.cause?.kind !== 'start_failed') return {};
+    return firstMessageKept((await this.firstTaskOwed(record, 'refused', () => undefined))?.prompt);
+  }
+
+  /**
    * The assigned task a refused start never typed, or `undefined` (a doubt types nothing). POSITIVE proof only: no launch
    * ever opened a pane for this record (`launchCount` none, no launch kept, no conversation), and the effect ledger says the
    * task is `unclaimed` with turn 1 — written by no author — the only turn there is. A task that BEGAN is never typed again.
@@ -3159,10 +3196,10 @@ export class FerretsService
   private async firstTaskOwed(
     record: FerretRecord,
     left: 'refused' | 'stopped',
+    say: (outcome: OwedFirstTask) => void = outcome => this.ports.owedFirst?.(record.id, outcome),
   ): Promise<{ readonly prompt: string; readonly instruction: string } | undefined> {
     const recovery = this.ports.session?.firstTurnRecovery;
     if (recovery === undefined) return undefined;
-    const say = (outcome: OwedFirstTask) => this.ports.owedFirst?.(record.id, outcome);
     // A record with no launch evidence is not yet one that never ran (a build before the evidence has none either): the ledger
     // must ALSO say the task was never begun, and a record that names a conversation is one that ran.
     if (
@@ -3831,7 +3868,8 @@ export class FerretsService
   ): Promise<Result<FerretId, StartFailure>> {
     await this.settle(record, 'stopped', 'stopped', {
       kind: 'start_failed',
-      ...(explained === undefined ? {} : { explained }),
+      // The harness's own fixed sentence, when it knew the screen, is the better one.
+      ...(explained === undefined ? startExplanation({ reason }, record.folder) : { explained }),
     });
     return failed(code, reason);
   }
