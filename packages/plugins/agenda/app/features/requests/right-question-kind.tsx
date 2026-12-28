@@ -10,9 +10,9 @@
  * been rewritten or has ended is refused and says so, and the daemon takes a yes that gives a right from a paired device alone.
  */
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { Button, ReadToEnd } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { type AnswerBody, askAnswers } from '../../lib/ask-answer.ts';
@@ -54,60 +54,25 @@ export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 /** A tab that only tells more about the question stays folded; every other tab holds what is allowed and stands open, inside the text. */
 const isMoreTab = (tab: AskTabText): boolean => /^more\b/iu.test(tab.name.trim());
 
-/** Whether the end of a scrolling box is in sight (a box that does not overflow has its end in sight at once). */
-export const endInSight = (box: {
-  readonly scrollHeight: number;
-  readonly scrollTop: number;
-  readonly clientHeight: number;
-}): boolean => box.scrollHeight - box.scrollTop - box.clientHeight <= 2;
+/** What a person must have seen before a yes: the words, then every tab that holds what is allowed (More about this may stay folded). */
+export const allowedText = (ask: AskFull, tabs: readonly AskTabText[]): string =>
+  [ask.why, ...tabs.filter(tab => !isMoreTab(tab)).map(tab => `${tab.name}\n${tab.body}`)].join('\n\n');
 
-/** Whether the person has seen the end of the box this ref is put on: it stays seen. The yes waits for it. */
-function useEndInSight(): { readonly ref: (node: HTMLElement | null) => void; readonly seen: boolean } {
-  const [seen, setSeen] = useState(false);
-  const node = useRef<HTMLElement | null>(null);
-  const look = useCallback((): void => {
-    if (node.current !== null && endInSight(node.current)) setSeen(true);
-  }, []);
-  const ref = useCallback(
-    (next: HTMLElement | null): void => {
-      node.current?.removeEventListener('scroll', look);
-      node.current = next;
-      next?.addEventListener('scroll', look, { passive: true });
-      look();
-    },
-    [look],
-  );
-  return { ref, seen };
-}
-
-/** One question's text, whole, in ONE box that scrolls: what the daemon wrote, then every tab that holds what is allowed. */
+/** One question's text, whole, in the app's ONE box that says when its end was in sight. */
 function Words({
-  ask,
+  text,
   tabs,
-  boxRef,
+  onRead,
 }: {
-  readonly ask: AskFull;
+  readonly text: string;
   readonly tabs: readonly AskTabText[];
-  readonly boxRef: (node: HTMLElement | null) => void;
+  readonly onRead: (isRead: boolean) => void;
 }) {
-  const own = tabs.filter(tab => !isMoreTab(tab));
-  const more = tabs.filter(isMoreTab);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-right-question-text="">
-      <div
-        className="flex max-h-[40vh] min-w-0 flex-col gap-2 overflow-y-auto"
-        data-right-question-box=""
-        ref={boxRef as (node: HTMLDivElement | null) => void}
-      >
-        <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-ui text-fg">{ask.why}</p>
-        {own.map(tab => (
-          <section className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
-            <h4 className="m-0 text-cell text-muted">{tab.name}</h4>
-            <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words text-cell text-fg-soft">{tab.body}</pre>
-          </section>
-        ))}
-      </div>
-      {more.map(tab => (
+      {/* One box per text: a new text is a new box, so it is read again. */}
+      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} text={text} />
+      {tabs.filter(isMoreTab).map(tab => (
         <details className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
           <summary className="cursor-pointer text-cell text-muted">{tab.name}</summary>
           <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words text-cell text-fg-soft">{tab.body}</pre>
@@ -121,7 +86,10 @@ function Words({
 export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, onRefresh }: CardProps) {
   const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const { ref, seen } = useEndInSight();
+  const text = allowedText(ask, tabs);
+  /** The text that was read to its end: a different text is not read, whatever was seen before it. */
+  const [readText, setReadText] = useState<string | null>(null);
+  const seen = readText === text;
   const now = useRef(Date.now()).current;
   const answers = askAnswers(ask);
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
@@ -146,7 +114,11 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   };
   return (
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
-      <Words ask={ask} boxRef={ref} tabs={tabs} />
+      <Words
+        onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
+        tabs={tabs}
+        text={text}
+      />
       {tabsRead ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-2" data-right-question-unread="">
           <p className="m-0 min-w-0 break-words text-ui text-err" role="alert">

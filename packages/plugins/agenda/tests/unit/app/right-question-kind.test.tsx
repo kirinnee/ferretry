@@ -3,7 +3,7 @@
  * shows (the whole text, every tab, each button with what it reaches), and how a press goes out (the question's own version, a refusal said
  * in the daemon's words and the list read again, never a yes in focus).
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, type Mounted } from '@ferretry/app/testing';
 import { rightQuestionKind, RightQuestionCard } from '../../../app/features/requests/right-question-kind.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
@@ -193,30 +193,45 @@ describe('the card', () => {
   });
 });
 
-/** Gives the boxes of the card a size, so that a text longer than its box can be scrolled in a test; the page has no layout of its own here. */
-function withBoxSizes<T>(run: () => Promise<T>): Promise<T> {
+/**
+ * Gives the text box of the card a size (the page has no layout of its own here): a box of `scroll` pixels in 100 shows a text longer than
+ * itself, and one of 100 in 100 fits, so its end is in sight at once. Returns what puts the old sizes back.
+ */
+function boxSizes(scroll: number): () => void {
   const proto = HTMLElement.prototype;
   const had = ['scrollHeight', 'clientHeight'].map(name => Object.getOwnPropertyDescriptor(proto, name));
-  Object.defineProperty(proto, 'scrollHeight', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return this.hasAttribute('data-right-question-box') ? 600 : 0;
-    },
-  });
-  Object.defineProperty(proto, 'clientHeight', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return this.hasAttribute('data-right-question-box') ? 100 : 0;
-    },
-  });
-  return run().finally(() => {
+  const size = (own: number) =>
+    function (this: HTMLElement) {
+      return this.hasAttribute('data-read-to-end') ? own : 0;
+    };
+  Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: size(scroll) });
+  Object.defineProperty(proto, 'clientHeight', { configurable: true, get: size(100) });
+  return () => {
     ['scrollHeight', 'clientHeight'].forEach((name, index) => {
       const old = had[index];
       if (old === undefined) Reflect.deleteProperty(proto, name);
       else Object.defineProperty(proto, name, old);
     });
-  });
+  };
 }
+
+async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T> {
+  const restore = boxSizes(scroll);
+  try {
+    return await run();
+  } finally {
+    restore();
+  }
+}
+
+/** Every other row sees a text that fits its box. */
+let restoreSizes: (() => void) | undefined;
+beforeEach(() => {
+  restoreSizes = boxSizes(100);
+});
+afterEach(() => {
+  restoreSizes?.();
+});
 
 const never = () => undefined;
 const allowing = (container: Element) =>
@@ -228,7 +243,7 @@ describe('what is allowed is shown whole before it can be allowed', () => {
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
 
   it('a text longer than its box keeps every button that allows off until its end was in sight; No is never off', async () => {
-    await withBoxSizes(async () => {
+    await withBoxSizes(600, async () => {
       mounted = await mount(
         <RightQuestionCard
           ask={WHOLE.A4 as AskFull}
@@ -238,16 +253,14 @@ describe('what is allowed is shown whole before it can be allowed', () => {
           tabs={[long]}
         />,
       );
-      const box = mounted.container.querySelector<HTMLElement>('[data-right-question-box]') as HTMLElement;
+      const box = mounted.container.querySelector<HTMLElement>('[data-read-to-end]') as HTMLElement;
       expect(mounted.container.querySelector('[data-right-question-gate]')?.textContent).toBe('Read to the end first');
       expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
       expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
         false,
       );
-      // The tab that holds the command stands open inside the box, not folded.
-      expect(
-        mounted.container.querySelector('[data-right-question-box] [data-right-question-tab="Exact command"]'),
-      ).not.toBeNull();
+      // The tab that holds the command stands inside the box, whole.
+      expect(box.textContent).toContain('gh api line 59');
       // Scrolled part of the way: still not seen.
       await interact(() => {
         Object.defineProperty(box, 'scrollTop', { configurable: true, value: 200 });
