@@ -199,13 +199,17 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
         const [runtime = '', pid = '', carried = ''] = (await readFile(path.join(asks, name), 'utf8')).split('|');
         await rm(path.join(asks, name));
         asked.push(carried);
-        void service.settle(runtime, Number(pid)).then(async settled => {
-          const code = { settled: 0, changed: 3, refused: 4 }[settled.outcome];
-          const words = settled.outcome === 'refused' ? settled.reason : '';
-          await writeFile(path.join(asks, `answer-${pid}.new`), `${code}\n${words}\n`);
-          await rename(path.join(asks, `answer-${pid}.new`), path.join(asks, `answer-${pid}`));
-          begun.delete(name);
-        });
+        const thrown = (error: unknown) => ({ outcome: 'refused' as const, reason: String(error) });
+        void service
+          .settle(runtime, Number(pid))
+          .then(undefined, thrown)
+          .then(async settled => {
+            const code = { settled: 0, changed: 3, refused: 4 }[settled.outcome];
+            const words = settled.outcome === 'refused' ? settled.reason : '';
+            await writeFile(path.join(asks, `answer-${pid}.new`), `${code}\n${words}\n`);
+            await rename(path.join(asks, `answer-${pid}.new`), path.join(asks, `answer-${pid}`));
+            begun.delete(name);
+          });
       }
       await Bun.sleep(15);
     }
@@ -215,9 +219,9 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
     over = true;
   });
 
-  const spawn = (cmd: readonly string[], env: Record<string, string> = {}) => {
+  const spawn = (cmd: readonly string[], env: Record<string, string> | 'none' = {}) => {
     const child = Bun.spawn([...cmd], {
-      env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: world.person, ...env },
+      env: env === 'none' ? {} : { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: world.person, ...env },
       stdin: 'ignore',
       stdout: 'ignore',
       stderr: 'pipe',
@@ -248,7 +252,13 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
       const child = spawn([wrapper]);
       return {
         pid: child.pid,
-        window: async () => await until('the tool', async () => (await opened()).find(({ pid }) => pid === child.pid)),
+        window: async () =>
+          await until('the tool', async () => {
+            const found = (await opened()).find(({ pid }) => pid === child.pid);
+            if (found === undefined && child.exitCode !== null)
+              throw new Error(`it was not started: ${await new Response(child.stderr).text()}`);
+            return found;
+          }),
         refused: async () => ({ said: (await new Response(child.stderr).text()).trim(), code: await child.exited }),
       };
     },
@@ -328,6 +338,15 @@ describe.skipIf(!linux)('a runtime started by hand while its address changes', (
     await at.publish();
     expect(await at.place()).toBe(TWO);
     expect(left.exitCode).toBeNull();
+  });
+
+  it('should start beside a tool that was started with no variables at all: it works in no home of ours', async () => {
+    const at = await computer(pair(ONE));
+    const other = at.spawn([at.claude], 'none');
+    at.state.settings = pair(TWO);
+    await at.publish();
+    expect((await at.start().window()).place).toBe(TWO);
+    expect(other.exitCode).toBeNull();
   });
 
   it('should take no line out under a window: not for an emptied profile, nor for a login that names its address', async () => {

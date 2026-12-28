@@ -73,6 +73,17 @@ describe.skipIf(!linux)('the process table on the real /proc', () => {
     expect(await table().folderIn(child.pid, 'FY_TABLE_TEST_E')).toBe('none');
   });
 
+  test('a program started with no variables at all works in no folder a variable names, and that is said at once', async () => {
+    const child = Bun.spawn(['sleep', '30'], { env: {}, stdout: 'ignore', stderr: 'ignore' });
+    children.push(child);
+    await settled(
+      async () => await table().commandLine(child.pid),
+      answer => answer?.includes('sleep') === true,
+    );
+    expect(await table().folderIn(child.pid, 'CODEX_HOME')).toBe('none');
+    expect(await table().withEnvironment(['CODEX_HOME=/nowhere'])).not.toContain(child.pid);
+  });
+
   test('a pid that is not there has no command line', async () => {
     expect(await table().commandLine(2 ** 22 + 12345)).toBeUndefined();
   });

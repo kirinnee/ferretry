@@ -4,7 +4,7 @@
  * that stands in for `ps` and records how it was run.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { elapsedSeconds, hostProcessTable, type PsRun } from '../../../host/adapters/process-table.ts';
 
@@ -26,6 +26,8 @@ interface FakeProc {
   /** When it began, in hundredths of a second since the boot. */
   readonly began?: number;
   readonly state?: string;
+  /** Where its variables begin and end. */
+  readonly variablesAt?: readonly [number, number];
 }
 
 async function fakeProc(entries: readonly FakeProc[]) {
@@ -38,7 +40,7 @@ async function fakeProc(entries: readonly FakeProc[]) {
     owners.set(at, entry.uid ?? UID);
     if (entry.argv !== undefined) await writeFile(`${at}/cmdline`, `${entry.argv.join('\0')}\0`);
     if (entry.environment !== undefined) await writeFile(`${at}/environ`, `${entry.environment.join('\0')}\0`);
-    const more = `1 1 0 ${'0 '.repeat(14)}${entry.began ?? 0} 0`;
+    const more = `1 1 0 ${'0 '.repeat(14)}${entry.began ?? 0} 0${' 0'.repeat(26)} ${(entry.variablesAt ?? [0, 0]).join(' ')} 0`;
     await writeFile(
       `${at}/stat`,
       `${entry.pid} (some (odd) name) ${entry.state ?? 'S'} ${entry.parent ?? 1} ${more}\n`,
@@ -50,6 +52,12 @@ async function fakeProc(entries: readonly FakeProc[]) {
   await writeFile(`${proc}/meminfo`, 'MemTotal: 1 kB\n');
   return { proc, ownerOf: async (path: string) => owners.get(path) };
 }
+
+/** A process shows new variables whole or not at all: never one half of the old text and one of the new. */
+const becomesWith = async (proc: string, pid: number, text: string) => {
+  await writeFile(`${proc}/next-${pid}`, text);
+  await rename(`${proc}/next-${pid}`, `${proc}/${pid}/environ`);
+};
 
 const linuxTable = async (entries: readonly FakeProc[], kill?: (pid: number, signal: 'SIGTERM') => void) => {
   const { proc, ownerOf } = await fakeProc(entries);
@@ -133,6 +141,78 @@ describe('process table: the list', () => {
     expect(await table.list()).toEqual([]);
     const gone = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: `${proc}/none` });
     expect(await gone.list()).toBeUndefined();
+  });
+
+  test('variables that read as empty for an instant are looked at again, and are nobody’s when the process ended', async () => {
+    const { proc, ownerOf } = await fakeProc([
+      { pid: 1, argv: ['claude'], environment: [] },
+      { pid: 2, argv: ['claude'], environment: [], state: 'Z' },
+      { pid: 3, argv: ['claude'], environment: [] },
+      { pid: 4, argv: ['claude'], environment: [] },
+      { pid: 5, argv: ['claude'], environment: [], variablesAt: [7001, 7001] },
+      { pid: 6, argv: ['claude'], environment: [], variablesAt: [7001, 7900] },
+    ]);
+    const table = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: proc, ownerOf });
+    const [becomes, ends] = [table.folderIn(1, 'CODEX_HOME'), table.folderIn(3, 'CODEX_HOME')];
+    await Bun.sleep(8);
+    await becomesWith(proc, 1, `CODEX_HOME=${HOME}\0`);
+    await rm(`${proc}/3`, { recursive: true });
+    expect(await becomes).toEqual({ real: HOME });
+    expect(await ends).toBe('none');
+    // Ended, and nobody asked for its end yet.
+    expect(await table.folderIn(2, 'CODEX_HOME')).toBe('none');
+    await chmod(`${proc}/2/environ`, 0o000);
+    expect(await table.folderIn(2, 'CODEX_HOME')).toBe('none');
+    // It runs and shows nothing, however often one looks: nobody can tell.
+    expect(await table.folderIn(4, 'CODEX_HOME')).toBe('hidden');
+    // Started with none, so it works in no folder a variable names; one that wrote over its own does not say so.
+    expect(await table.folderIn(5, 'CODEX_HOME')).toBe('none');
+    expect(await table.folderIn(6, 'CODEX_HOME')).toBe('hidden');
+    // Closed to us for good, and closed only while it became another program.
+    await chmod(`${proc}/4/environ`, 0o000);
+    expect(await table.folderIn(4, 'CODEX_HOME')).toBe('hidden');
+    await writeFile(`${proc}/6/environ`, `CODEX_HOME=${HOME}\0`);
+    await chmod(`${proc}/6/environ`, 0o000);
+    const opens = table.folderIn(6, 'CODEX_HOME');
+    await Bun.sleep(8);
+    await chmod(`${proc}/6/environ`, 0o600);
+    expect(await opens).toEqual({ real: HOME });
+    expect((await table.withEnvironment([`CODEX_HOME=${HOME}`]))?.toSorted()).toEqual([1, 6]);
+  });
+
+  test('many programs that show nothing for good are looked at side by side', async () => {
+    const many = Array.from({ length: 60 }, (_one, at) => ({ pid: at + 1, argv: ['postgres'], environment: [] }));
+    const table = await linuxTable(many);
+    const began = performance.now();
+    expect(await table.withEnvironment([`CODEX_HOME=${HOME}`])).toEqual([]);
+    // One after another they would take 60 times 50 ms.
+    expect(performance.now() - began).toBeLessThan(2000);
+  });
+
+  test('a number that went to another program between two looks does not lend it to the first', async () => {
+    const { proc, ownerOf } = await fakeProc([
+      { pid: 1, argv: ['claude'], environment: [], began: 100 },
+      { pid: 2, argv: ['other'], environment: [`CODEX_HOME=${HOME}`], began: 900 },
+    ]);
+    const table = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: proc, ownerOf });
+    const asked = table.folderIn(1, 'CODEX_HOME');
+    await Bun.sleep(8);
+    await rename(`${proc}/2/stat`, `${proc}/1/stat`);
+    await rename(`${proc}/2/environ`, `${proc}/1/environ`);
+    expect(await asked).toBe('none');
+  });
+
+  test('who has a variable: one that is just becoming another program is looked at again, one without any has it not', async () => {
+    const { proc, ownerOf } = await fakeProc([
+      { pid: 1, environment: [] },
+      { pid: 2, environment: [] },
+    ]);
+    const table = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: proc, ownerOf });
+    const asked = table.withEnvironment([`CODEX_HOME=${HOME}`]);
+    await Bun.sleep(8);
+    await becomesWith(proc, 1, `CODEX_HOME=${HOME}\0`);
+    await becomesWith(proc, 2, '');
+    expect(await asked).toEqual([1]);
   });
 
   test('the folder a variable leads to is its real path; a relative one and an empty table are nobody’s to say', async () => {

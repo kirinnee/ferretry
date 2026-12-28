@@ -68,6 +68,32 @@ const statOwner = async (path: string): Promise<number | undefined> =>
 const isLive = (stat: string | undefined): boolean =>
   stat !== undefined && !/^[ZX]/u.test(stat.slice(stat.lastIndexOf(')') + 1).trim());
 
+/**
+ * For an instant while a Linux process becomes another program, and while it ends, its command line and its variables read as empty, or
+ * as closed to us. So those of a process that still runs are looked at again, this often and this far apart, before that is the answer.
+ */
+const EMPTY_LOOKS = 10;
+const nextLook = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 5));
+
+/** The fields of `/proc/<pid>/stat` behind the name, which may hold anything: the first is the third one of the whole line. */
+const statFields = (stat = ''): readonly string[] =>
+  stat
+    .slice(stat.lastIndexOf(')') + 1)
+    .trim()
+    .split(/\s+/u);
+
+/** When a process began, which tells it from a later one with the same number. */
+const beganAt = (stat: string | undefined): string | undefined => statFields(stat)[19];
+
+/**
+ * Whether a process was started with no variables at all: where they begin and where they end (the 50th and the 51st field) are one
+ * place. A program that wrote over its own has two, and one that is just being built has none yet.
+ */
+const startedWithNone = (stat: string | undefined): boolean => {
+  const [begin, end] = statFields(stat).slice(47, 49);
+  return begin !== undefined && begin !== '0' && begin === end;
+};
+
 /** Linux counts a process's start in hundredths of a second since the boot, on every platform a release is built for. */
 const TICKS_PER_SECOND = 100;
 
@@ -133,20 +159,34 @@ export function hostProcessTable(options: ProcessTableOptions): ProcessTable {
       return undefined;
     const commandLine = async () => (await read('cmdline'))?.replace(/\0+$/u, '') ?? '';
     let [line, text] = [await commandLine(), await read('stat')];
-    // For an instant while it becomes another program a process has no command line. Looked at again: it may be a tool that just starts.
-    for (let looks = 0; line === '' && isLive(text) && looks < 10; looks += 1) {
-      await new Promise(resolve => setTimeout(resolve, 5));
+    for (let looks = 0; line === '' && isLive(text) && looks < EMPTY_LOOKS; looks += 1) {
+      await nextLook();
       [line, text] = [await commandLine(), await read('stat')];
     }
     if (line === '') return undefined;
-    const began = Number(
-      text
-        ?.slice(text.lastIndexOf(')') + 1)
-        .trim()
-        .split(/\s+/u)[19] ?? Number.NaN,
-    );
+    const began = Number(beganAt(text) ?? Number.NaN);
     const open = Math.floor((uptime ?? Number.NaN) - began / TICKS_PER_SECOND);
     return { pid, words: line.split('\0'), ...(open >= 0 ? { openForSeconds: open } : {}) };
+  };
+  /** A Linux process's variables as one text, empty when it was started with none: `gone` when it has ended, `untold` when nobody can say. */
+  const linuxVariables = async (pid: number): Promise<'gone' | 'untold' | { readonly text: string }> => {
+    let began: string | undefined;
+    for (let looks = 0; ; looks += 1) {
+      const found = await readFile(`${proc}/${pid}/environ`, 'utf8').then(
+        text => ({ text }),
+        (error: unknown) => (['ENOENT', 'ESRCH'].includes(errnoOf(error) ?? '') ? 'gone' : 'untold'),
+      );
+      const told = found === 'gone' || (found !== 'untold' && found.text.includes('='));
+      if (told && looks === 0) return found;
+      const now = await readFile(`${proc}/${pid}/stat`, 'utf8').catch(() => undefined);
+      // Ended, or its number went to another program between two looks.
+      if (!isLive(now) || (looks > 0 && beganAt(now) !== began)) return 'gone';
+      if (told) return found;
+      began = beganAt(now);
+      if (found !== 'untold' && startedWithNone(now)) return { text: '' };
+      if (looks === EMPTY_LOOKS) return 'untold';
+      await nextLook();
+    }
   };
   const macParent = async (pid: number): Promise<number | undefined> => {
     const out = (await ps(['-o', 'ppid=', '-p', String(pid)]))?.trim();
@@ -181,17 +221,17 @@ export function hostProcessTable(options: ProcessTableOptions): ProcessTable {
       if (linux) {
         const names = await readdir(proc).catch(() => undefined);
         if (names === undefined) return undefined;
-        const users: number[] = [];
-        for (const name of names) {
-          if (!/^\d+$/u.test(name)) continue;
-          const pid = Number(name);
+        const holds = async (pid: number): Promise<boolean> => {
           // Another user's process, or one that has just exited, is not ours.
-          if (!(await ours(pid))) continue;
-          const environ = await readFile(`${proc}/${name}/environ`, 'utf8').catch(() => undefined);
-          const variables = environ?.split('\0');
-          if (variables !== undefined && entries.some(entry => variables.includes(entry))) users.push(pid);
-        }
-        return users;
+          if (!(await ours(pid))) return false;
+          const found = await linuxVariables(pid);
+          const variables = typeof found === 'object' ? found.text.split('\0') : [];
+          return entries.some(entry => variables.includes(entry));
+        };
+        // Side by side: a database shows no variables for good, and each such one is looked at several times.
+        const pids = names.filter(name => /^\d+$/u.test(name)).map(Number);
+        const held = await Promise.all(pids.map(holds));
+        return pids.filter((_pid, at) => held[at]);
       }
       // `ps -E` joins the environment with spaces: a value holding whitespace cannot be told from the next word, so the
       // honest answer is "cannot tell" (`undefined`), never "nobody uses it" (`[]`).
@@ -227,11 +267,11 @@ export function hostProcessTable(options: ProcessTableOptions): ProcessTable {
     },
     folderIn: async (pid: number, variable: string) => {
       if (linux) {
-        const text = await readFile(`${proc}/${pid}/environ`, 'utf8').catch((error: unknown) => errnoOf(error));
+        const found = await linuxVariables(pid);
         // Gone since the list was read.
-        if (text === 'ENOENT' || text === 'ESRCH') return 'none';
-        if (text === undefined || !text.includes('=')) return 'hidden';
-        const held = text.split('\0').find(entry => entry.startsWith(`${variable}=`));
+        if (found === 'gone') return 'none';
+        if (found === 'untold') return 'hidden';
+        const held = found.text.split('\0').find(entry => entry.startsWith(`${variable}=`));
         return held === undefined ? 'none' : await folderOf(held.slice(variable.length + 1));
       }
       // `ps -E` puts the variables behind the command line. macOS keeps those of a program it protects to itself: then nothing follows.
