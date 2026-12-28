@@ -109,7 +109,9 @@ export function AskPage({
   };
   return (
     <Page
-      title={nixLook === undefined ? 'Your computer’s password' : NIX_STEP_TITLE}
+      title={
+        nixLook === undefined ? (wantsField ? 'Your computer’s password' : 'Install what is missing') : NIX_STEP_TITLE
+      }
       line={nixLook === undefined ? passwordWords(view.password?.computer ?? 'this computer', plan) : NIX_STEP_LINE}
       page="express.ask"
       pose="sit"

@@ -58,6 +58,7 @@ import {
   ReadyPage,
   StartPage,
   ToolsNote,
+  ToolsRestarted,
   WalkedBefore,
 } from './pages.tsx';
 import {
@@ -67,6 +68,7 @@ import {
   installLine,
   nixStepNeeded,
   planOf,
+  restartedNote,
   stillInstalling,
   tmuxOf,
   workingIds,
@@ -325,7 +327,18 @@ function Pages({
       />
     );
   };
-  return <ToolsNote.Provider value={note}>{page()}</ToolsNote.Provider>;
+  // The daemon ended in the middle of a press this tab made: the pages after the first question say so, and one press brings what is missing.
+  const cut =
+    place.at === 'have' || place.at === 'plan' || place.at === 'key'
+      ? restartedNote(tools.view, chosenOf(daemon) === 'pressed')
+      : undefined;
+  const restarted =
+    cut === undefined ? undefined : { ...cut, onPress: () => go({ at: 'ask', restarted: true, from: place }) };
+  return (
+    <ToolsNote.Provider value={note}>
+      <ToolsRestarted.Provider value={restarted}>{page()}</ToolsRestarted.Provider>
+    </ToolsNote.Provider>
+  );
 }
 
 /** E2: the computer's password, only where sudo asks. The press goes out; the page waits for sudo's answer to THAT press before it goes on. */
@@ -893,12 +906,24 @@ function Ready({
         const job = read?.job;
         const refusedBy = job?.state === 'finished' ? job.refused : undefined;
         const canAsk = read !== undefined && needsPassword(read, ['tmux'], defaultWay(read));
+        // Where no password is needed but a way exists (Nix there, or a manager that needs no root), the press itself is offered: the daemon can do it.
+        const readPlan = planOf(read);
+        const canPress =
+          !canAsk &&
+          readPlan !== undefined &&
+          readPlan.ids.includes('tmux') &&
+          (readPlan.via === 'nix' ? readPlan.nixThere : readPlan.manager !== undefined);
         const chosen = chosenOf(daemon);
         // Where a password would do, the person is asked for it (also after a late no or a restart, and in another tab):
         // the one line stands only after "Go on without it", a failure, a pause that still stands, or where no command exists.
         const pauseStands = refusedBy === 'paused' && read?.password?.pausedUntil !== undefined;
         const noJobToJudge = job === undefined || refusedBy === 'paused';
-        if (canAsk && !pauseStands && chosen !== 'declined' && (refusedBy === 'wrong-password' || noJobToJudge)) {
+        if (
+          (canAsk || canPress) &&
+          !pauseStands &&
+          chosen !== 'declined' &&
+          (refusedBy === 'wrong-password' || noJobToJudge)
+        ) {
           go({ at: 'ask', from: place, ...(chosen === 'pressed' && job === undefined ? { restarted: true } : {}) });
         } else if (live) {
           setNeedsLine(true);

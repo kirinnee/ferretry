@@ -100,6 +100,29 @@ export const passwordWords = (computer: string, plan: ToolsPlan): string =>
 
 const WORKING: readonly InstallJob['tools'][number]['state'][] = ['waiting', 'installing'];
 
+/**
+ * The daemon ended in the middle of an install the person had pressed: no job any more and something is still missing. The page says so in
+ * Advanced's own words (`RESTARTED_WORDS`, with the names) and offers the press again; nothing is said before a press went out, while a job
+ * runs, or when the person went on without.
+ */
+export interface RestartedNote {
+  readonly words: string;
+  readonly press: string;
+}
+
+export function restartedNote(view: ToolsView | undefined, pressed: boolean): RestartedNote | undefined {
+  if (!pressed || view === undefined || view.job !== undefined) return undefined;
+  const plan = planOf(view);
+  if (plan === undefined) return undefined;
+  const loud = plan.ids.filter(id => !QUIET.includes(id));
+  const ids = loud.length === 0 ? plan.ids : loud;
+  const names = andList(ids.map(id => named(view, id)));
+  return {
+    words: `Ferretry was restarted while it installed. ${names} ${verbOf(ids)} still missing.`,
+    press: `Install ${names}`,
+  };
+}
+
 /** The tools the running job has not finished (the page only needs their ids and names). */
 export function workingIds(view: ToolsView | undefined): readonly ToolId[] {
   const job = view?.job;

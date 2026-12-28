@@ -97,9 +97,15 @@ export const WalkedBefore = createContext<readonly string[]>([]);
 /** The quiet line under the first line of a page while programs install ("tmux, git and Chrome are installing. You can go on."): the pages after the first question say it. */
 export const ToolsNote = createContext<string | undefined>(undefined);
 
+/** The daemon ended in the middle of an install this tab pressed: said under the first line of the pages after the first question, with the press. */
+export const ToolsRestarted = createContext<
+  { readonly words: string; readonly press: string; readonly onPress: () => void } | undefined
+>(undefined);
+
 export function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
   const login = useContext(LeftBehind);
   const installing = useContext(ToolsNote);
+  const restarted = useContext(ToolsRestarted);
   const progress = withWalkedSteps(props.progress, useContext(WalkedBefore));
   const note =
     login === undefined ? (
@@ -119,6 +125,16 @@ export function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
         <p role="status" className="fy-ex-small" data-express-installing="">
           {installing}
         </p>
+      )}
+      {restarted === undefined ? null : (
+        <div className="fy-ex-stack" data-express-restarted-note="">
+          <p role="status" className="fy-ex-small m-0" data-express-restarted="">
+            {restarted.words}
+          </p>
+          <Button variant="secondary" size="sm" onClick={restarted.onPress} data-express-restarted-press="">
+            {restarted.press}
+          </Button>
+        </div>
       )}
       {props.children}
     </StepPageFrame>

@@ -910,7 +910,7 @@ describe('Nix is its own first step (E0)', () => {
       expect(find('[data-express-restarted]')?.textContent).toContain('Ferretry was restarted while it installed.');
       expect(field()).toBeNull();
       expect(state.presses).toEqual([]);
-      await pressLabel('Install tmux and git');
+      await pressLabel('Install');
       expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined }]);
     });
 
@@ -926,7 +926,8 @@ describe('Nix is its own first step (E0)', () => {
       expect(said).toContain('tmux and git are still missing.');
       expect(state.presses).toEqual([]);
       await pressLabel('Install tmux and git');
-      await pressLabel('Install tmux and git');
+      expect(text()).toContain('Install what is missing');
+      await pressLabel('Install');
       expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined }]);
     });
 
