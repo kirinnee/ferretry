@@ -1119,6 +1119,20 @@ describe('fy task new — related work', () => {
 
   const strong = [{ strength: 'strong' as const, hit: taskHit() }];
 
+  it('should not hold the topic a task is made for against it, and still refuse for another ask', async () => {
+    const hits = (id: string) => [{ strength: 'strong' as const, hit: askHit({ id }) }];
+    const own = related(hits('A12'));
+    await own.controller.create([], { ...base, thread: 'T12' });
+    should(own.gateway.createCalls).have.length(1);
+    const other = related(hits('A13'));
+    const error = await other.controller.create([], { ...base, thread: 'T12' }).then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    should((error as Error).message).startWith('Related work already exists');
+    should(other.gateway.createCalls).have.length(0);
+  });
+
   it('should refuse a strong duplicate, create nothing, and list the matches and the ways out', async () => {
     // Arrange
     const { controller, gateway, searchGateway } = related(strong);
