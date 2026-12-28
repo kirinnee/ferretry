@@ -3,7 +3,7 @@
  * following a redirect, and never logging. A request can carry a token or a device code, so a failure is a short code
  * for its KIND (a timeout, a DNS name error), never the address, the message or the body.
  */
-import { type EchoMask, echoMask, maskJson, maskText } from '@ferretry/core-vault/contract';
+import { type EchoMask, echoMask, maskText } from '@ferretry/core-vault/contract';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { GIT_ACCOUNT_CODES, type GitApiHeaders } from '../../contract/index.ts';
@@ -14,6 +14,7 @@ import type {
   GithubRequest,
   GithubResponse,
 } from '../lib/github-http.ts';
+import { maskAnswer } from './file-mask.ts';
 import { maskLog } from './log-mask.ts';
 
 const TIMEOUT_MS = 15_000;
@@ -288,7 +289,7 @@ export class FetchGithubHttp implements GithubHttp {
     let parsed: unknown;
     if (text.trim() !== '') {
       try {
-        parsed = JSON.parse(around === undefined ? text : maskJson(text, around));
+        parsed = around === undefined ? JSON.parse(text) : await maskAnswer(text, around);
       } catch (error) {
         if (error instanceof SyntaxError) parsed = null;
         else

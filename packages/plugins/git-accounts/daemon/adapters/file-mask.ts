@@ -7,14 +7,15 @@
  *   - as the file really is, decoded, which is what a person will read (a credential folded over two lines is whole here).
  *
  * A find in either, or a check that runs out of budget, replaces the WHOLE content: nothing is let through unchecked. Every other field of
- * the answer, and every answer that is not such a file, is checked as before.
+ * the answer, and every answer that is not such a file, is checked as before. A file of a million characters takes about a second, so the
+ * daemon gets its turn between two windows.
  */
 import { type EchoMask, maskJson, maskText } from '@ferretry/core-vault/contract';
 
 export interface FileMaskLimits {
   /** How much of the text one check reads. */
   readonly window: number;
-  /** The most time one text may take, in milliseconds. */
+  /** The most time the checks of one text may take, in milliseconds; what the daemon does between them does not count. */
   readonly budgetMs: number;
   /** The clock, in milliseconds. */
   readonly now: () => number;
@@ -28,19 +29,26 @@ const OVERLAP_PER_CHAR = 16;
 const BASE64 = /^[A-Za-z0-9+/\s]*={0,2}\s*$/u;
 
 /** Whether `text` holds the credential, or may: a check that cannot finish answers yes. */
-export function mayHold(text: string, around: EchoMask, limits: FileMaskLimits = FILE_MASK_LIMITS): boolean {
+export async function mayHold(
+  text: string,
+  around: EchoMask,
+  limits: FileMaskLimits = FILE_MASK_LIMITS,
+): Promise<boolean> {
   // The check ignores whitespace, so a run of it is one space here: no amount of folding pushes a credential out of the overlap.
   const scan = text.replaceAll(/\s+/gu, ' ');
   const longest = Math.max(0, ...around.sent.map(sent => sent.literal.length));
   if (longest === 0) return false;
   const overlap = Math.max(MIN_OVERLAP, OVERLAP_PER_CHAR * longest);
   const window = Math.max(limits.window, 2 * overlap);
-  const started = limits.now();
+  let spent = 0;
   for (let at = 0; ; at += window - overlap) {
-    if (limits.now() - started > limits.budgetMs) return true;
+    const started = limits.now();
     const part = scan.slice(at, at + window);
     if (maskText(part, around) !== part) return true;
     if (at + window >= scan.length) return false;
+    spent += limits.now() - started;
+    if (spent > limits.budgetMs) return true;
+    await new Promise<void>(resolve => setImmediate(resolve));
   }
 }
 
@@ -58,11 +66,15 @@ function fileText(answer: unknown): { readonly content: string; readonly text: s
 }
 
 /** One JSON answer, parsed and checked. Throws as `maskJson` does: not JSON, or too complex to check. */
-export function maskAnswer(text: string, around: EchoMask, limits: FileMaskLimits = FILE_MASK_LIMITS): unknown {
+export async function maskAnswer(
+  text: string,
+  around: EchoMask,
+  limits: FileMaskLimits = FILE_MASK_LIMITS,
+): Promise<unknown> {
   const answer: unknown = JSON.parse(text);
   const file = fileText(answer);
   if (file === undefined) return JSON.parse(maskJson(text, around));
   const rest = JSON.parse(maskJson(JSON.stringify({ ...(answer as object), content: '' }), around)) as object;
-  const held = mayHold(file.content, around, limits) || mayHold(file.text, around, limits);
+  const held = (await mayHold(file.content, around, limits)) || (await mayHold(file.text, around, limits));
   return { ...rest, content: held ? around.mask : file.content };
 }
