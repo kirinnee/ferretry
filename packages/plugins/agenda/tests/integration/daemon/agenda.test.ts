@@ -298,6 +298,22 @@ describe('the roll-up and clearing', () => {
       (await host.request('POST', '/v1/agenda/clear-agents', { body: {}, ...as({ kind: 'ferret', id: 'f1' }) })).status,
     ).toBe(403);
   });
+
+  test('clear-agents for one ferret closes that ferret’s items whatever its mode, and only for the owner', async () => {
+    const { host, store, asks } = await world();
+    await raiseAsk(store, 'f1', 'e1');
+    await raiseAsk(store, 'f1', 'e2');
+    await raiseCard(store, 'f1', 'e3', 'A card’s ask');
+    await raiseAsk(store, 'h1', 'e4');
+    const send = async (body: unknown, by: ReturnType<typeof as>) =>
+      await host.request('POST', '/v1/agenda/clear-agents', { body, ...by });
+    expect((await send({ ferret: 'f1', dryRun: true }, as(owner()))).json()).toEqual({ cleared: 2, ferrets: 1 });
+    expect((await send({ ferret: 'f1' }, as({ kind: 'ferret', id: 'f1' }))).status).toBe(403);
+    expect((await send({ ferret: 'f1' }, as(owner()))).json()).toEqual({ cleared: 2, ferrets: 1 });
+    const open = async (ferret: string) => (await asks.find({ in: `ferret:${ferret}`, state: ['open'] })).rows;
+    expect((await open('f1')).map(row => row.about.kind)).toEqual(['task']);
+    expect(await open('h1')).toHaveLength(1);
+  });
 });
 
 describe('agenda mode', () => {

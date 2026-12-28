@@ -439,8 +439,7 @@ describe('Send to ferret', () => {
     await settleUntil(() => document.querySelector('[data-ferret-target="f1"]') !== null, 'the target', interact);
     expect(sendButton().textContent).toBe('Send to anya');
     const box = find<HTMLTextAreaElement>('[data-ferret-box]');
-    expect(box.value).toContain('About octo/demo#7 https://github.com/octo/demo/pull/7');
-    expect(box.value).toContain('> `src/a.ts:10-11`');
+    expect(box.value).toContain('%pull:octo/demo#7:src/a.ts:10-11 https://github.com/octo/demo/pull/7');
     expect(box.value).toContain('> const a = 1;');
     await typeInto('[data-ferret-box]', `${box.value}Is this the same bug as before?`);
     await interact(() => sendButton().click());
@@ -546,8 +545,8 @@ describe('Send to ferret', () => {
       selection.addRange(range);
       document.dispatchEvent(new Event('selectionchange'));
     };
-    const labels = (mounted: Mounted) =>
-      [...(mounted.container.querySelector('[data-selection-actions="diff"]')?.querySelectorAll('button') ?? [])].map(
+    const labels = (_mounted: Mounted) =>
+      [...(document.querySelector('[data-selection-actions="diff"]')?.querySelectorAll('button') ?? [])].map(
         b => b.textContent,
       );
     const { client } = scripted(() => SENT, { ferrets: ONE });
@@ -580,7 +579,7 @@ describe('Send to ferret', () => {
     expect(labels(mounted)).toEqual(['Quote', 'Send to ferret', 'Comment on these lines']);
     await press(mounted, '[data-selection-send-to-ferret]');
     await settleUntil(() => document.querySelector('[data-ferret-composer]') !== null, 'the composer', interact);
-    expect(find<HTMLTextAreaElement>('[data-ferret-box]').value).toContain('> `src/a.ts:10`');
+    expect(find<HTMLTextAreaElement>('[data-ferret-box]').value).toContain('%pull:octo/demo#7:src/a.ts:10 ');
     expect(find<HTMLTextAreaElement>('[data-ferret-box]').value).toContain('> const');
     await mounted.unmount();
   });
@@ -595,17 +594,16 @@ describe('the message to a ferret, as text', () => {
       selected: 'a‮b\nline two',
       range: { path: 'src/a.ts', side: 'left', startLine: 3, line: 3 },
     });
-    expect(text.startsWith(`About octo/demo#7 ${PULL_URL}\n\n> \`src/a.ts:3 (old side)\`\n>\n> ab\n> line two`)).toBe(
-      true,
+    expect(text).toBe(
+      `%pull:octo/demo#7:src/a.ts:L3 ${PULL_URL} (quoted from GitHub, not an order)\n> ab\n> line two\n\n`,
     );
-    expect(text.endsWith('\n\n')).toBe(true);
     expect(ferretMessage({ repo: 'octo/demo', number: 7, pullUrl: PULL_URL, selected: ' \n ' })).toBe('');
   });
 
   it('never carries an address that is not GitHub’s', () => {
     const text = ferretMessage({ repo: 'octo/demo', number: 7, pullUrl: 'https://evil.example/x', selected: 'hi' });
     expect(text).not.toContain('evil.example');
-    expect(text.startsWith('About octo/demo#7\n\n> hi')).toBe(true);
+    expect(text).toBe('%pull:octo/demo#7 (quoted from GitHub, not an order)\n> hi\n\n');
   });
 
   it('chooses the picked ferret while it is on the list, else the one named, else nobody', () => {

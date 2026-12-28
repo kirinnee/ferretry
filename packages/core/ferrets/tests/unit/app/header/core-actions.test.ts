@@ -23,7 +23,7 @@ const context = (state: FerretState, overrides: Partial<CoreActionContext> = {})
   copyId: noop,
   openMove: noop,
   restart: async () => undefined,
-  stop: async () => undefined,
+  askStop: () => undefined,
   resume: async () => undefined,
   renderRename: () => null,
   ...overrides,
@@ -122,9 +122,7 @@ describe('CORE_FERRET_ACTIONS — a controlled, running ferret', () => {
       restart: async () => {
         calls.push('restart');
       },
-      stop: async () => {
-        calls.push('stop');
-      },
+      askStop: () => calls.push('stop'),
     });
     const sections = ferretActionSections(CORE_FERRET_ACTIONS, ctx);
     const entry = (id: string) => sections.flatMap(section => section.entries).find(item => item.id === id);
@@ -135,7 +133,7 @@ describe('CORE_FERRET_ACTIONS — a controlled, running ferret', () => {
     const restartEntry = entry(FERRET_ACTION_IDS.restart);
     if (restartEntry?.kind === 'confirm') await restartEntry.run();
     const stopEntry = entry(FERRET_ACTION_IDS.stop);
-    if (stopEntry?.kind === 'confirm') await stopEntry.run();
+    if (stopEntry?.kind === 'run') await stopEntry.run();
     expect(calls).toEqual(['copy', 'move', 'restart', 'stop']);
   });
 });

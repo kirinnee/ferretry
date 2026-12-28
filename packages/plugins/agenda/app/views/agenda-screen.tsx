@@ -5,13 +5,16 @@
  * ask's own page.
  */
 
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { useCallback } from 'react';
 import { AnsweredLine } from '../components/answered-line.tsx';
 import { AgendaBannerSlot } from '../features/agenda/agenda-banner-slot.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
+import { AskStepsContext } from '../features/agenda/ask-steps.tsx';
 import { PlacesPage } from '../features/places/places-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
+import { useItemSteps } from '../hooks/use-item-steps.ts';
 import { useNextItem } from '../hooks/use-next-item.ts';
 import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
@@ -21,7 +24,7 @@ import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { askFromSearch } from '../lib/ask-link.ts';
 import { type Place, placeHref } from '../lib/places.ts';
-import { useRouter } from '../shell.ts';
+import { QuoteSource, useRouter } from '../shell.ts';
 
 export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
   const daemon = runtime.connection.daemonId;
@@ -41,6 +44,9 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
       [navigate, links, itemOpened],
     );
     const next = useNextItem(runtime, asked ?? '');
+    const steps = useItemSteps(runtime, asked ?? '', undefined, row =>
+      navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true }),
+    );
     const onAnswering = useCallback(() => {
       const row = next();
       return () => {
@@ -73,14 +79,18 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
             runtime={runtime}
           />
         ) : (
-          <AskPage
-            ask={asked}
-            key={asked}
-            ofRequest={ofRequest}
-            onAnswering={onAnswering}
-            onBack={back}
-            runtime={runtime}
-          />
+          <QuoteSource daemon={daemon} token={askReference(asked)}>
+            <AskStepsContext.Provider value={steps}>
+              <AskPage
+                ask={asked}
+                key={asked}
+                ofRequest={ofRequest}
+                onAnswering={onAnswering}
+                onBack={back}
+                runtime={runtime}
+              />
+            </AskStepsContext.Provider>
+          </QuoteSource>
         )}
       </AgendaClientContext.Provider>
     );

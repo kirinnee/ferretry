@@ -1,17 +1,18 @@
+import { AtMarkedWords } from '@ferretry/app';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
-/** Where the actions float: under the end of the selection, inside the scope. */
+/** What was found in the selection, and the marked words themselves, which the actions stand at. */
 interface Floating<Found> {
   readonly found: Found;
-  readonly x: number;
-  readonly y: number;
+  readonly range: Range;
 }
 
 /**
  * A region in which selecting text offers actions. `read` turns the live selection into what the region understands (or
- * nothing); the actions float under the selection's end in ONE state change, so the page draws once per selection. The
- * button keeps the selection when it is pressed (`mousedown` is not allowed to move focus), and the selection is read
- * again from the page when the action runs, never from a stale copy.
+ * nothing); the actions stand at the marked words where the app's own Quote button stands (`AtMarkedWords`: on a phone clear of the
+ * system's menu), in ONE state change, so the page draws once per selection. The button keeps the selection when it is pressed
+ * (`mousedown` is not allowed to move focus); a phone clears it at the touch all the same, so while a press is on its way the
+ * actions stay.
  */
 export function SelectionScope<Found>({
   read,
@@ -25,9 +26,12 @@ export function SelectionScope<Found>({
   readonly name: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const pressing = useRef(false);
   const [floating, setFloating] = useState<Floating<Found> | undefined>(undefined);
 
   const refresh = useCallback(() => {
+    if (pressing.current) return;
     const element = root.current;
     const selection = element === null ? null : window.getSelection();
     if (element === null || selection === null || selection.rangeCount === 0 || selection.isCollapsed) {
@@ -39,21 +43,26 @@ export function SelectionScope<Found>({
       setFloating(previous => (previous === undefined ? previous : undefined));
       return;
     }
-    const rect = selection.getRangeAt(0).getBoundingClientRect();
-    const box = element.getBoundingClientRect();
-    // In line with the START of the selection, never past a third of the region: the bar wraps inside what is left.
-    const x = Math.max(0, Math.min(rect.left - box.left, box.width * 0.35));
-    // ABOVE the selection: the region can end right under it, and a bar there would be cut off.
-    const y = rect.top - box.top - 6;
-    setFloating({ found, x, y });
+    setFloating({ found, range: selection.getRangeAt(0).cloneRange() });
   }, [read]);
 
   useEffect(() => {
+    const elsewhere = (event: PointerEvent): void => {
+      if (!pressing.current || (event.target instanceof Node && bar.current?.contains(event.target) === true)) return;
+      // The press slid off the actions: what is marked by now is read again.
+      pressing.current = false;
+      refresh();
+    };
     document.addEventListener('selectionchange', refresh);
-    return () => document.removeEventListener('selectionchange', refresh);
+    document.addEventListener('pointerdown', elsewhere, true);
+    return () => {
+      document.removeEventListener('selectionchange', refresh);
+      document.removeEventListener('pointerdown', elsewhere, true);
+    };
   }, [refresh]);
 
   const done = useCallback(() => {
+    pressing.current = false;
     window.getSelection()?.removeAllRanges();
     setFloating(undefined);
   }, []);
@@ -62,22 +71,21 @@ export function SelectionScope<Found>({
     <div className="relative min-w-0" data-selection-scope={name} ref={root}>
       {children}
       {floating !== undefined && (
-        <div
-          className="absolute z-10 flex flex-wrap gap-xs rounded-control border border-border-strong bg-surface p-xs shadow-sm"
-          aria-label="Selection actions"
-          data-selection-actions={name}
-          // The press must not move the selection away from the text it is about.
-          onMouseDown={event => event.preventDefault()}
-          role="toolbar"
-          style={{
-            left: floating.x,
-            top: floating.y,
-            transform: 'translateY(-100%)',
-            maxWidth: `calc(100% - ${String(floating.x)}px)`,
-          }}
-        >
-          {actions(floating.found, done)}
-        </div>
+        <AtMarkedWords layer={bar} range={floating.range}>
+          <div
+            className="flex max-w-[calc(100vw-16px)] flex-wrap gap-xs rounded-control border border-border-strong bg-surface p-xs shadow-popover"
+            aria-label="Selection actions"
+            data-selection-actions={name}
+            // The press must not move the selection away from the text it is about.
+            onMouseDown={event => event.preventDefault()}
+            onPointerDown={() => {
+              pressing.current = true;
+            }}
+            role="toolbar"
+          >
+            {actions(floating.found, done)}
+          </div>
+        </AtMarkedWords>
       )}
     </div>
   );

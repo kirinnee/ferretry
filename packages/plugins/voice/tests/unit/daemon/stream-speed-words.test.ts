@@ -28,7 +28,7 @@ describe('a spoken wish about the speed', () => {
     for (const [text, code] of [
       ['Speak faster.', 'speed_faster'],
       ['Can you speak a bit slower?', 'speed_slower'],
-      ['Normal speed.', 'speed_normal'],
+      ['Back to normal speed.', 'speed_normal'],
     ] as const) {
       const r = await say(text);
       expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code });
@@ -37,12 +37,17 @@ describe('a spoken wish about the speed', () => {
   });
 
   test('the bare word over the reply is a wish; after the reply it is the answer, and is sent', async () => {
-    const over = await say('Faster.', undefined, 'over');
-    expect(over.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'speed_faster' });
-    expect(over.sent).toEqual([]);
-    const after = await say('Faster.', undefined, 'ended');
-    expect(after.snapshot().last).toMatchObject({ outcome: 'sent' });
-    expect(after.sent).toEqual([expect.stringContaining('Faster.')]);
+    for (const [text, code] of [
+      ['Faster.', 'speed_faster'],
+      ['Normal speed.', 'speed_normal'],
+    ] as const) {
+      const over = await say(text, undefined, 'over');
+      expect(over.snapshot().last).toMatchObject({ outcome: 'dropped', code });
+      expect(over.sent).toEqual([]);
+      const after = await say(text, undefined, 'ended');
+      expect(after.snapshot().last).toMatchObject({ outcome: 'sent' });
+      expect(after.sent).toEqual([expect.stringContaining(text)]);
+    }
   });
 
   test('"Go faster" is a message, over the reply too', async () => {
