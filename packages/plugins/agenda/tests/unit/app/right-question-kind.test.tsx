@@ -131,6 +131,8 @@ describe('which questions the kind lists', () => {
       raiseKey: 'merge-press:abc:1',
       title: 'A ferret wrote this key itself',
     });
+    // Each is read whole when listed, as an ask of the previous build would be.
+    for (const each of [oldMerge, oldTool, copy]) WHOLE[each.id] = { ...each, why: 'Made-up words.', version: 1 };
     const kind = rightQuestionKind('made-up', scripted([oldMerge, oldTool, copy]).client as never, fleetIn({}));
     expect((await kind.list()).map(card => card.ask).sort()).toEqual(['A11', 'A12']);
   });
