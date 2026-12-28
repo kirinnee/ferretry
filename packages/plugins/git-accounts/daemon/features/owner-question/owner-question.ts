@@ -225,6 +225,16 @@ export class OwnerQuestions {
     return said.kind === 'yes' && !isDevice(answer.by) ? undefined : said;
   }
 
+  /** The plain yes that stands on a closed question: which button, which device and when; `undefined` when there is none. */
+  async yes(
+    kind: QuestionKind,
+    id: string,
+  ): Promise<{ readonly choice: string | undefined; readonly by: string; readonly at: number } | undefined> {
+    const answer = (await this.deps.asks()?.answers({ ask: id as AskId }))?.rows.at(-1);
+    if (answer === undefined || !isDevice(answer.by) || saidBy(answer.answer, kind).kind !== 'yes') return undefined;
+    return { choice: answer.answer.choice, by: answer.by, at: Date.parse(answer.at) };
+  }
+
   #first(): QuestionKind {
     return this.kinds[0] as QuestionKind;
   }
@@ -284,8 +294,13 @@ export class OwnerQuestions {
       }
       const full = question.book.full?.();
       if (full !== undefined) throw new NoRoom(full);
-      const id = `${kind.key}${question.mark ?? ''}${question.identity}:${randomUUID()}`;
-      return String(await asks.raise(question.raise, { requestId: id, raiseKey: id }));
+      const once = randomUUID();
+      return String(
+        await asks.raise(question.raise, {
+          requestId: `${kind.name}:${once}`,
+          raiseKey: `${kind.key}${question.mark ?? ''}${question.identity}:${once}`,
+        }),
+      );
     });
     const held = await hold.catch((error: unknown) => {
       if (error instanceof NoRoom) return { refused: error.message };
