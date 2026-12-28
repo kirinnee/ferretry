@@ -194,7 +194,10 @@ describe('an item with a talk is archived', () => {
     await api.close(other, { reason: 'withdrawn' }, { requestId: 'm3' });
     expect(await versions(other)).toEqual([1, 2]);
 
-    for (const ref of [id, other]) expect(await retention.archive('ask', ref)).toEqual({ done: true });
+    // As the job does it: listed first, then each one archived; a second time changes nothing.
+    const due = (await retention.due('ask', 'archive', at(2) as Instant, 100)).map(each => each.id);
+    expect(due.sort()).toEqual([id, String(other)].sort());
+    for (const ref of [...due, ...due]) expect(await retention.archive('ask', ref)).toEqual({ done: true });
     const after = await send('GET', path(id), human);
     expect(after.state).toBe('archived');
     expect(await talkOf()).toEqual(before);
