@@ -250,11 +250,7 @@ function textsOf(typed: Typed): readonly (readonly [name: string, text: string, 
 
 /** Every string in a value, on one line each. */
 const stringsIn = (value: unknown): readonly string[] =>
-  typeof value === 'string'
-    ? [oneLine(value)]
-    : typeof value === 'object' && value !== null
-      ? Object.values(value).flatMap(stringsIn)
-      : [];
+  typeof value === 'string' ? [oneLine(value)] : Object.values(value ?? {}).flatMap(stringsIn);
 
 const escaped = (text: string): string => text.replaceAll(/[\\^$.*+?()[\]{}|/]/gu, '\\$&');
 
