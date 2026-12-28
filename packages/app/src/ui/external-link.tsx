@@ -20,7 +20,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { useLinkLabel } from '../links/link-label.ts';
-import { type OwnPage, useOwnPage, useOwnPagePress } from '../links/own-pages.tsx';
+import { type OwnPage, useAddressesStay, useOwnPage, useOwnPagePress } from '../links/own-pages.tsx';
 
 /** One click, as the handler reads it. */
 interface LinkClick {
@@ -129,8 +129,10 @@ function OwnPageAnchor({
   ...rest
 }: ExternalLinkProps & { readonly page: OwnPage; readonly first: boolean }) {
   const press = useOwnPagePress(page);
-  const { label, ref } = useLinkLabel(page.label, href, first);
-  const where = `${page.name}. Opens here; with Ctrl or Cmd at its own address`;
+  const stays = useAddressesStay();
+  const { label, ref } = useLinkLabel(stays ? undefined : page.label, href, first);
+  const name = stays || page.title === undefined ? page.name : `${page.name}: ${page.title}`;
+  const where = `${name}. Opens here; with Ctrl or Cmd at its own address`;
   return (
     <a
       {...rest}
@@ -146,7 +148,7 @@ function OwnPageAnchor({
       target="_blank"
       title={title ?? where}
     >
-      {label ?? children}
+      {stays ? children : (label ?? children)}
     </a>
   );
 }

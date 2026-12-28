@@ -113,8 +113,7 @@ function finish(buckets: readonly Bucket[], jobFailed: boolean): CiLogStep[] {
     const lead = bucket.members.find(isFailed) ?? bucket.members[0];
     return {
       ...(lead === undefined ? {} : { number: lead.number }),
-      // Whole: it is cut after it was masked (`masked.ts`).
-      name: bucket.name,
+      name: bucket.name.slice(0, 500),
       failed,
       text: bucket.lines.join('\n'),
     };
