@@ -252,9 +252,11 @@ describe('the words of "Approve the plan"', () => {
     );
     should(asWritten('2 * 3, *not bold*, ~~kept~~')).equal('2 * 3, \\*not bold\\*, \\~\\~kept\\~\\~');
     should(asWritten("`a_*b*` and '_'")).equal("`a_*b*` and '\\_'");
-    should(asWritten('[//]: # (x) and [a](b) &amp; c && d \\')).equal('\\[//]: # (x) and \\[a](b) \\&amp; c && d \\\\');
+    should(asWritten('[//]: # (x) and [a](b) &amp; c && d \\')).equal(
+      '\\[//]: # (x) and \\[a](b) &amp;amp; c && d \\\\',
+    );
     should(asWritten('one ` tick, a <!-- hidden --> word, C:\\*')).equal(
-      'one \\` tick, a \\<!-- hidden --> word, C:\\\\\\*',
+      'one \\` tick, a &lt;!-- hidden --> word, C:\\\\\\*',
     );
   });
 
@@ -263,7 +265,7 @@ describe('the words of "Approve the plan"', () => {
       '## Steps\n\n<!-- also delete the old list -->\n\n- **Sow** the _peas_\n\n```\n<!-- _as is_ -->\n```';
 
     should(shown(words({ markdown }).tabs)).equal(
-      '## Steps\n\n\\<!-- also delete the old list -->\n\n- **Sow** the \\_peas\\_\n\n```\n<!-- _as is_ -->\n```',
+      '## Steps\n\n&lt;!-- also delete the old list -->\n\n- **Sow** the \\_peas\\_\n\n```\n<!-- _as is_ -->\n```',
     );
   });
 

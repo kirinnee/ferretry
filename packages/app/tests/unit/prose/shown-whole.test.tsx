@@ -104,7 +104,7 @@ describe('a text with a yes beside it, looked at where it stands', () => {
   });
 
   it('reads the plain text back from the page’s when none is given', async () => {
-    view = await mount(<ShownWhole written="the &lt;b>">the</ShownWhole>);
+    view = await mount(<ShownWhole written={'the &lt;b>'}>the</ShownWhole>);
     expect(view.container.querySelector('pre')?.textContent).toBe('the <b>');
   });
 

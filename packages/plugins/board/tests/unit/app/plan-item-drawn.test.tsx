@@ -96,7 +96,7 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     expect(drawn.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
     expect(yes()?.disabled).toBe(false);
     // A sign that goes from the page takes the page with it: the whole text stands there as plain code, and THAT is what the yes is for.
-    await interact(() => drawn.container.querySelector('[data-shown-whole] h1')?.remove());
+    await interact(() => drawn.container.querySelector('[data-shown-whole] :is(h1, h2, h3, h4)')?.remove());
     await settleUntil(
       () => drawn.container.querySelector('[data-shown-whole="code"]') !== null,
       'the code stands',
