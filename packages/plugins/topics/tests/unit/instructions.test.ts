@@ -55,7 +55,7 @@ describe('the Topics instructions', () => {
   });
 
   test('a lead is told where the guide to writing a topic page is, once, where the agenda runs', () => {
-    expect(TOGETHER).toContain('Before you write or rewrite a topic page or its tabs: `fy agenda guide`');
+    expect(TOGETHER).toContain('Before you write a topic page: `fy agenda guide`');
     expect(TOPICS).not.toContain('fy agenda guide');
   });
 
