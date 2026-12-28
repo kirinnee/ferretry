@@ -13,6 +13,7 @@
 import {
   clarityBucket,
   formatTaskRef,
+  isTerminalStage,
   type Task,
   type TaskActor,
   type TaskId,
@@ -57,6 +58,13 @@ const hisUntriaged = (top: Pick<Task, 'ask' | 'askedBy' | 'dropped' | 'work'>): 
 const isTriaged = (task: Task): boolean =>
   task.dropped === null && (task.work.triage !== undefined || rank(standsAt(task)) >= rank('work'));
 
+/** Whether a task ran its course: it asks nothing any more, so it holds nothing under it, and nothing new is a part of it. */
+const isOver = (task: Task): boolean =>
+  task.dropped === null && (task.work.stage === 'done' || task.work.stage === 'failed');
+
+/** Whether somebody said no to a task, or another one took its place: what stands under it does not begin. */
+const isGone = (task: Task): boolean => task.dropped !== null || isTerminalStage(task.work.stage);
+
 /** The triaged task an untriaged sub-task is a part of, and what the part may do. */
 export interface PartOf {
   readonly of: TaskId;
@@ -72,12 +80,23 @@ const changesNow = ({ work }: Task): boolean =>
   work.kind !== 'find-out' && (['work', 'built', 'proven'] as const).some(at => at === work.stage);
 
 /**
- * Whether a TRIAGED sub-task may go to work without a yes of its own: nothing above it waits for one. Under a task that waits for its yes, that nobody
- * triaged, or that is a Discovery, it stays in New: else a big wish would be built in tiny steps before anybody said yes to it.
+ * The task above that keeps a TRIAGED sub-task from going to work without a yes of its own; `undefined`: nothing above it waits for one. Under a task that waits for its yes, that nobody
+ * triaged, or that is a Discovery, it stays in New: else a big wish would be built in tiny steps before anybody said yes to it. One that is done or
+ * failed is passed by; one that was dropped or replaced holds, or the pieces of what the owner said no to would be built.
  */
-export const freeAbove = (above: readonly Task[]): boolean => {
-  const [lead] = above;
-  return lead === undefined || (!above.some(hisUntriaged) && isTriaged(lead) && changesNow(lead));
+export const heldAbove = (above: readonly Task[]): Task | undefined => {
+  const his = above.find(hisUntriaged);
+  if (his !== undefined) return his;
+  const lead = above.find(each => !isOver(each));
+  return lead === undefined || (isTriaged(lead) && changesNow(lead)) ? undefined : lead;
+};
+
+/** What the ferret of a tiny task reads while `above` holds it, with the way on. */
+export const heldAboveSentence = (task: Pick<Task, 'id'>, above: Task): string => {
+  const [ref, over] = [formatTaskRef(task), formatTaskRef(above)];
+  return isGone(above)
+    ? `${over} was ${above.dropped === null ? 'replaced' : 'dropped'}, so what is under it does not begin. Drop ${ref} too: \`fy task drop ${task.id} --reason "<why>"\`. Or, if it is wanted for itself, put it under another task: \`fy task reparent ${task.id} --parent <id>\``
+    : `${ref} is tiny and waits in New: ${over} is not at work yet, and nothing under it changes anything before that. After that: \`fy task stage ${task.id} work\``;
 };
 
 /**
@@ -89,8 +108,8 @@ export const partOf = (chain: readonly Task[]): PartOf | undefined => {
   const [task, ...above] = chain;
   if (task === undefined || !isUntriaged(task) || chain.some(hisUntriaged) || isHisAsk(task)) return undefined;
   if (task.work.origin?.kind === 'discovery') return undefined;
-  const lead = above.find(each => isTriaged(each) || isUnjudgedNext(each));
-  if (lead === undefined || isUnjudgedNext(lead)) return undefined;
+  const lead = above.find(each => !isOver(each) && (isGone(each) || isTriaged(each) || isUnjudgedNext(each)));
+  if (lead === undefined || isGone(lead) || isUnjudgedNext(lead)) return undefined;
   return { of: lead.id, reads: !changesNow(lead) };
 };
 
@@ -100,12 +119,17 @@ const needingTriage = (chain: readonly Task[]): Task | undefined => {
   if (his !== undefined) return his;
   const [task] = chain;
   if (task === undefined || !isUntriaged(task) || partOf(chain) !== undefined) return undefined;
-  return chain.slice(0, chain.findIndex(isTriaged) + 1 || undefined).find(isUnjudgedNext) ?? task;
+  const open = chain.filter(each => !isOver(each));
+  return open.slice(0, open.findIndex(isTriaged) + 1 || undefined).find(isUnjudgedNext) ?? task;
 };
 
 /** The refusal: one sentence, with the command to run. */
 export const triageFirstSentence = (top: Pick<Task, 'id'>, loops = true): string =>
-  `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\`, then go on (a helper asks its lead to run it).`;
+  `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\`, then go on.`;
+
+/** What a helper reads instead: a triage is its lead's to write. */
+export const askLeadSentence = (top: Pick<Task, 'id'>): string =>
+  `${formatTaskRef(top)} is not triaged yet: ask your lead to triage it. Your own work goes on.`;
 
 /** Why a task is still in New, and what the reader does about it. */
 export interface NewHold {
@@ -113,6 +137,9 @@ export interface NewHold {
   readonly kind: 'triage' | 'waits' | 'spec';
   /** One sentence for the ferret, its lead or the owner: why, and the command to run when there is one. */
   readonly sentence: string;
+  /** The task that has to be triaged (`triage`), and whether it is the owner's own ask. */
+  readonly task?: TaskId;
+  readonly his?: boolean;
 }
 
 /**
@@ -123,7 +150,8 @@ export interface NewHold {
 export const heldInNew = (task: Task, chain: readonly Task[], loops = true): NewHold | undefined => {
   if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
   const asked = needingTriage(chain);
-  if (asked !== undefined) return { kind: 'triage', sentence: triageFirstSentence(asked, loops) };
+  if (asked !== undefined)
+    return { kind: 'triage', sentence: triageFirstSentence(asked, loops), task: asked.id, his: isHisAsk(asked) };
   if (isUntriaged(task))
     return task.assignee === null
       ? undefined
@@ -140,9 +168,25 @@ export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
   `${formatTaskRef(task)} stays in New: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
 
 /** Why a start or claim on an UNTRIAGED `task` is held (nobody triaged it, nor a task it is a part of), else `undefined`. */
-export const holdSentence = (task: Task, chain: readonly Task[], loops = true): string | undefined => {
+export const holdSentence = (task: Task, chain: readonly Task[], loops = true, helper = false): string | undefined => {
   const held = isUntriaged(task) ? heldInNew(task, chain, loops) : undefined;
-  return held?.kind === 'triage' ? held.sentence : undefined;
+  if (held?.kind !== 'triage') return undefined;
+  return helper && held.task !== undefined ? askLeadSentence({ id: held.task }) : held.sentence;
+};
+
+/** Where a wish stands that somebody put off, or that lay too long. */
+const PUT_OFF: readonly string[] = ['parked', 'stalled'];
+
+/**
+ * The task as its triage takes it: one that never began and has no record goes back to New first, so the command every refusal names works from there
+ * too. One that is held for the owner stays where it is.
+ */
+export const readyForTriage = (task: Task): Task => {
+  const { stage, triage, ownerHold, spec } = task.work;
+  if (task.dropped !== null || triage !== undefined || ownerHold !== undefined || spec !== undefined) return task;
+  if (!PUT_OFF.includes(stage) || rank(standsAt(task)) >= rank('work')) return task;
+  const { resumeTo: _from, ...work } = task.work;
+  return { ...task, work: { ...work, stage: 'triage' } };
 };
 
 /** {@link heldInNew} for a task read from the store: its chain by parent. */
@@ -168,10 +212,16 @@ export const heldInNewIn = async (
  */
 export const triageFirstHold = (
   task: Task,
-  context: { readonly index: BoardIndex; readonly actor: TaskActor; readonly loops?: boolean },
+  context: {
+    readonly index: BoardIndex;
+    readonly actor: TaskActor;
+    readonly loops?: boolean;
+    /** The ferret that asks has a lead. */
+    readonly helper?: boolean;
+  },
 ): { readonly held: boolean; readonly part?: PartOf } => {
   const chain = chainOf(task, id => context.index.get({ id }));
-  const sentence = holdSentence(task, chain, context.loops);
+  const sentence = holdSentence(task, chain, context.loops, context.helper);
   if (sentence === undefined) {
     const part = partOf(chain);
     return { held: false, ...(part === undefined ? {} : { part }) };
@@ -205,12 +255,12 @@ export const tinyPromotion = (
   decided: TriagedWork,
   now: string,
   waiting: readonly Waiting[],
-  /** The tasks above it, the nearest first: {@link freeAbove}. */
+  /** The tasks above it, the nearest first: {@link heldAbove}. */
   above: readonly Task[],
 ): QuickChange | null => {
   const record = decided.work.triage;
   if (
-    !freeAbove(above) ||
+    heldAbove(above) !== undefined ||
     record === undefined ||
     decided.route !== 'spec' ||
     clarityBucket(record.clarity) !== 'clear'

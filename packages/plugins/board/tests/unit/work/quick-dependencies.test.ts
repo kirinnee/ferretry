@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { CardActionRequestSchema, PrLinkSchema, type PrLink, type Task } from '../../../contract/index.ts';
+import { CardActionRequestSchema, PrLinkSchema, type PrLink, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { waitingOn } from '../../../daemon/lib/work/dependencies.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
@@ -8,6 +8,9 @@ import { quickFinish, quickRecordDone, quickStart, quickStartRefusal } from '../
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { AGENT_ASK, boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, world } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
+
+/** What the untriaged tasks here are a part of: a triaged task at work. */
+const PART = { of: 'F9' as TaskId, reads: false };
 
 const HEAD = 'a'.repeat(40);
 const dependency = { task: { id: 'F1' }, until: 'build-after' } as const;
@@ -39,7 +42,7 @@ const working = (over: Partial<Task> = {}): Task => {
   return {
     ...fresh,
     laneId: 'doing',
-    work: quickStart(fresh, NOW)?.work as Task['work'],
+    work: quickStart(fresh, NOW, [], PART)?.work as Task['work'],
     dependsOn: [dependency],
     ...over,
   };
@@ -53,7 +56,7 @@ const daemon = { now: NOW, actor: { kind: 'daemon' as const } };
 describe('a quick start keeps the dependency rule of an explicit stage move', () => {
   it('should refuse a claim of an untriaged card with an open build-after dependency, and leave it where it is', async () => {
     const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] });
-    const ports = world({ store: new MemoryBoardStore([blocker(), waiting]) });
+    const ports = world({ store: MemoryBoardStore.ofParts([blocker(), waiting]) });
     const service = new BoardService(ports);
 
     const refused = await service.act('F2', CardActionRequestSchema.parse({ action: 'claim' }), helper).then(
@@ -68,7 +71,9 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
   });
 
   it('should refuse a quick start of that card with the stage rules’ own reason, and write nothing', async () => {
-    const { store, work } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] })]);
+    const { store, work } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] })], {
+      parts: true,
+    });
 
     const refused = await work.quickStart('F2', helper).then(
       () => undefined,
@@ -82,7 +87,9 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
   });
 
   it('should start the card once its dependency is built', async () => {
-    const { store, work } = workWorld([built(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] })]);
+    const { store, work } = workWorld([built(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] })], {
+      parts: true,
+    });
 
     const started = await work.quickStart('F2', helper);
 
@@ -94,10 +101,10 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
     const fresh = boardTask({ ask: AGENT_ASK, id: 'F2' });
 
     expect(quickStartRefusal(fresh, NOW, waits)?.code).toBe('blocked-by');
-    expect(quickStart(fresh, NOW, waits)).toBeNull();
+    expect(quickStart(fresh, NOW, waits, PART)).toBeNull();
     expect(quickStartRefusal(fresh, NOW, [])).toBeNull();
     expect(quickStartRefusal(working(), NOW, waits)).toBeNull();
-    expect(quickStart(fresh, NOW, [])?.to).toBe('work');
+    expect(quickStart(fresh, NOW, [], PART)?.to).toBe('work');
   });
 });
 

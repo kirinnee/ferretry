@@ -310,19 +310,30 @@ export class AnswerService {
         return undefined;
       const found = [discovery.ask.text, answer.text].map(neverTinyIn).find(each => each !== undefined);
       if (found === undefined) return undefined;
-      const sentence = `${formatTaskRef(over)} is not tiny any more: its answer in ${formatTaskRef(discovery)} is about ${found.what} ("${found.words}"). Change nothing before its plan has the owner's yes: fy task stage ${over.id} spec --reason "it is not tiny", then fy task spec ${over.id} --file <plan>.`;
+      const sentence = `${formatTaskRef(over)} is not tiny any more: its answer in ${formatTaskRef(discovery)} is about ${found.what} ("${found.words}"). It is at its spec now: change nothing before that has the owner's yes. fy task spec ${over.id} --file <plan>`;
       const now = this.ports.clock.now();
       const written = await this.host.write<Task | null>(
         over.id,
         async current => {
           if (current === undefined || !isQuick(current) || current.work.stage !== 'work')
             return { task: null, result: null };
+          const by = { now, actor: { kind: 'daemon' as const } };
+          const plan = stagedWork(current, { stage: 'spec', reason: 'it is not tiny' }, now);
+          const noted = withEvent(
+            notTiny(current),
+            { type: 'note', text: sentence.slice(0, MAX_TASK_NOTE_LENGTH) },
+            by,
+          );
+          const work = notTiny({ ...noted, work: plan.ok ? plan.value.work : noted.work }).work;
+          const lane = workLaneOfTask({ work, assignee: current.assignee });
           const next = this.ports.valid(
-            withEvent(
-              notTiny(current),
-              { type: 'note', text: sentence.slice(0, MAX_TASK_NOTE_LENGTH) },
-              { now, actor: { kind: 'daemon' } },
-            ),
+            plan.ok
+              ? withEvent(
+                  { ...noted, work, laneId: lane },
+                  { type: 'staged', from: plan.value.from, to: plan.value.to, reason: plan.value.reason, lane },
+                  by,
+                )
+              : noted,
           );
           return { task: next, result: next };
         },
@@ -381,7 +392,9 @@ export class AnswerService {
       if (!(error instanceof BoardError)) throw error;
       throw new BoardError(
         error.code,
-        `The design of ${ref} waits for the owner’s yes: end it after that. ${error.message}`,
+        error.message.includes('waits for the owner')
+          ? `The design of ${ref} waits for the owner’s yes: end it after that.`
+          : error.message,
       );
     });
   }
