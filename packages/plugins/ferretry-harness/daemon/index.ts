@@ -2,6 +2,7 @@ import type { FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { StartDecideInput, StartRefusalCode } from '@ferretry/core-ferrets/contract';
 import type { LoginsApi } from '@ferretry/plugin-logins/contract';
+import { hours } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import {
   FERRETRY_HARNESS_CONFIG,
@@ -13,6 +14,8 @@ import {
 } from '../contract/index.ts';
 import { ferretryHarness, type PlanAnswer } from './harness.ts';
 import { appRoutes } from './routes.ts';
+import { ferretryHomes } from './lib/home.ts';
+import { ferretEnd, sweepOwnScratch } from './lib/scratch-sweep.ts';
 import { ferretryStartRefusal } from './lib/start.ts';
 import { type AutoAnswerPorts, autoAnswer } from './lib/auto-answer.ts';
 import { loginModelIds } from './lib/models.ts';
@@ -95,6 +98,30 @@ export default implementDaemon(manifest, {
         permissions: () => askModeOf(config(), mode),
       });
     const keys: readonly string[] = Object.values(HARNESS_KEYS);
+    kernel.jobs.add({
+      id: 'ferretry-harness.own-scratch',
+      schedule: { every: hours(1) },
+      lane: 'worker',
+      run: async () => {
+        for (const mode of ['free', 'strict'] as const) {
+          const homes = ferretryHomes(kernel, HARNESS_KEYS[mode]);
+          const cleared = await sweepOwnScratch({
+            homes: homes.ferrets,
+            holds: async ferret => (await homes.scratchOf(ferret).catch(() => [])).length > 0,
+            endOf: async ferret =>
+              await ferretEnd(ferret as FerretId, ctx.uses.ferrets.current()).catch(() => undefined),
+            clear: async ferret =>
+              await homes.clearScratch(ferret).then(
+                () => true,
+                () => false,
+              ),
+            nowMs: () => kernel.clock.nowMs(),
+          });
+          if (cleared > 0)
+            kernel.log.info('Ferretry agents: the own temporary folders of ended ferrets were emptied', { cleared });
+        }
+      },
+    });
     return {
       // How each Ferretry harness's ferrets' questions are met (the owner's choice, else the mode's own default), told to the ACP runner before it
       // listens: it asks at EVERY question, so the setting of now counts for a ferret that is running; none said means ask.

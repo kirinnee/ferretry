@@ -1,6 +1,7 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import {
+  OWN_SCRATCH,
   PROVIDER_PLAN_FILE,
   SUBSCRIPTION_REFUSAL,
   type AgentMode,
@@ -78,7 +79,7 @@ export function ferretryHomes(kernel: Pick<KernelPorts, 'roots'>, key: HarnessKe
       // Both levels, outermost first, so neither the key folder nor the ferret's own is ever wider than 0700.
       await all.ensurePrivateDirectory(resolve(all, key));
       await all.ensurePrivateDirectory(resolve(all, `${key}/${spec.ferret}`));
-      for (const folder of [APPS_FOLDER, SESSIONS_FOLDER, 'tmp'])
+      for (const folder of [APPS_FOLDER, SESSIONS_FOLDER, OWN_SCRATCH])
         await home.makeDirectory(resolve(home, folder), { mode: 0o700 });
       await materializeSkills(home, spec.parts, []);
       const instruction = resolve(home, 'AGENTS.md');
@@ -94,6 +95,25 @@ export function ferretryHomes(kernel: Pick<KernelPorts, 'roots'>, key: HarnessKe
         files.push(planFile);
       }
       return { files, args: [] };
+    },
+    /** The ferrets that have a home of this harness on this computer. */
+    async ferrets(): Promise<readonly string[]> {
+      const all = kernel.roots.root('agent-homes');
+      const at = all.resolve(key);
+      return at.ok && (await all.lstat(at.value))?.kind === 'directory' ? await all.list(at.value) : [];
+    },
+    /** The names in a ferret's own folder for things thrown away; none when the folder is no plain folder. */
+    async scratchOf(ferret: string): Promise<readonly string[]> {
+      const home = root(ferret as FerretId);
+      const at = resolve(home, OWN_SCRATCH);
+      return (await home.lstat(at))?.kind === 'directory' ? await home.list(at) : [];
+    },
+    /** Empties that folder: it goes whole and stands there again, empty. */
+    async clearScratch(ferret: string): Promise<void> {
+      const home = root(ferret as FerretId);
+      const at = resolve(home, OWN_SCRATCH);
+      await home.remove(at);
+      await home.makeDirectory(at, { mode: 0o700 });
     },
     /** Whether a session is in this ferret's own home (`sessions/<id>/journal.jsonl`): `false` only when proved absent. */
     async hasSession(ferret: FerretId, session: string): Promise<boolean | undefined> {

@@ -52,6 +52,38 @@ describe('a ferret’s home is per harness key', () => {
   });
 });
 
+describe('the ferret’s own folder for things thrown away', () => {
+  test('is listed and emptied below that ferret’s home; what is no plain folder holds nothing', async () => {
+    const removed: string[] = [];
+    const made: string[] = [];
+    const kinds: Record<string, string> = {
+      '/agent-homes/ferretry-free': 'directory',
+      '/agent-homes/ferretry-free/f1/tmp': 'directory',
+    };
+    const kernel = {
+      roots: {
+        root: (name: string, scope?: { readonly subfolder?: string }) => {
+          const base = scope?.subfolder === undefined ? `/${name}` : `/${name}/${scope.subfolder}`;
+          return {
+            resolve: (relative: string) => ok(`${base}/${relative}` as FencedPath),
+            lstat: async (path: string) => (kinds[path] === undefined ? undefined : { kind: kinds[path] }),
+            list: async (path: string) => [`in ${path}`],
+            remove: async (path: string) => void removed.push(path),
+            makeDirectory: async (path: string) => void made.push(path),
+          };
+        },
+      },
+    } as unknown as Pick<KernelPorts, 'roots'>;
+    const homes = ferretryHomes(kernel, HARNESS_KEYS.free);
+    expect(await homes.ferrets()).toEqual(['in /agent-homes/ferretry-free']);
+    expect(await homes.scratchOf('f1')).toEqual(['in /agent-homes/ferretry-free/f1/tmp']);
+    expect(await homes.scratchOf('f2')).toEqual([]);
+    expect(await ferretryHomes(kernel, HARNESS_KEYS.strict).ferrets()).toEqual([]);
+    await homes.clearScratch('f1');
+    expect([removed, made]).toEqual([['/agent-homes/ferretry-free/f1/tmp'], ['/agent-homes/ferretry-free/f1/tmp']]);
+  });
+});
+
 describe('prepareHome refusals', () => {
   test('a model that is not a plain id is refused before anything is made', async () => {
     const world = recordingRoots();

@@ -113,6 +113,13 @@ What has a gate of its own (a right a ferret asks for, the owner's own yes, a se
 
 An agent that was started before Auto was there sends no finding: under `auto` its questions are asked until it is restarted.
 
+## Its own folder for things thrown away
+
+Each agent has `<agent home>/tmp` (`0700`). Its commands get it as `TMPDIR`, by a short link in `/tmp` (`fy-…`), because a program that
+opens a socket there may use only some hundred letters. What lies in it is the ferret's own, so Auto lets it go without a question, and
+Strict's file tools may write there. The daemon looks once an hour: the folder is emptied seven days after the ferret ended, and at the next
+look when the ferret was deleted; never while it runs or waits. The link stays until the computer tidies `/tmp`.
+
 ## What a question shows
 
 A tool call an agent asks about is shown **whole, or it can only be denied**. A command stands bare, exactly as it runs; other short

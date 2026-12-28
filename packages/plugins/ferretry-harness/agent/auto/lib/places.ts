@@ -15,8 +15,10 @@ export interface Place {
   readonly home: string;
   /** Ferretry's own home, with its settings. */
   readonly stateHome?: string | undefined;
-  /** The folders for things thrown away; the first is where `mktemp` makes its own. */
+  /** The folders for things thrown away that everybody shares; where the ferret has none of its own, `mktemp` makes its things in the first. */
   readonly scratch: readonly string[];
+  /** The ferret's own folder for things thrown away, inside its private home. */
+  readonly mine?: string | undefined;
   /** Files this ferret loaded from the web earlier: starting one is starting a stranger. */
   readonly loaded?: readonly string[] | undefined;
   /** The one file in Ferretry's home a ferret is told to edit (free mode's transcript), when it has one. */
@@ -51,9 +53,12 @@ export const absolute = (path: string, cwd: string): string => {
 export const folderOf = (path: string, place: Place): string | undefined =>
   [place.folder, ...(place.folders ?? [])].find(folder => within(path, folder));
 
+/** In the ferret's own folder for things thrown away: whatever lies there, it made. */
+const inMine = (path: string, place: Place): boolean => place.mine !== undefined && within(path, place.mine);
+
 /** In the ferret's folder, or in a folder for things thrown away. */
 export const own = (path: string, place: Place): boolean =>
-  folderOf(path, place) !== undefined || place.scratch.some(folder => within(path, folder));
+  folderOf(path, place) !== undefined || inMine(path, place) || place.scratch.some(folder => within(path, folder));
 
 /** The folder itself, or one that holds it. */
 const holdsFolder = (path: string, place: Place): boolean =>
@@ -142,7 +147,7 @@ const inStateHome = (path: string, place: Place): boolean =>
   (within(path, place.home) && /^\.ferretry[^/]*(?:\/|$)/u.test(path.slice(place.home.length + 1)));
 /** In Ferretry's own home, and not in a folder in there that was given to this ferret. */
 const ferretryOwn = (path: string, place: Place): boolean =>
-  inStateHome(path, place) && !(inStateHome(place.folder, place) && within(path, place.folder));
+  inStateHome(path, place) && !inMine(path, place) && !(inStateHome(place.folder, place) && within(path, place.folder));
 
 /** Why writing here asks, or nothing. */
 export function writing(path: string, place: Place): Rule | undefined {
@@ -172,13 +177,16 @@ export const isBuilt = (path: string, root: string): boolean =>
 
 /** The folder for things thrown away that holds the path, when it is no part of the ferret's own work: everybody's things lie there. */
 export const sharedFolder = (path: string, place: Place): string | undefined =>
-  folderOf(path, place) === undefined ? place.scratch.find(folder => within(path, folder)) : undefined;
+  folderOf(path, place) === undefined && !inMine(path, place)
+    ? place.scratch.find(folder => within(path, folder))
+    : undefined;
 
 /** What git leaves lying about when it is stopped, and lists of files made beside its own. */
 const GIT_REST = /\/\.git\/(?:worktrees\/[^/]+\/)?(?:[\w.-]*index[\w.-]*|[\w./-]*\.lock)$/u;
 
 /** Why removing this path asks by its text alone, or nothing. `whole`: with everything beneath it. */
 export function removing(path: string, whole: boolean, place: Place): Rule | undefined {
+  if (inMine(path, place)) return undefined;
   if (holdsFolder(path, place)) return 'delete-many';
   if (!own(path, place)) return 'delete-outside';
   if (/\/\.git(?:\/|$)/u.test(path) && !GIT_REST.test(path)) return 'lose-work';

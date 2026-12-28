@@ -22,6 +22,7 @@ import {
 import { createAuto } from './auto/index.ts';
 import { AcpAgent, type ToolSession } from './core/agent.ts';
 import { mergeHosts } from './core/merge-hosts.ts';
+import { ownScratch } from './core/own-scratch.ts';
 import { RpcPeer } from './core/rpc.ts';
 import { readInstructionFiles, workFacts } from './core/work-facts.ts';
 import { connectMcp } from './mcp/index.ts';
@@ -125,7 +126,8 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
   // The masker reads this record on every use, so a key a renewal brings is masked at once (the launch's own stays in `process.env`).
   const maskVars: Record<string, string> = { ...env.vars };
   const provider = createProvider(plan, provided, renewHook(plan, session.renewKey, [provided, maskVars]));
-  const shellEnv = shellEnvOf(env.vars, plan);
+  const scratch = await ownScratch(home);
+  const shellEnv = { ...shellEnvOf(env.vars, plan), TMPDIR: scratch.told };
   // Names whose VALUES are masked wherever they would reach the chat, though only the key is kept out of the shell.
   const secretEnvNames = [plan.keyVar, ...CREDENTIAL_VARIABLES];
   // MCP output is masked by the SAME masker the strict tools use: the provider key, the session token and every credential-named variable.
@@ -170,6 +172,7 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
         const toolContext = {
           cwd,
           readableRoots,
+          writableRoots: [scratch.folder],
           signal,
           note,
           home,
@@ -190,6 +193,7 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
         createAuto({
           cwd,
           vars: shellEnv,
+          mine: scratch.folder,
           ...(mode === 'free' ? { transcript: join(home, 'sessions', id, 'transcript.json') } : {}),
         }),
       limits: {

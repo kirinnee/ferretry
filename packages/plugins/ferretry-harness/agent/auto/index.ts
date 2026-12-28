@@ -33,6 +33,8 @@ export interface AutoOptions {
   readonly vars: Readonly<Record<string, string>>;
   /** The transcript a ferret in free mode is told to edit. */
   readonly transcript?: string;
+  /** The ferret's own folder for things thrown away. */
+  readonly mine?: string;
   /** The folders for things thrown away, when they are not the usual ones. */
   readonly scratch?: readonly string[];
 }
@@ -56,6 +58,7 @@ export function createAuto(options: AutoOptions): AutoLook {
     stateHome: options.vars.FY_HOME,
     scratch: options.scratch ?? [...(options.vars.TMPDIR === undefined ? [] : [options.vars.TMPDIR]), ...SCRATCH],
     transcript: options.transcript,
+    mine: options.mine,
   };
   const real = async (path: string): Promise<string> => (await really(path)) ?? path;
   const placeNow = async (more: readonly string[]): Promise<Place> => {
@@ -72,6 +75,7 @@ export function createAuto(options: AutoOptions): AutoLook {
         each => !`${folder}/`.startsWith(`${each}/`) && !`${home}/`.startsWith(`${each}/`),
       ),
       transcript: said.transcript === undefined ? undefined : await real(said.transcript),
+      mine: said.mine === undefined ? undefined : await real(said.mine),
       loaded: [...loaded],
     };
   };

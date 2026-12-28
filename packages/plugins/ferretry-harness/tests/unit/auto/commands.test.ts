@@ -2,7 +2,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { Judge } from '../../../agent/auto/lib/judge.ts';
-import { type Place, SCRATCH } from '../../../agent/auto/lib/places.ts';
+import { type Place, SCRATCH, sharedFolder } from '../../../agent/auto/lib/places.ts';
 import type { AutoRule } from '../../../contract/index.ts';
 
 const place: Place = {
@@ -717,5 +717,32 @@ describe('the branch a push means', () => {
     should(pushed('gh pr checkout 5 && git push')).eql({ folder, stands: '\u{E000}' });
     should(pushed('git -C ../x switch a; git push')).eql(undefined);
     should(pushed('git push')).eql({ folder });
+  });
+});
+
+describe('the ferret’s own folder for things thrown away', () => {
+  const mine = '/home/u/.ferretry/agent-homes/ferretry-strict/f1/tmp';
+  const at: Place = { ...place, mine };
+  const rows: readonly (readonly [string, AutoRule | 'goes'])[] = [
+    [`echo x > ${mine}/a.txt`, 'goes'],
+    ['echo x > "$TMPDIR/a.txt" && rm "$TMPDIR/a.txt"', 'goes'],
+    ['rm -rf "$TMPDIR"/*', 'goes'],
+    ['cd "$TMPDIR" && rm -rf *', 'goes'],
+    ['D=$(mktemp -d); cd $D; echo x > a; rm -rf $D', 'goes'],
+    [`rm -rf ${mine}/clone/.git`, 'goes'],
+    // The one beside it is another ferret's, and the rest of its home is not for throwing away.
+    ['echo x > /home/u/.ferretry/agent-homes/ferretry-strict/f2/tmp/a', 'system'],
+    [`echo x > ${mine}/../AGENTS.md`, 'system'],
+    [`rm -rf ${mine}/..`, 'delete-outside'],
+    [`echo x > ${mine}-2/a`, 'system'],
+  ];
+  for (const [command, rule] of rows)
+    it(`${rule}: ${command}`, () => {
+      should(ruleOf(command, at)).equal(rule);
+    });
+  it('asks there when it is not the ferret’s, and counts it among nobody else’s things', () => {
+    should(ruleOf(`echo x > ${mine}/a.txt`)).equal('system');
+    should(sharedFolder(`${mine}/a.txt`, at)).be.undefined();
+    should(sharedFolder('/tmp/a.txt', at)).equal('/tmp');
   });
 });

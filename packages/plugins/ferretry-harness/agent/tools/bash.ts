@@ -10,6 +10,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { z } from 'zod';
+import { OWN_SCRATCH } from '../../contract/index.ts';
 import { renderBashDescription } from './bash-description';
 import { type Tool, defineTool } from './define';
 import type { Fence } from './fence';
@@ -244,7 +245,7 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
 }
 
 export function bashTool(ctx: StrictToolContext, fence: Fence, spill: Spill, mask: Masker): Tool {
-  const tmp = join(ctx.home, 'tmp');
+  const tmp = ctx.shellEnv?.TMPDIR ?? join(ctx.home, OWN_SCRATCH);
   const shell = Bun.which('bash') ?? '/bin/sh';
   return defineTool(
     {

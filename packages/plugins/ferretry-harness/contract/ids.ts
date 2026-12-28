@@ -35,6 +35,9 @@ export const AGENT_ENV = {
   stateHome: 'FY_HOME',
 } as const;
 
+/** The ferret's own folder for things thrown away, below its private home: its `TMPDIR`. */
+export const OWN_SCRATCH = 'tmp';
+
 /** The `_meta` namespace every Ferretry extension to ACP lives in. */
 export const META_NS = 'ferretry.dev';
 

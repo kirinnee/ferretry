@@ -534,7 +534,8 @@ export class Judge {
     if (part.name === 'PATH' && part.rest === '') return [known('$PATH')];
     if (part.name === '!') return [known('%%')];
     if (part.name === 'PWD') return this.scope.cwd === undefined ? [UNSURE] : [known(this.scope.cwd)];
-    if (part.name === 'TMPDIR' && !this.scope.vars.has('TMPDIR')) return [known(this.place.scratch[0] ?? '/tmp')];
+    if (part.name === 'TMPDIR' && !this.scope.vars.has('TMPDIR'))
+      return [known(this.place.mine ?? this.place.scratch[0] ?? '/tmp')];
     const held = this.scope.vars.get(part.name);
     if (held === undefined) return [UNSURE];
     // `${name%.ts}` keeps the folder a path lies in, `${name%/*}` is that folder; anything else the braces do is not followed.
@@ -550,7 +551,10 @@ export class Judge {
     const folder = args[at + 1];
     if (at !== -1 && folder !== undefined) return [{ ...folder, text: `${folder.text}/made-by-mktemp` }];
     if (args.some(arg => arg.text.startsWith('--tmpdir='))) return [UNSURE];
-    return [args.find(arg => arg.text.includes('/')) ?? known(`${this.place.scratch[0] ?? '/tmp'}/made-by-mktemp`)];
+    return [
+      args.find(arg => arg.text.includes('/')) ??
+        known(`${this.place.mine ?? this.place.scratch[0] ?? '/tmp'}/made-by-mktemp`),
+    ];
   }
 
   /** What a few commands are known to answer; every one of them was judged where it stands. */

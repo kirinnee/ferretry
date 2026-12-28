@@ -363,6 +363,23 @@ describe('a file loaded from the web', () => {
   });
 });
 
+describe('the ferret’s own folder for things thrown away', () => {
+  it('may lose anything without a question, also what this look did not see being made; a link out of it leads out', async () => {
+    const mine = join(home, 'fy', 'agent-homes', 'ferretry-strict', 'f1', 'tmp');
+    mkdirSync(join(mine, 'left', 'deep'), { recursive: true });
+    writeFileSync(join(mine, 'left', 'deep', 'a'), 'x');
+    symlinkSync(join(home, 'other'), join(mine, 'out'));
+    const look = createAuto({ cwd: work, vars: { HOME: home, FY_HOME: join(home, 'fy'), TMPDIR: mine }, mine });
+    const says = async (command: string): Promise<unknown> =>
+      await look({ name: 'bash', kind: 'execute', input: { command } });
+    should(await says('rm -rf "$TMPDIR/left"')).eql({ goes: true, folders: [] });
+    should(await says('T=$(mktemp -d) && echo x > $T/a && rm -r $T')).eql({ goes: true, folders: [] });
+    should(await says('rm "$TMPDIR/out/a.txt"')).eql({ asks: 'delete-outside' });
+    should(await says('rm "$TMPDIR/out"')).eql({ goes: true, folders: [] });
+    should(await says('echo x > "$TMPDIR/../../f2/tmp/a"')).eql({ asks: 'system' });
+  });
+});
+
 describe('a file with keys that is written from its beginning', () => {
   it('goes when none stands there, and asks before one is gone', async () => {
     const folder = join(home, 'keyless');
