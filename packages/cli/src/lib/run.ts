@@ -5,6 +5,7 @@
 import type { VerbHandler } from '@ferretry/kernel/manifest';
 import { declaredSwitches, flagNames, optionOn, parseArgs } from './argv.ts';
 import { runAddedCommand } from './added-commands.ts';
+import { goneWord } from './gone-words.ts';
 import { renamedPointer } from './renamed-verbs.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
 import { actsOnlyAsFerret, AS_OWNER_NOTE, FERRET_ONLY_REFUSAL, inPane, paneCredential } from './credential.ts';
@@ -241,6 +242,16 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     const listed = await helpTable(table, world, leading.asOwner);
     io.out(`${renderRootHelp(identity.binary, listed, { ...surfaces.titles })}\n`);
     return EXIT.ok;
+  }
+  // A word that is gone is refused with the whole new command, before anything is resolved or sent.
+  const gone = goneWord(identity.binary, leading.rest, words =>
+    table.entries.some(
+      entry => entry.words.length === words.length && words.every((word, at) => entry.words[at] === word),
+    ),
+  );
+  if (gone !== undefined) {
+    io.err(`${gone}\n`);
+    return EXIT.usage;
   }
   if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? '')) {
     // An added command asks the daemon for its list first: the same early look as every other verb that connects.
