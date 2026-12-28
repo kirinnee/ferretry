@@ -18,7 +18,7 @@ import {
   type WatchStats,
 } from '../../../contract/index.ts';
 import { LoopsStoreError } from '../store.ts';
-import { heardReason } from './step.ts';
+import { DAY_MS, FOLDED, heardReason, HELD, TOLD, TOLD_HEARD } from './step.ts';
 import { type EndWrite, insertEnd } from './window-end-store.ts';
 
 export interface WatchRecord {
@@ -108,7 +108,9 @@ export interface CheckWrite {
 }
 
 /** The wakes one watch may hold unsent: the newest are kept. */
-export const MAX_UNSENT_WAKES = 20;
+const MAX_UNSENT_WAKES = 20;
+/** A Log line that was a message to the lead ({@link TOLD}). */
+const WAS_TOLD = `(reason LIKE '%${TOLD}' OR reason LIKE '%${TOLD_HEARD}')`;
 
 const CountSchema = z.object({ n: z.number().int() });
 
@@ -276,9 +278,11 @@ export class WatchStore {
           expectChanges: 1,
         },
         {
+          // The messages of the last 24 hours outlive the Log's own bound: they are what the limit of a day is counted from.
           sql: `DELETE FROM checks WHERE task = ? AND tick_at < coalesce(
-                  (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)`,
-          params: [task, task, MAX_WATCH_LOG - 1],
+                  (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)
+                  AND NOT (tick_at > ? AND ${WAS_TOLD})`,
+          params: [task, task, MAX_WATCH_LOG - 1, tick - DAY_MS],
         },
         ...(write.unsent === undefined
           ? []
@@ -399,19 +403,62 @@ export class WatchStore {
     );
   }
 
-  /** Whether a wake of this watch still waits to be sent. */
-  async owes(task: string): Promise<boolean> {
-    const rows = await this.db.page<{ task: string }>('SELECT task FROM unsent_wakes WHERE task = ? LIMIT 1', [task]);
+  /** Whether a wake of this watch still waits to be sent: one older than `notBeforeMs` never is ({@link unsent}). */
+  async owes(task: string, notBeforeMs: number): Promise<boolean> {
+    const rows = await this.db.page<{ task: string }>(
+      'SELECT task FROM unsent_wakes WHERE task = ? AND tick_at >= ? LIMIT 1',
+      [task, notBeforeMs],
+    );
     return unwrap(rows).length > 0;
   }
 
-  /** The wake was sent: it is not kept. */
-  async sent(task: string, tickAt: number): Promise<void> {
+  /**
+   * What a new message has to know: how many this watch sent after `sinceMs`, and how many findings wait in the Log since the last one. `but` are the checks
+   * whose message is being written now. `more`: the Log is full, so older ones may be gone.
+   */
+  async messages(
+    task: string,
+    sinceMs: number,
+    but: readonly number[] = [],
+  ): Promise<{ readonly told: number; readonly waiting: number; readonly more: boolean }> {
+    const sent = unwrap(
+      await this.db.page<{ tickAt: number }>(
+        `SELECT tick_at AS tickAt FROM checks WHERE task = ? AND ${WAS_TOLD} ORDER BY tick_at DESC LIMIT ?`,
+        [task, MAX_WATCH_LOG],
+      ),
+    )
+      .map(row => row.tickAt)
+      .filter(at => !but.includes(at));
+    const held = unwrap(
+      await this.db.page<{ n: number; kept: number }>(
+        `SELECT count(CASE WHEN tick_at > ? AND reason LIKE '%${HELD}' THEN 1 END) AS n, count(*) AS kept FROM checks WHERE task = ? LIMIT 1`,
+        [sent[0] ?? 0, task],
+      ),
+    )[0];
+    return {
+      told: sent.filter(at => at > sinceMs).length,
+      waiting: held?.n ?? 0,
+      more: (held?.kept ?? 0) >= MAX_WATCH_LOG,
+    };
+  }
+
+  /** The wake was sent: it is not kept. `folded`: it went out in the message of a later one, so its Log line is no message of its own. */
+  async sent(task: string, tickAt: number, folded = false): Promise<void> {
     await this.stamped(
       SELF_CALLER,
       `sent:${task}:${String(tickAt)}`,
       { op: 'sent', task, tickAt },
-      [{ sql: 'DELETE FROM unsent_wakes WHERE task = ? AND tick_at = ?', params: [task, tickAt] }],
+      [
+        { sql: 'DELETE FROM unsent_wakes WHERE task = ? AND tick_at = ?', params: [task, tickAt] },
+        ...(folded
+          ? [
+              {
+                sql: `UPDATE checks SET reason = substr(reason, 1, length(reason) - ${String(TOLD.length)}) || '${FOLDED}' WHERE task = ? AND tick_at = ? AND reason LIKE '%${TOLD}'`,
+                params: [task, tickAt],
+              },
+            ]
+          : []),
+      ],
       task,
     );
   }
