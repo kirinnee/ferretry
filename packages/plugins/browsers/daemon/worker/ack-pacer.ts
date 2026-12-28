@@ -25,7 +25,16 @@ export interface AckPacerPorts {
 /** How much of the newest measure of Chrome's own time counts: half, so one slow frame does not set the pace for the next ten. */
 const LATENCY_WEIGHT = 0.5;
 
+import { appendFileSync } from 'node:fs';
 export class AckPacer {
+  private log(what: string): void {
+    try {
+      appendFileSync(
+        '/tmp/ackpacer.log',
+        `${what} t=${Math.round(this.ports.now())} castMs=${this.ports.castMs()} latency=${Math.round(this.latency)} waiting=${this.waiting.length}\n`,
+      );
+    } catch {}
+  }
   private readonly waiting: number[] = [];
   private lastAckAt: number | undefined;
   private latency = 0;
@@ -42,6 +51,7 @@ export class AckPacer {
       const taken = Math.max(0, this.ports.now() - this.lastAckAt);
       this.latency = this.latency === 0 ? taken : this.latency * (1 - LATENCY_WEIGHT) + taken * LATENCY_WEIGHT;
     }
+    this.log('arrive');
     this.waiting.push(sessionId);
     this.drain();
   }
@@ -76,6 +86,7 @@ export class AckPacer {
       }
       this.lastAckAt = this.ports.now();
       const sessionId = this.waiting.shift() as number;
+      this.log('ack');
       this.ports.send(sessionId);
     }
   }
