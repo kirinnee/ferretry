@@ -13,7 +13,7 @@ import { ACT_KINDS, type ActKind, NEVER_ON_KINDS } from './kinds.ts';
  * The tools that get rows and a question: a login that reaches something real. By the program the package declares (its `bin`);
  * a tool that wraps one of these under another name is not seen (a declared gap). Every other tool runs as it always did.
  */
-export const GUARDED_PROGRAMS = ['kubectl', 'helm', 'argocd', 'aws', 'gcloud', 'az', 'terraform'] as const;
+const GUARDED_PROGRAMS = ['kubectl', 'helm', 'argocd', 'aws', 'gcloud', 'az', 'terraform'] as const;
 export type GuardedProgram = (typeof GUARDED_PROGRAMS)[number];
 export const isGuardedProgram = (program: string): program is GuardedProgram =>
   (GUARDED_PROGRAMS as readonly string[]).includes(program);
@@ -38,7 +38,7 @@ export type RowSettings = Readonly<Partial<Record<ActKind, RowSetting>>>;
 
 const ORDER: Readonly<Record<RowSetting, number>> = { off: 0, ask: 1, on: 2 };
 /** Whether `next` lets a ferret do more than `before` did (Off → Ask me → On): the direction that is held for the owner. */
-export const isLooser = (before: RowSetting, next: RowSetting): boolean => ORDER[next] > ORDER[before];
+const isLooser = (before: RowSetting, next: RowSetting): boolean => ORDER[next] > ORDER[before];
 
 /** What a row stands at: the person's choice, else its start value. */
 export const settingOf = (kind: ActKind, settings: RowSettings | undefined): RowSetting =>

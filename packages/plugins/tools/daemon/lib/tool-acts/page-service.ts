@@ -29,7 +29,7 @@ export interface ToolActsPageDeps {
 const KIND_WORDS = { look: 'Looks', change: 'Changes' } as const;
 
 /** "Changes on garden (prod.example:6443) · 2 times left · this ferret", from a grant: its words are the daemon's, its target is data. */
-export function allowedText(grant: Grant, nowMs: number, ferret?: string): string {
+function allowedText(grant: Grant, nowMs: number, ferret?: string): string {
   const what = `${KIND_WORDS[grant.kind]} on ${targetWords(grant.target)}`;
   const left =
     grant.left !== undefined

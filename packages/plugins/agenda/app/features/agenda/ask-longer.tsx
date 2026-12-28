@@ -11,7 +11,7 @@ import type { AskChoice } from './ask-need.tsx';
 import './ask-longer.css';
 
 /** One option of a group: the sentence that is answered, and the two short words it is picked by. */
-export interface LongerOption {
+interface LongerOption {
   readonly label: string;
   readonly pick: readonly [string, string];
 }
@@ -21,7 +21,7 @@ const wordsAt = (options: readonly LongerOption[], at: 0 | 1): readonly string[]
   ...new Set(options.map(option => option.pick[at])),
 ];
 
-export interface LongerProps {
+interface LongerProps {
   readonly name: string;
   readonly options: readonly LongerOption[];
   readonly disabled?: boolean;
@@ -30,7 +30,7 @@ export interface LongerProps {
   readonly onPick: (label: string) => void;
 }
 
-export function LongerGroup({ name, options, disabled = false, busy = false, onPick }: LongerProps) {
+function LongerGroup({ name, options, disabled = false, busy = false, onPick }: LongerProps) {
   const [open, setOpen] = useState(false);
   const [first, setFirst] = useState<string | undefined>(undefined);
   const [second, setSecond] = useState<string | undefined>(undefined);

@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { ActKind } from './kinds.ts';
 
 /** The kinds a yes may last for. The rest are once only. */
-export const LONGER_KINDS: readonly ActKind[] = ['look', 'change'];
+const LONGER_KINDS: readonly ActKind[] = ['look', 'change'];
 export const canBeLonger = (kind: ActKind): boolean => LONGER_KINDS.includes(kind);
 
 /** The most times a yes may count, and the longest it may last: a yes with no end is no yes. */
@@ -21,7 +21,7 @@ export const MAX_GRANTS = 200;
 /** How long a yes lasts: a number of times, or until a moment. */
 export type Longer = { readonly times: number } | { readonly until: number };
 
-export const GrantSchema = z.strictObject({
+const GrantSchema = z.strictObject({
   id: z.string().min(1).max(64),
   project: z.string().min(1).max(64),
   tool: z.string().min(1).max(64),
@@ -42,7 +42,7 @@ export const GrantSchema = z.strictObject({
 export type Grant = z.infer<typeof GrantSchema>;
 
 export const GrantsFileSchema = z.strictObject({ grants: z.array(GrantSchema).max(MAX_GRANTS) });
-export type GrantsFile = z.infer<typeof GrantsFileSchema>;
+type GrantsFile = z.infer<typeof GrantsFileSchema>;
 
 /** One command as the check settled it: who asks, for which install of which project, what it does and where. */
 export interface ToolCall {
@@ -86,7 +86,7 @@ export function grantOf(
 }
 
 /** Whether a grant has ended: out of times, or past its time. */
-export const ended = (grant: Grant, now: number): boolean =>
+const ended = (grant: Grant, now: number): boolean =>
   (grant.left !== undefined && grant.left <= 0) || (grant.until !== undefined && grant.until <= now);
 
 /** Whether a grant covers a call: the same tool, install, project, kind and target, for this ferret or the whole project, and not ended. */

@@ -9,7 +9,7 @@ const written = (sign: string): string =>
   `<U+${(sign.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, '0')}>`;
 
 /** One line: every unseen sign written out, the line end too. */
-export const inOneLine = (text: string): string => text.replace(UNSEEN, written);
+const inOneLine = (text: string): string => text.replace(UNSEEN, written);
 
 const fence = (text: string, least: number): string =>
   '`'.repeat(Math.max(least, 1 + Math.max(0, ...(text.match(/`+/gu) ?? []).map(run => run.length))));

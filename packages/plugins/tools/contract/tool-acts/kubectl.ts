@@ -562,7 +562,7 @@ const RUNS_PROGRAMS: ReadonlySet<string> = new Set(['exec', 'cp', 'attach', 'deb
 const SUB_VERB: ReadonlySet<string> = new Set(['rollout', 'set', 'auth']);
 
 /** Where a command acts: in a namespace, in the whole cluster, or not surely either (a file, a custom kind, nothing named). */
-export type ActScope = 'namespace' | 'cluster' | 'unsure';
+type ActScope = 'namespace' | 'cluster' | 'unsure';
 
 /** Kinds that GIVE rights: a yes for "the next 3 changes" must never cover one, so they are once only, like a program inside. */
 const RIGHTS_KINDS: ReadonlySet<string> = new Set([

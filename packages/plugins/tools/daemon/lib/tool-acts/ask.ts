@@ -15,8 +15,8 @@ import type { ToolAnswer, ToolQuestion } from './check.ts';
 import { hashOf, type ToolAskBook } from './ask-book.ts';
 
 /** How long a question stays open, and how long a plain yes counts from the press (it is used by the next run of the same command). */
-export const TOOL_ASK_HOURS = 24;
-export const TOOL_YES_MINUTES = 30;
+const TOOL_ASK_HOURS = 24;
+const TOOL_YES_MINUTES = 30;
 
 /** The kind of every question here; the buttons of a yes are added per question (their words name where). */
 export const TOOL_KIND: QuestionKind = {

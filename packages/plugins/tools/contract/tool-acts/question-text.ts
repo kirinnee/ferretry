@@ -45,7 +45,7 @@ const FILE_LINES = 5;
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 /** The cluster's address and the namespace, each whole. */
-export function whereWords(target: string | undefined, cluster?: string): string {
+function whereWords(target: string | undefined, cluster?: string): string {
   if (target === undefined && cluster !== undefined) return `- On ${code(cluster)}, the namespaces stand in the file`;
   if (target === undefined) return '- Where it acts could not be read, so this yes is for once only.';
   const slash = target.lastIndexOf('/');

@@ -295,7 +295,7 @@ describe('a ferret runs kubectl on a real host', () => {
     await writeFile(join(project.path, 'app.yaml'), 'kind: ConfigMap\ndata:\n  colour: green\n');
     const unchanged = kubectl(host, 'apply', '-f', 'app.yaml');
     const first = await openQuestion(store);
-    const shown = JSON.stringify([first.ask.title, first.ask.why, first.ask.tabs]);
+    const shown = JSON.stringify(store.asks.get(first.id));
     expect(first.ask.why).toContain('app.yaml');
     expect(first.ask.why).toContain('the namespaces stand in the file');
     expect(shown).toContain('Show all 3 lines of app.yaml');

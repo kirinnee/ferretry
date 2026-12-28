@@ -17,7 +17,7 @@ import { ToolActsPage } from './page-service.ts';
 import { isGuardedProgram } from '../../../contract/tool-acts/rows.ts';
 
 export interface ToolActsWiringPorts {
-  readonly kernel: Pick<KernelPorts, 'state' | 'clock' | 'roots' | 'redaction'>;
+  readonly kernel: Pick<KernelPorts, 'state' | 'clock' | 'roots' | 'redaction' | 'log'>;
   readonly asks: () => AsksApiV2 | undefined;
   readonly installs: () => ReadonlyMap<string, ProjectToolsFile>;
   /** The install files (for the page's one write) and the projects and packages the page names them by. */

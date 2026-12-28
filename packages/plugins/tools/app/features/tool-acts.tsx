@@ -96,7 +96,7 @@ export function ToolActs({ client, project }: { readonly client: ToolsClient; re
                 mark="row"
                 title={ROW_NAMES[row.kind]}
                 lines={said[key] === undefined ? [] : [said[key]]}
-                badge={<Badge tone={row.setting === 'off' ? 'warn' : 'neutral'}>{WORDS[row.setting]}</Badge>}
+                badge={<Badge tone={row.setting === 'off' ? 'warn' : 'accent'}>{WORDS[row.setting]}</Badge>}
                 action={
                   <fieldset
                     className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"

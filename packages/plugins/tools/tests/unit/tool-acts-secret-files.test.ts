@@ -16,7 +16,7 @@ describe('a file shown on the agenda', () => {
     const pod = 'kind: Pod\nmetadata:\n  name: secretive\n';
     expect(shownFile(pod)).toEqual({ text: pod, changed: false });
     const map = 'kind: ConfigMap\ndata:\n  password: hunter2\n';
-    expect(shownFile(map).changed).toBe(false);
+    expect(shownFile(map)).toEqual({ text: map, changed: false });
   });
 
   test('a Secret shows only what is known to be harmless: its names with their sizes, and says how much is hidden', () => {
