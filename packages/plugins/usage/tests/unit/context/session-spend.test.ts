@@ -654,6 +654,7 @@ describe('session spend, read to its end for the Insights index', () => {
     expect(await told([asked(1), compaction(2), away(4)])).toBe(false);
     // It went on after the login failed: its own figures stand.
     expect(await told([asked(1), away(2), asked(3), usage(4)])).toBe(false);
+    expect(await told([asked(1), usage(2), away(3)])).toBe(false);
     // A copied conversation: what it brought along says nothing about it, and only what it was asked itself counts.
     expect(await told([asked(1), away(2)], { spendFromOffset: 5_000 })).toBe(false);
     expect(await told([asked(1), message(2, 'assistant', 10), asked(6), away(7)], { spendFromOffset: 5_000 })).toBe(
@@ -661,6 +662,13 @@ describe('session spend, read to its end for the Insights index', () => {
     );
     // Where its own part begins is not known: what came before is not left out.
     expect(await told([asked(1), message(2, 'assistant', 10), away(4)], { spendFromOffset: undefined })).toBe(false);
+    const born = asked(5).at;
+    expect(
+      await told([asked(1), message(2, 'assistant', 10), asked(6), away(7)], {
+        spendFromOffset: undefined,
+        ...(born === undefined ? {} : { ownerCreatedAt: born }),
+      }),
+    ).toBe(false);
   });
 
   test('nothing of a counted ferret is kept: its fold is let go after the answer, also when the price list moved under it', async () => {
