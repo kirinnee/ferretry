@@ -3,7 +3,19 @@
  * branch" to Ask me. What they write is a text or a small change, so what decides is which thing it goes to and what stands there now.
  */
 import { code, short } from './text.ts';
-import { AT_ONCE, json, type Json, many, type Make, type Reader, refuse, SHA, type Taken, text, withFlag } from './reader.ts';
+import {
+  AT_ONCE,
+  json,
+  type Json,
+  many,
+  type Make,
+  type Reader,
+  refuse,
+  SHA,
+  type Taken,
+  text,
+  withFlag,
+} from './reader.ts';
 
 const NUMBERED = /^(?:#|https:\/\/github\.com\/[^/]+\/[^/]+\/(?:pull|issues)\/)?([1-9][0-9]{0,9})\/?$/u;
 
@@ -50,6 +62,21 @@ const thing = (number: string, name: string, now: Json): Thing => ({
 
 const at = (head: string): string => `- Stands at commit ${code(head)}`;
 
+/**
+ * What `gh` refuses where nobody sits at a terminal is refused before anybody is asked: else the person's yes would be used up for nothing.
+ * The rules are `gh`'s own.
+ */
+const given =
+  (enough: (command: Taken) => boolean, sentence: string, make: Make): Make =>
+  async (command, github) =>
+    enough(command) ? await make(command, github) : refuse(sentence);
+const filled = (command: Taken, flag: string): boolean => (command.value(flag) ?? '').trim() !== '';
+const titled = (command: Taken): boolean =>
+  command.value('--title') !== undefined && command.value('--body') !== undefined;
+const changes = (command: Taken): boolean =>
+  command.argv.slice(2).some(arg => arg.startsWith('-') && !/^(?:-R|--repo)(?:=|$)/u.test(arg));
+const NO_CHANGE = 'Say what to change, for example with --title.';
+
 /** Words that go out are read, and mailed, at once: said first, although the thing itself can be closed or changed again. */
 async function wordsGoOut(command: Taken, github: Reader) {
   if (!['--body', '--comment'].some(command.has)) return { said: {}, seenBy: null };
@@ -86,6 +113,15 @@ const edit =
     };
   };
 
+/** `gh` locks nothing that is locked. */
+const lock =
+  (read: (command: Taken, github: Reader) => Promise<Thing>): Make =>
+  async (command, github) => {
+    const it = await read(command, github);
+    if (it.now['locked'] === true) return refuse(`This ${it.name} is locked already.`);
+    return await simple(read, 'lock')(command, github);
+  };
+
 const comment =
   (read: (command: Taken, github: Reader) => Promise<Thing>): Make =>
   async (command, github) => {
@@ -93,6 +129,7 @@ const comment =
       return refuse(
         'The person can be asked only for a new comment: which one is the last can change until they answer.',
       );
+    if (!filled(command, '--body')) return refuse('Give the comment with --body.');
     return await simple(read, 'comment on')(command, github);
   };
 
@@ -130,6 +167,7 @@ const run =
 
 export const EVERYDAY: Readonly<Record<string, Make>> = {
   'pr create': async (command, github) => {
+    if (!titled(command)) return refuse('Give the title with --title and the text with --body.');
     const { branch, seenBy } = await github.repository();
     const head = command.value('--head') ?? refuse('Name the branch with --head.');
     if (head.includes(':')) return refuse('The person can be asked only for a branch of this repository.');
@@ -143,9 +181,13 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
       seen: [sha, seenBy],
     };
   },
-  'pr edit': edit(pull),
+  'pr edit': given(changes, NO_CHANGE, edit(pull)),
   'pr comment': comment(pull),
   'pr review': async (command, github) => {
+    if (['--approve', '--request-changes', '--comment'].filter(command.has).length !== 1)
+      return refuse('Say which review it is: --approve, --request-changes or --comment, one of them.');
+    if (!command.has('--approve') && !filled(command, '--body'))
+      return refuse('Give the words of the review with --body.');
     const it = await pull(command, github);
     const verb = command.has('--approve')
       ? 'approve'
@@ -184,17 +226,18 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
       seen: [...it.seen, it.head, it.now['draft']],
     };
   },
-  'pr lock': simple(pull, 'lock'),
+  'pr lock': lock(pull),
   'pr unlock': simple(pull, 'unlock'),
-  'issue create': async (_command, github) => {
+  'issue create': async (command, github) => {
+    if (!titled(command)) return refuse('Give the title with --title and the text with --body.');
     const { seenBy } = await github.repository();
     return { deed: 'write an issue', first: `Seen by ${seenBy}, at once.`, facts: [], seen: [seenBy] };
   },
-  'issue edit': edit(issue),
+  'issue edit': given(changes, NO_CHANGE, edit(issue)),
   'issue comment': comment(issue),
   'issue close': simple(issue, 'close'),
   'issue reopen': simple(issue, 'open again'),
-  'issue lock': simple(issue, 'lock'),
+  'issue lock': lock(issue),
   'issue unlock': simple(issue, 'unlock'),
   'issue pin': simple(issue, 'pin'),
   'issue unpin': simple(issue, 'unpin'),
@@ -214,6 +257,8 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
   'label edit': async (command, github) => {
     const [name = '', ...more] = command.words;
     if (name === '' || more.length > 0) return refuse('Name one label.');
+    if (!['--color', '--description', '--name'].some(flag => command.value(flag) !== undefined))
+      return refuse('Say what to change: --color, --description or --name.');
     const now = (await label(name, github)) ?? refuse(`There is no label "${name}" here.`);
     return { deed: `change label ${name}`, facts: [labelLine(now)], seen: labelSeen(now) };
   },

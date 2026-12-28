@@ -606,7 +606,15 @@ describe('what the person sees', () => {
     expect(w.store.asks.size).toBe(0);
     // By its short name GitHub might take "main" for it, or the tag for the branch.
     w.github['/repos/acme/app/commits/heads/v1'] = { sha: NEXT };
-    for (const ref of ['refs/heads/heads/main', 'refs/tags/v1', 'refs/heads/v1'])
+    for (const name of ['HEAD', NEXT]) w.github[`/repos/acme/app/commits/heads/${name}`] = { sha: NEXT };
+    for (const ref of [
+      'refs/heads/heads/main',
+      'refs/tags/v1',
+      'refs/heads/v1',
+      'HEAD',
+      'refs/heads/HEAD',
+      `refs/heads/${NEXT}`,
+    ])
       expect(await w.gh(['workflow', 'run', 'release.yml', '--ref', ref]), ref).toEqual({
         refused: expect.stringContaining('can mean two things here'),
       });

@@ -104,7 +104,9 @@ export class Reader {
     const [, kind, sent = ''] = /^refs\/(heads|tags)\/(.+)$/su.exec(ref) ?? [];
     if (kind === undefined) return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
     const other = kind === 'heads' ? 'tags' : 'heads';
-    if (/^(?:refs|heads|tags)\//u.test(sent) || (await this.commit(`${other}/${sent}`)) !== undefined)
+    // A branch may be called HEAD, or like a commit: nobody knows what GitHub takes that for.
+    const odd = /^(?:refs|heads|tags)\//u.test(sent) || /^head$/iu.test(sent) || SHA.test(sent);
+    if (odd || (await this.commit(`${other}/${sent}`)) !== undefined)
       return refuse(
         `GitHub starts a workflow by the short name of its branch or tag, and "${sent}" can mean two things here.`,
       );

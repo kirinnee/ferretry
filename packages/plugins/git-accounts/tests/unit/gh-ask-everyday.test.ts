@@ -335,6 +335,18 @@ describe('nobody is asked', () => {
     [['label', 'edit', 'a', 'b', '--color', '0a0'], 'Name one label.'],
     [['label', 'edit', 'none', '--color', '0a0'], 'There is no label "none" here.'],
     [['pr', 'edit', '41', '--title', 'a', '--title', 'b'], '--title stands twice'],
+    // What `gh` refuses without a terminal: the person's yes would be used up for nothing.
+    [['pr', 'create', '--head', 'bench', '--title', 'B'], 'Give the title with --title and the text with --body.'],
+    [['pr', 'create', '--head', 'bench', '--body', 'b'], 'Give the title with --title and the text with --body.'],
+    [['issue', 'create', '--title', 'B'], 'Give the title with --title and the text with --body.'],
+    [['pr', 'edit', '41'], 'Say what to change'],
+    [['issue', 'edit', '12', '-R', 'acme/app'], 'Say what to change'],
+    [['label', 'edit', 'bug'], 'Say what to change: --color'],
+    [['pr', 'comment', '41'], 'Give the comment with --body.'],
+    [['issue', 'comment', '12', '--body', ' '], 'Give the comment with --body.'],
+    [['pr', 'review', '41', '--body', 'x'], 'Say which review it is'],
+    [['pr', 'review', '41', '--approve', '--comment', '--body', 'x'], 'Say which review it is'],
+    [['pr', 'review', '41', '--request-changes'], 'Give the words of the review with --body.'],
     [['pr', 'create', '--head', 'bench', '--title', 'B', '--body', 'b', '--draft=0'], '--draft is a switch'],
     [['pr', 'ready', '41', '--undo=F'], '--undo is a switch'],
     [['pr', 'close', '41', '-d=False'], '-d is a switch'],
@@ -346,6 +358,21 @@ describe('nobody is asked', () => {
       expect(await w.gh(argv)).toEqual({ refused: expect.stringContaining(words) });
       expect(w.store.asks.size + w.sent.length).toBe(0);
     });
+
+  test('what is locked already is not asked about; unlocking it is', async () => {
+    const w = everyday();
+    for (const [path, what] of [
+      ['pulls/41', 'pr'],
+      ['issues/12', 'issue'],
+    ] as const) {
+      const key = `/repos/acme/app/${path}`;
+      w.github[key] = { ...(w.github[key] as object), locked: true };
+      const number = path.split('/')[1] as string;
+      expect(await w.gh([what, 'lock', number])).toEqual({ refused: expect.stringContaining('is locked already') });
+      expect(w.store.asks.size).toBe(what === 'pr' ? 0 : 1);
+      expect(await w.gh([what, 'unlock', number])).toEqual({ refused: expect.stringContaining('Still waiting') });
+    }
+  });
 
   test('a pull request GitHub gives without its commit is not read', async () => {
     const w = everyday();
