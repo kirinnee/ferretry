@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'bun:test';
+import { ShownWhole, WorkProse } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
 import { draw, installFyRenderDom } from '../../../../conversation/tests/unit/app/hypermedia/fy-render-draw.tsx';
 import { ApprovedProse } from '../../../app/views/prose.tsx';
@@ -91,6 +92,9 @@ const PIECES: readonly (string | (() => string))[] = [
   () => `[${word()}]: https://${word()}.example`,
   () => `\n| ${word()} | ${word()} |\n|---|---|\n| `,
   () => `\n${word()} | ${word()}\n-|-\n`,
+  () => `\n|${word()}\n---\n`,
+  () => `\n- ${word()}\n---\n`,
+  '\n\n    ',
 ];
 
 /** The signs that are never only a mark of Markdown, and no space. A list's number is drawn beside the words, not in them. */
@@ -127,12 +131,14 @@ const MANY = Number(process.env.N ?? 300);
 
 it('draws every sign of any text, in both readers', async () => {
   const bad: string[] = [];
+  const texts = new Set<string>();
   for (let at = 0; at < MANY; at += 1) {
     count = 0;
     const text = Array.from({ length: 3 + below(10) }, () => {
       const piece = PIECES[below(PIECES.length)] ?? '';
       return typeof piece === 'string' ? piece : piece();
     }).join('');
+    texts.add(text);
     const page = await draw(letterForLetter(text));
     const fault = faultOf(text, page.container as HTMLElement);
     await page.unmount();
@@ -149,4 +155,27 @@ it('draws every sign of any text, in both readers', async () => {
     view = null;
   }
   expect(bad).toEqual([]);
+  // A generator that goes round in a small circle would try the same few texts again and again.
+  expect(texts.size).toBeGreaterThan(MANY * 0.9);
 }, 600_000);
+
+it('turns the text into plain code by the look at the page alone, when it was not written for the page', async () => {
+  for (const text of [
+    'the bed <!-- and the peas -->',
+    '[the peas](https://garden.example)',
+    '![the peas](https://garden.example/i.png)',
+    'the bed\n\n[peas]: https://garden.example',
+    '| a | b |\n|---|---|\n| 1 | 2 | and the peas |',
+  ]) {
+    let shown: boolean | undefined;
+    view = await mount(
+      <ShownWhole onShown={whole => (shown = whole)} plain={text} written={letterForLetter(text)}>
+        <WorkProse text={text} />
+      </ShownWhole>,
+    );
+    await settleUntil(() => shown === true, 'the text stands', interact);
+    expect(view.container.querySelector('[data-shown-whole="code"] pre')?.textContent).toBe(text);
+    await view.unmount();
+    view = null;
+  }
+});

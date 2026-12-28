@@ -51,9 +51,16 @@ describe('a text that is approved, letter for letter', () => {
     expect(letterForLetter(lines(...table, '| - | - | - |', '1 | 2 | 3'))).toBe(
       lines(...table, '| - | - \\| - |', '1 | 2 \\| 3'),
     );
+    // Only dashes under a line with a pipe: a table of one column for one reader, so an empty line stands between, whatever is before the pipe.
+    expect(letterForLetter(lines('|Steps', '---', 'Paint | and dig'))).toBe(
+      lines('|Steps', '', '---', 'Paint | and dig'),
+    );
+    expect(letterForLetter(lines('\\|', '---', '| c | d |', '|---|---|', '| e | f | g |'))).toBe(
+      lines('\\\\\\|', '', '---', '| c | d |', '|---|---|', '| e | f \\| g |'),
+    );
     // An empty line ends the table; a line between texts is no table.
     expect(letterForLetter(lines(...table, '', '1 | 2 | 3', '---', '1 | 2 | 3'))).toBe(
-      lines(...table, '', '1 | 2 | 3', '---', '1 | 2 | 3'),
+      lines(...table, '', '1 | 2 | 3', '', '---', '1 | 2 | 3'),
     );
     expect(letterForLetter(lines('> a', '> :-', '> 1 | 2'))).toBe(lines('> a', '> :-', '> 1 \\| 2'));
   });
@@ -98,9 +105,19 @@ describe('a text that is approved, letter for letter', () => {
     );
     expect(letterForLetter('\ta_*')).toBe(lines('~~~', 'a_*', '~~~'));
     expect(letterForLetter(lines('so', '      a', '-      b', '> \tc', '- d', '', '    e'))).toBe(
-      lines('so', '   a', '- b', '> c', '- d', '', '    e'),
+      lines('so', '   a', '- b', '> c', '- d', '', '  e'),
+    );
+    expect(letterForLetter(lines('1. a', '', '\t\t<b>', '', '\t- c'))).toBe(
+      lines('1. a', '', '   &lt;b>', '', '   - c'),
+    );
+    // The line under the list's last one ends it for one of the readers only: what follows is code for neither.
+    expect(letterForLetter(lines('1. a', '---', '', '    <b>'))).toBe(lines('1. a', '---', '', '~~~', '<b>', '~~~'));
+    expect(letterForLetter(lines('- a', '    - b', '      - c', '    - d', '- e'))).toBe(
+      lines('- a', '  - b', '    - c', '  - d', '- e'),
     );
     expect(letterForLetter(lines('-', '', '\t<b>'))).toBe(lines('-', '', '~~~', '<b>', '~~~'));
+    expect(letterForLetter(lines('a | b', '-|-', '-', '    <b>'))).toBe(lines('a | b', '-|-', '', '-', '  &lt;b>'));
+    expect(letterForLetter(lines('```>      <b>', '```'))).toBe(lines('> &lt;b>', '```', '```'));
   });
 
   it('makes every code block plain code: a word that is no language stands above it', () => {

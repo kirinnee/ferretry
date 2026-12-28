@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ReactNode } from 'react';
 import { PENDING_PROSE_ATTRIBUTE } from '../../../src/prose/pending-prose.ts';
-import { holdsAll, type LiveOnPage, ShownWhole, signsOf } from '../../../src/prose/shown-whole.tsx';
+import { holdsAll, type LiveOnPage, plainOf, ShownWhole, signsOf } from '../../../src/prose/shown-whole.tsx';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
 
 /** WHAT IS APPROVED IS SHOWN WHOLE, looked at on the page itself. Made-up words. */
@@ -59,6 +59,22 @@ describe('the signs a page must show', () => {
   });
 });
 
+it('a text written for the page is read back by its letters', () => {
+  const page = [
+    '> - 1. **Paint** `moss_*green` |',
+    '---',
+    'a \\*b &lt;i> &amp;amp; <https://a.example/x_y>',
+    '~~~ts',
+    '# a \\*',
+    '~~~',
+  ];
+  expect(plainOf(page.join('\n'))).toBe(
+    ['> - 1. **Paint** `moss_*green` |', '---', 'a *b <i> &amp; https://a.example/x_y', '~~~ts', '# a \\*', '~~~'].join(
+      '\n',
+    ),
+  );
+});
+
 describe('a text with a yes beside it, looked at where it stands', () => {
   it('is whole when every sign stands there', async () => {
     const { said, as, box } = await look('# Dig\n\nthe *bed*', <p>Dig the *bed* twice</p>);
@@ -85,6 +101,11 @@ describe('a text with a yes beside it, looked at where it stands', () => {
     await again('the leek', <p>the leek</p>);
     expect(as()).toBe('page');
     expect(said.at(-1)).toBe(true);
+  });
+
+  it('reads the plain text back from the page’s when none is given', async () => {
+    view = await mount(<ShownWhole written="the &lt;b>">the</ShownWhole>);
+    expect(view.container.querySelector('pre')?.textContent).toBe('the <b>');
   });
 
   it('is looked at again when a word of it goes', async () => {

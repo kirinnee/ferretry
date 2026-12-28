@@ -163,7 +163,7 @@ const proseLine = (line: string, live: StaysLive): string => {
         // Three colons at the front of a line open a box of the reader's own, which folds what it holds.
         .replace(/^:::/u, '\\:::')
         // A line of these makes a heading of the line above it, and is not drawn.
-        .replace(/^=+\s*$/u, '\\$&'),
+        .replace(/^((?:>\s*)*)(=+\s*)$/u, '$1\\$2'),
   );
 };
 
@@ -176,6 +176,7 @@ const innerPipes = (line: string): readonly number[] => {
     .map(each => each.index);
 };
 
+const underAHead = (line: string): boolean => line.includes('-') && !/[^|:\-\s>]/u.test(line);
 /** How many columns the line under a table's head gives it; 0 when it is no such line. */
 const columnsOf = (line: string): number => {
   const row = line.replace(/^[\s>]+/u, '').trimEnd();
@@ -195,64 +196,84 @@ const wholeRow = (line: string, columns: number): string => {
   return out + line.slice(from);
 };
 
-interface OrderedPlace {
-  readonly content: number;
+/** How far in a line's words stand; a tab goes on to the next fourth place. */
+const indentOf = (line: string): number => {
+  let at = 0;
+  for (const sign of line) {
+    if (sign === '\t') at += 4 - (at % 4);
+    else if (sign === ' ') at += 1;
+    else break;
+  }
+  return at;
+};
+
+/** A list a line may stand in: where the words of its last item stand, in the text and on the page's side, and the number that item has. */
+interface OpenList {
+  words: number;
+  written: number;
   readonly kind: string;
   last: number;
 }
+/** A line that ends every list it does not stand inside of, with no empty line before it: a rule, a heading, a quote, the line under a table's head. */
+const ENDS_LISTS = /^(?:#{1,6}(?:[ \t]|$)|>|(?:[-*_][ \t]*){3,}$|[|:\-][|:\- \t]*[|:-]$)/u;
+
 /**
- * The lists a line may stand in. A page counts the items of a numbered list itself, from the first one's number on, so a number that is not the next one
- * would be drawn as another: such a line keeps its own number as a word.
+ * WHERE A LINE STANDS. Two readers do not always agree on where a list ends, and a line that is an item's words for one is code for the other. So every
+ * line goes out exactly where the words of its own item stand, or less than four in when it is in no list: never far enough to be code.
+ *
+ * A page counts the items of a numbered list itself, from the first one's number on. A number that is not the next one would be drawn as another, so
+ * such a line keeps its own number as a word (`counted`).
  */
-const countsLists = (): {
-  readonly item: (line: string) => boolean;
-  readonly inside: () => boolean;
-  readonly end: () => void;
-} => {
-  const open: OrderedPlace[] = [];
-  let gap = false;
+const places = () => {
+  const open: OpenList[] = [];
+  let gap = true;
   let bare = false;
-  const leave = (indent: number): void => {
-    while (open.length > 0 && indent < (open.at(-1)?.content ?? 0)) open.pop();
-  };
+  /** The innermost list whose words stand no farther in than `indent`. */
+  const around = (indent: number): OpenList | undefined => open.findLast(list => list.words <= indent);
   return {
+    around,
     end: () => {
       open.length = 0;
     },
-    inside: () => open.length > 0,
-    /** Whether the line is an item whose number is not the one a page would draw. */
-    item: line => {
-      if (/^[ \t]*$/u.test(line)) {
-        // An item with nothing in it ends at an empty line.
-        if (bare) open.pop();
-        bare = false;
-        gap = true;
-        return false;
-      }
+    /** A line without words. An item with nothing in it ends there. */
+    empty: () => {
+      if (bare) open.pop();
+      bare = false;
+      gap = true;
+    },
+    line: (raw: string): { readonly indent: number; readonly counted: boolean } => {
       const after = gap;
       gap = false;
-      const [all = '', lead = '', number, sign = ''] =
-        /^([ \t]*)(?:(\d{1,9})([.)])|([-+*]))(?=[ \t]|$)/u.exec(line) ?? [];
-      const indent = /^[ \t]*/u.exec(line)?.[0].length ?? 0;
-      bare = all !== '' && line.trim() === all.trim();
-      if (all === '') {
-        if (after || /^[ \t]*(?:#{1,6}[ \t]|>)/u.test(line)) leave(indent);
-        return false;
+      const indent = indentOf(raw);
+      const rest = raw.trimStart();
+      const ends = ENDS_LISTS.test(rest);
+      const [mark = '', number, sign = ''] = ends ? [] : (/^(?:(\d{1,9})([.)])|[-+*])(?=[ \t]|$)/u.exec(rest) ?? []);
+      const holder = around(indent);
+      const at = holder?.written ?? Math.min(indent, 3);
+      bare = mark !== '' && rest.trimEnd() === mark;
+      if (mark === '') {
+        if (after || ends) while (open.length > 0 && open.at(-1) !== holder) open.pop();
+        return { indent: at, counted: true };
       }
-      // The list this item goes on with is the one inside the same item as itself, wherever its own mark stands.
-      while (open.length > 1 && lead.length < (open.at(-2)?.content ?? 0)) open.pop();
-      const list = open.at(-1);
-      const kind = number === undefined ? all.trim() : sign;
+      // An item with nothing in it does not end the words or the table above it: it is a line of theirs.
+      if (bare && !after && open.length === 0) {
+        bare = false;
+        return { indent: at, counted: true };
+      }
+      while (open.length > 0 && open.at(-1) !== holder && open.at(-2) !== holder) open.pop();
+      const beside = open.at(-1) === holder ? undefined : open.at(-1);
+      const kind = number === undefined ? mark : sign;
       const count = Number(number ?? 0);
-      if (list === undefined || lead.length >= list.content || list.kind !== kind) {
-        if (list !== undefined && lead.length < list.content) open.pop();
-        open.push({ content: all.length + 1, kind, last: count });
-        return false;
+      const room = mark.length + (/^[ \t]{1,4}(?=[^ \t])/u.exec(rest.slice(mark.length))?.[0].length ?? 1);
+      if (beside === undefined || beside.kind !== kind) {
+        if (beside !== undefined) open.pop();
+        open.push({ words: indent + room, written: at + room, kind, last: count });
+        return { indent: at, counted: true };
       }
-      if (number === undefined) return false;
-      if (count !== list.last + 1) return true;
-      list.last = count;
-      return false;
+      // No item of the list, but a line of the one before it: its number stands there as a word.
+      if (number !== undefined && count !== beside.last + 1) return { indent: at, counted: false };
+      Object.assign(beside, { words: indent + room, written: at + room, last: count });
+      return { indent: at, counted: true };
     },
   };
 };
@@ -293,10 +314,11 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
   let open: (OpenedCode & { readonly indent: number }) | undefined;
   // The columns of the table the lines may be in, until an empty line ends it: the fewest that any line named.
   let columns = 0;
-  const lists = countsLists();
+  const lists = places();
   // Whether a line that stands four in is code of its own: after an empty line, in no list.
   let fresh = true;
   let inset = false;
+  let last = '';
   let plain: string | undefined;
   for (const raw of markdown.split(/\r\n|\r|\n/u)) {
     const [, lead = '', mark = '', behind = ''] = FENCE.exec(raw) ?? [];
@@ -305,7 +327,7 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
       lines.push({ text: open.mark, closes: true });
       open = undefined;
       inset = false;
-    } else if (open === undefined && deep && fresh && !lists.inside()) {
+    } else if (open === undefined && deep && fresh && lists.around(indentOf(raw)) === undefined) {
       plain ??= longerThanAny(markdown);
       open = { mark: plain, line: plain, indent: 4 };
       inset = true;
@@ -313,6 +335,8 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
       lines.push({ text: plain, opens: open });
     }
     fresh = /^[ \t]*$/u.test(raw);
+    const before = last;
+    last = raw;
     if (open !== undefined) {
       if (
         !inset &&
@@ -329,7 +353,7 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
     if (mark !== '' && !(mark.startsWith('`') && behind.includes('`'))) {
       const words = behind.trim();
       const known = LANGUAGES.has(words.toLowerCase());
-      const above = proseLine(words, live);
+      const above = proseLine(nearItsMark(words), live);
       if (words !== '' && !known) lines.push({ text: columns === 0 ? above : wholeRow(above, columns) });
       open = { mark, line: known ? mark + words : mark, indent: lead.length };
       lines.push({ text: open.line, opens: open });
@@ -337,13 +361,23 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
       lists.end();
       continue;
     }
-    // Far in, but no code of its own: a row under a table would become one there.
-    const near = nearItsMark(deep && !lists.inside() ? `   ${raw.trimStart()}` : raw);
-    const own = lists.item(near);
-    const text = own ? proseLine(near, live).replace(/^(\s*\d+)/u, '$1\\') : proseLine(near, live);
+    if (fresh) {
+      lists.empty();
+      columns = 0;
+      lines.push({ text: '' });
+      continue;
+    }
     const named = columnsOf(raw);
-    if (fresh) columns = 0;
-    else if (named > 0) columns = columns === 0 ? named : Math.min(columns, named);
+    // A line that may be the one under a table's head for one reader and not for another: an empty line between the two, and it is for none.
+    if (named === 0 && before.includes('|') && underAHead(raw)) {
+      lists.empty();
+      columns = 0;
+      lines.push({ text: '' });
+    }
+    const { indent, counted } = lists.line(raw);
+    const words = proseLine(nearItsMark(' '.repeat(indent) + raw.trimStart()), live);
+    const text = counted ? words : words.replace(/^(\s*\d+)/u, '$1\\');
+    if (named > 0) columns = columns === 0 ? named : Math.min(columns, named);
     lines.push({ text: columns === 0 ? text : wholeRow(text, columns) });
   }
   if (inset && open !== undefined) lines.push({ text: open.mark, closes: true });

@@ -18,11 +18,16 @@ const SHAPE = /^(?:(?:[-*_][ \t]*){3,}|-+[ \t]*|[ \t|:]*-[ \t|:-]*)$/u;
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/u;
 const SPACE = /\s/u;
 
-/** One line outside a code block, as the signs it draws: escapes and names are the sign they stand for, marks of Markdown are none. */
-const signsOfLine = (line: string): string => {
-  const rest = line.replace(FRONT, '');
-  if (SHAPE.test(rest)) return '';
-  let out = '';
+/**
+ * One line outside a code block, by its signs: escapes and names are the sign they stand for. Its marks of Markdown (a bold's, a cell's, a code
+ * span's, an address's) are drawn as a shape and are no signs; `whole` keeps them, which is the line as it was written by its author.
+ */
+const lineSigns = (line: string, whole: boolean): string => {
+  const front = FRONT.exec(line)?.[0] ?? '';
+  const rest = line.slice(front.length);
+  const mark = (signs: string): string => (whole ? signs : '');
+  if (SHAPE.test(rest)) return mark(line);
+  let out = mark(front);
   for (let at = 0; at < rest.length; ) {
     const sign = rest.charAt(at);
     if (sign === '`') {
@@ -30,7 +35,7 @@ const signsOfLine = (line: string): string => {
       const from = at + run.length;
       let end = rest.indexOf(run, from);
       while (end >= 0 && (rest[end + run.length] === '`' || rest[end - 1] === '`')) end = rest.indexOf(run, end + 1);
-      out += end < 0 ? run : rest.slice(from, end);
+      out += end < 0 ? run : mark(run) + rest.slice(from, end) + mark(run);
       at = end < 0 ? from : end + run.length;
     } else if (sign === '\\' && /[!-/:-@[-`{-~]/u.test(rest.charAt(at + 1))) {
       out += rest.charAt(at + 1);
@@ -45,30 +50,39 @@ const signsOfLine = (line: string): string => {
     } else if (rest.startsWith('&amp;', at)) {
       out += '&';
       at += 5;
-    } else if (rest.startsWith('**', at)) at += 2;
-    else {
-      if (sign !== '|') out += sign;
+    } else if (rest.startsWith('**', at)) {
+      out += mark('**');
+      at += 2;
+    } else {
+      out += sign === '|' ? mark(sign) : sign;
       at += 1;
     }
   }
   return out;
 };
 
-/** Every sign, in its order, that a page must show of a text written for it. */
-export const signsOf = (written: string): string => {
-  let out = '';
+const linesOf = (written: string, whole: boolean): string => {
+  const out: string[] = [];
   let open: string | undefined;
   for (const line of written.split('\n')) {
     const mark = FENCE.exec(line)?.[1];
     if (open !== undefined) {
-      if (mark !== undefined && mark[0] === open[0] && mark.length >= open.length && line.trim() === mark)
-        open = undefined;
-      else out += line;
-    } else if (mark !== undefined) open = mark;
-    else out += signsOfLine(line);
+      const ends = mark !== undefined && mark[0] === open[0] && mark.length >= open.length && line.trim() === mark;
+      if (ends) open = undefined;
+      if (!ends || whole) out.push(line);
+    } else if (mark !== undefined) {
+      open = mark;
+      if (whole) out.push(line);
+    } else out.push(lineSigns(line, whole));
   }
-  return out;
+  return out.join('\n');
 };
+
+/** Every sign, in its order, that a page must show of a text written for it. */
+export const signsOf = (written: string): string => linesOf(written, false);
+
+/** The text by its letters again, for the code that stands there when the page shows less. */
+export const plainOf = (written: string): string => linesOf(written, true);
 
 /** Whether `drawn` holds every sign of `signs` that is no space, in its order. */
 export const holdsAll = (signs: string, drawn: string): boolean => {
@@ -135,7 +149,7 @@ const NOTHING: LiveOnPage = {};
 
 /**
  * The text drawn (`children`) with the look at it around it. `written` is the text as it goes to the page, `plain` the same text by its letters, for
- * the code that stands there when the page shows less.
+ * the code that stands there when the page shows less (not said: read back from `written`).
  */
 export function ShownWhole({
   written,
@@ -145,7 +159,7 @@ export function ShownWhole({
   children,
 }: {
   readonly written: string;
-  readonly plain: string;
+  readonly plain?: string;
   readonly live?: LiveOnPage;
   /** Told whether the whole text stands on the page: `false` while it is still being read. */
   readonly onShown?: ((whole: boolean) => void) | undefined;
@@ -201,7 +215,7 @@ export function ShownWhole({
     <div data-shown-whole={asCode ? 'code' : 'page'} ref={box}>
       {asCode ? (
         <pre className="md" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
-          {plain}
+          {plain ?? plainOf(written)}
         </pre>
       ) : (
         children
