@@ -1,5 +1,5 @@
 import { type AnalyticsPricingRate, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
-import { analyticsCatalogAliasGroups } from '../analytics/pricing.ts';
+import { analyticsCatalogAliasGroups, type AnalyticsPricingUnknownReason } from '../analytics/pricing.ts';
 
 /** One model request's figures as priced: `input` is UNCACHED input, cache reads and writes are counted apart. */
 export interface PricedCall {
@@ -24,6 +24,30 @@ interface PricedParts {
 }
 
 export type CallPrice = { readonly micros: number; readonly parts: PricedParts } | { readonly why: string };
+
+/**
+ * Whether a call is unpriced because the PRICE LIST lacks its model (or a rate of it), as against a transcript that could not be
+ * priced for its own reasons (a cache write with no split by lifetime, no timestamp). Only the first is mended by a price edit.
+ */
+export const isMissingPriceReason = (why: string | undefined): boolean =>
+  why !== undefined &&
+  (why.startsWith('no price for ') ||
+    why.startsWith('the catalog has no ') ||
+    why.startsWith('the lists state different prices for '));
+
+/** The model such a sentence names; `undefined` when the reason is not a price missing from the list. */
+export const unpricedModelOf = (why: string | undefined): string | undefined =>
+  /^(?:no price for (.+) in the rate catalog at that time|the catalog has no \S+ price for (.+)|the lists state different prices for (.+) and its maker states none)$/
+    .exec(why ?? '')
+    ?.slice(1)
+    .find(model => model !== undefined);
+
+/**
+ * The reason to name when calls are unpriced for several: the first that a price edit can mend (a model or a rate missing from the
+ * list), else the first one. The ORDER of a transcript's calls must not decide whether a kept price is kept.
+ */
+export const mostMendableWhy = (reasons: readonly (string | undefined)[]): string | undefined =>
+  reasons.find(isMissingPriceReason) ?? reasons.find(reason => reason !== undefined);
 
 const MILLION = 1_000_000n;
 
@@ -80,7 +104,7 @@ function ratesForSize(
  * states the TRUE reason its calls have no price instead of one fixed word. The sentences are this file's own; a sentence it does not
  * know is `unknown_pricing_model`, the reason that was always stated here before.
  */
-export function callGapCode(why: string | undefined): string {
+export function callGapCode(why: string | undefined): AnalyticsPricingUnknownReason {
   if (why === undefined) return 'unknown_pricing_model';
   if (why.startsWith('the request has no readable timestamp')) return 'invalid_created_at';
   if (why.startsWith('the transcript names no model')) return 'missing_pricing_model';
