@@ -11,7 +11,7 @@ describe('the new item an item gave way to', () => {
 
   it('is the newest open item of the same raiser about the same thing', () => {
     const rows = [watch(2), watch(3), watch(4, { raiser: 'board' }), watch(5, { about: { kind: 'task', ref: 'F99' } })];
-    expect(successorOf(rows, old)?.id).toBe('A3');
+    expect(successorOf(rows, old)?.id as string | undefined).toBe('A3');
   });
 
   it('is nothing when no such item is open, or for an item that closed another way, or one still open', () => {
