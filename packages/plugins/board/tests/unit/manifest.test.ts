@@ -55,7 +55,6 @@ describe('board manifest', () => {
       ['POST /v1/board/cards/:cardId/start', 'task.started'],
       // Work (E2): the triage record and a stage move, audited as any other act on a task, with no former path.
       ['POST /v1/board/tasks/:taskId/triage', 'task.acted'],
-      ['POST /v1/board/triage', 'task.acted'],
       // The end of a Discovery, and something unknown on the way.
       ['POST /v1/board/tasks/:taskId/answer', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/unknown', 'task.acted'],
@@ -129,6 +128,11 @@ describe('board manifest', () => {
       'board.loop-now',
     ]);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
+  });
+  test('a wish made and triaged in one step is audited as any act on a task', () => {
+    expect(manifest.actions.routes.find(route => route.key === 'POST /v1/board/triage')?.audit).toEqual({
+      record: 'task.acted',
+    });
   });
   test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets, the answers cursor, the review marks, the loop answers, the watch, the planning skill and the designs, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([

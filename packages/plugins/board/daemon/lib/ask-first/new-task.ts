@@ -6,7 +6,7 @@
  * the owner's. A ferret nobody wrote to (a schedule started it) makes a task that says so: its ask is the ferret's.
  */
 import {
-  type CardCreateRequestInput,
+  type TaskCreateRequestInput,
   CardCreateRequestSchema,
   formatTaskRef,
   type Task,
@@ -66,7 +66,7 @@ export class NewTriagedTask {
             kind: 'feature',
             title: bornTitle(ask.text, title),
             ask,
-          } satisfies CardCreateRequestInput),
+          } satisfies TaskCreateRequestInput),
           caller,
           requestId === undefined ? undefined : `${requestId}:new`,
         )

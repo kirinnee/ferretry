@@ -882,7 +882,7 @@ export default definePlugin({
       }),
       verb('task triage', {
         summary: 'write a task’s triage: its kind, size, risk and how clear it is; --new makes the task too',
-        args: [{ name: 'id', required: false, help: 'the task id: &F21 (or F21); none with --new' }],
+        args: [{ name: 'id', optional: true, help: 'the task id: &F21 (or F21); none with --new' }],
         options: [
           { flag: '--new', help: 'make the task from the owner’s newest message to you and triage it, in one step' },
           { flag: '--ask <words>', help: 'with --new: the words of the wish, copied from a message of the owner’s' },
