@@ -29,6 +29,11 @@
   justify-content: space-between;
   gap: var(--gap-sm);
 }
+/* At the bottom, over the message box: the same edge as the answers there. */
+[data-dock-act] > .fy-act__line,
+[data-dock-act] > .fy-act__rest {
+  padding: var(--gap-xs) var(--ask-dock-gutter);
+}
 .fy-act__todo {
   display: flex;
   flex-direction: column;

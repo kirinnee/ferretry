@@ -156,24 +156,29 @@ const itemUrl = (id: string): string =>
   `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
 
 let topic = '';
+const itemOf = (title: string, tasks: readonly string[], now: string) => ({
+  topic,
+  title,
+  type: 'got-it',
+  overview: [
+    { label: 'You wanted', text: 'Open in under 2 seconds' },
+    { label: 'Found', text: 'The map loads before anybody asks for it' },
+  ],
+  now,
+  after: 'Then I build it.',
+  tabs: tasks.map(task => ({ id: task.toLowerCase(), 'from-work': 'spec', task })),
+});
 const show = async (title: string, tasks: readonly string[]): Promise<string> =>
   (
     (await call(
       'POST',
       '/v1/agendas',
       {
-        item: {
-          topic,
+        item: itemOf(
           title,
-          type: 'got-it',
-          overview: [
-            { label: 'You wanted', text: 'Open in under 2 seconds' },
-            { label: 'Found', text: 'The map loads before anybody asks for it' },
-          ],
-          now: 'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
-          after: 'Then I build it.',
-          tabs: tasks.map(task => ({ id: task.toLowerCase(), 'from-work': 'spec', task })),
-        },
+          tasks,
+          'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
+        ),
       },
       LEAD_FERRET,
     )) as { id: string }
@@ -285,6 +290,17 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   expect(((await call('GET', `/v1/board/tasks/${id}/spec`)) as { canApprove: boolean }).canApprove).toBe(true);
   await phone.locator('[data-act-show]').click();
   await phone.locator('[data-answer="act:yes"]').and(phone.locator(':enabled')).waitFor({ timeout: 60_000 });
+  // Its ferret answers the words on the item, as it is told to.
+  const answered = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
+  await call(
+    'PUT',
+    `/v1/agendas/${item}`,
+    {
+      etag: answered.etag,
+      item: itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'),
+    },
+    LEAD_FERRET,
+  );
   // The spec is written anew under the finger: the old yes is gone, the new one asks to be read.
   await writeSpec(id, 'Empty the cache at night');
   await phone

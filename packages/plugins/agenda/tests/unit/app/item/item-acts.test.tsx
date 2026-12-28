@@ -210,7 +210,7 @@ describe('one act: the bottom button', () => {
     await spin();
     // What the program says to look at first stands over the document.
     expect(page.find('[data-act-note="F1"]')?.textContent).toContain('a grey box stands there');
-    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('On a yes: Work starts.');
+    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('Work starts.');
     // A finger that was on its way to "Read the spec" approves nothing.
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
     await page.ripen();

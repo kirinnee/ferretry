@@ -111,12 +111,13 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
       params: [id, list, overdue ? 1 : 0],
     },
     // Two questions about one thing can wait for a moment (its raiser fell between asking for the new version and closing the old one): the item keeps the newer.
+    // `#on` first: the older is found through its `#holds`.
     {
-      sql: `DELETE FROM raise_keys WHERE raiser = '${HOLDS}' AND raise_key IN (${ELDER('h.raise_key')})`,
+      sql: `DELETE FROM raise_keys WHERE raiser = '${ON}' AND raise_key IN (${ELDER('CAST(h.ask_id AS TEXT)')})`,
       params: [id],
     },
     {
-      sql: `DELETE FROM raise_keys WHERE raiser = '${ON}' AND raise_key IN (${ELDER('CAST(h.ask_id AS TEXT)')})`,
+      sql: `DELETE FROM raise_keys WHERE raiser = '${HOLDS}' AND raise_key IN (${ELDER('h.raise_key')})`,
       params: [id],
     },
     // A question that comes onto an item wakes it, whether it sleeps or is on Later.

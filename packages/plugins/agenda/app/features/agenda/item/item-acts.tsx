@@ -101,12 +101,13 @@ export function ActNote({
         <AskSection
           docKey={`agenda:${act.id}:where`}
           label="Before you say yes"
+          ownName
           part="where"
           text={agenda.whereWeAre}
           whole
         />
       )}
-      {after === undefined ? null : <p className="fy-act__line">{`On a yes: ${after}`}</p>}
+      {after === undefined ? null : <p className="fy-act__line">{after}</p>}
     </div>
   );
 }

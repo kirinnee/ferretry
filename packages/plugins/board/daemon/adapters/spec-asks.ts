@@ -112,7 +112,7 @@ export class AsksSpecAsks implements SpecAsks {
               why: 'Approve only if what will be done is what you want.',
             },
             after: [
-              'If you press Change it, its ferret writes a new spec and asks you again. If its ferret does not go on by itself, write it a line.',
+              'To change it, say what: its ferret writes a new spec and asks you again. If its ferret does not go on by itself, write it a line.',
               ...(rounds ? [ROUNDS_STOPS] : []),
             ].join(' '),
           },

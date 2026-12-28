@@ -52,7 +52,7 @@ export class AsksDesignAsks implements DesignAsks {
                 why: 'Approve only if this is how you want it.',
               },
               after:
-                'If you press Change it, its ferret goes back to finding out, writes a new version and asks you again. If its ferret does not go on by itself, write it a line.',
+                'To change it, say what: its ferret goes back to finding out, writes a new version and asks you again. If its ferret does not go on by itself, write it a line.',
             },
           ],
           links: { tasks: [item.task.id], artifacts: [] },
