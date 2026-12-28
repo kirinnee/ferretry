@@ -115,7 +115,7 @@ export interface ItemPartsProps {
   /** The one task the item is about (`taskOfItem`): every document it has stands as a tab, by itself. */
   readonly task?: string | undefined;
   /** Said over a spec or a design that waits for the yes and is only read here: which item asks for it. */
-  readonly renderAsked?: ((plan: PlanAsk) => ReactNode) | undefined;
+  readonly renderAsked?: ((plan: PlanAsk, asks: string | undefined) => ReactNode) | undefined;
   /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages where the item's answers may stand (`AgendaItemWorkSlotProps.onActions`). Absent: they stay in the item. */
@@ -251,7 +251,7 @@ function WorkTab({
   return (
     <Fragment key={`${read.id}:${tab.id}:${tab.task}:${tab.work}`}>
       {(work === 'spec' || work === 'design') && seen?.canApprove === true
-        ? renderAsked?.({ kind: work, task: tab.task, version: seen.version })
+        ? renderAsked?.({ kind: work, task: tab.task, version: seen.version }, seen.asks)
         : null}
       <PanelSlot
         daemon={daemon}
