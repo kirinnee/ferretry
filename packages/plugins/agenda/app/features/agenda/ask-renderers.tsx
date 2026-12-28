@@ -56,6 +56,13 @@ const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
 /** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
 const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
 
+/**
+ * Whether the item's context stands FIRST, over what is asked: a watch, whose owner reads what it is for before the command. Every other item a plugin
+ * draws keeps its context to that plugin.
+ */
+export const contextStandsFirst = (ask: Pick<AskFull, 'type' | 'raiseKey'> & { readonly raiser?: string | undefined }): boolean =>
+  raiserOf(ask) === 'loops' && ask.raiseKey?.startsWith('loops.watch:') === true;
+
 /** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
 const slotFor = (
   raiser: string,

@@ -56,7 +56,7 @@ describe('the instruction file shows only the table’s commands', () => {
 
 describe('the text Loops produces shows only the table’s commands', () => {
   test('the owner item of a watch shows none: he presses', () => {
-    const found = expectShown(watchItemContext({ lead: 'maple', taskTitle: 'The site is up' }));
+    const found = expectShown(watchItemContext({ taskTitle: 'The site is up', purpose: 'So that nobody finds it down.' }));
     expect(found.length).toBe(0);
   });
 

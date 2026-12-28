@@ -17,7 +17,7 @@ const STOP = 'POST /v1/watches/:task/stop';
 
 const draw = async (client: ReturnType<typeof fakeClient>['client'], digest = DIGEST) => {
   const Card = loopsAskRenderer(client);
-  mounted = await mount(<Card value={{ raiseKey: watchAskKey('F12', digest), subject: 'A watch waits', ask: 'A5' }} />);
+  mounted = await mount(<Card value={{ raiseKey: watchAskKey('F12', digest), subject: 'Approve a watch: The oak stands', ask: 'A5' }} />);
   await flush();
   return mounted.container;
 };
@@ -45,6 +45,23 @@ describe('the watch card of ask:loops', () => {
       expect(text).toContain(part);
     expect(root.querySelector('[data-ask-approve]')).not.toBeNull();
     expect(root.querySelector('[data-ask-reject]')).not.toBeNull();
+    expect(root.querySelector('h3')?.textContent).toBe('Approve the watch “The oak stands”');
+    // What matters for the yes stands open; where, since when and who is woken is one press away.
+    const more = root.querySelector('details[data-watch-more]');
+    expect(more?.querySelector('summary')?.textContent).toBe('More about this watch');
+    expect((more as HTMLDetailsElement).open).toBe(false);
+    const labels = (at: ParentNode | null) => [...(at?.querySelectorAll('dt') ?? [])].map(each => each.textContent);
+    expect(labels(root.querySelector('dl'))).toEqual(['How often', 'Speaks when', 'Until', 'Messages']);
+    expect(labels(more)).toEqual(['Folder', 'Time limit', 'Started', 'Woken (name written by the ferret)', 'Lead']);
+  });
+
+  test('the lead is named only when somebody else is woken, and an item without the task’s title says "this watch"', async () => {
+    const { client } = fakeClient({ [WATCH]: () => watchRow({ lead: 'maple' }) });
+    const Card = loopsAskRenderer(client);
+    mounted = await mount(<Card value={{ raiseKey: watchAskKey('F12', DIGEST), ask: 'A5' }} />);
+    await flush();
+    expect(mounted.container.querySelector('h3')?.textContent).toBe('Approve this watch');
+    expect([...mounted.container.querySelectorAll('dt')].map(each => each.textContent)).not.toContain('Lead');
   });
 
   test('says what to look at before a yes, for each kind of target, and how many messages it may send', async () => {

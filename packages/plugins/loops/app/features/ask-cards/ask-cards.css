@@ -67,6 +67,13 @@
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+.fy-ask-card__more > summary {
+  padding-block: var(--gap-sm);
+  color: var(--accent);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
 .fy-ask-card__list {
   display: flex;
   margin: 0;
