@@ -34,7 +34,7 @@ afterEach(async () => await rig.dispose());
 const meta = (by?: string) => ({ requestId: crypto.randomUUID(), ...(by === undefined ? {} : { by }) });
 
 /** The yes to version `v` of the spec of `task`, as the Board asks for it. */
-const ask = async (task: string, v = 1, ferret: string | null = WREN) =>
+const ask = async (task: string, v = 1, ferret: string | null = WREN, raiseKey = `board.spec:${task}:v${String(v)}`) =>
   await topics.raiseAgenda(
     'board',
     {
@@ -62,7 +62,7 @@ const ask = async (task: string, v = 1, ferret: string | null = WREN) =>
       },
       urgency: 1,
     },
-    { requestId: crypto.randomUUID(), raiseKey: `board.spec:${task}:v${String(v)}` },
+    { requestId: crypto.randomUUID(), raiseKey },
     ferret ?? undefined,
   );
 const item = (tasks: readonly string[], over: Record<string, unknown> = {}) => ({
@@ -126,13 +126,10 @@ describe('which question is an act, and whose word that is', () => {
       expect(hungThingOf({ raiser, raiseKey })).toBeUndefined();
   });
   test('a question that is no yes to a thing cannot be put on an item', async () => {
-    const work = topics.raiseAgenda(
-      'board',
-      { agenda: {}, urgency: 1 } as never,
-      { requestId: 'r-1', raiseKey: 'board.autonomy:T1' },
-      WREN,
-    );
-    expect(await refusal(work)).toBeDefined();
+    await write(['F1']);
+    expect((await refusal(ask('F1', 1, WREN, 'board.autonomy:T1')))?.message).toContain('its raise key says to what');
+    // The very same question with no item named is taken, as before.
+    expect(await refusal(ask('F1', 1, null, 'board.autonomy:T1'))).toBeUndefined();
   });
   test('the item of another ferret that names the task gets no button', async () => {
     const other = await write(['F1'], {}, 'f-finch');
