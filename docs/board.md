@@ -497,9 +497,41 @@ task at work for good (`daemon/lib/board/missed-done.ts`).
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
 
+### Every wish gets its task
+
+**Triage always, for every message** (the owner, 28 Dec 2026). The road is the ferret's to choose (find out first, make, do once, watch), and it chooses again when
+something new turns up; that there IS a triaged task before the work is not. Three things hold it, and all three are there from the first start, with nothing to set:
+
+1. **The words**: `instructions/board.md` opens with them, and with the one command.
+2. **A reminder** beside every message of the owner's (`WorkRule.note`, `daemon/lib/ask-first/rule.ts`). It is added to what the agent reads, never to what the
+   owner typed, so History shows the message as it was. None beside a yes, a thank you, a slash command, a press on the agenda or another ferret's
+   message; words typed on an agenda item count like a message in the chat.
+3. **A lock** (`WorkRule.handOver`): `git commit`, `git push`, `gh pr create` and a plain `fy new` of a ferret with no triaged task are refused with one line that
+   holds the command; after it the same command goes at once, and nobody is asked. A task that is triaged and waits for its yes, a Discovery, and a task that
+   ended after the owner's last wish let it go ("commit it and push", a yes and a plain question are no new wish). Reading, writing files and every other command are never held.
+
+- **One command makes and triages**: `fy task triage --new --kind … --size … --risk … --title "…"` (`POST /v1/board/triage`, `daemon/lib/ask-first/new-task.ts`). The ask is the
+  owner's newest message that asks for something; `--ask "<words>"` names another one, and is refused when the words (three at least, or a whole message) stand in no message of the owner's.
+  A task that waits untriaged with the same words is triaged, so the command run twice makes one. A ferret nobody wrote to makes a task whose ask is its own.
+- **A start by the owner makes no task any more**: the first message may be a question. A helper's task is still made at its start.
+- **Whom it holds**: a ferret the owner started, where the board is on and its Work switch is on. A helper, a ferret of a loop and one of a schedule work on what they
+  were given, and are never held. A person is never held: a terminal, an editor and git itself know nothing of it.
+- **How it is asked**: a hook of Ferrets, `ferret.work-rule` (`packages/core/ferrets/contract/hooks/ferret-work-rule.hook.ts`), that any harness can ask: Claude Code and
+  Codex through their own hooks (`POST /v1/ferrets/hook-ask`, one word in, one sentence out), every ACP harness through the runner (`FerretsApi.workRule` and `mayHandOver`).
+  **No answer is no lock**: a daemon that is away, late (1.5 s) or cannot read the board lets the command through.
+- **An ACP harness** (Ferretry Free and Strict, Kiro, OpenCode, Copilot, Antigravity, dsh) has no hook to ask with, so the runner asks for it (`packages/plugins/acp/daemon/runner.ts`).
+  The reminder goes as a second block of the prompt, marked for the agent alone (`annotations.audience`); the chat, a held prompt and the run file keep the owner's
+  words only. The lock stands where the agent asks leave for a command, before anybody else answers, whether the launch allows by itself or not: the agent gets its own
+  "reject once" with our sentence in `_meta["ferretry.dev"].rule`. Free and Strict tell it to their model. Any other hears only a no, so one that ends its turn with
+  the rule still unmet gets the sentence once as a prompt that says it is Ferretry's. The command is read by `handsOver` (`packages/core/ferrets/contract/hands-over.ts`),
+  held to one table of commands with the shell of the two hooks. **The holes:** an agent that never asks leave (Copilot in its `skip` mode is
+  started with `--yolo`) has the reminder and no lock, and one of these harnesses that runs in a terminal, not over ACP, has the words alone.
+- **It is a guard rail, not a fence.** A script that commits, `sh -c`, an alias and git through another program go through. A message typed straight into the
+  pane of a harness is not in the send ledger: the reminder then goes by the last message that is.
+
 ### A plain question makes no task
 
-The daemon makes a task for the owner's first message to a ferret (its ask has the source `owner (first message)`). When the turn **only read** and gave an
+Until 28 Dec 2026 the daemon made a task for the owner's first message to a ferret (its ask has the source `owner (first message)`); such tasks are still on boards. When the turn **only read** and gave an
 answer, that task goes out of sight at the turn's end: on no board, in no list, in no count, and nobody is reminded of it (`daemon/lib/board/held-ready.ts`).
 
 - **Everything since the task was made is judged**, not the last turn alone: a message in the middle of a turn begins no new one. When what can be read (400
@@ -1126,6 +1158,9 @@ task). The first state that applies wins:
 A lane without its own `staleAfter` uses the category default: backlog 3 days, active 2 hours, review 24 hours,
 shipped 3 days. Verify and closed never go stale. An unassigned child task still in a backlog lane is nobody's work yet, so it
 never keeps its parent from being `orphaned`; an assigned or started child does.
+A task whose triage put it in Spec, with no word of its plan written and no ferret on it, is nobody's work yet either: it rests
+as long as one in Triage, is never `orphaned`, is not handed back to a lead, and the owner's start gives it a ferret though its
+lead is alive. It stands in Spec all the same.
 
 The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It hands a task of an ended ferret back to its lead. It nudges the ferret
 of a stale task ([who a board alert is for](#who-a-board-alert-is-for)), at most once per task per `staleAfter`
@@ -1293,6 +1328,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 | Write                         | CLI                                        | Route                                  |
 | ----------------------------- | ------------------------------------------ | -------------------------------------- |
 | write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage`  |
+| make a task and triage it     | `fy task triage --new --kind … [--ask …]`  | `POST /v1/board/triage`                |
 | end a Discovery               | `fy task answer <id> --text … [--next …]`  | `POST /v1/board/tasks/:taskId/answer`  |
 | ask something unknown         | `fy task unknown <id> "<question>"`        | `POST /v1/board/tasks/:taskId/unknown` |
 | move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`   |
@@ -1386,6 +1422,24 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **History.** A triage writes a `triaged` event (kind, size, risk, route, what it made, the lane it landed in) and a move a
   `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
   no lane, while two stages share a lane. Both set the task's landing fact like any move.
+- **The status moves by itself**, by what happened and never by what a ferret says. Each step asks the task again inside its one write, so the same event
+  twice, or late after a restart, moves nothing twice and nothing back, and a person who moved it has the last word. None of them says that a person agreed.
+  - **Triage to Spec** (`work/triage-first.ts`): a triage whose route needs a plan leaves the task at its spec. Until a word of the plan is written it may be
+    triaged again, and a move there by hand is taken and writes nothing. A tiny task that takes no plan and waits for another one stays in Triage. It stays in Triage while a design has to be agreed first. A task that stood at its spec with no plan before this version is held there when
+    a pull request of it merges, like one in Triage.
+  - **Ready to Doing** (`work/work-begins.ts`): a task with its yes and nobody on it gets the ferret that owns it, once that ferret, with this task in focus,
+    changed a file in its own folder or made a commit that went through, after the task last moved or changed hands. Seen at the end of a turn, and once a
+    minute during a long one. Reading moves nothing, nor does a file another ferret changed in the same folder. Where a person took the ferret off, only a
+    person or a claim puts somebody on it.
+  - **Doing to Built** (`work/github-moves.ts`): the merge, below. A plan that says nothing at all of a check is built by it too. "Merged" means into the branch
+    the task is for: the one its plan names under `Repos`, else the repository's default branch; into another pull request's branch does not count. Where the
+    plan names a check of its own the task stays at work, and its ferret is told once for each version of the plan (a note in the history remembers it). Only a
+    merge that is new is told, never one from before the program started, and a ferret that has ended is not started for it; where rounds end the task nothing is
+    told. A restart in the seconds between the merge being kept and that word loses the word, not the merge: the ferret hears it when it says it is done.
+  - **Built to Done** (`work/work-ends.ts`): on the Board's clock, where every pull request is merged into that branch, the plan names no `Proven check`, and
+    its rounds passed or none were asked for. It stays at Built with nothing merged, with checks that were red at the merge, for the four (sign-in,
+    money, deleting, going live), while something it waits on is open, while an open question on the agenda names it (the same read as "Needs you";
+    also one put on Later or written back on; a notice that asks nothing holds nothing, and a read that fails holds), where a person put it there, and after a step back from Done. The move closes and answers no item, and asks GitHub nothing. Only the pull requests of the plan that stands count: one of an older plan that is still open holds nothing, so a forgotten one is seen only under Links on the task.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
   (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` is "merged green" and two readers agree on it (the rule is `asksMergedGreen`
   in `github-moves.ts`; the automatic move is a convenience, the safe default is a human move). The first reader is the **CommonMark tree**

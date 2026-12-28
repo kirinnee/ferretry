@@ -1283,3 +1283,44 @@ describe('creating a card for a thread (--thread)', () => {
     );
   });
 });
+
+describe('what the board writes by itself on one task', () => {
+  const idle = boardTask({ id: 'F1', assignee: null, laneId: 'spec' });
+
+  it('should put the ferret that was seen at work on its task, as the daemon, and say so in the history', async () => {
+    const { ports, service } = serviceWith([idle]);
+
+    await service.beginWork('F1', 'lead', () => true);
+
+    const now = ports.store.cards.get('F1');
+    should(now?.assignee).equal('lead');
+    should(now?.history.at(-1)).containEql({ type: 'assigned', from: null, to: 'lead', actor: { kind: 'daemon' } });
+  });
+
+  it('should write nothing when somebody was faster, when there is nothing to do, or when the task is gone', async () => {
+    const { ports, service } = serviceWith([idle]);
+    const asked: (string | null)[] = [];
+
+    await service.beginWork('F1', 'lead', task => {
+      asked.push(task.id);
+      return false;
+    });
+    await service.byItself('F1', () => null);
+    await service.byItself('F404', task => {
+      asked.push(task.id);
+      return task;
+    });
+
+    should(asked).eql(['F1']);
+    should(ports.store.cards.get('F1')).eql(idle);
+    should(ports.store.cards.has('F404')).be.false();
+  });
+
+  it('should write what the act made of the task it holds', async () => {
+    const { ports, service } = serviceWith([idle]);
+
+    await service.byItself('F1', task => ({ ...task, summary: 'seen' }));
+
+    should(ports.store.cards.get('F1')?.summary).equal('seen');
+  });
+});

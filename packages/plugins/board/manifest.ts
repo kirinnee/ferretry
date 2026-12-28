@@ -21,6 +21,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import {
   ArchiveKeeps,
+  FerretWorkRules,
   FerretChanged,
   FerretDone,
   FerretStarted,
@@ -350,6 +351,16 @@ export default definePlugin({
       }),
       // Work (E2): the triage record, and a move to another stage. The same grant, audit and keyed replay as any act on a task.
       route('POST /v1/board/tasks/:taskId/triage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // A wish becomes a task and is triaged in one step, by the ferret that has it (`fy task triage --new`).
+      route('POST /v1/board/triage', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
@@ -870,9 +881,11 @@ export default definePlugin({
         ],
       }),
       verb('task triage', {
-        summary: 'write a task’s triage: its kind, size, risk and how clear it is',
-        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        summary: 'write a task’s triage: its kind, size, risk and how clear it is; --new makes the task too',
+        args: [{ name: 'id', optional: true, help: 'the task id: &F21 (or F21); none with --new' }],
         options: [
+          { flag: '--new', help: 'make the task from the owner’s newest message to you and triage it, in one step' },
+          { flag: '--ask <words>', help: 'with --new: the words of the wish, copied from a message of the owner’s' },
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           {
@@ -1392,6 +1405,8 @@ export default definePlugin({
       { hook: ReferenceCatalog, key: '&' },
       // The session archive's keep rule (Ferrets' `session.archive-keeps`): every task, so a ferret on one in flight stays live.
       { hook: ArchiveKeeps },
+      // What a ferret hears beside a message of the owner's, and before it hands work over with no triaged task.
+      { hook: FerretWorkRules },
       // Asks reads a ferret's focus task (`agenda.context`) and how many tasks still run on a topic before it archives it (`topic.activity`).
       { hook: AgendaContext, key: 'board' },
       { hook: TopicActivity, key: 'board' },

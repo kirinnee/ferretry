@@ -30,6 +30,8 @@ import {
   workLaneName,
   workLaneCategory,
   formatTaskRef,
+  isPlanOwed,
+  isUnbegun,
   type PrLink,
   type RepoLine,
   writtenProgressParts,
@@ -89,7 +91,7 @@ export interface StartOnTaskPorts {
    * stacked on with where its PR goes once that one merged. Absent, or an unreadable section, tells the ferret nothing.
    */
   mergeTargetOf?(id: TaskId): Promise<{ readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] }>;
-  /** Why the task stays in Triage once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
+  /** Why the task stays in Triage, or at its spec with no plan, once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
   heldIn?(id: TaskId): Promise<string | undefined>;
   /** The folder the task's project is registered at; `undefined` for a project with none (Unfiled). */
   folderOf(task: TaskView): Promise<string | undefined>;
@@ -140,15 +142,15 @@ const section = (heading: string, text: string): readonly string[] =>
   text.trim() === '' ? [] : ['', `${heading}:`, text.trim()];
 
 /**
- * The live ferret that holds the task: its assignee; else its owner, unless the task is unclaimed in the backlog
- * (nobody's work yet, so a lead being alive does not hold every task it has not handed out); else any live ferret
+ * The live ferret that holds the task: its assignee; else its owner, unless the task is unclaimed in the backlog, or
+ * triaged and not begun (nobody's work yet, so a lead being alive does not hold every task it has not handed out); else any live ferret
  * whose focus it is.
  */
 function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
   if (task.assignee !== null) {
     if (live.has(task.assignee)) return task.assignee;
   } else if (live.has(task.owner)) {
-    if (workLaneCategory(task.laneId) !== 'backlog') return task.owner;
+    if (workLaneCategory(task.laneId) !== 'backlog' && !isUnbegun(task)) return task.owner;
   }
   return [...live].find(([, focus]) => focus === task.id)?.[0];
 }
@@ -210,7 +212,7 @@ export function startOnTaskBrief(
     ...mergeTargetBrief(target.repos, target.stacked),
     '',
     held !== undefined
-      ? `The daemon assigned ${ref} to you; it stays in Triage and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
+      ? `The daemon assigned ${ref} to you; it ${isPlanOwed(task) ? 'stands at its spec, its plan is not written' : 'stays in Triage'} and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
       : `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
 }

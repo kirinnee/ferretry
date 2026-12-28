@@ -147,6 +147,20 @@ describe('applyPrUpdate', () => {
       apply(kept, { observed: [observed({ checks: 'passing', headRef: 'feature/a', baseRef: 'develop' })] }).task?.links
         .prs[0]?.baseRefName,
     ).equal('develop');
+    // Whether that is the default branch goes with the branch: a retarget nobody could place forgets it.
+    const main = withPr(
+      { state: 'open', checks: 'passing', polledAt: NOW, baseRefName: 'main', intoDefault: true },
+      { laneId: 'built' },
+    );
+    const after = (facts: Parameters<typeof observed>[0]) =>
+      apply(main, { observed: [observed({ checks: 'failing', ...facts })] }).task?.links.prs[0]?.intoDefault;
+    should(after({})).be.true();
+    should(after({ baseRef: 'main' })).be.true();
+    should(after({ baseRef: 'feat/x' })).be.undefined();
+    should(after({ baseRef: 'feat/x', intoDefault: false })).be.false();
+    should(
+      apply(main, { observed: [observed({ checks: 'passing', baseRef: 'main', intoDefault: true })] }).task,
+    ).be.null();
   });
 
   it('should drop a kept kind when a poll that cannot read the files sees another commit, or no commit at all', () => {
