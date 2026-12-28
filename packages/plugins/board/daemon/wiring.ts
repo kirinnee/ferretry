@@ -110,6 +110,7 @@ import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { unseenRead } from './lib/work/unseen.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
+import { outgrownWiring } from './outgrown-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
@@ -706,6 +707,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   );
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
+  const outgrown = outgrownWiring({
+    ...{ kernel, ferrets, store, note, tell: tellFerret, warn: diagnostics.warn },
+    focusOf: async ferret => await focus.focusOf(ferret),
+    loops: () => loops.asked(),
+  });
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
     ...{ kernel, asks, ferrets, store, machineId, focus, heldBy, boardOn, note },
@@ -721,7 +727,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       },
       warn: diagnostics.warn,
     },
-    unreviewed,
+    ...{ unreviewed, outgrown },
     standing: async task => await reviewStandingOf(task, reviews),
     resultTold: async id => {
       if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
@@ -793,6 +799,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     loopsOn,
     plainAnswer: async ferret => await heldReady.isPlainAnswer(ferret),
     unreviewed: unreviewed.afterDone,
+    outgrown,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 
