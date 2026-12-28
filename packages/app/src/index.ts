@@ -191,6 +191,9 @@ export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
 export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
 export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 
+// ─── a call or a dictation that runs, so that nothing opens by itself over it ───────────────────────────────────────
+export { holdDeviceBusy, useDeviceBusy } from './busy/device-busy.ts';
+
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
 export { LAYOUTS_PLUGIN } from './layout/daemon-layout.ts';
