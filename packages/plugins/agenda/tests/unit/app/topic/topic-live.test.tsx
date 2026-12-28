@@ -159,7 +159,8 @@ describe('an old ask is answered where it always was', () => {
     );
     await spin();
     const link = mounted.container.querySelector('[data-agenda="A1"] [data-open-it]') as HTMLElement;
-    expect(link.getAttribute('href')).toMatch(/\/agenda$/u);
+    // The Agenda page opens the ask itself, not only its list.
+    expect(link.getAttribute('href')).toMatch(/\/agenda\?ask=A1$/u);
     await interact(() => link.click());
     expect(globalThis.location.pathname).toMatch(/\/agenda$/u);
   });

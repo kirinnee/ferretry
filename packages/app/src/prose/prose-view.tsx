@@ -38,6 +38,11 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * is read (a ferret changing the file does not flash it). Another key starts fresh. Absent: a message or a Work text, as before.
    */
   readonly fileKey?: string;
+  /**
+   * The text is a page (a topic or agenda tab, a task's text) that may DRAW what the chat draws: a diagram, a chart, an inline picture.
+   * Conversation lends it a narrower door than the chat's (`render/page-fences.ts`); the shell's own Markdown never draws one. Absent: as before, such a block is code.
+   */
+  readonly illustrations?: boolean;
 };
 
 /** One term of a task's glossary: the words, and what they mean. */
