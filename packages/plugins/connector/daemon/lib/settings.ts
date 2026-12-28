@@ -3,7 +3,7 @@ import { CLAUDE_REDIRECT_URI, CONNECTOR_DEFAULT_PORT, type ConnectorConfig } fro
 /**
  * What `config/connector.yaml` means for the listener (docs/mcp-connector.md "Configuration"). The kernel has already
  * checked the file, so this is total: every config answers a value, and a switched-off one says so in the sentence a
- * person reads in `fy connector` and the app.
+ * person reads in `fy mcp-server` and the app.
  */
 export type ConnectorSettings =
   | {
@@ -20,7 +20,7 @@ export type ConnectorSettings =
     }
   | { readonly kind: 'disabled'; readonly reason: string };
 
-export const CONNECTOR_OFF_SENTENCE = 'The connector is off. Switch it on in the app (Settings › Claude connector).';
+export const CONNECTOR_OFF_SENTENCE = 'The MCP server is off. Switch it on in the app (Settings › MCP server).';
 
 export function connectorSettings(config: ConnectorConfig): ConnectorSettings {
   if (!config.enabled) return { kind: 'disabled', reason: CONNECTOR_OFF_SENTENCE };

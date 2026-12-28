@@ -56,7 +56,7 @@ const SWITCHED = ['agenda', 'board', 'loops', 'rounds', 'topics'] as const;
 /** Words that belong to one plugin (a Watch, with its capital, is a type of task: Board's; the watch that runs is Loops'); none may stand in a text while it is off. */
 const WORDS: Readonly<Record<(typeof SWITCHED)[number], RegExp>> = {
   agenda: /\bagenda\b|\b(?:an|the|its|open|one) items?\b|got-it/iu,
-  board: /\btasks?\b|&F<n>|\bfy board\b|\btriage\b|\bspec\b/iu,
+  board: /\btasks?\b|&F\d|\bfy board\b|\btriage\b|\bspec\b/iu,
   // The plugin `loops` runs the watches; loops themselves are the plugin `rounds`.
   loops: /\b[Aa] watch\b|\bwatches\b|\bfy watch\b/u,
   rounds: /\b[Ll]oops?\b|\b[Rr]ounds\b|\bfy (?:round|loop)\b/u,

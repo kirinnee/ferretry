@@ -27,8 +27,6 @@ export interface OutgrownPorts {
   /** What still holds a finished task of which the change is loose (`loose-done.ts`); `undefined`: nothing does. */
   readonly loose: (task: Task, change: RealChange) => Promise<LooseDone | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
-  /** Whether loop or no loop is asked at a triage here. */
-  readonly loops: () => boolean;
   readonly warn: (message: string) => void;
 }
 
@@ -59,7 +57,7 @@ export class OutgrownService {
       if (!isOutgrown(size)) return undefined;
       const ends = atDone && (await this.ports.loose(task, change)) === undefined;
       await this.ports.note(id, askedNote(size), `board.outgrown.${id}`);
-      return { task, words: stillTinyWords(task, size, { loops: this.ports.loops(), ends }) };
+      return { task, words: stillTinyWords(task, size, { ends }) };
     } catch (error) {
       this.ports.warn(`whether ${formatTaskRef({ id })} is still tiny was not looked at: ${String(error)}`);
       return undefined;

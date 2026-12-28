@@ -46,8 +46,8 @@ export interface ConnectorServiceDeps {
 export type ConnectorChangeResult = { readonly ok: true } | { readonly ok: false; readonly message: string };
 
 const WAITING_FOR_TUNNEL =
-  "The connector is on, and waiting for this machine's built-in tunnel. Turn the tunnel on in Settings › Connection.";
-const STARTING = 'The connector is starting; ask again in a moment.';
+  "The MCP server is on, and waiting for this machine's built-in tunnel. Turn the tunnel on in Settings › Connection.";
+const STARTING = 'The MCP server is starting; ask again in a moment.';
 
 /**
  * THE CONNECTOR, WIRED (docs/mcp-connector.md "Where it listens"): the authorization server and its door, kept in step
@@ -123,7 +123,7 @@ export class ConnectorService {
     if (state.state === 'invalid' && !state.inEffect)
       return {
         kind: 'disabled',
-        reason: `The connector is off: config/connector.yaml is not valid (${state.sentences[0] ?? 'unreadable'}).`,
+        reason: `The MCP server is off: config/connector.yaml is not valid (${state.sentences[0] ?? 'unreadable'}).`,
       };
     return connectorSettings(this.deps.config.file(CONNECTOR_CONFIG) ?? ConnectorConfigSchema.parse({}));
   }
@@ -164,7 +164,7 @@ export class ConnectorService {
       });
     if (settings.kind === 'disabled')
       return off(
-        held ? 'Switching the connector on is waiting for your confirmation in the Ferretry app.' : settings.reason,
+        held ? 'Switching the MCP server on is waiting for your confirmation in the Ferretry app.' : settings.reason,
         false,
       );
     if (this.problem !== undefined) return off(this.problem, true);
@@ -186,10 +186,10 @@ export class ConnectorService {
   bootNotice(): string {
     const settings = this.settings();
     if (settings.kind === 'disabled') return settings.reason;
-    if (this.problem !== undefined) return `! connector not started: ${this.problem}`;
+    if (this.problem !== undefined) return `! MCP server not started: ${this.problem}`;
     return settings.publicUrl === undefined
-      ? 'connector on, served over the built-in tunnel once it has a hostname'
-      : `connector listening on 127.0.0.1:${String(settings.port)} for ${settings.publicUrl}/mcp`;
+      ? 'MCP server on, served over the built-in tunnel once it has a hostname'
+      : `MCP server listening on 127.0.0.1:${String(settings.port)} for ${settings.publicUrl}/mcp`;
   }
 
   // ─── the listener ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -220,7 +220,7 @@ export class ConnectorService {
         const handle = await this.deps.publicDoor.open({ port: wanted, peer: doorPeer });
         this.door = { port: wanted, handle };
       } catch (error) {
-        this.problem = `The connector is on in config/connector.yaml but could not listen on 127.0.0.1:${String(wanted)}: ${error instanceof Error ? error.message : String(error)}`;
+        this.problem = `The MCP server is on in config/connector.yaml but could not listen on 127.0.0.1:${String(wanted)}: ${error instanceof Error ? error.message : String(error)}`;
         this.deps.log.warn('the connector could not open its own listener', { port: wanted });
       }
     }
@@ -260,7 +260,7 @@ export class ConnectorService {
         if (file.state === 'invalid' && !file.inEffect)
           return {
             ok: false,
-            message: `config/connector.yaml is not valid (${file.sentences[0] ?? 'unreadable'}); fix it, then switch the connector on.`,
+            message: `config/connector.yaml is not valid (${file.sentences[0] ?? 'unreadable'}); fix it, then switch the MCP server on.`,
           };
         // A damaged connector.json refuses here, loudly, rather than serving a door whose every token fails.
         try {
@@ -268,7 +268,7 @@ export class ConnectorService {
         } catch (error) {
           return {
             ok: false,
-            message: error instanceof Error ? error.message : 'The connector state could not be read.',
+            message: error instanceof Error ? error.message : 'The MCP server state could not be read.',
           };
         }
       }
@@ -293,7 +293,7 @@ export class ConnectorService {
     const outcome = await this.deps.config.writeAsOwner(CONNECTOR_CONFIG, undefined, { patch: { enabled } });
     if (outcome.kind === 'written') return undefined;
     if (outcome.kind === 'held')
-      return `Switching the connector on is waiting for your confirmation in the Ferretry app (${outcome.sentences.join(' ')})`.trim();
+      return `Switching the MCP server on is waiting for your confirmation in the Ferretry app (${outcome.sentences.join(' ')})`.trim();
     if (outcome.kind === 'conflict')
       return 'config/connector.yaml changed while it was being written; read it again and retry.';
     return `config/connector.yaml could not be written: ${outcome.issues.map(issue => issue.message).join('; ') || 'refused'}`;

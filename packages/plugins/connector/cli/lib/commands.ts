@@ -5,10 +5,15 @@ import { renderApproved, renderDenied, renderRevoked, renderStatus } from './ren
 /** The command a person types, so every message names it rather than inventing one. */
 const CLIENT_NAME = 'fy';
 
-type ConnectorVerb = 'connector' | 'connector status' | 'connector approve' | 'connector deny' | 'connector revoke';
+type ConnectorVerb =
+  | 'mcp-server'
+  | 'mcp-server status'
+  | 'mcp-server approve'
+  | 'mcp-server deny'
+  | 'mcp-server revoke';
 
 /**
- * `fy connector …`, bound to the kernel's per-daemon client. This command line holds the host's admin token, so it is the
+ * `fy mcp-server …`, bound to the kernel's per-daemon client. This command line holds the host's admin token, so it is the
  * owner at the machine: approving needs no passkey here (docs/mcp-connector.md) and asks no confirmation — the match code
  * the owner types IS the confirmation, and it must match the page they opened from Claude. A refusal (not found, expired,
  * already decided, connector off) is the daemon's own sentence, printed by the shell with exit 1.
@@ -36,17 +41,17 @@ export function buildConnectorVerbs(
       return 0;
     };
   return {
-    connector: status,
-    'connector status': status,
-    'connector approve': act('POST /v1/connector/requests/:id/approve', 'id', (answer, asJson) => {
+    'mcp-server': status,
+    'mcp-server status': status,
+    'mcp-server approve': act('POST /v1/connector/requests/:id/approve', 'id', (answer, asJson) => {
       const grant = ConnectorGrantViewSchema.parse(answer);
       return asJson ? JSON.stringify(grant) : renderApproved(grant, CLIENT_NAME);
     }),
-    'connector deny': act('POST /v1/connector/requests/:id/deny', 'id', (answer, asJson) => {
+    'mcp-server deny': act('POST /v1/connector/requests/:id/deny', 'id', (answer, asJson) => {
       const pending = ConnectorPendingViewSchema.parse(answer);
       return asJson ? JSON.stringify(pending) : renderDenied(pending);
     }),
-    'connector revoke': act('POST /v1/connector/grants/:id/revoke', 'id', (answer, asJson) => {
+    'mcp-server revoke': act('POST /v1/connector/grants/:id/revoke', 'id', (answer, asJson) => {
       const grant = ConnectorGrantViewSchema.parse(answer);
       return asJson ? JSON.stringify(grant) : renderRevoked(grant);
     }),

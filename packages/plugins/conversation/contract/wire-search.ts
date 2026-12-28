@@ -70,17 +70,17 @@ export const WorkFieldSchema = z.enum([
   'resolution',
 ]);
 
-const TOPIC = /^[\^!&]?(?:([^\s/]+)\/)?(A[1-9][0-9]{0,8})$/iu;
+const TOPIC = /^(?:([^\s/]+)\/)?(A[1-9][0-9]{0,8})$/iu;
 
 /**
  * A topic is one agenda item. Its key is the board's own, `<ferret>/<ask id>` (`lead/A12`), and it is kept whole end to end; a
- * bare id (`A12`, `^A12`) names the item without its ferret and is resolved against the asks store by the daemon. The id is
+ * bare id (`A12`) names the item without its ferret and is resolved against the asks store by the daemon. The id is
  * read upper-case, the ferret as written.
  */
 export const WorkTopicSchema = z
   .string()
   .trim()
-  .regex(TOPIC, 'a topic is an agenda item: A12, ^A12 or lead/A12')
+  .regex(TOPIC, 'a topic is named by its number, like A12 or lead/A12 (in a command: T12 or lead/T12)')
   .transform(topic => {
     const found = TOPIC.exec(topic);
     const id = found?.[2]?.toUpperCase() ?? topic;

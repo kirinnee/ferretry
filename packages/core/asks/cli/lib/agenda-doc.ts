@@ -381,9 +381,9 @@ function olderDaemon(error: unknown): unknown {
   const message = error instanceof Error ? error.message : String(error);
   if (/unrecognized key/iu.test(message) && /\bitem\b/u.test(message))
     return new Error(
-      'this daemon is older than this fy and does not take items yet: update the daemon (`fy daemon update`), then write the item again',
+      'this daemon is older than this fy and does not take items yet: update the daemon (`fy update`), then write the item again',
     );
   if (/not found|404/iu.test(message) && /ticks/u.test(message))
-    return new Error('this daemon is older than this fy and has no ticks yet: update the daemon (`fy daemon update`)');
+    return new Error('this daemon is older than this fy and has no ticks yet: update the daemon (`fy update`)');
   return error;
 }

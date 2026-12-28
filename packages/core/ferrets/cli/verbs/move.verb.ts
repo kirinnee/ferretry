@@ -7,7 +7,7 @@ import { on } from '../lib/verb-io.ts';
 import { defineVerbs } from './context.ts';
 
 export default defineVerbs(({ client, verb, first }) => ({
-  // `fy ferret move <id>` (today's `fy migrate`, §1.4): one destructive call under a logical request id.
+  // `fy ferret move <id>` (§1.4): one destructive call under a logical request id.
   'ferret move <id>': verb(async (invocation, presenter, io) => {
     const id = first(invocation, 'ferret id or callsign');
     const progress = on(invocation, 'json') ? NO_PROGRESS : new PlainProgress(line => io.diagnostic(line));

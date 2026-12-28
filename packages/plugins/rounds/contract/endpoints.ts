@@ -1,7 +1,5 @@
 import { endpoint, endpoints, MAX_REQUEST_BODY_BYTES, MAX_TEXT_BODY_BYTES } from '@ferretry/kernel/contract';
 import {
-  DesignAnswerSchema,
-  DesignRequestSchema,
   FindingsAnswerSchema,
   FindingsRequestSchema,
   LoopEditRequestSchema,
@@ -77,11 +75,6 @@ export const LoopsEndpoints = endpoints({
   submitVerdict: endpoint('POST /v1/rounds/:task/verdict', {
     ...text(VerdictRequestSchema),
     response: VerdictAnswerSchema,
-    names: task,
-  }),
-  submitDesign: endpoint('POST /v1/rounds/:task/design', {
-    ...text(DesignRequestSchema),
-    response: DesignAnswerSchema,
     names: task,
   }),
   /** The lead rules that a disputed need does not block. */

@@ -1422,7 +1422,7 @@ account of the same name. If that rewrite fails the account act stands and the l
 is ignored with a warning on `GET /v1/config/status`.
 
 **Honest limit of the project default.** The project that picks a default is the board's stamp on the session. An
-Unfiled ferret can influence that stamp (a `.git` written in its own folder lets `fy task create` adopt a registered
+Unfiled ferret can influence that stamp (a `.git` written in its own folder lets `fy task new` adopt a registered
 project), so "Default for <project>" is only as trustworthy as the board stamp. It can only reorder sign-ins the daemon
 matched, and the owner's tap is still the permission. Closing the adoption path is a follow-up. _RF-2: this route becomes `caller: 'person'`._
 
@@ -1511,7 +1511,7 @@ your account on github.com? Asked by fy on studio-box at 14:02 UTC" — then wai
 the stage on a route that reads the accounts. Allow it in the app with your passkey and it
 prints "Saved"; Deny, or two minutes, and nothing is saved. It first asks the daemon whether it reports
 `accounts.2fa-keys.1`, and on one that does not (v4.190 to v4.196 list accounts but have no 2FA key routes) says
-"this machine's daemon is too old for 2FA keys: update it (fy daemon update), then run this again" before anything is
+"this machine's daemon is too old for 2FA keys: update it (fy update), then run this again" before anything is
 typed. Every Inbox item belongs to a session. Run from the owner's own terminal, where no session is current, the daemon puts
 the item under the most recently active live session, so the item still reaches the owner's Inbox and `--session <id>`
 is not needed (it still works, and names the session when you want a particular one). Where no session is running at

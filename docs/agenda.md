@@ -234,7 +234,7 @@ Declared gaps: the push itself and the two notification groups are the Surfaces 
 
 The owner sets a topic's autonomy with `fy topic autonomy T12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
 
-The board also asks this once per topic. **Its "Keep going on its own" is taken only from a paired device** (the app, on this computer too), as is the yes to a merge and to a push to the default branch: a yes that gives a right is never `fy`'s, the Claude connector's, the Warden's or a ferret's. Those are refused with "Answer this one in the Ferretry app.", nothing is stored and the question stays open; a no is taken from anyone who may answer. The questions are known by their raiser and raise key, in one list (`right-questions.ts`). Such a question keeps its words: only the part that asked it writes them, and a yes names the version it was given to. One line of the list says `who: 'owner'`: the yes to a task's design, which lets nothing run or merge by itself, is taken from the owner's `fy` too, and keeps its words and its version all the same. What this does not close is in [security.md](security.md#what-this-does-not-protect).
+The board also asks this once per topic. **Its "Keep going on its own" is taken only from a paired device** (the app, on this computer too), as is the yes to a merge and to a push to the default branch: a yes that gives a right is never `fy`'s, the MCP server's, the Warden's or a ferret's. Those are refused with "Answer this one in the Ferretry app.", nothing is stored and the question stays open; a no is taken from anyone who may answer. The questions are known by their raiser and raise key, in one list (`right-questions.ts`). Such a question keeps its words: only the part that asked it writes them, and a yes names the version it was given to. One line of the list says `who: 'owner'`: the yes to a task's design, which lets nothing run or merge by itself, is taken from the owner's `fy` too, and keeps its words and its version all the same. What this does not close is in [security.md](security.md#what-this-does-not-protect).
 
 ## One channel per topic
 
@@ -396,7 +396,7 @@ which carries the task: say yours there (fy agenda put A3 --file f, with `answer
   `fy task note F12 "<text>"`. An add with no `--task` that would take the focus task while that task is asking is
   raised **without** the task link, and the response carries `notes` (the CLI prints each as `Note: …`). If the task's
   ask cannot be read, the add is raised without the task, with a note saying so. Notices are never refused.
-- **`--thread` only links.** `fy task create --thread ^A12` sets the `task` of the caller's own open thread to the
+- **`--thread` only links.** `fy task new --thread ^A12` sets the `task` of the caller's own open thread to the
   new task (refused when that thread is already linked to another task): that thread then carries the task's asks.
 - **The duplicate sweep.** At boot and on every Warden sweep the daemon reads every agenda (pure `findDuplicates`) and
   closes only what is provably the same ask. Every rule is scoped to **one lineage** (one home): one task with more than
@@ -2085,7 +2085,7 @@ The teaching that makes a ferret follow these rules is pinned by
 
 The agenda was called Attention. The app and the CLI dial the agenda names only; the `/attention` routes,
 `POST …/notify` and `SessionState.attention` are gone. The app ships from `main` the moment a change merges while a daemon
-changes only after a release and `fy daemon update`, so the CLI still checks the features below before sending a
+changes only after a release and `fy update`, so the CLI still checks the features below before sending a
 request an older daemon would refuse.
 
 ### The channel (`agenda.channel.1`)

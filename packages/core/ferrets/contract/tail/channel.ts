@@ -19,7 +19,7 @@ export type RuntimeChannel = (typeof RUNTIME_CHANNELS)[number];
 /** The channel a ferret is actually on: a runtime's choice with `default` resolved away. */
 export type Channel = Exclude<RuntimeChannel, 'default'>;
 
-/** What `fy tail status` shows per ferret: the channel in use, and whether it is healthy. */
+/** What a ferret’s own view shows of it: the channel in use, and whether it is healthy. */
 export interface ChannelStatus {
   readonly channel: Channel;
   readonly health: 'ok' | 'degraded' | 'down';

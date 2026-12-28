@@ -255,11 +255,11 @@ attachment is about to). The pass runs every 15 s. The message goes through the 
 (`FerretMonitorSend`: typed when the pane is idle, queued under the job's id when it is busy), bound in `features/moves.feature.ts` (`bindBackstopAsk`);
 it is deliberately NOT `movesDeps`' `askAgent`, which would also switch on the ask-to-stop-jobs route. A ferret that is not held right now is
 skipped quietly (nothing marked, no warning) and tried again next pass. **Flood guard:** a job that ended before the backstop FIRST EVER ran is
-history (the hand-over and `fy job list` show it): the first pass marks it told without a message, so an upgrade never messages every old job.
+history (the hand-over and `fy job ls` show it): the first pass marks it told without a message, so an upgrade never messages every old job.
 That cut-over is ONE instant, written by the keeper into its own state (`backstopCutOverMs`, in the attachment registry's document) on the first run and never
 moved, so a daemon restart or update does not make it forget: a job that ends while the daemon is down is told after the next start. With no cut-over the
 pass does nothing. A message queued behind a busy pane is marked told at queue time (the send answers nothing more than "done", so delivery cannot be told
-apart); a daemon restart before the pane takes it may lose it, and the ferret still sees the job in `fy job list`.
+apart); a daemon restart before the pane takes it may lose it, and the ferret still sees the job in `fy job ls`.
 
 **Orphaned attachments.** An attachment records the harness CLI above it (pid + start, found through procfs; Linux only) when it registers. A harness
 that was SIGKILLed leaves the tool shell and the attachment running, reparented to init; every 15 s the keeper asks such an attachment to detach

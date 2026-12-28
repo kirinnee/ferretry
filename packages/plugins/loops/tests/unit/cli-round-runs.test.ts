@@ -45,13 +45,12 @@ describe('fy round start | stop | status', () => {
       reviewer: ['codex-a', 'glm-b'],
       repo: 'o/r',
       branch: 'work/x',
-      fixer: 'claude-fix',
     });
     expect(code).toBe(0);
     expect(r.sent[0]?.route).toBe('POST /v1/rounds/:task/start');
     expect(r.sent[0]?.init.body).toEqual({
       folder: '/work/lead',
-      runtimes: { builder: 'claude-build', fixer: 'claude-fix', reviewers: ['codex-a', 'glm-b'] },
+      runtimes: { builder: 'claude-build', reviewers: ['codex-a', 'glm-b'] },
       repo: { owner: 'o', name: 'r' },
       branch: 'work/x',
     });

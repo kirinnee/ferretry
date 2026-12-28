@@ -36,7 +36,7 @@ export const LOOP_TEMPLATES: readonly LoopTemplate[] = [
       goal: 'Each PR I open reaches READY',
       on: { event: 'pr.opened' },
       brief:
-        'Review the PR named in the trigger. Fix what blocks it. Finish with `fy loop report --outcome changed|nothing|blocked|needs-owner|done "<what is left>"`; report `done` when it is READY.',
+        'Review the PR named in the trigger. Fix what blocks it. Finish with `fy signal done "<what you did and what is left>"`; say it is READY when it is.',
       budget: { minutes: 15 },
       stop: { maxRuns: 5, haltAfter: 2 },
     },
@@ -61,7 +61,7 @@ export const LOOP_TEMPLATES: readonly LoopTemplate[] = [
       title: 'Update after each release',
       goal: 'This machine runs the newest release',
       on: { event: 'release.published' },
-      brief: 'Run `fy daemon update --yes`. Report `changed` when it updated, `nothing` when it was current.',
+      brief: 'Run `fy update --yes`. Report `changed` when it updated, `nothing` when it was current.',
       budget: { minutes: 10 },
       stop: { haltAfter: 2 },
     },

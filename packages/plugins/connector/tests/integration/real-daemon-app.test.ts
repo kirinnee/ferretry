@@ -99,7 +99,7 @@ async function startSignIn(name: string, source: string) {
   return { waitUrl, html, code: /<strong class="code">([A-Z0-9]{3}-[A-Z0-9]{3})<\/strong>/u.exec(html)?.[1] ?? '' };
 }
 
-describe('the Claude connector tab’s client, on a real daemon', () => {
+describe('the MCP server tab’s client, on a real daemon', () => {
   test('it starts off: no address, and the daemon says why', async () => {
     const status = await readConnector(client);
     expect(status).toMatchObject({ enabled: false, switchedOn: false, pending: [], grants: [] });

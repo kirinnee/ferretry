@@ -94,7 +94,7 @@ describe('/mcp answers only what it should, in order', () => {
   test('a request the transport cannot take is a generic 500 that leaks nothing', async () => {
     const response = await post(rig().endpoint, INIT, { protocolVersion: 'bad\nvalue' });
     expect(response?.status).toBe(500);
-    expect(JSON.parse(response?.body ?? '{}').error.message).toBe('The connector could not answer that.');
+    expect(JSON.parse(response?.body ?? '{}').error.message).toBe('The MCP server could not answer that.');
   });
 });
 
@@ -178,7 +178,7 @@ describe('/mcp stops a request in flight when the connector goes off or the gran
     r.state.serving = false;
     const reply = await tool(r, 'list_ferrets', {});
     expect(reply.isError).toBe(true);
-    expect(reply.text).toBe('The connector is switched off.');
+    expect(reply.text).toBe('The MCP server is switched off.');
     expect(r.delegate.calls.length).toBe(0);
   });
 
@@ -190,7 +190,7 @@ describe('/mcp stops a request in flight when the connector goes off or the gran
     });
     const reply = await tool(r, 'stop_ferret', { ferret: 'lizzette' });
     expect(reply.isError).toBe(true);
-    expect(reply.text).toBe('The connector is switched off.');
+    expect(reply.text).toBe('The MCP server is switched off.');
     expect(r.delegate.calls.map(entry => entry.call.path)).toEqual(['/v1/ferrets']);
     expect(TOKEN.startsWith('fyc_at_')).toBe(true);
   });

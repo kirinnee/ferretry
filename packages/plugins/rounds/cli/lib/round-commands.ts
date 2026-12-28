@@ -14,12 +14,12 @@ import {
   type RoundsAnswer,
 } from '@ferretry/plugin-loops/contract';
 import { LoopsEndpoints } from '../../contract/index.ts';
-import { renderDesign, renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
+import { renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
 
 const OK = 0;
 const USAGE = 2;
 
-type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule' | 'round design';
+type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule';
 
 /** A sentence for a person: how they asked is wrong. Thrown by the readers below, answered as usage before anything is sent. */
 class Usage extends Error {}
@@ -196,8 +196,7 @@ const readRound = async (
 };
 
 /**
- * `fy round …` (E9): what a reviewer ferret uses to give its findings and verdict, and what anyone uses to read a round. It replaces
- * the `fy loop report` the templates once mentioned. Each write mints ONE request id, so a retry is the same request.
+ * `fy round …` (E9): what a reviewer ferret uses to give its findings and verdict, and what anyone uses to read a round. Each write mints ONE request id, so a retry is the same request.
  */
 export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<RoundVerb, VerbHandler> {
   const api = endpointsClient(LoopsEndpoints, client);
@@ -303,28 +302,11 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       io.out(renderVerdict(answer));
       return OK;
     },
-    'round design': async invocation => {
-      const task = taskOf(invocation);
-      if (task === undefined) return usage('name the task (for example F12)');
-      const parsed = LoopsEndpoints.submitDesign.request.safeParse({
-        decision: textOf(invocation, 'decision'),
-        invariant: textOf(invocation, 'invariant'),
-        why: textOf(invocation, 'why'),
-      });
-      if (!parsed.success)
-        return usage(
-          `the design answer is not usable: --decision patch|redesign, --invariant and --why are all required (${parsed.error.issues[0]?.path.join('.') ?? ''} ${parsed.error.issues[0]?.message ?? ''})`.trim(),
-        );
-      const answer = await api.submitDesign({ params: { task }, body: parsed.data, headers: headers() });
-      io.out(renderDesign(answer));
-      return OK;
-    },
   };
   return {
     'round rule': guarded(verbs['round rule']),
     'round show': guarded(verbs['round show']),
     'round finding': guarded(verbs['round finding']),
     'round verdict': guarded(verbs['round verdict']),
-    'round design': guarded(verbs['round design']),
   };
 }

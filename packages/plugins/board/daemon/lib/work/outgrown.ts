@@ -39,16 +39,16 @@ export const isTinyAtWork = (task: Task): boolean =>
   task.work.origin?.kind !== 'mitigation' &&
   task.work.spec?.approved === undefined;
 
-/** Whether a triage says more than "tiny, low risk, no loop": anything less would send the task straight back to work. */
-const saysMore = (record: TriageRecord, looped: boolean): boolean =>
-  looped || record.size !== 'tiny' || record.risk.level !== 'low' || record.risk.tags.length > 0;
+/** Whether a triage says more than "tiny, low risk": anything less would send the task straight back to work. */
+const saysMore = (record: TriageRecord): boolean =>
+  record.size !== 'tiny' || record.risk.level !== 'low' || record.risk.tags.length > 0;
 
 /** Why it went back, as its story says it. */
 export const GREW_REASON = 'it turned out larger than tiny: it gets a plan now, and what was changed stays';
 
 /** `task` back at triage when `record` says that it grew; `undefined`: it is no tiny task at work, or the record says nothing larger. A done kept on it was one of the tiny task. */
-export const backToTriage = (task: Task, record: TriageRecord, looped: boolean): Task | undefined => {
-  if (!isTinyAtWork(task) || !saysMore(record, looped)) return undefined;
+export const backToTriage = (task: Task, record: TriageRecord): Task | undefined => {
+  if (!isTinyAtWork(task) || !saysMore(record)) return undefined;
   const { doneSignalledAt: _done, ...work } = task.work;
   return { ...task, work: { ...work, stage: 'triage' } };
 };
@@ -139,18 +139,17 @@ const MEANS: Readonly<Partial<Record<Touches, string>>> = {
 };
 
 /**
- * The question, with both commands. `loops`: loop or no loop is asked at a triage here. `ends`: it was about to end, so "done" once more is the answer; else it
+ * The question, with both commands. `ends`: it was about to end, so "done" once more is the answer; else it
  * still works, or the owner is still asked something about it, and "done" would end it too early.
  */
 export const stillTinyWords = (
   task: Pick<Task, 'id' | 'work'>,
   size: Size,
-  { loops, ends }: { readonly loops: boolean; readonly ends: boolean },
+  { ends }: { readonly ends: boolean },
 ): string => {
   const { touches } = size;
   const means = touches === undefined ? undefined : MEANS[touches.what];
-  const loop = loops && task.work.kind === 'make' ? ' --loop <yes|no> --loop-why "<one line>"' : '';
-  const again = `\`fy task triage ${task.id} --kind ${task.work.kind} --size small --risk ${means === undefined ? 'low' : 'medium'}${loop}\``;
+  const again = `\`fy task triage ${task.id} --kind ${task.work.kind} --size small --risk ${means === undefined ? 'low' : 'medium'}\``;
   const say = ends ? 'say done again' : 'say so';
   const answer = ends
     ? `\`fy task stage ${task.id} done --reason "still the change I triaged"\`.`

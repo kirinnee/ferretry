@@ -97,8 +97,8 @@ const tiny = (work: Partial<Task['work']> = {}, by: 'ferret' | 'owner' = 'ferret
 };
 
 describe('the words of the question', () => {
-  const words = (change: RealChange, loops = false, work: Partial<Task['work']> = {}, ends = true): string =>
-    stillTinyWords(tiny(work), sizeOf(change) as NonNullable<ReturnType<typeof sizeOf>>, { loops, ends });
+  const words = (change: RealChange, work: Partial<Task['work']> = {}, ends = true): string =>
+    stillTinyWords(tiny(work), sizeOf(change) as NonNullable<ReturnType<typeof sizeOf>>, { ends });
 
   it('should say the numbers, ask, and hold both commands', () => {
     expect(words(changed({}, { 'src/list.ts': 9, 'src/server.ts': 12 }))).toBe(
@@ -106,8 +106,8 @@ describe('the words of the question', () => {
     );
   });
   it('should never tell its ferret to say done of what is not about to end', () => {
-    const plain = words(changed({}, { 'src/list.ts': 9, 'src/server.ts': 12 }), false, {}, false);
-    const sharp = words(changed({ 'src/auth/login.ts': 1 }), false, {}, false);
+    const plain = words(changed({}, { 'src/list.ts': 9, 'src/server.ts': 12 }), {}, false);
+    const sharp = words(changed({ 'src/auth/login.ts': 1 }), {}, false);
     expect(plain).toContain(
       'Is it still the change you triaged? Then say so: `fy task note F1 "still the change I triaged"`. That ends nothing yet. Larger, or',
     );
@@ -117,8 +117,8 @@ describe('the words of the question', () => {
     for (const each of [plain, sharp]) expect(each).not.toContain('task stage');
   });
   it('should ask the sharper question about the sign-in, money and going live', () => {
-    expect(words(changed({ 'src/auth/login.ts': 1 }), true)).toBe(
-      'You called &F1 tiny. Since then git counts 1 file and 1 line in your folder, without tests, edits of others there too (src/auth/login.ts). It touches the sign-in (src/auth/login.ts). Does it change who gets in? If not, say done again: `fy task stage F1 done --reason "still the change I triaged"`. If it does, or it is larger than you meant: triage it again and it gets its plan: `fy task triage F1 --kind make --size small --risk medium --loop <yes|no> --loop-why "<one line>"`. What you changed stays. You are asked this once.',
+    expect(words(changed({ 'src/auth/login.ts': 1 }))).toBe(
+      'You called &F1 tiny. Since then git counts 1 file and 1 line in your folder, without tests, edits of others there too (src/auth/login.ts). It touches the sign-in (src/auth/login.ts). Does it change who gets in? If not, say done again: `fy task stage F1 done --reason "still the change I triaged"`. If it does, or it is larger than you meant: triage it again and it gets its plan: `fy task triage F1 --kind make --size small --risk medium`. What you changed stays. You are asked this once.',
     );
     expect(words(changed({ 'src/refund.ts': 1 }))).toContain('Does it change what somebody pays or gets?');
     expect(words(changed({ 'infra/main.tf': 1 }))).toContain('Does it change what goes live, or how?');
@@ -138,7 +138,7 @@ describe('the words of the question', () => {
     );
   });
   it('should ask the ordinary one about stored data, and name it', () => {
-    const said = words(changed({ 'src/store/rows.ts': 1 }), true, { kind: 'act' });
+    const said = words(changed({ 'src/store/rows.ts': 1 }), { kind: 'act' });
     expect(said).toContain('It touches how data is stored (src/store/rows.ts). Is it still the change you triaged?');
     expect(said).toContain('`fy task triage F1 --kind act --size small --risk low`');
   });
@@ -171,7 +171,6 @@ const rig = (task: Task | undefined, change: RealChange | Error) => {
       if (world.held instanceof Error) throw world.held;
       return world.held;
     },
-    loops: () => false,
     warn: message => void world.warned.push(message),
   });
   return { world, service };

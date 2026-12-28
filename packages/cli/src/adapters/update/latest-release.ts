@@ -31,7 +31,7 @@ const MAX_ANSWER_BYTES = 1024 * 1024;
  * The latest published release, asked of the GitHub releases API — the release GoReleaser publishes —
  * and the newest tag, asked of the tags API.
  *
- * It never throws: every failure is one `failed` sentence, because `fy daemon update` reports it and
+ * It never throws: every failure is one `failed` sentence, because `fy update` reports it and
  * stops, and `--check` prints it beside what it does know.
  */
 export class GitHubLatestRelease implements ILatestReleasePort {

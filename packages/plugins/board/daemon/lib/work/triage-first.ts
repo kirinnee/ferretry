@@ -125,8 +125,8 @@ const needingTriage = (chain: readonly Task[]): Task | undefined => {
 };
 
 /** The refusal: one sentence, with the command to run. */
-export const triageFirstSentence = (top: Pick<Task, 'id'>, loops = true): string =>
-  `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\`, then go on.`;
+export const triageFirstSentence = (top: Pick<Task, 'id'>): string =>
+  `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"\`, then go on.`;
 
 /** What a helper reads instead: a triage is its lead's to write. */
 const askLeadSentence = (top: Pick<Task, 'id'>): string =>
@@ -145,14 +145,14 @@ export interface NewHold {
 
 /**
  * THE ONE ANSWER to "is this task still in New, why, and who does what now". The brief of a start, a start, a claim, a merge notice
- * and a done notice all read it, and nothing else decides. `loops`: whether Loops is on (else no word of it). `chain` is the task and every task above it (top last). It answers for
+ * and a done notice all read it, and nothing else decides. `chain` is the task and every task above it (top last). It answers for
  * the task's OWN stage `triage` alone: a task in discovery, spec or plans, at work or past it is not in New, whatever is above it.
  */
-export const heldInNew = (task: Task, chain: readonly Task[], loops = true): NewHold | undefined => {
+export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefined => {
   if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
   const asked = needingTriage(chain);
   if (asked !== undefined)
-    return { kind: 'triage', sentence: triageFirstSentence(asked, loops), task: asked.id, his: isHisAsk(asked) };
+    return { kind: 'triage', sentence: triageFirstSentence(asked), task: asked.id, his: isHisAsk(asked) };
   if (isUntriaged(task))
     return task.assignee === null
       ? undefined
@@ -169,8 +169,8 @@ export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
   `${formatTaskRef(task)} stays in New: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
 
 /** Why a start or claim on an UNTRIAGED `task` is held (nobody triaged it, nor a task it is a part of), else `undefined`. */
-export const holdSentence = (task: Task, chain: readonly Task[], loops = true, helper = false): string | undefined => {
-  const held = isUntriaged(task) ? heldInNew(task, chain, loops) : undefined;
+export const holdSentence = (task: Task, chain: readonly Task[], helper = false): string | undefined => {
+  const held = isUntriaged(task) ? heldInNew(task, chain) : undefined;
   if (held?.kind !== 'triage') return undefined;
   return helper && held.task !== undefined ? askLeadSentence({ id: held.task }) : held.sentence;
 };
@@ -191,11 +191,7 @@ export const readyForTriage = (task: Task): Task => {
 };
 
 /** {@link heldInNew} for a task read from the store: its chain by parent. */
-export const heldInNewIn = async (
-  store: Pick<BoardStore, 'many'>,
-  task: Task,
-  loops = true,
-): Promise<NewHold | undefined> => {
+export const heldInNewIn = async (store: Pick<BoardStore, 'many'>, task: Task): Promise<NewHold | undefined> => {
   if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
   const chain: Task[] = [task];
   for (let current = task; current.parent !== null && chain.length < MAX_CLIMB; ) {
@@ -204,7 +200,7 @@ export const heldInNewIn = async (
     chain.push(parent);
     current = parent;
   }
-  return heldInNew(task, chain, loops);
+  return heldInNew(task, chain);
 };
 
 /**
@@ -216,13 +212,12 @@ export const triageFirstHold = (
   context: {
     readonly index: BoardIndex;
     readonly actor: TaskActor;
-    readonly loops?: boolean;
     /** The ferret that asks has a lead. */
     readonly helper?: boolean;
   },
 ): { readonly held: boolean; readonly part?: PartOf } => {
   const chain = chainOf(task, id => context.index.get({ id }));
-  const sentence = holdSentence(task, chain, context.loops, context.helper);
+  const sentence = holdSentence(task, chain, context.helper);
   if (sentence === undefined) {
     const part = partOf(chain);
     return { held: false, ...(part === undefined ? {} : { part }) };
