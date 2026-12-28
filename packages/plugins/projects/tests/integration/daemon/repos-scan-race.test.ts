@@ -8,6 +8,7 @@ import { placeOf } from '../../../daemon/features/files/pins.ts';
 import { kernelBrowser } from '../../../daemon/features/folders/adapter.ts';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
 import { implementProjects } from '../../../daemon/index.ts';
+import { EVERYTHING } from '../../unit/daemon/files-lists-support.ts';
 import { fakeMachine } from '../../unit/daemon/support.ts';
 import { cleanUp, git, put, world } from './files-support.ts';
 
@@ -40,6 +41,7 @@ async function setup(options: { readonly scan?: (browser: FolderBrowser, alpha: 
             }
           },
           place: placeOf(browser),
+          look: EVERYTHING,
         },
       ),
     ],

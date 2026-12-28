@@ -24,7 +24,7 @@ const summary = (overrides: Partial<ProjectIndexSummary> = {}): ProjectIndexSumm
   });
 
 const AT_CAP = summary({
-  indexed: 50_000,
+  indexed: 100_000,
   coverage: 'partial',
   skipped: [
     { reason: 'truncated', count: 1_200 },
@@ -45,7 +45,7 @@ describe('coverageBanner', () => {
   it('at the cap says how many were kept, that the rest were not looked at, where, and what was skipped', () => {
     const banner = coverageBanner(AT_CAP);
     expect(banner?.kind).toBe('cap');
-    expect(banner?.headline).toBe('Showing 50,000 of more than 50,000 files — the rest were not looked at.');
+    expect(banner?.headline).toBe('Showing 100,000 of more than 100,000 files — the rest were not looked at.');
     expect(foldersLine(banner?.folders ?? [])).toBe('Most files: data/ (31,200), packages/ (12,400).');
     expect(banner?.skipped).toBe('Skipped: 3 nested worktrees, 41 secret-looking names.');
     expect(banner?.tip).toBe('Tip: add big generated folders to .gitignore.');
@@ -93,7 +93,7 @@ describe('emptyResultSentence', () => {
 
   it('over a partial index never says there is nothing: the file may exist beyond what was looked at', () => {
     const text = emptyResultSentence('zzz', AT_CAP);
-    expect(text).toContain('No match for “zzz” among the 50,000 files that were looked at');
+    expect(text).toContain('No match for “zzz” among the 100,000 files that were looked at');
     expect(text).toContain('the file may exist beyond them');
     expect(text).not.toContain('No file in this project');
     expect(emptyResultSentence('', AT_CAP)).toContain('This index is partial');
@@ -102,8 +102,20 @@ describe('emptyResultSentence', () => {
 
 describe('small pieces', () => {
   it('matchCountLine is absent when every match is on screen', () => {
-    expect(matchCountLine(3, 3)).toBeNull();
-    expect(matchCountLine(50, 1_312)).toBe('Showing 50 of 1,312 matches.');
+    const files = Array.from({ length: 50 }, (_, at) => ({ path: `f${String(at)}`, name: `f${String(at)}` }));
+    expect(matchCountLine({ files, total: 50 }, true)).toBeNull();
+    // Of a search nobody counted the rest; of the whole project the number is about right.
+    expect(matchCountLine({ files, total: 50, more: true }, true)).toBe(
+      'Showing the first 50 matches. Type more to narrow it down.',
+    );
+    expect(matchCountLine({ files, total: 1_312, more: true }, false)).toBe('Showing 50 of about 1,312 files.');
+  });
+
+  it('says why a large project is cut short while the program that lists it does not run, and only then', () => {
+    expect(coverageBanner(AT_CAP, true)?.tip).toContain(
+      'is not running, so this list is short. It starts again by itself.',
+    );
+    expect(coverageBanner(AT_CAP)?.tip).toBe('Tip: add big generated folders to .gitignore.');
   });
 
   it('splitPath keeps the trailing slash on the folder so the halves rejoin to the path', () => {

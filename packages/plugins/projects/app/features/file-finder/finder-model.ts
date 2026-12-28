@@ -11,7 +11,11 @@
  *
  * Nothing here reads the clock, the DOM or the daemon.
  */
-import { MAX_PROJECT_WORKTREES_NAMED, type ProjectIndexSummary } from '../../../contract/index.ts';
+import {
+  MAX_PROJECT_WORKTREES_NAMED,
+  type ProjectFilesAnswer,
+  type ProjectIndexSummary,
+} from '../../../contract/index.ts';
 
 const number = (value: number): string => value.toLocaleString('en-US');
 
@@ -59,13 +63,17 @@ export const skippedLine = (summary: ProjectIndexSummary): string | null => {
   return parts.length === 0 ? null : `Skipped: ${parts.join(', ')}.`;
 };
 
+/** Why a large project shows only part of its files while the program that lists it does not run. */
+const REDUCED_WORDS =
+  'The part of Ferretry that lists large projects is not running, so this list is short. It starts again by itself. Your chats are not affected.';
+
 /**
  * The coverage block of one index, or `null` when it was complete and left nothing worth saying.
  *
- * `indexed` is how many files are held. When a bound bit it is the cap, so "Showing 50,000 of more than 50,000" is that
+ * `indexed` is how many files are held. When a bound bit it is the cap, so "Showing 100,000 of more than 100,000" is that
  * one number twice on purpose: the daemon cannot know the total it did not reach, only that there is more.
  */
-export const coverageBanner = (summary: ProjectIndexSummary): CoverageBanner | null => {
+export const coverageBanner = (summary: ProjectIndexSummary, reduced = false): CoverageBanner | null => {
   const skipped = skippedLine(summary);
   const cut = skippedCount(summary, 'truncated') > 0;
   if (cut)
@@ -74,7 +82,7 @@ export const coverageBanner = (summary: ProjectIndexSummary): CoverageBanner | n
       headline: `Showing ${number(summary.indexed)} of more than ${number(summary.indexed)} files — the rest were not looked at.`,
       folders: summary.biggestFolders.map(entry => ({ folder: `${entry.folder}/`, files: number(entry.files) })),
       skipped,
-      tip: 'Tip: add big generated folders to .gitignore.',
+      tip: reduced ? REDUCED_WORDS : 'Tip: add big generated folders to .gitignore.',
     };
   if (summary.coverage === 'partial')
     return {
@@ -102,9 +110,20 @@ export const emptyResultSentence = (query: string, summary: ProjectIndexSummary)
   return asked === '' ? 'This project has no files to list.' : `No file in this project matches “${asked}”.`;
 };
 
-/** "Showing 50 of 312 matches", or `null` when every match is on screen. */
-export const matchCountLine = (shown: number, total: number): string | null =>
-  total > shown ? `Showing ${number(shown)} of ${number(total)} matches.` : null;
+/**
+ * What stands under a page that does not show everything, or `null` when it does. Of a search the daemon counts only what it
+ * shows, so it says "the first 50"; of the whole project it knows about how many files there are.
+ */
+export const matchCountLine = (
+  answer: Pick<ProjectFilesAnswer, 'files' | 'total' | 'more'>,
+  searched: boolean,
+): string | null => {
+  if (answer.more !== true) return null;
+  const shown = number(answer.files.length);
+  return searched
+    ? `Showing the first ${shown} matches. Type more to narrow it down.`
+    : `Showing ${shown} of about ${number(answer.total)} files.`;
+};
 
 /** One result's two halves: the folder it is in (empty at the top level) and its name. */
 export const splitPath = (path: string): { readonly folder: string; readonly name: string } => {
