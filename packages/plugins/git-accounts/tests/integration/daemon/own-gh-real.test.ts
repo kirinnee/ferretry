@@ -12,7 +12,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { nodeFs } from '../../../../../core/kernel/host/index.ts';
 import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
 import { zipOf } from '../../../../../core/ferrets/tests/support/zip-of.ts';
-import { GH_PAUSES_MS, OwnGh } from '../../../daemon/features/own-gh/own-gh.ts';
+import { GH_PAUSES_MS, GH_WAIT_MS, OwnGh } from '../../../daemon/features/own-gh/own-gh.ts';
 import { ghLocator } from '../../../daemon/lib/gh-locator.ts';
 import { GH_PROGRAM, type GhPin } from '../../../daemon/lib/gh-release.ts';
 
@@ -45,14 +45,14 @@ async function world(system: 'linux' | 'darwin' = 'linux') {
   await mkdir(join(home, 'state/git-accounts/downloads'), { recursive: true, mode: 0o700 });
   const clock = fixedClock();
   const asked: string[] = [];
-  let served: Uint8Array | Error = new Error('no line');
+  let served: Uint8Array | Error | Promise<Uint8Array> = new Error('no line');
   const kernel = {
     fetch: {
       request: async (url: string | URL) => {
         asked.push(String(url));
         if (new URL(url).host === 'github.com') return new Response(null, { status: 302, headers: { location: FILE } });
         if (served instanceof Error) throw served;
-        return new Response(served as unknown as BodyInit);
+        return new Response((await served) as unknown as BodyInit);
       },
     },
     roots: rootsPortFor(
@@ -62,7 +62,11 @@ async function world(system: 'linux' | 'darwin' = 'linux') {
       () => undefined,
     ),
     spawn: {
-      run: async (program: string, args: readonly string[], options?: { sealed?: boolean }) => {
+      run: async (
+        program: string,
+        args: readonly string[],
+        options?: { sealed?: boolean; env?: Record<string, string> },
+      ) => {
         if (program === 'uname')
           return {
             exitCode: 0,
@@ -71,7 +75,7 @@ async function world(system: 'linux' | 'darwin' = 'linux') {
             stderr: '',
           };
         expect(options?.sealed).toBe(true);
-        const child = Bun.spawnSync([program, ...args], { env: {} });
+        const child = Bun.spawnSync([program, ...args], { env: options?.env ?? {} });
         return { exitCode: child.exitCode, signal: null, stdout: child.stdout.toString(), stderr: '' };
       },
       runBytes: async (program: string, args: readonly string[], options?: { stdin?: Uint8Array }) => {
@@ -107,7 +111,7 @@ async function world(system: 'linux' | 'darwin' = 'linux') {
     };
     return { pin, archive: bytes };
   };
-  const serve = (next: Uint8Array | Error): void => {
+  const serve = (next: Uint8Array | Error | Promise<Uint8Array>): void => {
     served = next;
   };
   return { kernel, clock, asked, at, release, serve };
@@ -157,11 +161,12 @@ describe('Ferretry’s own gh on the real disk', () => {
 
   test('a git, or any program, planted beside our gh is never what our gh starts', async () => {
     const w = await world();
-    // A gh that starts git, as the real one does for a branch, and one more program that the computer does not have.
+    // A gh that starts git, as the real one does for a branch, and one more program that the computer does not have. It says its
+    // version only to a start that turned its usage numbers off.
     const { pin, archive } = await w.release(
       '1.2.3',
       new TextEncoder().encode(
-        '#!/bin/sh\n[ "$1" = --version ] && echo "gh version 1.2.3 (now)" && exit 0\ngit\nmade-up-pager 2>/dev/null || echo no pager\n',
+        '#!/bin/sh\n[ "$1 $GH_TELEMETRY" = "--version false" ] && echo "gh version 1.2.3 (now)" && exit 0\ngit\nmade-up-pager 2>/dev/null || echo no pager\n',
       ),
     );
     w.serve(archive);
@@ -221,6 +226,29 @@ describe('Ferretry’s own gh on the real disk', () => {
     for (let turn = 0; turn < 500 && own.words() !== undefined; turn += 1) await Bun.sleep(5);
     expect(await own.state()).toEqual({ state: 'here' });
     expect(own.words()).toBeUndefined();
+  });
+
+  test('a slow line: the ferret’s call waits a minute and no longer, and the download goes on', async () => {
+    const w = await world();
+    const { pin, archive } = await w.release('1.2.3');
+    const slow = Promise.withResolvers<Uint8Array>();
+    w.serve(slow.promise);
+    const own = new OwnGh(w.kernel, pin);
+    let said: unknown;
+    const call = own.program().catch((error: unknown) => {
+      said = error;
+    });
+    for (let turn = 0; turn < 500 && w.asked.length < 2; turn += 1) await Bun.sleep(5);
+    await w.clock.advance(GH_WAIT_MS - 1);
+    await Bun.sleep(20);
+    expect(said).toBeUndefined();
+    await w.clock.advance(1);
+    await call;
+    expect(String(said)).toContain('Run this again in a minute. Do not install gh yourself; use git meanwhile.');
+    slow.resolve(archive);
+    for (let turn = 0; turn < 500 && own.words() !== undefined; turn += 1) await Bun.sleep(5);
+    expect(await own.state()).toEqual({ state: 'here' });
+    expect(w.asked).toHaveLength(2);
   });
 
   test('a new version takes the old one’s place; anything else in the folder stays', async () => {

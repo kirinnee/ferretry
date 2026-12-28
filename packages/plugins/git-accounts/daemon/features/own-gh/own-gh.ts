@@ -185,7 +185,11 @@ export class OwnGh {
       this.pin,
       {
         accept: async candidate => {
-          const said = await this.kernel.spawn.run(candidate, ['--version'], { sealed: true, timeout: seconds(20) });
+          const said = await this.kernel.spawn.run(candidate, ['--version'], {
+            env: { GH_TELEMETRY: 'false' },
+            sealed: true,
+            timeout: seconds(20),
+          });
           return said.exitCode === 0 && said.stdout.startsWith(`gh version ${this.pin.version} `);
         },
         refusal: `gh ${this.pin.version} does not run on this computer.`,

@@ -2,7 +2,7 @@
  * THE ONE RELEASE OF `gh` THIS FERRETRY BRINGS, per system: GitHub's own release files (github.com/cli/cli), never "latest".
  *
  * A NEW VERSION COMES IN BY A PERSON'S CHANGE HERE, IN GIT, so its security fixes reach people with a Ferretry release: the nightly
- * reminder (`tests/realworld/gh-release-age.test.ts`) says when this one is older than 60 days. Every sum was counted from the loaded file; the
+ * reminder (`tests/realworld/own-gh.realworld.test.ts`) says when this one is older than 60 days. Every sum was counted from the loaded file; the
  * archives' sums are also GitHub's own digests of them. No sum is ever read from a page at run time.
  *
  * GitHub answers a release file with one redirect to its file host, so the pin names the two hosts it may land on and no other.

@@ -4138,6 +4138,7 @@ It is fetched without a question (about 15 MB) once a project is linked to an ac
 ferret starts in one and when its `gh` finds none; that call waits up to a minute. One download at a time; after a failure the next try
 waits 1, 5, 15, then 60 minutes, and the project's GitHub settings say why, with "Try again". It lies in this plugin's own folder, which is on
 nobody's search path and is **not** put into the `PATH` of the `gh` child: a `git` planted beside it is never found.
+`gh`'s own usage numbers are switched off (`GH_TELEMETRY`) wherever the daemon starts a `gh`, the computer's own included.
 A ferret can write in that folder, so the place proves nothing: the whole file is compared with the SHA-256 compiled into the daemon right
 before EVERY start, never remembered by time or size, and one that differs is thrown away and fetched again. **What this claims is only that the
 program is the right one, never that the token is safe from a ferret:** between the look and the start a process of the same user could change
