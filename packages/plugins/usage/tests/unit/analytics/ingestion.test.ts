@@ -1343,6 +1343,33 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     should(test.store.saved.get('a')?.raw.equivalentApiCostUsdMicros).equal(52_500);
   });
 
+  it('should look once, after a new start, at an archived session whose price begins only after its request, and then wait for another list', async () => {
+    // In force when the session ended, not yet when it asked: the list looks as if it had the price, and the session stays without one.
+    const late = RATES.map(rate => ({ ...rate, validFrom: '2026-08-01T00:45:00.000Z' }));
+    const daemon = () =>
+      timed(
+        { archived: () => ['a'] },
+        () => [usageEvent('claude-opus-5', 1_000, 500)],
+        undefined,
+        () => late,
+      );
+    const first = daemon();
+    for (let pass = 0; pass < 3; pass += 1) await first.service.ingest();
+    should(first.asked).deepEqual(['a']);
+    const unpriced = first.store.saved.get('a');
+    if (unpriced === undefined) throw new Error('the session was not stored');
+    should(unpriced.raw.equivalentApiCostUsdMicros).equal(null);
+
+    const next = daemon();
+    next.store.saved.set('a', unpriced);
+    for (let pass = 0; pass < 4; pass += 1) {
+      await next.service.ingest();
+      next.later(REFUSAL_RETRY_MS);
+    }
+    should(next.asked).deepEqual(['a']);
+    should(next.store.saved.get('a')).equal(unpriced);
+  });
+
   it('should reach every one of 1,000 archived sessions with nothing to show, then go quiet', async () => {
     const ids = Array.from({ length: 1_000 }, (_, index) => `n${String(index).padStart(4, '0')}`);
     const nudges: number[] = [];
