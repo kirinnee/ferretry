@@ -48,4 +48,30 @@ describe('a text that is allowed only after its end was in sight', () => {
     expect(heard.at(-1)).toBe(true);
     await view.unmount();
   });
+
+  it('belongs to one text: another text in the same box is not read until its own end was in sight', async () => {
+    const heard: boolean[] = [];
+    const onRead = (isRead: boolean): void => {
+      heard.push(isRead);
+    };
+    const view = await mount(<ReadToEnd text="first long text" onRead={onRead} />);
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    measure(box, { client: 200, scroll: 1000, top: 800 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    // The ferret writes the question again: a longer text, same box, same size.
+    measure(box, { client: 200, scroll: 1000, top: 0 });
+    await view.render(<ReadToEnd text="second long text" onRead={onRead} />);
+    expect(heard.at(-1)).toBe(false);
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(false);
+    measure(box, { client: 200, scroll: 1000, top: 800 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    // A short text after it fits: read at once.
+    measure(box, { client: 200, scroll: 200, top: 0 });
+    await view.render(<ReadToEnd text="short" onRead={onRead} />);
+    expect(heard.at(-1)).toBe(true);
+    await view.unmount();
+  });
 });

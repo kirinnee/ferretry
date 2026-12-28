@@ -1,7 +1,8 @@
 /**
  * A TEXT THAT IS ALLOWED ONLY AFTER ITS END WAS IN SIGHT. A request that lets something through (a long command, a long file, a prompt) is
  * shown whole in a box that scrolls, and says by `onRead` when the person has seen its end: at once when everything fits, else when they
- * scrolled there. Once read it stays read (a later resize or a shorter box never takes it back). A box out of sight (another tab in front,
+ * scrolled there. Once read it stays read (a later resize or a shorter box never takes it back), but read belongs to ONE text: when the text changes
+ * (the ferret asks again, the same box shows the next card) it is not read until its own end was in sight. A box out of sight (another tab in front,
  * zero height) says nothing until it is shown. No yes may be pressed before `onRead(true)`; a no never waits.
  */
 import { useCallback, useLayoutEffect, useRef } from 'react';
@@ -21,13 +22,18 @@ export function ReadToEnd({
 }) {
   const box = useRef<HTMLElement>(null);
   const wasRead = useRef(false);
+  const readText = useRef(text);
   const look = useCallback((): void => {
     const element = box.current;
+    if (readText.current !== text) {
+      readText.current = text;
+      wasRead.current = false;
+    }
     if (element === null || wasRead.current) return;
     const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - END_NEAR;
     wasRead.current = isAtEnd && element.clientHeight > 0;
     onRead(wasRead.current);
-  }, [onRead]);
+  }, [onRead, text]);
   useLayoutEffect(() => {
     look();
     const element = box.current;
