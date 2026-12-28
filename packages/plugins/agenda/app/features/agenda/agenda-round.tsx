@@ -194,6 +194,7 @@ export function AgendaRoundRest({
           label={says === undefined ? 'Context' : `What ${displayCallsign(says.name)} says`}
           ownName={says !== undefined}
           part="background"
+          whole
           text={words.background}
         />
       </div>

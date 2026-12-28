@@ -506,7 +506,7 @@ it('never folds what a permission allows, while Approve is in sight', async () =
   expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
   // A permission is no ferret's wish: what the program wrote stands in the need's card over Approve, word for word, and "What you wanted" is nowhere.
   const facts = mounted.container.querySelector('[data-ask-part="about"]') as HTMLElement;
-  expect(facts.closest('[data-ask-answer]')).not.toBeNull();
+  expect(facts.closest('[data-ask-need-card]')).not.toBeNull();
   expect(
     facts.compareDocumentPosition(mounted.container.querySelector('[data-answer]') as HTMLElement) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -985,7 +985,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
     // What follows stands right under the buttons, and under it only what is looked up.
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
-    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
     expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
     // The background is there to look up, under the choices (the owner, 2026-12-26: one column, the need first).
@@ -994,7 +994,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(context.textContent).toContain('Intent: a clearer badge.');
     expect(
       context.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
-        Node.DOCUMENT_POSITION_PRECEDING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     // The generic Done row does not stand in for the round.
     expect([...root.querySelectorAll('button')].some(button => button.textContent === 'Done')).toBe(false);

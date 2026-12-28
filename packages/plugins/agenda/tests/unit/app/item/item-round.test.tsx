@@ -166,12 +166,13 @@ describe('an item on the ask page', () => {
   it('stands in ONE column in one order: what it is about, what is needed with its answers, then what is looked up', async () => {
     const { root } = await open(saying(choicePage(), {}));
     // The cards stand in one order in every item: what I need first, then what it is about, then where we are.
+    // The ANSWERS stand under the last top card, in the whole width (owner, 27 Dec 2026): never a button inside a top card.
     expect(order(root).slice(0, 5)).toEqual([
       'What I need from you',
-      'answers',
       'What happens after your answer',
       'What you wanted',
       'Where we are',
+      'answers',
     ]);
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
     for (const below of ['[data-agenda-tasks]', '[data-item-looked-up]'])
@@ -183,7 +184,7 @@ describe('an item on the ask page', () => {
     await mounted?.unmount();
     const old = await open(saying(undefined, {}));
     const parts = order(old.root);
-    expect(parts.indexOf('answers')).toBeLessThan(parts.indexOf('Where we are'));
+    expect(parts.indexOf('answers')).toBeGreaterThan(parts.indexOf('Where we are'));
     expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
   });
 
@@ -198,11 +199,11 @@ describe('an item on the ask page', () => {
     );
     expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
     expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
-    // The title and the need card (words that say what the title says: the card is there and says them): twice, never a third time.
-    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(3);
+    // The title says it once: a need that only says the title is no ask, so there is no card for it.
+    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
-    // The box of the answers keeps its heading, and the answers are there.
-    expect(order(root).slice(0, 2)).toEqual(['What I need from you', 'answers']);
+    // No card for it; the answers are there.
+    expect(order(root)).toEqual(['answers']);
   });
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
@@ -223,8 +224,9 @@ describe('an item on the ask page', () => {
   it('never folds the question away: with no need in words of its own the about part is shown whole', async () => {
     const asks = `The party is in May. ${'Forty neighbours come. '.repeat(20)}Where do we go when it rains?`;
     const { root } = await open(saying(undefined, { premise: asks }));
+    // A top card is short: the words are all there, two or three lines of them, and "More" opens the rest (owner, 27 Dec 2026).
     expect(root.querySelector('[data-ask-part="about"]')?.textContent).toContain('Where do we go when it rains?');
-    expect(root.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
+    expect(root.querySelector('[data-ask-more-words]')).not.toBeNull();
   });
 
   it('never folds what a press allows: a yes with a word to type, a Request with a yes', async () => {
@@ -246,7 +248,10 @@ describe('an item on the ask page', () => {
       const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
       return Boolean(answers.compareDocumentPosition(basis) & Node.DOCUMENT_POSITION_PRECEDING);
     };
-    expect(before((await open(page())).root), 'plain choices: below the buttons').toBe(false);
+    expect(
+      before((await open(page())).root),
+      'plain choices: above the buttons too, the answers stand under every card',
+    ).toBe(true);
     for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
       await mounted?.unmount();
       const { root } = await open({ ...page(), request });
@@ -296,12 +301,12 @@ describe('an item on the ask page', () => {
     expect(headings(root, 'What I need from you')).toBe(1);
   });
 
-  it('never stands without "What I need from you" while open: with the need left out the title is the need', async () => {
+  it('has no "What I need from you" card when the need is left out: the title is never made the need', async () => {
     const todo = await open(agendaOf(todoPage({ leftOut: ['need'], need: undefined })));
-    expect(headings(todo.root, 'What I need from you')).toBe(1);
+    expect(headings(todo.root, 'What I need from you')).toBe(0);
     await mounted?.unmount();
     const long = await open(agendaOf(longPage({ leftOut: ['need'], need: undefined }), LONG_FORM));
-    expect(headings(long.root, 'What I need from you')).toBe(1);
+    expect(headings(long.root, 'What I need from you')).toBe(0);
   });
 
   it('draws no about and no where for the parts the item leaves out', async () => {
