@@ -268,6 +268,12 @@ for (const maker of MAKERS) {
 }
 
 describe('a launch on such a login says one sentence', () => {
+  const deepseekAt = (address: string) => ({
+    harness: 'claude-code',
+    store: 'environment',
+    preset: 'deepseek',
+    claude: { env: { ANTHROPIC_BASE_URL: address, ANTHROPIC_AUTH_TOKEN: secretReference('DEEPSEEK_API_KEY') } },
+  });
   const owner = implementDaemon(
     definePlugin({
       id: 'ferrets',
@@ -301,6 +307,8 @@ describe('a launch on such a login says one sentence', () => {
           'glm-codex-alone': codexAlone('https://other.example.com/api/v1') as unknown as LoginFile,
           'glm-made-moved': madeAt(zai.other) as unknown as LoginFile,
           'glm-made-own': madeAt(undefined) as unknown as LoginFile,
+          'deepseek-own': deepseekAt('https://api.deepseek.com/anthropic') as unknown as LoginFile,
+          'deepseek-other': deepseekAt('https://other.example.com/anthropic') as unknown as LoginFile,
         },
       },
     });
@@ -316,6 +324,14 @@ describe('a launch on such a login says one sentence', () => {
       expect(await api.launchRefusal('glm-made-moved', 'opencode')).toBe(sentence);
       expect(await api.launchRefusal('glm-made-own', 'opencode')).toBeUndefined();
       expect(await api.launchRefusal('glm-chosen', 'opencode')).toBeUndefined();
+      // a maker with no OpenCode half of its own, and the tool that talks to DeepSeek alone
+      for (const tool of ['opencode', 'dsh', 'claude-code'])
+        expect(await api.launchRefusal('deepseek-own', tool), tool).toBeUndefined();
+      expect(await api.launchRefusal('deepseek-other', 'opencode')).toBe(sentence.replace('Z.ai', 'DeepSeek'));
+      expect(await api.launchRefusal('deepseek-other', 'dsh')).toBe(
+        "dsh uses DeepSeek's own address, this login uses another one. To use dsh, add a login at DeepSeek's own address.",
+      );
+      expect(await api.launchRefusal('deepseek-other', 'claude-code')).toBeUndefined();
     } finally {
       await host.stop();
     }
