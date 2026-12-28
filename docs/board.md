@@ -1398,7 +1398,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     the task is for: the one its plan names under `Repos`, else the repository's default branch; into another pull request's branch does not count. Where the
     plan names a check of its own the task stays at work, and its ferret is told once for each version of the plan (a note in the history remembers it). Only a
     merge that is new is told, never one from before the program started, and a ferret that has ended is not started for it; where rounds end the task nothing is
-    told.
+    told. A restart in the seconds between the merge being kept and that word loses the word, not the merge: the ferret hears it when it says it is done.
   - **Built to Done** (`work/work-ends.ts`): on the Board's clock, where every pull request is merged into that branch, the plan names no `Proven check`, and
     its rounds passed or none were asked for. It stays at Built with nothing merged, with checks that were red at the merge, for the four (sign-in,
     money, deleting, going live), while something it waits on is open, while an item about it on the agenda wants an answer (a notice that asks nothing holds
