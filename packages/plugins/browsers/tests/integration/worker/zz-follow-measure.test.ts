@@ -215,12 +215,12 @@ describe('follow measure', () => {
       const page = (await client.newPage({ url: `http://127.0.0.1:${String(site.port)}/last` })).actedPageId;
       const opened = Date.now();
       const watcher = await viewer(page, 'v0', wish === undefined ? undefined : WISHES[wish]);
-      await Bun.sleep(6_000);
+      await Bun.sleep(15_000);
       const last = watcher.last();
       report(`last change ${name}`, {
         finalPictureBytes: last.bytes,
         finalIsThePlainPage: last.bytes < 20_000,
-        tail: watcher.timeline().slice(-14).join(' '),
+        tail: watcher.timeline().slice(-5).join(' '),
         lastPictureSecondsAfterTheChange: +((last.at - opened - 3_000) / 1000).toFixed(2),
       });
       watcher.stop();
