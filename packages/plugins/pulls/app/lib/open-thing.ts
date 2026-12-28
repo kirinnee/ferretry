@@ -14,8 +14,9 @@ import { type Thing, thingName, thingPath } from './thing.ts';
 export function pageOfThing(daemon: string, thing: Thing, names?: LinkNamesStore): OwnPage {
   const title = names?.of(thing)?.title;
   return {
+    name: thingName(thing),
     // A tooltip cannot show a hidden control character as a sign, as the label does: such a title is left out of it.
-    name: title === undefined || hasControls(title) ? thingName(thing) : `${thingName(thing)}: ${title}`,
+    ...(title === undefined || title === '' || hasControls(title) ? {} : { title }),
     to: thingPath(daemon, thing, true),
     here: () => showPullHere({ daemon, target: askThing(thing) }),
     ...(names === undefined || title === undefined || title === ''
