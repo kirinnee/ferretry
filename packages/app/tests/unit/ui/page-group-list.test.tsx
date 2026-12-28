@@ -1,6 +1,7 @@
 /** THE LIST UNDER A GROUP'S TAB: it opens under the tab while there is room on the page, above it when there is not (the answer buttons under the page would hide it), and scrolls in itself. */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { groupTabs } from '@ferretry/core-asks/contract/v2';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { pushEscapeLayer } from '../../../src/ui/hooks/use-dialog-focus.ts';
 import { PageGroupList } from '../../../src/ui/page-group-list.tsx';
 import { interact, type Mounted, mount, registerDom } from '../../support/dom.ts';
@@ -16,7 +17,7 @@ const GROUP = FOUND;
 
 let view: Mounted | null = null;
 const rects = new Map<string, { top: number; bottom: number; left: number }>();
-const kept = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getBoundingClientRect');
+const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
 beforeEach(() => {
   rects.clear();
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -36,7 +37,7 @@ beforeEach(() => {
 afterEach(async () => {
   await view?.unmount();
   view = null;
-  if (kept !== undefined) Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', kept);
+  putRectBack();
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
 });
 

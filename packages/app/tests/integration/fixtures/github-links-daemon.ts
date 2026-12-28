@@ -68,6 +68,19 @@ const PULL_PAGE = {
       '- a stop when it rains',
       '',
       `Closes ${LINKS.issue}. The failed run is [this one](${LINKS.job}).`,
+      '',
+      '| Bed | Hour | Litres |',
+      '| --- | ---: | ---: |',
+      '| Roses | 6:00 | 12 |',
+      '| Beans | 7:30 | 9 |',
+      '',
+      '```ts',
+      'const next = beds.find(bed => bed.hour > now) ?? beds[0];',
+      '```',
+      '',
+      'Read [the pump’s book](https://example.com/pump-book), and ask :zoe or see &F12.',
+      '',
+      '![the plan of the beds](https://example.com/beds.png)',
     ].join('\n'),
     requestedReviewers: ['bob-fake'],
     commits: 3,
@@ -181,6 +194,30 @@ const RUN = {
     },
   ],
 };
+/** A long log: the pump gives up in its last lines. */
+const LOG = {
+  jobId: 5,
+  steps: [
+    { number: 1, name: 'Install', status: 'passed', failed: false, text: 'Reading the parts list\nAll parts are here' },
+    {
+      number: 2,
+      name: 'Run the pump',
+      status: 'failed',
+      failed: true,
+      text: [
+        ...Array.from(
+          { length: 400 },
+          (_, index) => `bed ${String((index % 24) + 1)}: watered, ${String(index + 3)} litres`,
+        ),
+        'bed 9: no water after 30 seconds',
+        '##[error]The pump test ended with exit code 1.',
+      ].join('\n'),
+    },
+  ],
+  truncated: false,
+  endMissing: false,
+  totalBytes: 14_000,
+};
 const ISSUE_PAGE = {
   kind: 'page',
   issue: {
@@ -194,7 +231,8 @@ const ISSUE_PAGE = {
     createdAt: at(-2000),
     updatedAt: at(-900),
     url: LINKS.issue,
-    body: 'A small pool each morning.',
+    state: 'open',
+    body: 'A small pool each morning.\n\n1. open the tap\n2. wait a minute\n3. look at the second bed',
   },
   comments: [
     {
@@ -218,12 +256,26 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
     repos: [{ repo: REPO, ci: 'failing', word: 'CI fails' }],
     elsewhere: [],
   },
+  [`/v1/pulls/names/${PROJECT}`]: {
+    pulls: [
+      { repo: { owner: REPO.owner, name: REPO.name }, number: 42, title: 'Water the beds by a timer', ci: 'failing' },
+    ],
+    runs: [{ repo: { owner: REPO.owner, name: REPO.name }, id: 1002, name: 'Garden checks', ci: 'failing' }],
+  },
   [`${REPO_AT}/42`]: PULL_PAGE,
   [`${REPO_AT}/42/files`]: FILES,
   [`${REPO_AT}/42/threads`]: THREADS,
   [`${REPO_AT}/runs`]: [RUN],
   [`${REPO_AT}/runs/1002`]: RUN,
+  [`${REPO_AT}/jobs/5/log`]: LOG,
   [`${REPO_AT}/issues/12`]: ISSUE_PAGE,
+  [`${REPO_AT}/12/poster`]: { id: 'github-1', login: 'dora-fake' },
+};
+
+/** What the machine's own list says of the project: a link in the pull request's own words is looked up here. */
+const ON_GITHUB = {
+  accounts: ['github-1'],
+  repos: [{ path: '.', remote: `${HOME}.git`, provider: 'github' }],
 };
 
 const linked = (words: string): string => `${words} ${LINKS.pull}`;
@@ -234,6 +286,8 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
     if (answer !== undefined) return json(answer);
     const under = base(request);
     const body = under?.body as Record<string, Record<string, unknown>> | undefined;
+    if (request.path === '/v1/projects' && Array.isArray(under?.body))
+      return json(under.body.map((row: { id?: unknown }) => (row.id === PROJECT ? { ...row, ...ON_GITHUB } : row)));
     if (request.path === '/v1/topics/A40' && body !== undefined)
       return json({ ...body, topic: { ...body.topic, premise: linked('The topic’s change:') } });
     if (request.path === '/v1/agendas/A60' && body !== undefined)
@@ -245,5 +299,7 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
       });
     return under;
   }
+  if (request.method === 'POST' && request.path === `${REPO_AT}/issues/12/comment`)
+    return json({ kind: 'posted', id: '10', url: `${LINKS.issue}#issuecomment-10`, replayed: false }, 201);
   return base(request);
 };

@@ -144,6 +144,8 @@ describe('a code walk keeps its source and notes beside the :::llm disclosure (G
     expect(rest).toEqual([]);
     expect(block?.querySelector('.code-lang')?.textContent).toBe('codewalk');
     expect(block?.querySelector('pre')?.textContent).toBe('- file: src/api.ts\n  note: the entry point');
+    // Every block of code has the one quiet Copy, beside its text and never inside it.
+    expect(container.querySelectorAll('.code-block > .fy-code-copy')).toHaveLength(1);
     const [only, ...others] = disclosures(container);
     expect(others).toEqual([]);
     expect(only?.querySelector('pre')?.textContent).toBe('Walks the entry point.');

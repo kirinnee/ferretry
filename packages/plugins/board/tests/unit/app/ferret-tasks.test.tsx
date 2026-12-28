@@ -3,7 +3,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import { WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
+import { RouterProvider, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { FunctionComponent } from 'react';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
@@ -50,7 +50,9 @@ const draw = async (store: WorkspaceInstances, standing?: PanelProps['intent']) 
   let asked = 0;
   const scene = (intent?: PanelProps['intent']) => (
     <WorkspaceInstancesProvider store={store}>
-      <Tasks subject="ferret-1" {...(intent === undefined ? {} : { intent })} />
+      <div data-column="" style={{ overflowY: 'auto' }}>
+        <Tasks subject="ferret-1" {...(intent === undefined ? {} : { intent })} />
+      </div>
     </WorkspaceInstancesProvider>
   );
   const mounted = await mount(scene(standing));
@@ -104,6 +106,46 @@ describe('a task opened beside the chat', () => {
     expect(must(root.querySelector<HTMLElement>('[data-board-side]')?.parentElement, 'the list').style.display).toBe(
       '',
     );
+  });
+
+  it('leaves the list at its place: the column a short task shared with it scrolls back when the list is on show again', async () => {
+    const store = new WorkspaceInstances();
+    const { root, show } = await draw(store);
+    await interact(() => store.open({ key: PANEL, panel: PANEL, label: 'Tasks' }));
+    await interact(() => store.select(PANEL));
+    const column = must(root.querySelector<HTMLElement>('[data-column]'), 'the column');
+    const scroll = (top: number): void => {
+      column.scrollTop = top;
+      column.dispatchEvent(new Event('scroll'));
+    };
+    scroll(300);
+    await show('F1');
+    await until(() => shownTask(root) === '&F1', 'the task');
+    scroll(0);
+    await interact(() => store.select(PANEL));
+    expect(column.scrollTop).toBe(300);
+  });
+
+  it('keeps "Show private" for Back from a task’s own page, and starts without it on a new visit', async () => {
+    const tick = (): HTMLInputElement =>
+      must(document.querySelector<HTMLInputElement>('[data-board-side-bar] input[type="checkbox"]'), 'Show private');
+    const visit = async (): Promise<void> => {
+      await view?.unmount();
+      view = await mount(
+        <RouterProvider>
+          <Tasks subject="ferret-1" />
+        </RouterProvider>,
+      );
+      await until(() => document.querySelector('[data-board-side-bar] input[type="checkbox"]') !== null, 'the bar');
+    };
+    await visit();
+    expect(tick().checked).toBe(false);
+    await interact(() => tick().click());
+    await visit();
+    expect(tick().checked).toBe(true);
+    window.history.pushState(null, '', window.location.href);
+    await visit();
+    expect(tick().checked).toBe(false);
   });
 
   it('stays closed when the panel is drawn anew while the last request still stands', async () => {

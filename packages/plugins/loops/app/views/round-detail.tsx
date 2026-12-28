@@ -1,6 +1,6 @@
 import { AskIdSchema, askBuzzPath } from '@ferretry/core-asks/contract/v2';
 import { useOptionalRouter, useRead } from '@ferretry/app';
-import { RouteLink, useNow } from '@ferretry/app/ui';
+import { Button, RouteLink, useNow } from '@ferretry/app/ui';
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import {
@@ -246,7 +246,18 @@ export const createRoundsPanel = (client: Pick<PluginClient, 'call'>) => {
       { every: DETAIL_EVERY_MS },
     );
     if (detail.error !== undefined)
-      return <p role="alert">Review rounds and watch could not be read: {String(detail.error)}</p>;
+      return (
+        <div className="fy-round-detail">
+          <p role="alert">The review rounds could not be read.</p>
+          <Button onClick={() => void detail.reload()} size="sm" type="button">
+            Try again
+          </Button>
+          <details>
+            <summary>Technical details</summary>
+            <p>{String(detail.error)}</p>
+          </details>
+        </div>
+      );
     return detail.value === undefined ? null : <RoundDetailSections detail={detail.value} now={now} />;
   };
 };

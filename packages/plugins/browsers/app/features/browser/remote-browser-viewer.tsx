@@ -75,6 +75,8 @@ export interface RemoteBrowserViewerHandle {
   readonly releaseKeys: () => void;
   /** True while any pointer is held down on the picture: the host lays the page out anew only after it is let go, or a drag ends elsewhere. */
   readonly pointerHeld: () => boolean;
+  /** The picture of `pageId` that is on screen now; nothing while another page's, or none, is. */
+  readonly picture: (pageId: string) => Blob | undefined;
 }
 
 export interface RemoteBrowserViewerProps {
@@ -188,6 +190,7 @@ interface Arrived extends LanePicture {
   /** The layout size the page had when the picture was taken, when the daemon says. */
   readonly layout: PictureLayout | undefined;
   readonly screen: number;
+  readonly jpeg: Blob;
 }
 
 /**
@@ -257,7 +260,7 @@ export function RemoteBrowserViewer({
   const paintedLayoutRef = useRef<PictureLayout | undefined>(undefined);
   /** Each frame that has arrived but may not be painted yet, by its object URL: it counts as painted only once the image has loaded it. */
   const arrivedFramesRef = useRef(
-    new Map<string, { readonly pageId: string; readonly layout: PictureLayout | undefined }>(),
+    new Map<string, { readonly pageId: string; readonly layout: PictureLayout | undefined; readonly jpeg: Blob }>(),
   );
   const frameContainerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -455,6 +458,10 @@ export function RemoteBrowserViewer({
       sendKey: pressKey,
       releaseKeys: releasePressedKeys,
       pointerHeld: () => pressedPointersRef.current.size > 0,
+      picture: pageId => {
+        const shown = arrivedFramesRef.current.get(imageRef.current?.getAttribute('src') ?? '');
+        return shown?.pageId === pageId ? shown.jpeg : undefined;
+      },
     }),
     [insertText, pressKey, releasePressedKeys],
   );
@@ -553,7 +560,11 @@ export function RemoteBrowserViewer({
         previousUrlRef.current = picture.url;
         previousPageRef.current = picture.pageId;
         // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
-        arrivedFramesRef.current.set(picture.url, { pageId: picture.pageId, layout: picture.layout });
+        arrivedFramesRef.current.set(picture.url, {
+          pageId: picture.pageId,
+          layout: picture.layout,
+          jpeg: picture.jpeg,
+        });
         shownScaleRef.current = picture.scale;
         shownArrivalRef.current = picture.arrival;
         setFrameUrl(picture.url);
@@ -571,8 +582,10 @@ export function RemoteBrowserViewer({
     earlyFrameRef.current = null;
     const offerFrame = (frame: NonNullable<ReturnType<typeof decodeRemoteBrowserFrame>>): void => {
       arrivalRef.current += 1;
+      const jpeg = new Blob([frame.jpegBytes], { type: 'image/jpeg' });
       lane.offer({
-        url: createObjectUrl(new Blob([frame.jpegBytes], { type: 'image/jpeg' })),
+        url: createObjectUrl(jpeg),
+        jpeg,
         scale: frame.scale,
         arrival: arrivalRef.current,
         pageId: frame.pageId,

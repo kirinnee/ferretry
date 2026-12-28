@@ -12,8 +12,9 @@ import type { FerretSummary } from '../../../contract/index.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
 import type { FerretsClient } from '../../lib/client.ts';
 import { StatusMark, statusMark } from '../../lib/status-mark.tsx';
-import { resumeFerret, stopFerret } from './ferret-operations.ts';
+import { resumeFerret } from './ferret-operations.ts';
 import { reviveOffer } from './revive-offer.ts';
+import { useStopFerret } from './stop-ferret.tsx';
 
 /** The word for a mark: its class and detail, the person's words rather than the daemon's. */
 const statusWord = (ferret: FerretSummary): string => {
@@ -49,7 +50,7 @@ export function FerretStatus({ ferret, compact }: { readonly ferret: FerretSumma
 
 /**
  * START / STOP, WHERE THE STATE IS SAID: a stopped ferret that can come back shows a visible Resume beside "Stopped", and a
- * running one a quiet Stop (two steps: Stop, then "Yes, stop" — the same consequence the Actions menu's confirm names). The
+ * running one a quiet Stop, which opens the same window as the Actions menu's "Stop ferret…" (`stop-ferret.tsx`). The
  * menu keeps every act, and what came of one is the page's own line; this is only the owner's first reach for the two they look for ("where do I start/stop it?"). Whether
  * a button shows is the ONE rule the menu uses ({@link reviveOffer}); the daemon still decides who may.
  */
@@ -67,37 +68,30 @@ export function FerretLifecycle({
   /** A phone's one scrolling toolbar line has no room for a second button: Resume stays (a stopped ferret needs it), Stop is the menu's. */
   readonly compact?: boolean;
 }) {
-  const [asking, setAsking] = useState(false);
+  const name = displayCallsign(ferret.name) || ferret.id;
+  const stopping = useStopFerret(client, ferret, name, reload);
   const [busy, setBusy] = useState(false);
   const resumable = reviveOffer(ferret, canControl).offered;
   const stoppable = canControl && !compact && ferret.state !== 'stopped';
   if (!resumable && !stoppable) return null;
 
-  const run = (work: () => Promise<void | { readonly notice?: string }>, what: 'Resume' | 'Stop'): void => {
-    const about = { daemon: daemonOfClient(client), ferret: ferret.id, act: what.toLowerCase() };
+  const resume = (): void => {
+    const about = { daemon: daemonOfClient(client), ferret: ferret.id, act: 'resume' };
     setBusy(true);
     pageLines.drop(about);
-    void work()
+    void resumeFerret(client, ferret.id)
       .then(answer => {
-        if (answer?.notice !== undefined)
-          pageLines.say(about, {
-            kind: 'answer',
-            name: displayCallsign(ferret.name) || ferret.id,
-            says: `: ${answer.notice}`,
-          });
+        if (answer?.notice !== undefined) pageLines.say(about, { kind: 'answer', name, says: `: ${answer.notice}` });
         return reload();
       })
       .catch((reason: unknown) =>
         pageLines.say(about, {
           kind: 'refused',
-          name: displayCallsign(ferret.name) || ferret.id,
-          says: ` was not ${what === 'Stop' ? 'stopped' : 'resumed'}: ${reason instanceof Error ? reason.message : String(reason)}`,
+          name,
+          says: ` was not resumed: ${reason instanceof Error ? reason.message : String(reason)}`,
         }),
       )
-      .finally(() => {
-        setBusy(false);
-        setAsking(false);
-      });
+      .finally(() => setBusy(false));
   };
 
   return (
@@ -107,34 +101,18 @@ export function FerretLifecycle({
           className="fy-ferret-lifecycle__btn fy-ferret-lifecycle__btn--start"
           data-ferret-start=""
           disabled={busy}
-          onClick={() => run(() => resumeFerret(client, ferret.id), 'Resume')}
+          onClick={resume}
           title={reviveOffer(ferret, canControl).reason}
           type="button"
         >
           <Play aria-hidden="true" size={14} />
           Resume
         </button>
-      ) : asking ? (
-        <>
-          <button
-            className="fy-ferret-lifecycle__btn fy-ferret-lifecycle__btn--danger"
-            data-ferret-stop-confirm=""
-            disabled={busy}
-            onClick={() => run(() => stopFerret(client, ferret.id), 'Stop')}
-            title="The CLI exits; the transcript stays."
-            type="button"
-          >
-            Yes, stop
-          </button>
-          <button className="fy-ferret-lifecycle__btn" onClick={() => setAsking(false)} type="button">
-            Keep running
-          </button>
-        </>
       ) : (
         <button
           className="fy-ferret-lifecycle__btn"
           data-ferret-stop=""
-          onClick={() => setAsking(true)}
+          onClick={stopping.ask}
           title="Stop this ferret: the CLI exits, the transcript stays."
           type="button"
         >
@@ -142,6 +120,7 @@ export function FerretLifecycle({
           Stop
         </button>
       )}
+      {stopping.window}
     </span>
   );
 }

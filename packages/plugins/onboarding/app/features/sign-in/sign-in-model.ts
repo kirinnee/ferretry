@@ -64,8 +64,15 @@ const isMachineSignIn = (tool: HarnessView): boolean => tool.signIn === 'machine
 const isMissingTool = (tool: HarnessView): boolean =>
   !isBuiltin(tool) && !SIGN_IN_TOOLS.includes(tool.key) && tool.install?.found !== true;
 
+/** A tool on this machine that takes a login (a key, an endpoint) of its own and has no sign-in flow here: Kiro, OpenCode, and any tool a plugin adds. */
+const takesAKey = (tool: HarnessView): boolean => tool.install?.found === true && (tool.accepts?.length ?? 0) > 0;
+
 const hasRow = (tool: HarnessView): boolean =>
-  SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool) || isOffered(tool) || isMissingTool(tool);
+  SIGN_IN_TOOLS.includes(tool.key) ||
+  isMachineSignIn(tool) ||
+  isOffered(tool) ||
+  isMissingTool(tool) ||
+  takesAKey(tool);
 
 /** Whether the page will have a sign-in row for the tool once it is on this machine: only then may the page before it say "signs in next". */
 export const signsInHere = (tool: Pick<HarnessView, 'key' | 'signIn'>): boolean =>
@@ -211,7 +218,12 @@ export function rowsOf(
   return shown.flatMap((tool, place) => {
     if (isMissingTool(tool)) return [missingRowOf(tool)];
     if (!isBuiltin(tool)) {
-      const row = rowOf(tool, list);
+      const plain = rowOf(tool, list);
+      // A tool with no sign-in of its own here that takes a key only (Kiro, OpenCode): the row offers the key, never a subscription Sign in.
+      const row =
+        !SIGN_IN_TOOLS.includes(tool.key) && tool.signIn !== 'machine' && takesKeysOnly(tool)
+          ? { ...plain, keysOnly: true as const }
+          : plain;
       return [tool.install?.found === true ? row : { ...row, notHere: true as const }];
     }
     return shown.findIndex(isBuiltin) === place ? [builtinRowOf(builtin, list)] : [];

@@ -25,7 +25,6 @@ import {
   restartWithResume,
   resumeFerret,
   setFerretPinned,
-  stopFerret,
 } from './ferret-operations.ts';
 import { daemonOfRoute, movePath } from './header-paths.ts';
 import { useOfferedRows } from './offered-rows.ts';
@@ -37,6 +36,7 @@ import {
   ferretActionSections,
 } from './registry.ts';
 import { useRestartRefusal } from './restart-refusal.tsx';
+import { useStopFerret } from './stop-ferret.tsx';
 import { type ActionFailure, failureSentence } from './use-action-menu.ts';
 
 /** How the page's line goes on after the ferret's name when one of these acts was refused; any other says its own sentence. */
@@ -44,7 +44,6 @@ const REFUSED: Readonly<Record<string, string>> = {
   [FERRET_ACTION_IDS.rename]: 'was not renamed',
   [FERRET_ACTION_IDS.restart]: 'was not restarted',
   [FERRET_ACTION_IDS.resume]: 'was not resumed',
-  [FERRET_ACTION_IDS.stop]: 'was not stopped',
 };
 
 export interface FerretActionsOptions {
@@ -70,7 +69,7 @@ export interface FerretActions {
   readonly offer: (id: string, row: ActionsRowOffer | null) => void;
   /** Says what a settled form came to, on the page's own line. */
   readonly notify: (sentence: string) => void;
-  /** The panel a paused restart leaves; draw it wherever the surface keeps what it floats. */
+  /** The panel a paused restart leaves, and the window that asks before a stop; draw it wherever the surface keeps what it floats. */
   readonly panel: ReactNode;
   /** Hands an act's failure to the right place: a paused restart is held by {@link panel}; anything else is the page's line. */
   readonly report: ActionFailure;
@@ -107,6 +106,7 @@ export function useFerretActions(
     ferret.id,
     reason => refused(FERRET_ACTION_IDS.restart, reason),
   );
+  const stopping = useStopFerret(client, ferret, name, reload);
   const clipboard = useMemo(() => browserClipboardWriter(), []);
   const offered = useOfferedRows();
   // The rows the plugins of THIS ferret's machine added for a ferret (`ferret` menu target): the app draws them under its own
@@ -166,7 +166,7 @@ export function useFerretActions(
     restart: async () => await restart(async () => await restartWithResume(client, ferret, newRestartRequestId())),
     setPinned: async pinned =>
       await act(FERRET_ACTION_IDS.pin, async () => await setFerretPinned(client, ferret.id, pinned)),
-    stop: async () => await act(FERRET_ACTION_IDS.stop, async () => await stopFerret(client, ferret.id)),
+    askStop: stopping.ask,
     resume: async () =>
       await act(FERRET_ACTION_IDS.resume, async () =>
         answer(FERRET_ACTION_IDS.resume, (await resumeFerret(client, ferret.id)).notice),
@@ -209,7 +209,13 @@ export function useFerretActions(
     sections,
     offer: offered.offer,
     notify,
-    panel: refusal.panel,
+    panel:
+      refusal.panel === null && stopping.window === null ? null : (
+        <>
+          {refusal.panel}
+          {stopping.window}
+        </>
+      ),
     report,
   };
 }

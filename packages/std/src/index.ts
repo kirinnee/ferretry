@@ -7,6 +7,7 @@ export * from './result.ts';
 export * from './schemas.ts';
 export * from './time.ts';
 export * from './held-words.ts';
+export * from './unseen-signs.ts';
 export * from './harness-command.ts';
 export * from './harness-process.ts';
 export * from './secret-names.ts';

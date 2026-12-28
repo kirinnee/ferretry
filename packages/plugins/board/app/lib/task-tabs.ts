@@ -1,0 +1,31 @@
+/**
+ * THE TABS OF A TASK'S PAGE: which there are, in the one order every task draws them, and which is open first. A tab is there only when the task
+ * has something for it. The one open first is the one that matters where the task stands: its spec while the spec is made, its plans (or, for
+ * work in one piece, where the work stands) while it is worked on, its result once it is built. Pure.
+ */
+export const TASK_TABS = [
+  { key: 'task', title: 'Task' },
+  { key: 'spec', title: 'Spec' },
+  { key: 'plans', title: 'Plans' },
+  { key: 'discovery', title: 'Discovery' },
+  { key: 'result', title: 'Result' },
+  { key: 'triage', title: 'Triage' },
+  { key: 'related', title: 'Related' },
+  { key: 'history', title: 'History' },
+  { key: 'fields', title: 'All fields' },
+] as const;
+export type TaskTabKey = (typeof TASK_TABS)[number]['key'];
+
+/** What each stage wants to show, the best first; a stage that is not here opens the first tab there is. */
+const WANTED: Readonly<Record<string, readonly TaskTabKey[]>> = {
+  discovery: ['discovery'],
+  spec: ['spec'],
+  plans: ['plans', 'spec'],
+  work: ['plans'],
+  built: ['result'],
+  proven: ['result'],
+  done: ['result'],
+};
+
+export const firstTab = (stage: string, there: readonly TaskTabKey[]): TaskTabKey =>
+  WANTED[stage]?.find(key => there.includes(key)) ?? there[0] ?? 'fields';

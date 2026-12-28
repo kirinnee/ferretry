@@ -8,6 +8,9 @@
 import type { TaskEvent } from './wire.ts';
 import { formatTaskRef } from './refs.ts';
 
+/** How the note of a ferret's `fy signal done "<words>"` begins: what follows is what it says it did. */
+export const DONE_PREFIX = 'done: ';
+
 /** How a lane id or a session id reads to whoever is shown the line. */
 export type BoardNamer = (id: string) => string;
 
