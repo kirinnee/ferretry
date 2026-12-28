@@ -2,7 +2,12 @@
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import { DESIGN_PART_BODY_BYTES, type DesignView, type TriageRecord } from '../../../contract/index.ts';
+import {
+  DESIGN_PART_BODY_BYTES,
+  type DesignCommentWritten,
+  type DesignView,
+  type TriageRecord,
+} from '../../../contract/index.ts';
 import { DesignPartsState } from '../../../contract/designs-db.ts';
 import { PNG, shaOf } from '../../support/design-world.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -242,10 +247,20 @@ describe('a design over the wire', () => {
     expect((await post('/send', {})).json()).toMatchObject({ sent: 1 });
     expect((await post('/1/settle', {})).json()).toMatchObject({ comment: { state: 'settled' } });
     expect((await post('/x/settle', {})).status).toBe(400);
-    expect((await post('/7/drop', {})).status).toBe(404);
-    expect((await post('/1/write', { words: 'one thing more' })).json()).toMatchObject({ comment: { state: 'open' } });
-    expect((await post('/1/drop', {})).json()).toMatchObject({
-      comment: { says: [{ words: 'say when', sent: true }] },
+    const nothing = { words: 'x', at: '2026-12-28T09:00:00.000Z' };
+    expect((await post('/7/drop', { unsent: nothing })).status).toBe(404);
+    expect((await post('/1/drop', {})).status).toBe(400);
+    expect((await post('/1/write', { words: 'one thing more' })).status).toBe(400);
+    const wrote = (await post('/1/write', { words: 'one thing more', unsent: null })).json<DesignCommentWritten>();
+    expect(wrote).toMatchObject({ comment: { state: 'open' } });
+    const { words, at: when } = wrote.comment?.says.at(-1) ?? nothing;
+    const other = await post('/1/write', { words: 'ok', unsent: null });
+    expect([other.status, other.json<DesignCommentWritten>()]).toEqual([
+      200,
+      { comment: wrote.comment, refused: expect.stringContaining('nothing was changed') },
+    ]);
+    expect((await post('/1/drop', { unsent: { words, at: when } })).json()).toEqual({
+      comment: expect.objectContaining({ says: [expect.objectContaining({ words: 'say when', sent: true })] }),
     });
     const read = await world.host.request('GET', on(''), owner);
     expect(read.json<{ comments: object[] }>().comments).toHaveLength(1);

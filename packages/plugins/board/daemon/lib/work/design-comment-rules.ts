@@ -10,6 +10,8 @@ import {
   type DesignComment,
   type DesignCommentRequest,
   type DesignCommentSay,
+  type DesignCommentWriteRequest,
+  type DesignUnsent,
 } from '../../../contract/index.ts';
 
 export interface CommentAct {
@@ -43,9 +45,48 @@ export const writeBack = (comment: DesignComment, { words, at }: CommentAct): De
 
 /** Takes away what was not sent; `undefined`: nothing of the comment is left. */
 export const dropUnsent = (comment: DesignComment): DesignComment | undefined => {
-  if (!waitsToBeSent(comment)) return comment;
   const says = comment.says.slice(0, -1);
   return says.length === 0 ? undefined : { ...comment, says };
+};
+
+const unsentOf = (comment: DesignComment): DesignCommentSay | undefined => {
+  const last = comment.says.at(-1);
+  return unsent(last) ? last : undefined;
+};
+/** The owner's last word is these very words, sent or not: there is nothing more to do. */
+const saidLast = (comment: DesignComment, words: string): boolean => {
+  const last = comment.says.at(-1);
+  return comment.state !== 'settled' && last?.by === 'owner' && last.words === words;
+};
+const OTHERS = 'something else waits here now, written in another window: nothing was changed';
+const SENT = 'these words were sent already, from another window: nothing was changed';
+const GONE = 'what waited here was sent or taken away in another window: nothing was changed';
+
+/**
+ * Whether a window may put words into this comment: only over what it SHOWS as unsent. `done`: the same words stand there already (a request that
+ * came twice).
+ */
+export const mayWrite = (
+  comment: DesignComment,
+  { words, unsent: shown }: DesignCommentWriteRequest,
+): 'go' | 'done' | { readonly refused: string } => {
+  if (saidLast(comment, words)) return 'done';
+  const now = unsentOf(comment);
+  if (now === undefined) return shown === null ? 'go' : { refused: GONE };
+  return now.words === shown?.words && now.at === shown.at ? 'go' : { refused: OTHERS };
+};
+
+/**
+ * Whether a window may take away what it shows as unsent. `done`: it is gone already. Words that were SENT meanwhile are never "done", also when they
+ * were answered since: the ferret has read them.
+ */
+export const mayDrop = (comment: DesignComment, shown: DesignUnsent): 'go' | 'done' | { readonly refused: string } => {
+  const now = unsentOf(comment);
+  if (now === undefined) {
+    const wasSent = comment.says.some(say => say.by === 'owner' && say.words === shown.words);
+    return wasSent ? { refused: SENT } : 'done';
+  }
+  return now.words === shown.words && now.at === shown.at ? 'go' : { refused: OTHERS };
 };
 
 export const send = (comment: DesignComment, at: string): DesignComment => ({
