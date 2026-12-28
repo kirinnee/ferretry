@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must, RouterProvider, WithViewPlace } from '@ferretry/app/testing';
 import type { DesignComment, DesignView } from '../../../contract/index.ts';
+import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import type { CommentAct } from '../../../app/lib/board-client.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { commentWords, unsentOf } from '../../../app/lib/doc-comments.ts';
@@ -56,7 +57,12 @@ const TWO: DesignView = {
 
 /** A machine that keeps comments as the contract says. */
 const world = (start: readonly DesignComment[] | null, design = DESIGN) => {
-  const own = { comments: start, acts: [] as CommentAct[], refuse: false, next: undefined as string | undefined };
+  const own = {
+    comments: start,
+    acts: [] as CommentAct[],
+    refuse: false as boolean | 'unsure',
+    next: undefined as string | undefined,
+  };
   const swap = (number: number, change: (one: DesignComment) => DesignComment | null): void => {
     own.comments = (own.comments ?? []).flatMap(one => (one.number === number ? (change(one) ?? []) : one));
   };
@@ -67,6 +73,8 @@ const world = (start: readonly DesignComment[] | null, design = DESIGN) => {
       designComments: async () => own.comments,
       commentDesign: async (_daemon, _id, act) => {
         own.acts.push(act);
+        if (own.refuse === 'unsure')
+          return { ok: false, error: { status: 503, message: BOARD_UNSURE_MESSAGE, boardCode: null } };
         if (own.refuse) return { ok: false, error: { status: 503, message: 'the store is full', boardCode: null } };
         if (act.kind === 'say') {
           const { words, ...place } = act.comment;
@@ -197,7 +205,55 @@ describe('comments on a design', () => {
     await write('Twice.');
     await press(must(button('Keep'), 'Keep'));
     expect((find('.fy-doc-comment__box textarea') as HTMLTextAreaElement).value).toBe('Twice.');
-    expect(find('[data-comments-said]').textContent).toBe('the store is full');
+    expect(find('[data-comments-said]').textContent).toBe(
+      'Nothing was saved, and your words are kept here: the store is full',
+    );
+  });
+
+  it('do not say that nothing was saved for a settle or a send: the machine may have done part of it first', async () => {
+    const says = [
+      { by: 'owner' as const, words: 'Earlier.', at: AT, sent: true },
+      { by: 'ferret' as const, words: 'Now before sunrise.', at: AT, sent: true, version: 2 },
+    ];
+    const settling = world([comment(1, { says, state: 'answered' })]);
+    await show(settling);
+    settling.refuse = true;
+    await press(must(button('Fine', thread(1)), 'Fine'));
+    const settled = find('[data-comments-said]').textContent ?? '';
+    expect(settled).not.toContain('Nothing was saved');
+    expect(settled).toContain('not sure whether this was done');
+    await view?.unmount();
+    view = null;
+    const sending = world([comment(1, { says: [{ by: 'owner', words: 'x', at: AT, sent: false }], state: 'draft' })]);
+    await show(sending);
+    sending.refuse = true;
+    await press(must(button('Send 1 comment'), 'send'));
+    const sent = find('[data-comments-said]').textContent ?? '';
+    expect(sent).not.toContain('Nothing was saved');
+    expect(sent).toContain('not sure whether this was done');
+  });
+
+  it('say only that nothing was saved when taking words away is refused: there is no box to keep them in', async () => {
+    const w = world([comment(1)]);
+    await show(w);
+    await press(must(button('Write back', thread(1)), 'write back'));
+    await write('Waiting.');
+    await press(must(button('Write back', find('.fy-doc-comment__box')), 'say it'));
+    w.refuse = true;
+    await press(must(button('Take away', thread(1)), 'take away'));
+    const said = find('[data-comments-said]').textContent ?? '';
+    expect(said).toBe('Nothing was saved: the store is full');
+  });
+
+  it('say that it is not sure when a save got no answer, and never that nothing was saved', async () => {
+    const w = world([]);
+    w.refuse = 'unsure';
+    await show(w);
+    await press(find('[data-comment-add]'));
+    await write('Twice.');
+    await press(must(button('Keep'), 'Keep'));
+    expect((find('.fy-doc-comment__box textarea') as HTMLTextAreaElement).value).toBe('Twice.');
+    expect(find('[data-comments-said]').textContent).toBe(BOARD_UNSURE_MESSAGE);
   });
 
   it('say when nobody could be told now', async () => {

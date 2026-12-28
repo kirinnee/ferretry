@@ -1,5 +1,13 @@
 import { isPicturePath } from '@ferretry/std';
-import { Button, DiffViewBar, type LineExtras, Loading, useDiffView, useSplitRoom } from '@ferretry/app/ui';
+import {
+  Button,
+  DiffViewBar,
+  type LineExtras,
+  Loading,
+  useDiffView,
+  useSplitRoom,
+  VisibleRuns,
+} from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type ContentSide, isMarkdownPath, type PullFile, type RepoRef } from '../../../contract/index.ts';
 import { DiffFile, type Reach } from './diff-file.tsx';
@@ -181,6 +189,11 @@ export function PullFilesView({
           </Button>
         </span>
       </div>
+      {reach === undefined || files.some(file => file.path === reach.path) ? null : (
+        <p className="m-0 text-meta text-warn [overflow-wrap:anywhere]" data-diff-gone={reach.path} role="status">
+          <VisibleRuns text={reach.path} /> is not one of the files this pull request changes now.
+        </p>
+      )}
       {state.answer.truncated ? (
         <p className="m-0 text-meta text-warn" role="status">
           GitHub lists at most 3000 files, so some are not shown here.
