@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema, AskStateSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { AskRef, HeldLine, Task } from '../../contract/index.ts';
 import type { LeadStop } from '../lib/work/lead-stop.ts';
+import { wholeName } from '../lib/work/whole-words.ts';
 import { allRows, boardKeyOf, leadOf } from './asks.ts';
 
 const LINES = 'lead-line:';
@@ -10,6 +11,10 @@ export const isLineEntry = (entry: string): boolean => entry.startsWith(LINES);
 
 const requestIdOf = (verb: string, key: string): string =>
   `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
+
+/** How much of a task's name and of a ferret's the first line takes: more is left out, never cut. */
+const NAME_ROOM = 70;
+const FERRET_ROOM = 24;
 
 const NOT_KEPT = ', and write it what you decided, because your answer could not be kept for it';
 
@@ -33,8 +38,9 @@ export class LineAsks {
       return trunk + String(last.nth);
     const key = trunk + String((last?.nth ?? 0) + 1);
     if (this.asks.raiseAgenda === undefined) throw new Error('there is no agenda');
-    const name = `“${clipAtWord(task.title, 60)}”`;
-    const named = ferret === undefined ? undefined : clipAtWord(ferret, 36);
+    const quoted = wholeName(task.title, NAME_ROOM);
+    const name = quoted ?? 'its task';
+    const named = ferret === undefined || ferret.length > FERRET_ROOM ? undefined : ferret;
     const did = held.verb === 'approve' ? 'You approved the plan of' : 'You asked for changes to the plan of';
     await this.asks.raiseAgenda(
       {
@@ -46,7 +52,7 @@ export class LineAsks {
           ...(topic === null ? {} : { topic: AskIdSchema.parse(topic.id) }),
           premise: `${did} ${name}, but ${named ?? 'its ferret'} ${stop.code === 'gone' ? 'is gone' : 'does not run'}.`,
           context: `Why: ${stop.why}.`,
-          whereWeAre: `${name} waits: ${stop.why}.`,
+          whereWeAre: `${quoted ?? 'This task'} waits: ${stop.why}.`,
           rounds: [
             {
               action: { type: 'got-it' },
@@ -61,7 +67,7 @@ export class LineAsks {
         urgency: 1,
       },
       { requestId: requestIdOf('lead-line', key), raiseKey: key },
-      // Nobody opens the chat of a ferret that is gone.
+      // Nobody opens the chat of a ferret that is gone: it has no record, so Asks' own look (`whose-item.ts`) does not know it either and leaves the item.
       stop.code === 'gone' ? undefined : leadOf(task),
     );
     return key;

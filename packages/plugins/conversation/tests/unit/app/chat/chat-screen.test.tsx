@@ -169,6 +169,8 @@ const open = async (client: FakeClient, ferret: string | undefined) => {
 };
 
 const clock = pageClock();
+const LOCKED = ['alpha'];
+const OPEN: readonly string[] = [];
 
 describe('the chat screen', () => {
   test('opens an ended ferret from the log when it has no live window', async () => {
@@ -444,6 +446,36 @@ describe('a ferret the chat cannot read still gets its page (degrade, never blan
     expect(view.container.querySelector('[data-session-opening]')).toBeNull();
     expect(view.container.querySelector('[data-session-error]')?.textContent).toContain('Conversation issue: Session:');
     expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('failed');
+  });
+
+  test('on a locked machine it says so and has the unlock, instead of opening without an end', async () => {
+    const client = daemon(() => '');
+    client.on(VIEW, async () => await new Promise(() => undefined));
+    let unlocks = 0;
+    const sync = {
+      ...synced.get(client)?.sync,
+      unlock: async () => {
+        unlocks += 1;
+        return true;
+      },
+    } as unknown as DeviceSync;
+    const shown = (locked: readonly string[]) => (
+      <ConversationClientProvider client={client}>
+        <WithAppHooks locked={locked} provided={{}} sync={() => sync}>
+          <ChatScreen params={{ ferret: 'shared' }} />
+        </WithAppHooks>
+      </ConversationClientProvider>
+    );
+    const view = await mount(shown(LOCKED));
+    views.push(view);
+    const line = () => view.container.querySelector('[data-session-locked]');
+    expect(line()?.textContent).toContain('This machine is locked. Unlock it to open this ferret’s conversation.');
+    expect(view.container.textContent).not.toContain('Opening…');
+    await runAsync(async () => line()?.querySelector('button')?.click());
+    expect(unlocks).toBe(1);
+    await view.render(shown(OPEN));
+    expect(line()).toBeNull();
+    expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('opening');
   });
 
   test('a log that arrives before the first read of the ferret says it is opening, never that it could not be read', async () => {

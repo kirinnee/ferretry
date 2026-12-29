@@ -1,5 +1,5 @@
 import type { Instant } from '@ferretry/std';
-import { type AskRow, askLineTag } from '@ferretry/core-asks/contract/v2';
+import { askLineTag } from '@ferretry/core-asks/contract/v2';
 import { agendaStopBuzzTag, PUSH_SEEN_MAX_TAGS, type SeenFile } from '../../contract/index.ts';
 
 /** `seen.json` over a store: when the owner last saw each ask. */
@@ -27,7 +27,7 @@ export interface SeenFacts {
  */
 export function tagsToClear(
   ferret: string,
-  ask: Pick<AskRow, 'id' | 'raisedBy' | 'type'>,
+  ask: Parameters<typeof askLineTag>[0],
   facts: SeenFacts,
 ): readonly string[] {
   const tags: string[] = [];

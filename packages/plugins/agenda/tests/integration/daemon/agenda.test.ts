@@ -163,6 +163,13 @@ describe('POST /v1/push/seen', () => {
     // Its line names no ferret: it is the same one from before it had its ferret.
     expect(response.json<{ tags: string[] }>().tags).toEqual(['agenda-:A1']);
     expect(acc?.cleared).toHaveLength(1);
+    // One that only wants a Got it made no buzz, so there is no line to take down.
+    overrides.show = async id => {
+      const ask = await board.show(id);
+      return ask && { ...ask, type: 'agenda', gotIt: 'first' };
+    };
+    expect((await seen('f1')).json<{ tags: string[] }>().tags).toEqual([]);
+    expect(acc?.cleared).toHaveLength(1);
   });
 
   test('G167 refuses a body that names more than the ask, before anything is cleared', async () => {

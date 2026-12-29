@@ -25,6 +25,7 @@ const world = (over: Partial<YesStartsNeeds> = {}) => {
     ...over,
   };
   return {
+    needs,
     said,
     seen,
     written,
@@ -47,6 +48,14 @@ describe('the owner’s yes to a task nobody leads', () => {
     // Another decision (a new version) is another yes.
     expect(await w.says('spec-answer-2')).toBe(true);
     expect(w.seen.starts).toBe(2);
+  });
+
+  it('says to a ferret it starts only what its brief does not say; one that has the task already hears it all', async () => {
+    const w = world();
+    const says = async () => await yesStarts(w.needs)(TASK as never, 'go on, and the words', 'a', 'go on');
+    await says();
+    await says();
+    expect(w.said).toEqual(['new-1: go on', 'new-1: go on, and the words']);
   });
 
   it('starts nobody when the daemon stopped between the mark and the start: the mark is written first', async () => {

@@ -3,12 +3,15 @@ import { type AskFindQuery, parseFindQuery } from '../../../../contract/v2/index
 import {
   planAskExists,
   planDelta,
+  planItemFacts,
   planMessages,
   planRange,
   planTabChunk,
   planTabFrom,
   planVersions,
 } from '../../../../daemon/find/plans.ts';
+import { planTaskAsks } from '../../../../daemon/lib/chats/statements.ts';
+import { planAskRow } from '../../../../daemon/lib/store/queries.ts';
 import { planProgramsItems } from '../../../../daemon/lib/topics/whose-item.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -74,6 +77,9 @@ test('the delta, the search window, the child reads and the existence check use 
     planVersions(1, 0, 101),
     // Read every half minute, so it walks the open items alone, whatever the store holds.
     planProgramsItems,
+    planTaskAsks,
+    planAskRow(1),
+    planItemFacts(1),
   ];
   for (const shape of shapes) {
     const lines = await planOf(shape.sql, shape.params);

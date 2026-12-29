@@ -5,10 +5,21 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
-import { installManualClock, interact, mount, type Mounted, ShellContext, unseenFoot } from '@ferretry/app/testing';
+import {
+  installManualClock,
+  interact,
+  mount,
+  type Mounted,
+  ShellContext,
+  unseenFoot,
+  WithViewPlace,
+} from '@ferretry/app/testing';
+import { type RequestKind, useRequestKinds } from '@ferretry/app';
 import {
   MOST_CARDS,
+  NOT_HERE_WORDS,
   RightQuestionCard,
+  rightQuestionHost,
   rightQuestionKind,
 } from '../../../app/features/requests/right-question-kind.tsx';
 import { unfenced } from '../../../app/features/requests/allowed-text.tsx';
@@ -855,6 +866,66 @@ describe('the words are drawn as words', () => {
     expect(box.querySelector('[data-right-question-tab="The command"] pre')?.textContent).toBe(
       'gh pr close 12 --comment "**done**"',
     );
+  });
+});
+
+describe('a device whose access is limited', () => {
+  /** The cards of a machine where this device has the right to answer, or not. */
+  const listed = async (authority: object): Promise<readonly RequestCard[]> => {
+    let kinds: readonly RequestKind[] = [];
+    const Seen = () => {
+      kinds = useRequestKinds('made-up');
+      return null;
+    };
+    const Host = rightQuestionHost({});
+    const asked: string[] = [];
+    const place = {
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return authority;
+      },
+    };
+    mounted = await mount(
+      <WithViewPlace place={place as never}>
+        <Host client={scripted([MERGE, GH]).client as never} daemon="made-up" />
+        <Seen />
+      </WithViewPlace>,
+    );
+    // The right that counts is the one of the route a press goes to.
+    expect(new Set(asked)).toEqual(new Set(['POST /v1/ferrets/:ferretId/agenda']));
+    const cards = (await kinds[0]?.list()) ?? [];
+    await mounted.unmount();
+    return cards;
+  };
+
+  it('reads the whole question and gets no button at all, one line in their place, and the window never opens for it', async () => {
+    const cards = await listed({ kind: 'refused', refusal: 'not-granted' });
+    expect(cards.map(card => [card.ask, card.notHere])).toEqual([
+      ['A3', true],
+      ['A4', true],
+    ]);
+    const command = cards.find(card => card.ask === 'A4');
+    mounted = await mount(<>{command?.render({ onDone: never, onRefresh: never })}</>);
+    const said = mounted.container.textContent ?? '';
+    expect(said).toContain('In acme/web, as @made-up.');
+    expect(said).toContain(NOT_HERE_WORDS);
+    expect(mounted.container.querySelector('button')).toBeNull();
+    await mounted.unmount();
+    // A merge: no box of Pull requests with a Merge of its own either, and its words stand.
+    mounted = await mount(<>{cards.find(card => card.ask === 'A3')?.render({ onDone: never, onRefresh: never })}</>);
+    expect(mounted.container.textContent).toContain('Merge pull request 12 into main.');
+    expect(mounted.container.querySelector('button, [data-right-question-merge]')).toBeNull();
+  });
+
+  it('any other device has its buttons, one that is locked too: the unlock comes with the press', async () => {
+    for (const authority of [{ kind: 'open' }, { kind: 'locked' }]) {
+      const cards = await listed(authority);
+      expect(cards.map(card => card.notHere)).toEqual([undefined, undefined]);
+      mounted = await mount(<>{cards.find(card => card.ask === 'A4')?.render({ onDone: never, onRefresh: never })}</>);
+      expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(3);
+      expect(mounted.container.textContent).not.toContain(NOT_HERE_WORDS);
+      await mounted.unmount();
+    }
   });
 });
 

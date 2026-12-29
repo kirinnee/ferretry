@@ -40,7 +40,7 @@ import {
 } from '../../../contract/index.ts';
 import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
-import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
+import { GH_REFUSED_SIGN_IN, ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import {
   fillPlaceholders,
   type GhVerdict,
@@ -371,6 +371,14 @@ export class GhRunner {
           ...(consent === undefined ? {} : consentDetail(consent)),
           ...(yes === undefined ? {} : askDetail(yes.allowed)),
         });
+        if (result.exitCode !== 0 && GH_REFUSED_SIGN_IN.test(result.stderr)) {
+          // `gh` blames the sign-in and tells a person to run `gh auth login`, which is wrong inside Ferretry: the account is signed in again on its page.
+          return {
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: `GitHub no longer accepts the sign-in of @${account.login}. Sign it in again in Settings › GitHub accounts.\n`,
+          };
+        }
         return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
       } catch (error) {
         // The seam under this one is narrower than this policy and says so in a sentence: pass that sentence on, cut to

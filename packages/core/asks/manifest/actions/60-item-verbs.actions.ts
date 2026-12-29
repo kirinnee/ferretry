@@ -45,7 +45,7 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
 const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   {
     flag: '-f, --file <path>',
-    help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. overview: 1 to 3 lines of {label, text}; now: about 80 words, its last paragraph says what they do; tabs: or the word not-needed',
+    help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. overview: up to 3 boxes of {label, text}, or left out; now: about 80 words, its last paragraph says what they do; tabs: or the word not-needed',
   },
   { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
   { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },

@@ -313,6 +313,17 @@ describe('the owner approves', () => {
     expect(world.closed).toEqual([{ version: 1, reason: 'approved' }]);
     expect(world.told).toMatchObject([{ verb: 'approve', version: 1 }]);
   });
+  test('what they wrote with the yes stands on the task once, and its ferret hears it with the yes', async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD);
+    const said = { version: 1, note: 'Make sure it is embedded.' };
+    await world.service.approve(F1, said, OWNER, 'a1');
+    await world.service.approve(F1, said, OWNER, 'a1');
+    expect(world.task(F1).clarifications).toMatchObject([
+      { text: 'Make sure it is embedded.', source: 'written with the yes to design version 1', by: { kind: 'owner' } },
+    ]);
+    expect(world.told[0]).toMatchObject({ verb: 'approve', note: 'Make sure it is embedded.' });
+  });
   test('only the owner, whoever leads the task', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);

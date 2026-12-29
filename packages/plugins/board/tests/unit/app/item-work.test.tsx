@@ -585,65 +585,50 @@ describe('the spec tab', () => {
     expect(seen).toEqual([]);
   });
 
-  it('says over the host’s own buttons that the yes starts a ferret, and with what, and nothing where it starts nobody', async () => {
-    const onActions = (): void => undefined;
+  it('says at the foot of the text that the host’s yes starts a ferret, and with what, and nothing where it starts nobody', async () => {
     const w = world([withSpec(2, V2)]);
     w.start.current = { state: 'yes', starts: 'Garden Claude' };
-    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
     const line = root.querySelector('[data-yes-starts]');
     expect(line?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
-    expect(line?.nextElementSibling?.classList.contains('fy-work-doc__host')).toBe(true);
     await view?.unmount();
     // Its lead only stopped: the yes starts that one again.
     const wakes = world([withSpec(2, V2)]);
     wakes.start.current = { state: 'yes', wakes: 'Mara' };
-    const again = await show(wakes, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    const again = await show(wakes, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
     expect(again.querySelector('[data-yes-starts]')?.textContent).toBe('Your yes starts Mara again.');
     await view?.unmount();
     // Another live ferret has the task and gets the yes: nobody is started.
     const held = world([withSpec(2, V2)]);
     held.start.current = { state: 'held', ferret: 'f-nova' as never, name: 'Nova' };
-    const theirs = await show(held, { task: 'F1', kind: 'spec', approve: 'host', onActions });
-    expect(theirs.querySelector('.fy-work-doc__host')).not.toBeNull();
+    const theirs = await show(held, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
+    expect(theirs.querySelector('.fy-work-doc')).not.toBeNull();
     expect(theirs.querySelector('[data-yes-starts]')).toBeNull();
     await view?.unmount();
     // A lead hears the yes: it starts nobody, and the item says nothing of it.
-    const led = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host', onActions });
-    expect(led.querySelector('.fy-work-doc__host')).not.toBeNull();
+    const led = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host', answers: true });
+    expect(led.querySelector('.fy-work-doc')).not.toBeNull();
     expect(led.querySelector('[data-yes-starts]')).toBeNull();
   });
 
-  it('offers its host a place at the foot of the text while the version waits, and takes it back when a newer one comes', async () => {
-    const places: (HTMLElement | null)[] = [];
-    const onActions = (place: HTMLElement | null): void => void places.push(place);
+  it('keeps no foot over the text for a host: its buttons stand under the view, and a document that is only read says nothing of a yes', async () => {
     const w = world([withSpec(2, V2)]);
-    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onActions });
-    expect(places).toHaveLength(1);
-    expect(places[0]?.childNodes).toHaveLength(0);
-    expect(root.querySelector<HTMLElement>('.fy-work-doc')?.dataset.foot).toBe('always');
+    w.start.current = { state: 'yes', starts: 'Garden Claude' };
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
+    expect(root.querySelector<HTMLElement>('.fy-work-doc')?.dataset.foot).toBeUndefined();
+    expect(root.querySelector('[data-yes-starts]')).not.toBeNull();
+    // A newer version came: the yes to this one starts nobody any more.
     w.tasks.set('F1', withSpec(3, V3));
     w.state.current = specState({ version: 3 });
     await changed(w, 'F1');
-    // One line stays at the foot: the one that says a newer version came.
-    expect(places.slice(1)).toEqual([null]);
     expect(root.querySelector('[data-newer]')).not.toBeNull();
+    expect(root.querySelector('[data-yes-starts]')).toBeNull();
     await view?.unmount();
-    places.length = 0;
-    await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', onActions });
-    expect(places).toEqual([]);
-  });
-
-  it('tells who was given the place that it goes, also when that host takes its offer back in the same moment', async () => {
-    const places: (HTMLElement | null)[] = [];
-    const w = world([withSpec(2, V2)]);
-    const props = { task: 'F1', kind: 'spec', approve: 'host' };
-    await show(w, { ...props, onActions: (place: HTMLElement | null) => void places.push(place) });
-    await interact(async () => {
-      await view?.render(element(w, props));
-      await flush();
-    });
-    expect(places).toHaveLength(2);
-    expect(places.at(-1)).toBeNull();
+    const reads = world([withSpec(2, V2)]);
+    reads.start.current = { state: 'yes', starts: 'Garden Claude' };
+    const other = await show(reads, { task: 'F1', kind: 'spec', approve: 'host' });
+    expect(other.querySelector('.fy-work-doc')).not.toBeNull();
+    expect(other.querySelector('[data-yes-starts]')).toBeNull();
   });
 
   it('says a task with no spec has none, in one sentence', async () => {

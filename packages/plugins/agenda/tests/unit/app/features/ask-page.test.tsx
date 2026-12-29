@@ -83,7 +83,9 @@ const fromMenu = async (root: ParentNode, text: string): Promise<void> => {
 };
 
 const labels = (root: ParentNode): string[] =>
-  [...root.querySelectorAll('.fy-ask-page__answers button')].map(b => b.textContent ?? '');
+  [...root.querySelectorAll('.fy-ask-page__answers button, .fy-dock-answers button')].map(b => b.textContent ?? '');
+/** The name of a recommended answer at the bottom, with its mark. */
+const PICK = 'My pick, my pick';
 
 describe('which asks plugins may change the description of', () => {
   const TYPES = [
@@ -685,6 +687,18 @@ describe('Loops’ cards on the page', () => {
     expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
   });
 
+  it('can be put off on its page, and has no second Not needed beside the card’s own', async () => {
+    const { root } = await drawLoops(loopsAsk({ type: 'reply', raiseKey: `loops.watch:F12:${'a'.repeat(64)}` }));
+    await click(root, '[aria-label="More"]');
+    await spin();
+    expect(document.body.textContent).toContain('Copy link');
+    expect(document.body.textContent).not.toContain('Not needed');
+    await click(root, '[aria-label="More"]');
+    await click(root, '[data-ask-later]');
+    await spin();
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
+  });
+
   it('says what a watch is for BEFORE what is asked, whole; a stopped loop keeps its context to its card, and a closed item its place', async () => {
     const words = 'It is for the task “The oak stands”. What for, in the ferret’s words: “It fell twice.”';
     const watch = {
@@ -1054,13 +1068,13 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(none.querySelector('[data-item-below-fold="links"]')).toBeNull();
   });
 
-  it('says "Where we are" only when its words differ from what this is about', async () => {
+  it('says "Where we are" only when its words differ from the context', async () => {
     const same = {
       ...SPEC_ROUND,
       agenda: { ...SPEC_ROUND.agenda, whereWeAre: ' ' + SPEC_ROUND.agenda.premise.toUpperCase() + ' ' },
     };
     const root = await open(setup(same), 'A9');
-    expect(root.textContent).toContain('What this is about');
+    expect(root.textContent).toContain('Context');
     expect(root.textContent).not.toContain('Where we are');
     const other = await open(setup(), 'A9');
     expect(other.textContent).toContain('Where we are');
@@ -1080,9 +1094,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-after]')).toBeNull();
     expect(labels(root)).toEqual(['Decide']);
     const board = await open(setup(), 'A9');
-    expect(board.querySelector('[data-ask-part="after"] .fy-ask-part__label')?.textContent).toBe(
-      'What happens after your answer',
-    );
+    expect(board.querySelector('[data-now-part="after"] h2')?.textContent).toBe('After your answer');
     expect(board.querySelector('[data-agenda-after]')?.textContent?.length).toBeGreaterThan(0);
   });
 
@@ -1193,18 +1205,45 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       { id: 'no', label: 'Keep it' },
     ];
 
-    it('is one line above the buttons where a yes deletes: it says what happens after, so that stands nowhere else', async () => {
+    it('is marked in what follows the answer where a yes deletes, over the buttons, and stands nowhere else', async () => {
       const root = await open(
         setup(asking(DELETE, 'I delete the old branch for good. Keep it leaves it as it is.')),
         'A9',
       );
       const yes = root.querySelector('[data-ask-yes]') as HTMLElement;
-      expect(yes.textContent).toBe('On a yes: I delete the old branch for good. Keep it leaves it as it is.');
+      expect(yes.textContent).toBe('I delete the old branch for good. Keep it leaves it as it is.');
       expect(
-        yes.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
+        yes.compareDocumentPosition(root.querySelector('[data-answer]') as HTMLElement) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(root.textContent?.split('I delete the old branch for good.')).toHaveLength(2);
+    });
+
+    it('stands before the first button too where the answers stand in the item: four of them, and one that ALLOWS, whatever it says', async () => {
+      const four = [...DELETE, { id: 'half', label: 'Delete half' }, { id: 'ask', label: 'Ask me later' }];
+      const allows = {
+        ...asking(DELETE, 'The tidy-up goes on.'),
+        agenda: {
+          ...asking(DELETE, 'The tidy-up goes on.').agenda,
+          whereWeAre: '> tidy it up\nThe branch is three weeks old.',
+        },
+        request: { yes: ['yes'], match: { yes: 'yes', text: 'garden-plan' } },
+      };
+      for (const round of [asking(four, 'I delete the old branch for good.'), allows]) {
+        const root = await open(setup(round as never), 'A9');
+        const button = root.querySelector('[data-answer]') as HTMLElement;
+        expect(button.closest('[data-ask-answers]')).not.toBeNull();
+        expect(button.compareDocumentPosition(root.querySelector('[data-agenda-after]') as HTMLElement)).toBe(
+          Node.DOCUMENT_POSITION_PRECEDING,
+        );
+        if (round === allows) {
+          // And nothing it rests on waits behind "More": the person's words on the card stand open.
+          expect(root.querySelector('[data-item-card="Where we are"]')?.textContent).toContain('tidy it up');
+          expect(root.querySelector('[data-item-card-more]')).toBeNull();
+        }
+        await mounted?.unmount();
+        mounted = null;
+      }
     });
 
     it('is not added by a heavy word in an answer’s own small print: that stands on its button, and what happens after is no heavier', async () => {
@@ -1224,10 +1263,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       expect(root.textContent).toContain('It costs 40 dollars.');
     });
 
-    it('is not drawn for an item that deletes, costs and publishes nothing: with no page of its own its after-line stands over the answers', async () => {
+    it('is not drawn for an item that deletes, costs and publishes nothing: with no page of its own what follows stands over the answers', async () => {
       const root = await open(setup(), 'A9');
       expect(root.querySelector('[data-ask-yes]')).toBeNull();
-      const answered = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+      const answered = root.querySelector('[data-answer]') as HTMLElement;
       expect(answered.compareDocumentPosition(root.querySelector('[data-agenda-after]') as HTMLElement)).toBe(
         Node.DOCUMENT_POSITION_PRECEDING,
       );
@@ -1237,13 +1276,11 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
     const root = await open(setup(), 'A9');
 
-    expect(labels(root)).toEqual([
-      'ApproveMy pickThe spec is right: start the work.Because approve starts the work when you say yes.',
-      'ChangeIt needs changes.',
-      'Not now',
-    ]);
-    expect(root.querySelector('.fy-ask-page__answers button[data-recommended]')?.getAttribute('data-answer')).toBe(
-      'approve',
+    // At the bottom only the names; what each of them does is said in "Now".
+    expect(labels(root)).toEqual([`Approve${PICK}`, 'Change', 'Not now']);
+    expect(root.querySelector('button[data-recommended]')?.getAttribute('data-answer')).toBe('approve');
+    expect(root.querySelector('[data-now-part="answers"]')?.textContent?.replace(/\s+/gu, ' ')).toBe(
+      'What each answer doesApprove: The spec is right: start the work. My pickBecause approve starts the work when you say yes.Change: It needs changes. Not now ',
     );
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
       'Because approve starts the work when you say yes.',
@@ -1252,14 +1289,14 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(then.textContent).toContain('Not now parks it');
     // The item lies flat on its sheet: no card in it (only Sort quickly has one).
     expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
-    expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
+    expect(root.querySelector('[data-item-card="Where we are"]')?.textContent).toContain(
+      'nothing starts until you say yes',
+    );
     expect(root.querySelector('[data-item-below-fold="tasks"]')?.textContent).toBe('Tasks1');
-    // The background is there to look up, under the choices (the owner, 2026-12-26: one column, the need first).
-    const round = root.querySelector('[data-agenda-round]') as HTMLElement;
-    const context = round.querySelector('[data-agenda-context]') as HTMLElement;
+    const context = root.querySelector('[data-now-part="update"]') as HTMLElement;
     expect(context.textContent).toContain('Intent: a clearer badge.');
     expect(
-      context.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
+      context.compareDocumentPosition(root.querySelector('[data-answer]') as HTMLElement) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     // The generic Done row does not stand in for the round.
@@ -1500,10 +1537,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     table.world.daemon.answer = { status: 409, code: 'closed', message: 'That round was already answered.' };
     const root = await open(table, 'A9');
 
-    expect(labels(root)).toEqual([
-      'Keep going on its own',
-      'Ask me every timeMy pickBecause asking costs a tap; running on cannot be called back.',
-    ]);
+    expect(labels(root)).toEqual(['Keep going on its own', `Ask me every time${PICK}`]);
+    expect(root.querySelector('[data-now-part="answers"]')?.textContent).toContain(
+      'because asking costs a tap; running on cannot be called back',
+    );
     expect(root.querySelector('[data-item-below-fold="tasks"]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
@@ -1736,5 +1773,19 @@ describe('an ask closed with the owner’s yes while its page is open', () => {
     });
     await spin();
     expect(again).toBe(0);
+  });
+
+  it('stays on a value that was given: that is no yes to a document, and its own card says what came of it', async () => {
+    const world = askWorld();
+    const entry = { type: 'input', raiser: 'vault', raiseKey: `vault.input:${'a'.repeat(32)}` };
+    world.daemon.asks.A1 = full(1, { ...entry, state: 'open' } as never);
+    let left = 0;
+    await open(tableOf(world), 'A1', () => {
+      left += 1;
+    });
+    world.daemon.asks.A1 = full(1, { ...entry, state: 'dismissed', closeReason: 'approved' } as never);
+    await interact(() => world.changed());
+    await spin();
+    expect(left).toBe(0);
   });
 });

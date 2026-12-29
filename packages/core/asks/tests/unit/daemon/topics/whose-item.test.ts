@@ -162,6 +162,28 @@ test('a look at a hundred items that stand right writes nothing; one with no fer
   expect(writes).toBe(1);
 });
 
+test('one ask read by itself says what a list says of it: that it only wants a Got it', async () => {
+  const id = await topics.raiseAgenda(
+    'board',
+    {
+      agenda: {
+        title: 'Built: Pond Watch',
+        premise: 'The pond is looked at each morning.',
+        context: '',
+        whereWeAre: 'It is built.',
+        rounds: [{ action: { type: 'got-it' }, after: 'Nothing changes.' }],
+        links: { tasks: ['F1'], artifacts: [] },
+      },
+      urgency: 1,
+    },
+    { requestId: crypto.randomUUID(), raiseKey: 'board.built:F1:v1' },
+    WREN,
+  );
+  const [listed] = (await rig.service().find('agenda', { in: `ferret:${WREN}` })).rows;
+  expect([listed?.gotIt, (await rig.service().show(id))?.gotIt]).toEqual(['first', 'first']);
+  expect((await rig.service().show(await ask(WREN)))?.gotIt).toBeUndefined();
+});
+
 test('it goes on with its task when that changes hands', async () => {
   const id = await ask(WREN);
   expect((await step({ leads: { F1: 'f-finch' } })).moved).toBe(1);
@@ -185,7 +207,7 @@ test('what has no ferret stays as it is: no task, two tasks, a lead nobody knows
   const late = {
     rows: async (plan: never) => {
       const rows = await store.rows(plan);
-      await answer(id, 'host');
+      if (rows.length > 0) await answer(id, 'host');
       return rows;
     },
     commit: async (mutation: never) => await store.commit(mutation),

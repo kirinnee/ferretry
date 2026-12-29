@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { getForegroundPinScope, quoteBoxInFront } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { ensureDom, mount, type Mounted, runAsync } from '@ferretry/app/testing';
+import { ensureDom, mount, type Mounted, runAsync, WithSlotPanels } from '@ferretry/app/testing';
 import {
   AgendaConversationPanel,
   isAgendaConversationProps,
 } from '../../../../app/slots/agenda-conversation-panel.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
+import { CONVERSATION_RESTING_SLOT } from '../../../../contract/index.ts';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
 
@@ -72,6 +73,25 @@ describe('the open ask’s conversation (slot agenda.conversation)', () => {
     const { mounted } = await open({ ferret: 'f1', ask: 'A3', answersGoTo: 'ferret' }, { state: 'stopped' });
     expect(mounted.container.querySelector('[data-ask-ferret-ended]')?.textContent).toContain('starts it again');
     expect(mounted.container.querySelector('textarea:disabled')).toBeNull();
+    await mounted.unmount();
+  });
+
+  test('the tasks of the item, and that it is a yes, reach what is said over the box of a stopped ferret', async () => {
+    const lent: Record<string, unknown>[] = [];
+    const says = (props: Record<string, unknown>) => {
+      lent.push(props);
+      return <p data-test-resting="">{String(props['tasks'])}</p>;
+    };
+    const mounted = await mount(
+      <WithSlotPanels slots={{ [CONVERSATION_RESTING_SLOT]: [{ plugin: 'board', id: 'who-has-it', view: says }] }}>
+        <ConversationClientProvider client={daemon({ state: 'stopped' })}>
+          <AgendaConversationPanel {...({ ferret: 'f1', ask: 'A3', tasks: ['F3', 'F4'], yes: true } as PanelProps)} />
+        </ConversationClientProvider>
+      </WithSlotPanels>,
+    );
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+    expect(mounted.container.querySelector('[data-test-resting]')?.textContent).toBe('F3,F4');
+    expect(lent.at(-1)).toMatchObject({ subject: 'f1', tasks: ['F3', 'F4'], yes: true });
     await mounted.unmount();
   });
 

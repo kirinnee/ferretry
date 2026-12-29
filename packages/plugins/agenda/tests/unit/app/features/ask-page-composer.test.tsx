@@ -193,8 +193,10 @@ describe('one to three answers stand on the message box', () => {
       'Home serverMy pick, my pick',
     ]);
     expect(inItem(root)).toBe(0);
-    const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
-    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickBecause it is free.']);
+    const said = [...root.querySelectorAll('[data-now-part="answers"] [data-ask-said] > li')].map(each =>
+      each.textContent?.replace(/\s+/gu, ' ').trim(),
+    );
+    expect(said).toEqual(['Cloud: Costs 3 dollars.', 'Home server My pickBecause it is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
@@ -517,7 +519,6 @@ describe('the composer under an open ask', () => {
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     // The need's card stands first, its answers under the last top card (here the message box takes them: only the words of the choices stand).
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
-      'choices',
       'about',
       'background',
       'where',
@@ -917,6 +918,80 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
+  it('a yes the board takes words with carries them, and says so before the press; an answer it does not name leaves them', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          wordsWith: ['approve', 'change'],
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    expect(root.querySelector('[data-ask-words-go]')).toBeNull();
+    await type('make sure it is embedded');
+    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words go with your answer.');
+    // "Not now" is not among them: nothing is sent and the page asks, as for any part of the program.
+    await click(root, '[data-answer="not-now"]');
+    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
+    expect(posts()).toEqual([]);
+    await click(root, '[data-answer="approve"]');
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'approve', text: 'make sure it is embedded' } },
+    ]);
+  });
+
+  it('words that shall stay are left in the box by a yes that could take them', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          wordsWith: ['approve'],
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    await type('half a line for the chat');
+    await click(root, { text: 'Leave them here' });
+    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words stay in the message box.');
+    await click(root, '[data-answer="approve"]');
+    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } }]);
+  });
+
   it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
     const action = {
       type: 'choice',
@@ -1175,13 +1250,9 @@ describe('the words left in the message box, named before the press (read 2, blo
     expect(later.box.props.answersGoTo).toBeUndefined();
   });
 
-  it('names the one task the item is about to the box, and none where it links several or none', async () => {
+  it('names the tasks the item is about to the box, one or several, and none where it links none', async () => {
     const item = { type: 'agenda', about: { kind: 'machine' } } as never;
-    for (const [tasks, task] of [
-      [['F3'], 'F3'],
-      [['F3', 'F4'], undefined],
-      [[], undefined],
-    ] as const) {
+    for (const tasks of [['F3'], ['F3', 'F4'], []]) {
       const { box } = await open(item, undefined, {
         before: table => {
           todo(table);
@@ -1189,7 +1260,7 @@ describe('the words left in the message box, named before the press (read 2, blo
           table.world.daemon.agendas.A1 = { ...round, agenda: { ...round.agenda, links: { tasks } } };
         },
       });
-      expect(box.props.task).toBe(task);
+      expect(box.props.tasks).toEqual(tasks);
       release?.();
       await mounted?.unmount();
       mounted = null;
