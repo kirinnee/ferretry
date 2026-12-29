@@ -28,6 +28,11 @@ export const EOF_GRACE_MS = 1_000;
 export const MAX_COUNT = 2 ** 40;
 /** The most of one tool's input or output kept in the transcript, in characters. */
 export const MAX_TOOL_PAYLOAD = 16 * 1024;
+/**
+ * The longest title of a tool call that is kept. A longer one (OpenCode and Copilot name a run by its whole command) is left out of the chat's row,
+ * which then goes by the tool's kind; it is never cut.
+ */
+export const MAX_TOOL_TITLE = 2_000;
 /** The largest MCP App HTML an agent may store and the daemon serve (the MCP Apps host's own bound; the harness plugin re-exports it). */
 export const MAX_APP_RESOURCE_BYTES = 2 * 1024 * 1024;
 
@@ -75,7 +80,7 @@ export const SessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
   z.looseObject({
     sessionUpdate: z.literal('tool_call'),
     toolCallId: z.string().min(1).max(200),
-    title: z.string().max(2000).optional(),
+    title: z.string().max(MAX_TOOL_TITLE).optional().catch(undefined),
     kind: ToolKind.optional().catch(undefined),
     status: ToolStatus.optional().catch(undefined),
     rawInput: z.unknown().optional(),
@@ -83,7 +88,7 @@ export const SessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
   z.looseObject({
     sessionUpdate: z.literal('tool_call_update'),
     toolCallId: z.string().min(1).max(200),
-    title: z.string().max(2000).optional(),
+    title: z.string().max(MAX_TOOL_TITLE).optional().catch(undefined),
     status: ToolStatus.optional().catch(undefined),
     rawOutput: z.unknown().optional(),
   }),
@@ -104,7 +109,8 @@ export const PermissionParamsSchema = z.looseObject({
   sessionId: z.string().min(1),
   toolCall: z.looseObject({
     toolCallId: z.string().min(1).max(200),
-    title: z.string().max(2000).optional(),
+    // Of any length: a question thrown away for its title would refuse the tool with nobody told. The card judges it (too long = only denied).
+    title: z.string().optional(),
     kind: ToolKind.optional().catch(undefined),
     rawInput: z.unknown().optional(),
   }),

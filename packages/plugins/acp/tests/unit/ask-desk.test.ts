@@ -213,6 +213,19 @@ describe('the work rule is asked before anybody else', () => {
     }
   });
 
+  test('a title of any length is a question like any other: allowed where the launch allows, a card where it asks; the record names the kind', async () => {
+    const command = `echo ${'a'.repeat(5_000)}`;
+    const long = { toolCall: { toolCallId: 't1', title: command, kind: 'execute', rawInput: { command } } };
+    const free = rig();
+    free.state.permissions = 'allow-once';
+    await ask(free, 1, 't1', long as never);
+    expect(free.log[0]).toBe(`respond 1 ${selected}`);
+    expect(free.steps[0]).toMatchObject({ event: { t: 'chose', tool: 'execute', auto: true } });
+    const asks = rig();
+    await ask(asks, 1, 't1', long as never);
+    expect(asks.desk.head?.requestId).toBe('card-1');
+  });
+
   test('the mode counts as it is AFTER the rule was read: an owner who asked to be asked meanwhile is asked', async () => {
     const r = rig();
     r.state.permissions = 'allow-once';

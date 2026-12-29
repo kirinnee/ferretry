@@ -2,7 +2,7 @@ import type { RunnerRequestAnswer, RunnerRequestOutcome } from '@ferretry/core-f
 import type { Log } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 import { EXTENSION_ASK_PREFIX } from './extension.ts';
-import { PermissionParamsSchema, type PermissionParams } from '../../contract/index.ts';
+import { MAX_TOOL_TITLE, PermissionParamsSchema, type PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
 import { type AskLine, askLine, fitsRun } from './ask-line.ts';
 import { ruleMeta } from './meta.ts';
@@ -201,7 +201,8 @@ export class AskDesk {
     const arrived = this.#clock;
     // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
     const forExtension = params.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
-    const toolTitle = params.toolCall.title ?? params.toolCall.kind ?? 'tool call';
+    const { title, kind } = params.toolCall;
+    const toolTitle = (title !== undefined && title.length <= MAX_TOOL_TITLE ? title : kind) ?? 'tool call';
     const looked = forExtension ? undefined : this.ports.rule(params);
     if (looked !== undefined) {
       const refusal = await looked;
