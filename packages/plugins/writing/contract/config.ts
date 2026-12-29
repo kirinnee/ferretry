@@ -1,5 +1,5 @@
 import { defineConfig, neverLoosens } from '@ferretry/kernel/contract';
-import { WritingFileSchema } from './prompt.ts';
+import { WritingFileSchema, writingPromptFromFile } from './prompt.ts';
 
 /**
  * `writing.yaml`: the one prompt the owner owns, in a `prompt:` block. Words cannot widen authority or spend, so an
@@ -11,4 +11,6 @@ export const WRITING_CONFIG = defineConfig({
   schema: WritingFileSchema,
   axis: 'configure',
   loosens: neverLoosens,
+  names: { prompt: 'What every ferret is told about writing' },
+  inForce: written => ({ prompt: writingPromptFromFile(written) }),
 });

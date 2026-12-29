@@ -126,6 +126,15 @@ const BOARD_CONFIG = defineConfig({
   axis: 'configure',
   // Nothing in the file widens authority except the Work limits: a higher cap or a lifted spend limit is held for the owner.
   loosens: (before, after) => workLoosenings(before?.work, after.work),
+  names: {
+    'github.watch': 'Tasks follow their pull requests on GitHub',
+    'work.capacity.machine.maxRunning': 'Most ferrets the board runs at the same time',
+    'work.capacity.machine.usdPerDay': 'Most the board may spend in a day, in dollars (not set: no limit)',
+    'work.capacity.defaultProject.maxRunning': 'Most ferrets at the same time in one project',
+    'work.capacity.projects.*.maxRunning': 'Most ferrets at the same time in one project',
+    'work.capacity.projects.*.usdPerDay': 'Most one project may spend in a day, in dollars (not set: no limit)',
+    'work.minCostUsd': 'What a task is expected to cost at least, in dollars',
+  },
 }) as ConfigDef;
 
 /** A route about one task, and the same route under its former path: one descriptor, so the guard, grant and audit are one. */
