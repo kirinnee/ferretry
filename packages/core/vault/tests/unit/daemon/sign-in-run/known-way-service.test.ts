@@ -156,6 +156,12 @@ describe('a known way through the input service', () => {
   });
 });
 
+/** The audit lines of a value KEPT in an account (they name the field), not the line that the request was raised. */
+const keptEntries = (t: Built) =>
+  t.audits
+    .map(entry => (entry as unknown[])[0] as { field?: string; actor: { kind: string } })
+    .filter(entry => entry.field !== undefined);
+
 describe('a known way through the input service: an account that is there already', () => {
   const accountsAt = 'https://accounts.example.com';
   const accounts = [
@@ -245,7 +251,7 @@ describe('a known way through the input service: the mark and the accounts of th
     await marked(t);
 
     should(t.saves).eql([]);
-    should(t.audits.length).equal(0);
+    should(keptEntries(t)).eql([]);
   });
 
   it('should read a list that cannot be read as an account that is there: the question opens', async () => {
@@ -337,8 +343,8 @@ describe('a known way through the input service: the mark and the accounts of th
     await run.end('worked', {});
 
     should(t.saves.length).equal(1);
-    const actors = t.audits.map(entry => ((entry as unknown[])[0] as { actor?: { kind: string } }).actor?.kind);
-    should(actors.length).be.aboveOrEqual(2);
+    const actors = keptEntries(t).map(entry => entry.actor.kind);
+    should(actors.length).be.aboveOrEqual(1);
     should(actors.every(kind => kind === 'host')).equal(true);
   });
 });

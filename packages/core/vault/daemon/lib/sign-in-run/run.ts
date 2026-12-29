@@ -630,13 +630,20 @@ export class VaultSignInRun implements SignInRun {
     const saved = this.#deps.saved;
     if (saved === undefined || this.#savedGone) return 'ok';
     if (!this.#covered.some(step => step.origin === at.origin && step.kind === at.kind)) return 'ok';
+    // The values THIS read put in the holder: only these go when it is cut short, never what a newer step took for itself.
+    const took: HeldRole[] = [];
+    const letGo = (): void => {
+      for (const each of took) {
+        this.#deps.holder.refused(each);
+        this.#savedRoles.delete(each);
+      }
+    };
     for (const role of roles) {
       if (this.#deps.holder.has(role)) continue;
       const got = await saved.fill(role, at.origin).catch((): 'gone' => 'gone');
       // Gone from here while the account was read: what was already taken from it goes too, before leaving.
       if (this.#ended || epoch !== this.#epoch) {
-        this.#deps.holder.letGoUnused();
-        for (const each of roles) this.#savedRoles.delete(each);
+        letGo();
         return this.#ended ? 'over' : 'moved';
       }
       if (got === 'none') continue;
@@ -644,12 +651,12 @@ export class VaultSignInRun implements SignInRun {
         // The account is gone or may not be used here any more: it is not offered again, and this step is asked as typed boxes.
         this.#savedGone = true;
         this.#covered = [];
-        this.#deps.holder.letGoUnused();
-        for (const each of roles) this.#savedRoles.delete(each);
+        letGo();
         const row = this.#rows[this.#rows.length - 1];
         if (row !== undefined) row.problem = 'saved_unusable';
         return 'ok';
       }
+      took.push(role);
       this.#savedRoles.add(role);
     }
     return 'ok';
