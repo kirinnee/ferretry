@@ -27,10 +27,12 @@ import { Button, ReadToEnd } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
+import { DaemonResponseError } from '../../lib/agenda-call.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { type AnswerBody, askAnswers, ferretOf } from '../../lib/ask-answer.ts';
 import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/ask-find.ts';
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
+import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { daemonId } from '../../lib/machine.ts';
 import { yesWords } from '../../lib/yes-end.ts';
 import { yesSays } from '../../lib/yes-says.ts';
@@ -39,8 +41,11 @@ import { mergeWordsBeside, useMergeQuestion } from '../agenda/merge-question.tsx
 /** After a code and the grants, before the held settings: a ferret is held up by it. */
 const RIGHT_RANK = 0.6;
 
-/** The most questions one machine's window reads at once; the rest are still on their own pages. */
-const MOST_CARDS = 20;
+/** The most questions one machine's window lists; a longer list is cut here, and the rest are still on their own pages. */
+export const MOST_CARDS = 100;
+
+/** How many questions are read whole at the same time: a long list is read a few at a time, never all at once. */
+const READ_AT_ONCE = 4;
 
 /** The label that gives nothing: drawn calm, never as the first choice. */
 const NO_LABELS: readonly string[] = ['No', 'no', 'Reject'];
@@ -267,6 +272,51 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
   );
 }
 
+/** Said on the small card of a question that could not be read whole (a failed read, a shape this app does not know). */
+export const COULD_NOT_READ_WORDS = "Couldn't read this request. Try again.";
+
+/**
+ * The small card of a question whose whole read failed: it stands from its LIST ROW (its title and number), says it could not be read and
+ * offers nothing that allows. Outside the window it is no card at all (it carries no `anywhere`): the way to its page stands there.
+ */
+export function UnreadRightQuestion({
+  ask,
+  daemon,
+  ferret,
+  onRefresh,
+}: {
+  readonly ask: string;
+  readonly daemon: string;
+  /** The ferret that asked: with it the question's own page can be named. */
+  readonly ferret?: string | undefined;
+  readonly onRefresh: () => void;
+}) {
+  const links = useAgendaLinks();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2" data-right-question-unreadable={ask}>
+      <p className="m-0 min-w-0 break-words text-ui text-err" role="alert">
+        {COULD_NOT_READ_WORDS}
+      </p>
+      <Button data-right-question-retry="" onClick={onRefresh} type="button" variant="secondary">
+        Try again
+      </Button>
+      {/* A question that never reads can else be neither read nor refused here: its own page can. */}
+      {ferret === undefined ? null : (
+        <a className="kt-btn" data-right-question-page="" href={links.ask(daemonId(daemon), ferret, ask)}>
+          Open its page
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** Runs the jobs a few at a time and gives their results in order. */
+async function inGroups<T, R>(items: readonly T[], size: number, job: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let at = 0; at < items.length; at += size) out.push(...(await Promise.all(items.slice(at, at + size).map(job))));
+  return out;
+}
+
 /** The kind over one machine's client: the open Requests of the named raisers, each read whole. */
 export function rightQuestionKind(
   daemon: string,
@@ -274,50 +324,77 @@ export function rightQuestionKind(
   fleet: AgendaFleet,
 ): RequestKind {
   const give: GiveAnswer = (ask, body) => fleet.answers.give(daemonId(daemon), ask, body);
+  /** The tabs read by question and version: a question that did not change is not read twice. Only the ones listed last stay. */
+  let tabsKept = new Map<string, readonly AskTabText[]>();
   return {
+    // Only the LIST failing throws (the host then keeps what it showed). One question that cannot be read stands as a small card from its row.
     list: async () => {
-      const { page } = await readAskPage(client, ME_REQUESTS_QUERY);
+      // Asks for as many rows as it lists: the default page of 25 would make MOST_CARDS only a word.
+      const { page } = await readAskPage(client, { ...ME_REQUESTS_QUERY, limit: MOST_CARDS });
       const rows = page.rows.filter(row => row.waiting === 'owner' && isRightQuestionRow(row)).slice(0, MOST_CARDS);
-      const read = await Promise.allSettled(
-        rows.map(async row => ({
-          ask: await readAsk(client, row.id),
-          ...(await readAskTabs(client, row.id).then(
-            (tabs): { readonly tabs: readonly AskTabText[]; readonly tabsRead: boolean } => ({ tabs, tabsRead: true }),
-            (): { readonly tabs: readonly AskTabText[]; readonly tabsRead: boolean } => ({ tabs: [], tabsRead: false }),
-          )),
-        })),
-      );
-      return read.flatMap((each): RequestCard[] => {
-        if (each.status !== 'fulfilled' || each.value.ask.state !== 'open') return [];
-        const { ask, tabs, tabsRead } = each.value;
-        return [
-          {
-            key: ask.id,
-            ask: ask.id,
-            pending: true,
-            // Words and buttons alone: no field, no value and no code, so it may stand whole in a chat and on an item too.
-            anywhere: true,
-            ...(ferretOf(ask) === undefined ? {} : { from: ferretOf(ask) as string }),
-            rank: RIGHT_RANK,
-            raisedAt: ask.at,
-            // The version of the words this card shows: a rewritten question is a new card, and its half second of dead buttons starts again.
-            version: `${String(ask.version)}${tabsRead ? '' : '-unread'}`,
-            title: plainTitle(ask.title),
-            render: hooks => (
-              <RightQuestionCard
-                ask={ask}
-                daemon={daemon}
-                surface={hooks.surface}
-                give={give}
-                onDone={hooks.onDone}
-                onRefresh={hooks.onRefresh}
-                tabs={tabs}
-                tabsRead={tabsRead}
-              />
-            ),
-          },
-        ];
+      const keptNow = new Map<string, readonly AskTabText[]>();
+      const cards = await inGroups(rows, READ_AT_ONCE, async (row): Promise<RequestCard | null> => {
+        const unread = (): RequestCard => ({
+          key: row.id,
+          ask: row.id,
+          pending: true,
+          ...(row.from === undefined ? {} : { from: row.from }),
+          rank: RIGHT_RANK,
+          raisedAt: row.at,
+          version: 'unread',
+          title: plainTitle(row.title),
+          render: hooks => (
+            <UnreadRightQuestion ask={row.id} daemon={daemon} ferret={row.from} onRefresh={hooks.onRefresh} />
+          ),
+        });
+        let ask: AskFull;
+        try {
+          ask = await readAsk(client, row.id);
+        } catch (failure) {
+          // Only "there is no such question" leaves it out; a failed read or a shape this app does not know is still a request that waits.
+          return failure instanceof DaemonResponseError && failure.status === 404 ? null : unread();
+        }
+        if (ask.state !== 'open') return null;
+        const held = tabsKept.get(`${ask.id}@${String(ask.version)}`);
+        let tabs: readonly AskTabText[] = held ?? [];
+        let tabsRead = held !== undefined;
+        if (held === undefined) {
+          try {
+            tabs = await readAskTabs(client, row.id);
+            tabsRead = true;
+          } catch {
+            tabsRead = false;
+          }
+        }
+        if (tabsRead) keptNow.set(`${ask.id}@${String(ask.version)}`, tabs);
+        return {
+          key: ask.id,
+          ask: ask.id,
+          pending: true,
+          // Words and buttons alone: no field, no value and no code, so it may stand whole in a chat and on an item too.
+          anywhere: true,
+          ...(ferretOf(ask) === undefined ? {} : { from: ferretOf(ask) as string }),
+          rank: RIGHT_RANK,
+          raisedAt: ask.at,
+          // The version of the words this card shows: a rewritten question is a new card, and its half second of dead buttons starts again.
+          version: `${String(ask.version)}${tabsRead ? '' : '-unread'}`,
+          title: plainTitle(ask.title),
+          render: hooks => (
+            <RightQuestionCard
+              ask={ask}
+              daemon={daemon}
+              surface={hooks.surface}
+              give={give}
+              onDone={hooks.onDone}
+              onRefresh={hooks.onRefresh}
+              tabs={tabs}
+              tabsRead={tabsRead}
+            />
+          ),
+        };
       });
+      tabsKept = keptNow;
+      return cards.filter((card): card is RequestCard => card !== null);
     },
     subscribe: changed => client.subscribe?.(AsksChangedV2, changed) ?? (() => undefined),
   };
