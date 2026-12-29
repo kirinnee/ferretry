@@ -32,9 +32,11 @@ import { Button } from '../ui/primitives.tsx';
 import { usePageCovered } from './overlay-layers.tsx';
 import { useLockedDaemons } from './passkey-mount.tsx';
 import {
+  holdAnsweredRequest,
   openRequest,
   type RequestCard,
   type RequestSurface,
+  requestVersion,
   useRequestFeed,
   useRequestOnScreen,
 } from './request-kinds.ts';
@@ -50,9 +52,6 @@ export function useLiveAfter(key: string | undefined, afterMs: number): boolean 
   }, [key, afterMs]);
   return key !== undefined && liveKey === key;
 }
-
-/** What a card is about, as one word: another request, or another version of it, is another thing to press. */
-const requestVersion = (card: RequestCard): string => `${card.key}@${card.version ?? ''}`;
 
 // ─── the row of answers ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -329,6 +328,9 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
  */
 export const REQUEST_WAITS = { gone: 5_000, done: 5_000, read: 5_000 };
 
+/** How long the window leaves an answered request alone: until its card is back, and the moment that card needs to be seen standing in sight again. */
+const answeredFor = (): number => REQUEST_WAITS.done + 500;
+
 /** True once `waits` has been true for `ms` without a break. */
 function useTooLong(waits: boolean, ms: number): boolean {
   const [late, setLate] = useState(false);
@@ -416,15 +418,19 @@ export function RequestHere({
   const cardInFront = useInFront(box, stands);
   const footInFront = useInFront(foot, stands);
   const front = cardInFront || footInFront;
-  // Answered, or over by the machine's record, and the list was read before that: this place keeps the request until the list lets it go. Let go at the
-  // press, it is a request that waits and stands on no page, and the window opens over the page with the very card just answered.
-  const ending = listed !== undefined && (done || over !== undefined);
   useRequestOnScreen(
     daemon,
-    (stands && front) || ending ? ask : undefined,
+    stands && front ? ask : undefined,
     () => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
     card?.title,
   );
+  // Over by the machine's record while the list, read before that, still holds it: no window for it either.
+  const overListed = over === undefined ? undefined : listed;
+  const overVersion = overListed === undefined ? undefined : requestVersion(overListed);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each version, not for each read of the list.
+  useLayoutEffect(() => {
+    if (overListed !== undefined) holdAnsweredRequest(daemon, overListed, answeredFor());
+  }, [daemon, overVersion]);
   const told = useRef(onStands);
   told.current = onStands;
   useEffect(() => {
@@ -487,6 +493,8 @@ export function RequestHere({
         {...(left ? { live: false } : {})}
         onPress={onPressed}
         onDone={only => {
+          // Before the card lets go of its place, and before a page that goes on at an answer takes it away.
+          holdAnsweredRequest(daemon, card, answeredFor());
           setDoneFor(requestVersion(card));
           onAnswered?.(only);
           refresh();

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import {
   forgetStoodPress,
+  openRequest,
   PageCoveredProvider,
   publishRequestFeed,
   REQUEST_WAITS,
@@ -725,15 +726,55 @@ describe('no window over a card in front of the person', () => {
       await interact(() => sees(1));
       await wait(80);
       await page.press('[data-no]');
-      await wait(60);
-      expect(held()).toBe(true);
-      await wait(60);
+      await wait(120);
+      // The card is back before the hold ends, so there is no moment between the two for the window.
       expect(page.find('[data-kind]')).not.toBeNull();
+      expect(held()).toBe(true);
+      await wait(500);
       expect(held()).toBe(false);
       await interact(() => sees(1));
       expect(held()).toBe(true);
     } finally {
       REQUEST_WAITS.done = real;
+    }
+  });
+
+  it('a page that goes on at the answer takes the card away: still no window for it, until the list drops it, changes it, or somebody opens it', async () => {
+    const GoesOn = () => {
+      const [on, setOn] = useState(false);
+      return on ? (
+        <p>the next item</p>
+      ) : (
+        <RequestHere ask="A12" daemon={DAEMON} onAnswered={() => setOn(true)} surface="item" />
+      );
+    };
+    const ends: (() => void)[] = [
+      () => list([]),
+      () => list([cardOf({ version: '2' })]),
+      () => openRequest({ daemon: DAEMON, ask: 'A12' }),
+    ];
+    for (const end of ends) {
+      forgetStoodPress();
+      list([cardOf()]);
+      const page = await here({}, () => (
+        <>
+          <Window />
+          <GoesOn />
+        </>
+      ));
+      await interact(() => sees(1));
+      await wait(80);
+      const before = seen.length;
+      await page.press('[data-no]');
+      expect(page.root.textContent).toBe('the next item');
+      expect(seen.slice(before).every(asks => asks.has('A12'))).toBe(true);
+      // Read again with the same card: the machine has not caught up yet.
+      await interact(() => list([cardOf()]));
+      expect(held()).toBe(true);
+      await interact(end);
+      expect(held()).toBe(false);
+      await mounted?.unmount();
+      mounted = undefined;
     }
   });
 
