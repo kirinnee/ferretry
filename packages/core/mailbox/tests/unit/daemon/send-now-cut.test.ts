@@ -16,12 +16,19 @@ const PEER = parseSessionId('peer-1');
 const PARENT: Record<string, string | undefined> = { 'worker-1': 'lead-1', 'lead-1': 'top-1' };
 
 /** The REAL send half over a worker whose pane shows a running turn; records every stop key and every typed text. */
-function world(options: { readonly activeWork?: boolean; readonly draft?: string } = {}) {
+function world(
+  options: { readonly activeWork?: boolean; readonly draft?: string; readonly busyRefusal?: boolean } = {},
+) {
   /** One queue per ferret, as the real store keeps it: the deliverer walks every ferret and must find only its own. */
   const logs = new Map<string, QueueEvent[]>();
   const logOf = (id: string): QueueEvent[] => logs.get(id) ?? logs.set(id, []).get(id)!;
   const typed: string[] = [];
   const stops: string[] = [];
+  /** Every message that went to the pane's own queue (the chord, unless `plain`), with the options it was queued under. */
+  const queued: {
+    readonly text: string;
+    readonly options: { readonly sendId?: string; readonly plain?: true } | undefined;
+  }[] = [];
   let seconds = 0;
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const store: SessionQueueStore = {
@@ -63,10 +70,15 @@ function world(options: { readonly activeWork?: boolean; readonly draft?: string
         return { ok: true, value: undefined };
       },
       deliver: async ({ text }: { text: string }) => {
+        // A pane that is busy refuses to be typed into: the message then goes to the pane's own queue.
+        if (options.busyRefusal === true) return { ok: false, error: { refused: 'not_ready', why: 'busy' } };
         typed.push(text);
         return { ok: true, value: { typed: true } };
       },
-      queue: async () => ({ ok: true, value: undefined }),
+      queue: async (text: string, queueOptions?: { sendId?: string; plain?: true }) => {
+        queued.push({ text, options: queueOptions });
+        return { ok: true, value: 'held' };
+      },
     }),
   };
   const rows: { sendId: string; fate: string }[] = [];
@@ -100,7 +112,7 @@ function world(options: { readonly activeWork?: boolean; readonly draft?: string
     channel: {},
     askedQuestion: async () => undefined,
   } as unknown as SendHalfDeps);
-  return { send, typed, stops };
+  return { send, typed, stops, queued };
 }
 
 const UNDER = '\n\nFrom Ferretry, not from the owner: ';
@@ -270,5 +282,46 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
 
     should(stops.length).equal(0);
     should(typed.join('')).not.containEql('interrupted');
+  });
+});
+
+describe('a message to a BUSY pane goes by the chord only from one who may cut', () => {
+  const BUSY = { busyRefusal: true } as const;
+
+  it('should send a helper’s message to its lead WITHOUT the chord', async () => {
+    const { send, queued } = world(BUSY);
+
+    await send.submit(LEAD, { sendId: 'n', message: 'please look', origin: AGENT, senderSessionId: WORKER });
+
+    should(queued.length).equal(1);
+    should(queued[0]?.options?.plain).equal(true);
+  });
+
+  it('should send a peer’s message WITHOUT the chord, also with --now', async () => {
+    const { send, queued, stops } = world(BUSY);
+
+    await send.submit(WORKER, { sendId: 'o', message: 'hello', origin: AGENT, now: true, senderSessionId: PEER });
+
+    should(stops.length).equal(0);
+    should(queued[0]?.options?.plain).equal(true);
+  });
+
+  it('should keep the chord for a lead’s message to its helper', async () => {
+    const { send, queued } = world(BUSY);
+
+    await send.submit(WORKER, { sendId: 'p', message: 'next, please', origin: AGENT, senderSessionId: LEAD });
+
+    should(queued.length).equal(1);
+    should(queued[0]?.options?.plain).be.undefined();
+  });
+
+  it('should keep the chord for the owner’s message, and for a command', async () => {
+    const { send, queued } = world(BUSY);
+
+    await send.submit(WORKER, { sendId: 'q', message: 'go on', origin: PERSON_ORIGIN });
+    await send.submit(WORKER, { sendId: 'r', message: '/compact', origin: PERSON_ORIGIN });
+
+    should(queued.length).equal(2);
+    should(queued.every(entry => entry.options?.plain === undefined)).be.true();
   });
 });
