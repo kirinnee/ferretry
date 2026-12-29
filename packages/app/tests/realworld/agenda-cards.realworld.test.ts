@@ -70,7 +70,7 @@ describe('the cards of an agenda item', () => {
             await page.waitForSelector(
               kind === 'notice' || kind === 'notice-todo'
                 ? '[data-ask-part="about"]'
-                : '[data-ask-part], [data-ask-answer]',
+                : '[data-item-card], [data-now-part], [data-ask-part], [data-ask-answer]',
               {
                 timeout: kind === 'notice' || kind === 'notice-todo' ? 20_000 : 60_000,
               },
@@ -78,7 +78,7 @@ describe('the cards of an agenda item', () => {
             await settled(page, { within: 30_000 });
             await run.shot(page, `${kind}-${width}-${scheme}`);
             const facts = await page.evaluate(() => {
-              const cards = [...document.querySelectorAll<HTMLElement>('[data-seg], [data-ask-part="yours"]')];
+              const cards = [...document.querySelectorAll<HTMLElement>('[data-item-card], [data-seg], [data-ask-part="yours"]')];
               const edges = cards.map(each => {
                 const style = getComputedStyle(each);
                 return {
@@ -103,13 +103,8 @@ describe('the cards of an agenda item', () => {
                   ?.getAttribute('data-ask-part'),
               };
             });
-            // An item that asks nothing is its words alone, on the sheet: no card at all.
-            if (kind === 'said' || kind === 'item-got-it')
-              expect(
-                await page.locator('[data-ask-part="now"], [data-ask-part="about"], [data-ask-part="where"]').count(),
-                'its words',
-              ).toBeGreaterThan(0);
-            else expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
+            expect(await page.locator('[data-item-card]').count(), 'three cards over the tabs at the most').toBeLessThan(4);
+            expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
             for (const edge of facts.edges) {
               expect(edge.left, `${edge.name}: a border all round, no stripe`).toBe(edge.right);
               expect(edge.ground, `${edge.name}: its own ground`).not.toBe('rgba(0, 0, 0, 0)');
@@ -153,32 +148,25 @@ describe('the cards of an agenda item', () => {
                 const box = first?.getBoundingClientRect();
                 return {
                   there: first !== null,
-                  inCard: first?.closest('[data-seg]') !== null && first !== null,
+                  inCard:
+                    document.querySelector(
+                      '[data-item-card] :is([data-answer], input, textarea), [data-seg] :is([data-answer], input, textarea)',
+                    ) !== null,
                   top: box?.top ?? null,
                   view: window.innerHeight,
-                  needCard: document.querySelector('[data-seg="need"]') !== null,
-                  cardWords: [...document.querySelectorAll<HTMLElement>('[data-seg]')].map(
-                    each => each.innerText.length,
-                  ),
+                  needCard: document.querySelector('[data-item-card][data-tone="need"]') !== null,
                 };
               });
               const look = await page.evaluate(() => {
-                // The middle of the first line of the words, wherever their box begins.
-                const middle = (element: Element | null): number => {
-                  const words = document.createRange();
-                  words.selectNodeContents(element ?? document.body);
-                  const first = words.getClientRects()[0];
-                  return first === undefined ? Number.NaN : first.top + first.height / 2;
-                };
                 const shown = (selector: string): HTMLElement[] =>
                   [...document.querySelectorAll<HTMLElement>(selector)].filter(
                     each => each.getClientRects().length > 0,
                   );
                 const clear = 'rgba(0, 0, 0, 0)';
                 return {
-                  off: shown('.fy-item-overview dt').map(label =>
-                    Math.abs(middle(label) - middle(label.nextElementSibling?.querySelector('p') ?? null)),
-                  ),
+                  cut: shown('[data-item-card] p').filter(
+                    each => each.scrollWidth > each.clientWidth + 1 || each.textContent?.endsWith('…') === true,
+                  ).length,
                   numbers: shown('.fy-ask-sheet *').filter(
                     each => each.childElementCount === 0 && each.textContent === '^A1',
                   ).length,
@@ -190,8 +178,7 @@ describe('the cards of an agenda item', () => {
                   ).length,
                 };
               });
-              expect(look.off.length, 'the lines over the item').toBeGreaterThan(0);
-              for (const off of look.off) expect(off, 'a label stands level with its words').toBeLessThanOrEqual(3);
+              expect(look.cut, 'no card is cut').toBe(0);
               expect(look.numbers, 'the number of the item stands once').toBe(1);
               expect(look.boxInBox, 'the list of choices stands in no second box').toBe(0);
               expect(look.noMark, 'every choice of the form shows an empty ring or box').toBe(0);
@@ -222,7 +209,7 @@ describe('the cards of an agenda item', () => {
             }
             const air = await page.evaluate(() => {
               const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
-              const firstCard = document.querySelector<HTMLElement>('[data-seg], .fy-your-answer');
+              const firstCard = document.querySelector<HTMLElement>('[data-item-card], [data-seg], .fy-your-answer');
               const gaps = [...document.querySelectorAll<HTMLElement>('.fy-ask-part[data-seg]')].map(card => {
                 const label = card.querySelector<HTMLElement>('.fy-ask-part__label');
                 const body = card.querySelector<HTMLElement>('.fy-ask-part__prose, .fy-ask-need__body');
@@ -236,7 +223,7 @@ describe('the cards of an agenda item', () => {
               });
               const after = document.querySelector<HTMLElement>('[data-agenda-after]');
               const context = document.querySelector<HTMLElement>(
-                '[data-ask-part="background"] p, [data-ask-part="about"] p',
+                '[data-item-card] p, .fy-now-text p, [data-ask-part="about"] p',
               );
               return {
                 top:

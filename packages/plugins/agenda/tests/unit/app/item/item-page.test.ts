@@ -60,14 +60,14 @@ describe('itemPageOf', () => {
     const page = itemPageOf(
       stored({ ...todo, leftOut: [], basis: 'Dry soil.', around: 'Rain on Monday.', idea: true }),
     );
-    expect(page?.overview).toEqual([{ label: 'My idea', text: 'Water the ferns' }]);
+    const where = { label: 'Where we are', text: 'The soil is dry.' };
+    expect(page?.overview).toEqual([{ label: 'My idea', text: 'Water the ferns' }, where]);
     const now = page?.now ?? '';
     expect(now.indexOf('Rain on Monday.')).toBeGreaterThanOrEqual(0);
-    expect(now.indexOf('Rain on Monday.')).toBeLessThan(now.indexOf('The soil is dry.'));
-    expect(now.indexOf('The soil is dry.')).toBeLessThan(now.indexOf('Based on: Dry soil.'));
+    expect(now.indexOf('Rain on Monday.')).toBeLessThan(now.indexOf('Based on: Dry soil.'));
     // An item of before with none of them says none of them.
     const older = itemPageOf(stored({ ...todo, leftOut: [] }));
-    expect(older?.overview).toEqual([{ label: 'You wanted', text: 'Water the ferns' }]);
+    expect(older?.overview).toEqual([{ label: 'Context', text: 'Water the ferns' }, where]);
     expect(older?.now).not.toContain('Based on');
   });
 
