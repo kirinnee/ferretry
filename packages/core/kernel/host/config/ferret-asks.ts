@@ -140,6 +140,69 @@ export function plainWhy(why: string): string {
 
 const sha = (text: string, length: number): string => createHash('sha256').update(text).digest('hex').slice(0, length);
 
+/** The most an item's title says (the house's rule for every notice: one line of a phone). */
+const ITEM_TITLE_LENGTH = 50;
+
+/** The words of an item: a title that fits one line of a phone, whatever is asked for and however it is called. */
+const itemWords = (
+  row: FerretAskRow,
+  names: (ids: readonly string[]) => string,
+): { title: string; more: string; what: string } => {
+  if (row.wish === 'settings') {
+    const files = pathsOf(row.changes);
+    // "Hook" is no word for a title (a notice says it plainly), so such a file is counted; the text below names it.
+    const named = files.some(path => path.includes('/hooks/')) ? 0 : ITEM_TITLE_LENGTH - 'Change ?'.length;
+    return {
+      title: `${changeWords(files.map(settingsFileTitle), named)}?`,
+      more: '',
+      what: `Changes ${files.map(file => `\`${file}\``).join(', ')}.`,
+    };
+  }
+  const title = `Turn ${row.to} ${names(row.asked)}?`;
+  const more = row.ids.length - row.asked.length;
+  return {
+    title: title.length <= ITEM_TITLE_LENGTH ? title : `Turn ${row.to} ${String(row.asked.length)} plugins?`,
+    more: more === 0 ? '' : ` ${String(more)} more ${more === 1 ? 'goes' : 'go'} with it.`,
+    what: `Turns ${row.to}: ${names(row.ids)}.`,
+  };
+};
+
+/** What the Request of an ask says. `names`: the titles of these plugins, as a list. */
+export const ferretAskRequestOf = (row: FerretAskRow, names: (ids: readonly string[]) => string): HeldRequestInput => {
+  const words = itemWords(row, names);
+  return {
+    title: words.title,
+    premise: `A ferret asks for it.${words.more}\nNothing changes until you allow it.`,
+    // The ferret's own words are NOT here: an item's text is drawn with links and marks, the request draws them as plain text. Nor is a
+    // setting's value: the item stays in the agenda after the answer.
+    context: `${words.what}\n\nThe request shows what it changes and why the ferret asks. Allow and No act only there; answering this item anywhere else changes nothing.`,
+    urgency: 2,
+    round: {
+      action: {
+        type: 'choice',
+        options: [
+          { id: 'allow', label: 'Allow', detail: 'Make the change.' },
+          { id: 'refuse', label: 'Refuse', detail: 'Everything stays as it is.' },
+        ],
+        recommended: 'refuse',
+        why: 'Allow it only if you want it.',
+      },
+      after: 'Only the request itself makes the change: this answer changes nothing.',
+    },
+    request: {
+      place: 'request',
+      cause: 'other',
+      kind: 'loosened-limit',
+      default: 'wait-for-reset',
+      problemKey: `${FERRET_ASK_KEY_PREFIX}${row.id}`,
+      yes: ['allow'],
+      unlocks: 'Makes the change.',
+    },
+    raiseKey: `${FERRET_ASK_KEY_PREFIX}${row.id}`,
+    waiting: row.ferret,
+  };
+};
+
 export function ferretAsks(sources: FerretAsksSources): FerretAsks {
   const access = configAccess(sources);
   const switchTo = pluginSwitcher(sources);
@@ -408,61 +471,14 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
   const about = (row: FerretAskRow): string =>
     row.wish === 'plugins' ? names(row.asked) : pathsOf(row.changes).map(settingsFileTitle).join(', ');
 
-  const itemWords = (row: FerretAskRow): { title: string; more: string; what: string } => {
-    if (row.wish === 'settings') {
-      const files = pathsOf(row.changes);
-      return { title: `${changeWords(files.map(settingsFileTitle))}?`, more: '', what: `Changes ${files.join(', ')}.` };
-    }
-    const title = `Turn ${row.to} ${names(row.asked)}?`;
-    const more = row.ids.length - row.asked.length;
-    return {
-      title: title.length <= 60 ? title : `Turn ${row.to} ${String(row.asked.length)} plugins?`,
-      more: more === 0 ? '' : ` ${String(more)} more ${more === 1 ? 'goes' : 'go'} with it.`,
-      what: `Turns ${row.to}: ${names(row.ids)}.`,
-    };
-  };
-
-  const itemOf = (row: FerretAskRow): HeldRequestInput => {
-    const words = itemWords(row);
-    return {
-      title: words.title,
-      premise: `A ferret asks for it.${words.more}\nNothing changes until you allow it.`,
-      // The ferret's own words are NOT here: an item's text is drawn with links and marks, the request draws them as plain text. Nor is a
-      // setting's value: the item stays in the agenda after the answer.
-      context: `${words.what}\n\nThe request shows what it changes and why the ferret asks. Allow and No act only there; answering this item anywhere else changes nothing.`,
-      urgency: 2,
-      round: {
-        action: {
-          type: 'choice',
-          options: [
-            { id: 'allow', label: 'Allow', detail: 'Make the change.' },
-            { id: 'refuse', label: 'Refuse', detail: 'Everything stays as it is.' },
-          ],
-          recommended: 'refuse',
-          why: 'Allow it only if you want it.',
-        },
-        after: 'Only the request itself makes the change: this answer changes nothing.',
-      },
-      request: {
-        place: 'request',
-        cause: 'other',
-        kind: 'loosened-limit',
-        default: 'wait-for-reset',
-        problemKey: `${FERRET_ASK_KEY_PREFIX}${row.id}`,
-        yes: ['allow'],
-        unlocks: 'Makes the change.',
-      },
-      raiseKey: `${FERRET_ASK_KEY_PREFIX}${row.id}`,
-      waiting: row.ferret,
-    };
-  };
-
   /** Makes the item of an ask that has none yet. The same raise twice is one item (its key is the ask's). */
   const raiseItem = async (row: FerretAskRow): Promise<void> => {
     const asks = asksNow();
     if (asks === undefined || row.item !== undefined || row.phase !== 'open') return;
     try {
-      const raised = await asks.raiseRequest(itemOf(row), { requestId: `kernel.ferret-ask.raise:${row.id}` });
+      const raised = await asks.raiseRequest(ferretAskRequestOf(row, names), {
+        requestId: `kernel.ferret-ask.raise:${row.id}`,
+      });
       await save({
         ...state,
         asks: state.asks.map(other => (other.id === row.id ? { ...other, item: raised.id } : other)),

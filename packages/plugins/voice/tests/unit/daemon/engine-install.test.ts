@@ -6,7 +6,7 @@ import { ENGINE_FILES, type EngineFile } from '../../../daemon/lib/engine/catalo
 import { FileProofs } from '../../../daemon/adapters/file-proofs.ts';
 import { StateEngineFiles } from '../../../daemon/adapters/state-engine-files.ts';
 import type { StatePort } from '@ferretry/kernel/contract';
-import { DISK_MARGIN_BYTES, download, installFiles } from '../../../daemon/lib/engine/installer.ts';
+import { DISK_MARGIN_BYTES, installFiles } from '../../../daemon/lib/engine/installer.ts';
 import type { EngineFilesPort, HttpPort } from '../../../daemon/lib/engine/ports.ts';
 import { SHERPA_RUNTIME } from '../../../app/lib/stt/sherpa-models.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
@@ -40,9 +40,6 @@ class Files implements EngineFilesPort {
   }
   async read(file: { role: string }) {
     return this.held.get(file.role);
-  }
-  async write(file: { role: string }, bytes: Uint8Array) {
-    this.held.set(file.role, bytes);
   }
   async verify(wanted: readonly EngineFile[]) {
     return verifyHeld(this.held, wanted);
@@ -92,6 +89,12 @@ describe('the engine catalog pins what the app and the package ship', () => {
 
 describe('download: only the pinned bytes are kept', () => {
   const file = pin('tokens', GOOD);
+  /** One file through the Install into an empty folder: what is kept of it. */
+  const download = async (http: HttpPort, wanted: EngineFile, count: (received: number) => void) => {
+    const files = new Files();
+    await installFiles(http, files, count, [wanted]);
+    return files.held.get(wanted.role);
+  };
 
   test('the pinned bytes arrive intact and each chunk is counted', async () => {
     let seen = 0;
@@ -266,6 +269,27 @@ describe('installFiles', () => {
     files.free = need.bytes + DISK_MARGIN_BYTES;
     await installFiles({ request: async () => stream(GOOD) }, files, () => undefined, [have, need]);
     expect(files.held.has('tokens')).toBe(true);
+  });
+
+  test('is asked before EACH file whether there is memory to save it: a refusal fetches nothing more and keeps what is saved', async () => {
+    let asked = 0;
+    let fetched = 0;
+    const saved = new Files();
+    const files = Object.assign(saved, {
+      mayFetch: async () => {
+        asked += 1;
+        if (asked === 2) throw new VoiceEngineError('no_memory', 'Memory is short.');
+      },
+    });
+    const http: HttpPort = {
+      request: async () => {
+        fetched += 1;
+        return stream(GOOD);
+      },
+    };
+    const install = installFiles(http, files, () => undefined, [pin('encoder', GOOD), pin('tokens', GOOD)]);
+    await expect(install).rejects.toMatchObject({ code: 'no_memory', message: 'Memory is short.' });
+    expect([fetched, ...saved.held.keys()]).toEqual([1, 'encoder']);
   });
 
   test('a machine that cannot say how much is free is not blocked', async () => {

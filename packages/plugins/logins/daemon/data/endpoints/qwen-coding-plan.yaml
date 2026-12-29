@@ -12,6 +12,11 @@ env:
     secretName: DASHSCOPE_API_KEY
   ANTHROPIC_MODEL:
     value: qwen3.7-plus
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    ALIBABA_CODING_PLAN_API_KEY:
+      secretName: DASHSCOPE_API_KEY
 test:
   kind: inference
   url: '{ANTHROPIC_BASE_URL}/v1/messages'

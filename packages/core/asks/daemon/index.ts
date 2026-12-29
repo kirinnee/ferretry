@@ -11,7 +11,7 @@
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { openWorkerDb } from '@ferretry/kernel/worker-db';
 import { milliseconds } from '@ferretry/std';
-import { AgendaContext, AskDeliveries } from '../contract/index.ts';
+import { AgendaContext, AskDeliveries, Places } from '../contract/index.ts';
 import { agendaContext } from './adapters/agenda-context.ts';
 import manifest from '../manifest.ts';
 import {
@@ -52,6 +52,7 @@ import { lazyDb } from './adapters/store/lazy-db.ts';
 import { AsksRetentionDb } from './adapters/store/retention-db.ts';
 import { AsksSummaryDb } from './adapters/store/summary-db.ts';
 import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
+import { PlacesReader } from './lib/places-reader.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
 import { raiseRefusal } from './lib/background-raise.ts';
 import { isAncestorOf, isSubFerret } from './lib/sub-ferret/index.ts';
@@ -346,6 +347,12 @@ export default implementDaemon(manifest, {
         refuseRaise,
       ),
     );
+    const places = new PlacesReader({
+      sources: () => hooks.contributions(Places),
+      after: (ms, fire) => clock.after(milliseconds(ms), fire),
+      warn,
+    });
+
     return {
       hooks: { 'sync.objects': () => [{ id: 'agenda', item: summary }] },
       routes: {
@@ -385,6 +392,7 @@ export default implementDaemon(manifest, {
         ...ruleRoutes(rules),
       },
       provides: {
+        places,
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval).
         // What an older build made beside a request (a small topic and agenda). No producer calls it any more.

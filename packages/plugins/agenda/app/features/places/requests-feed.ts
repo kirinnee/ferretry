@@ -11,7 +11,7 @@ import { parkedRequestsOf, REQUESTS_QUERY, requestsOf } from '../../lib/places.t
 
 export interface RequestsFeed {
   readonly list: AskList;
-  /** The Requests that wait on the owner, most urgent first. */
+  /** The Requests that wait on the owner, the oldest first. */
   readonly rows: readonly AskRow[];
   /** The ones he put off, the one coming back first. */
   readonly parked: readonly AskRow[];

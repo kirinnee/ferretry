@@ -153,6 +153,17 @@ describe('describeDisposition', () => {
 });
 
 describe('describeSendResult', () => {
+  it('should tell a ferret its --now did not cut the step when it does not lead the receiver', () => {
+    const said = describeSendResult({
+      disposition: 'sent',
+      fate: 'accepted',
+      notCut: 'only a lead may cut a ferret below it.',
+    });
+    should(said).match(/typed into the busy agent's prompt/);
+    should(said).match(/NOT cut: only a lead may cut a ferret below it\.$/);
+    should(describeSendResult({ disposition: 'sent', fate: 'accepted' })).not.match(/NOT cut/);
+  });
+
   it('should say a channel send was handed to the ferret’s Ferretry channel, never that it was typed into its prompt', () => {
     for (const fate of ['accepted', 'queued', 'delivered'] as const) {
       const said = describeSendResult({ disposition: 'sent', fate, path: 'channel' });

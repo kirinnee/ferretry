@@ -7,6 +7,7 @@
 import { Download } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VoiceEngineView } from '../../contract/index.ts';
+import { WAITS_FOR_MEMORY } from '../features/settings/install-words.ts';
 import { installVoiceEngine, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import type { SpeechOffer } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, type VoicePluginClient } from '../shell-voice.ts';
@@ -43,11 +44,11 @@ export function SpeechInstallNotice({
 }: SpeechInstallNoticeProps) {
   const api = useMemo(() => apiClientOver(client), [client]);
   const [phase, setPhase] = useState<Phase>(offer.installing ? 'installing' : 'offer');
-  const [bytes, setBytes] = useState({ done: 0, size: offer.sizeBytes });
+  const [bytes, setBytes] = useState({ done: 0, size: offer.sizeBytes, waiting: false });
   const [error, setError] = useState<string | null>(null);
   const settle = useCallback(
     (view: VoiceEngineView): void => {
-      setBytes({ done: view.doneBytes, size: view.sizeBytes });
+      setBytes({ done: view.doneBytes, size: view.sizeBytes, waiting: view.waiting === true });
       if (view.state === 'ready') setPhase('ready');
       else if (view.state === 'installing') setPhase('installing');
       else {
@@ -108,7 +109,9 @@ export function SpeechInstallNotice({
         {phase === 'ready'
           ? `Speech is ready on ${offer.machine}. ${startsItself?.() === false ? 'Press Talk to start.' : 'Starting voice mode…'}`
           : phase === 'installing'
-            ? `Installing speech on ${offer.machine}: ${megabytes(bytes.done)} of ${megabytes(bytes.size)}.`
+            ? bytes.waiting
+              ? WAITS_FOR_MEMORY
+              : `Installing speech on ${offer.machine}: ${megabytes(bytes.done)} of ${megabytes(bytes.size)}.`
             : phase === 'failed'
               ? `Speech is not installed on ${offer.machine}.`
               : phase === 'lost'

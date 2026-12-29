@@ -106,9 +106,9 @@ export const ELEVENLABS_PATH = '/v1/voice/reply-voice/elevenlabs';
 /** What the stream needs of any reply voice: whether it can speak now, to be warmed, and to speak. Kokoro and ElevenLabs both are one. */
 export interface ReplySpeakerApi {
   /** Only the state is read: `ready` means a line can be spoken now, `absent` that it cannot, so the device reads it. */
-  view(): Promise<{ readonly state: ReplyVoiceView['state'] | 'absent' }>;
-  /** `early`: a call is only opening, so nothing is loaded while an Install runs. */
-  warm(when?: { readonly early: true }): Promise<void>;
+  view(): Promise<{ readonly state: ReplyVoiceView['state'] | 'absent'; readonly tooSlow?: true | undefined }>;
+  /** `early`: a call is only opening, so nothing is loaded while an Install runs. `anyway`: also when this machine is too slow to speak. */
+  warm(when?: { readonly early: true } | { readonly anyway: true }): Promise<void>;
   /** Resolves once a voice that is still freeing its model is gone, so the next load begins at once. Absent: nothing is ever freed. */
   freed?(): Promise<void>;
   /**

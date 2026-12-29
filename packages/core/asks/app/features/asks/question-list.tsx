@@ -1,4 +1,5 @@
 /** The questions a view read, as cards; nothing at all while there are none. A read that failed is said, never drawn as none. */
+import { SurePresses } from '@ferretry/app';
 import { ConfirmToSee } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import { QuestionCard } from './question-card.tsx';
@@ -42,7 +43,7 @@ export function QuestionList({ view, onTask, pinned = false, asksToo }: Question
     );
   if (read.questions.length === 0) return null;
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-questions="">
+    <SurePresses className="flex flex-col gap-3" data-questions="">
       {read.questions.map(question => (
         <QuestionCard
           answer={view.answer}
@@ -55,6 +56,6 @@ export function QuestionList({ view, onTask, pinned = false, asksToo }: Question
       {read.more ? (
         <p className="m-0 text-cell leading-base text-muted">Older ones wait too. They show when these are answered.</p>
       ) : null}
-    </div>
+    </SurePresses>
   );
 }

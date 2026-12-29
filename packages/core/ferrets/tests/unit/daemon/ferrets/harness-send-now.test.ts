@@ -42,6 +42,12 @@ test('a message to a busy pane is queued with the harness’s send-now chord, on
   expect(f.asked).toEqual([{ text: 'please stop and read this', options: { sendNow: CHORD } }]);
 });
 
+test('a message asked plain is queued WITHOUT the chord, though the harness names one (one from a ferret that may not cut)', async () => {
+  const f = await running(CHORD);
+  expect(await f.seam.queue('please look', { plain: true })).toEqual({ ok: true, value: 'left' });
+  expect(f.asked).toEqual([{ text: 'please look', options: undefined }]);
+});
+
 test('a harness with no chord is queued exactly as before: the runner is given no options', async () => {
   const f = await running(undefined);
   expect(await f.seam.queue('hello')).toEqual({ ok: true, value: 'left' });

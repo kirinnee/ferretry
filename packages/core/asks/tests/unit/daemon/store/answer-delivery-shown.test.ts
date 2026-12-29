@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
 /**
@@ -23,7 +24,12 @@ async function world() {
   await service.view('agenda').answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' });
   const effect = await rig.db().read<{ effect_id: string }>("SELECT effect_id FROM outbox WHERE kind = 'deliver'");
   const effectId = effect.ok ? (effect.value[0]?.effect_id ?? '') : '';
-  return { service, ref, effectId, open };
+  /** The week is over: the item leaves the lists, as the retention job does it. */
+  const archive = async (): Promise<void> => {
+    expect(await new AsksRetentionDb(rig.store()).archive({ id: ref })).toMatchObject({ result: 'archived' });
+    expect((await service.show(ref))?.state).toBe('archived');
+  };
+  return { service, ref, effectId, open, archive };
 }
 
 test('an open ask and an ordinary answer carry no delivery line', async () => {
@@ -51,4 +57,24 @@ test('the gone line and the not-confirmed line are shown too', async () => {
   expect((await lost.service.show(lost.ref))?.delivery).toBe(
     'The ferret may not have your answer: it was typed, but not confirmed. Look in its chat.',
   );
+});
+
+test('an archived item goes on saying what became of its answer: it waits, it arrived, or the ferret is gone', async () => {
+  const waits = 'wren is stopped, so your answer waits. Start it and your answer arrives.';
+  const arrived = await world();
+  await arrived.service.answerWaits(arrived.effectId, 'wren');
+  await arrived.archive();
+  expect((await arrived.service.show(arrived.ref))?.delivery).toBe(waits);
+  await arrived.service.answerArrived(arrived.effectId, 'wren');
+  expect((await arrived.service.show(arrived.ref))?.delivery).toBe('wren has your answer now.');
+
+  const deleted = await world();
+  await deleted.service.answerWaits(deleted.effectId, 'wren');
+  await deleted.archive();
+  await deleted.service.answerNeverArrived(deleted.effectId, 'wren');
+  expect((await deleted.service.show(deleted.ref))?.delivery).toBe('wren is gone, so your answer did not arrive.');
+
+  const ordinary = await world();
+  await ordinary.archive();
+  expect((await ordinary.service.show(ordinary.ref))?.delivery).toBeUndefined();
 });

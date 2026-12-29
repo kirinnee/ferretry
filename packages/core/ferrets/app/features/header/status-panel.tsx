@@ -100,6 +100,7 @@ export function FerretLifecycle({
         <button
           className="fy-ferret-lifecycle__btn fy-ferret-lifecycle__btn--start"
           data-ferret-start=""
+          data-over-item=""
           disabled={busy}
           onClick={resume}
           title={reviveOffer(ferret, canControl).reason}
@@ -112,6 +113,7 @@ export function FerretLifecycle({
         <button
           className="fy-ferret-lifecycle__btn"
           data-ferret-stop=""
+          data-over-item=""
           onClick={stopping.ask}
           title="Stop this ferret: the CLI exits, the transcript stays."
           type="button"

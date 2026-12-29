@@ -51,7 +51,7 @@ const partedOf = (now: string): { readonly text: string; readonly cost: string }
 };
 
 export function QuestionCard({ question, answer, onTask = false, pinned = false }: QuestionCardProps) {
-  const { agenda, action, id, request, answering } = question.read;
+  const { agenda, action, id, request, answering, etag } = question.read;
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [words, setWords] = useState('');
@@ -184,7 +184,12 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
               ),
             )
           : null}
-        <div className={pinned ? FOOT : 'contents'} data-question-foot={pinned ? '' : undefined}>
+        <div
+          className={pinned ? FOOT : 'contents'}
+          data-press-of={id}
+          data-press-version={etag}
+          data-question-foot={pinned ? '' : undefined}
+        >
           {cost === '' ? null : <WorkProse docKey={`question:${id}:cost`} text={cost} />}
           {answering === true ? (
             <p className={LINE}>Your answer is being put in place.</p>

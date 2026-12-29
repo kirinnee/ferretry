@@ -6,7 +6,6 @@
  * - THE LIST is the daemon's own (`GET /v1/sign-in-stops`): the open requests with the machine's picture of each, never the
  *   ask's text. A change is an ask changing.
  * - EVERY CARD OPENS WITH ONE LINE saying which ferret, which account, on which site and profile (the shared header).
- * - A stop holds a window open and a ferret waiting, so it ranks with a grant (after a code, before a suggestion).
  */
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import type { RequestCard, RequestKind } from '@ferretry/app';
@@ -20,9 +19,6 @@ import { answerSignInStop, listSignInStops } from './sign-in-stop-api.ts';
 import { SignInStopCardView } from './sign-in-stop-card.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
-
-/** Level with a grant: a ferret is held up by it. */
-const STOP_RANK = 0.5;
 
 export function signInStopKind(client: KindClient): RequestKind {
   return {
@@ -40,7 +36,6 @@ export function signInStopKind(client: KindClient): RequestKind {
           // Its picture of the window can show what was typed: the chat says "Open the request" and never draws it.
           from: card.ferret,
           pending: true,
-          rank: STOP_RANK,
           raisedAt: card.raisedAt,
           title: STOP_REQUEST_TITLE,
           render: hooks => drawStop(client, card, ferretName, hooks),

@@ -11,6 +11,7 @@ import {
   TranscriptViewSchema,
 } from './records.ts';
 import { SessionOutdatedSchema } from './view/ferret-view.ts';
+import { ReadFerretTagsSchema } from './tags.ts';
 import { LinkChipSchema, TailHostIdSchema } from './tail/link.ts';
 
 /**
@@ -362,6 +363,10 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   /** Who chose `title`; present exactly when `title` is. */
   titleSource: FerretTitleSourceSchema.optional(),
   pinnedAt: InstantSchema.optional(),
+  /** The words a person or a ferret put on it (`tags.ts`); absent when it has none. */
+  tags: ReadFerretTagsSchema,
+  /** Those of `tags` an agent set, not a person; absent when there are none. Never on the live list's row. */
+  tagsByAgents: ReadFerretTagsSchema,
   quota: FerretQuotaSchema.optional(),
   /** Present exactly while the ferret has a declared wait (`signal waiting`); `signal working` clears it. */
   waiting: FerretWaitingSchema.optional(),

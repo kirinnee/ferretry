@@ -70,7 +70,11 @@ const RenameBodySchema = z
 const StopBodySchema = z.strictObject({ reason: z.string().min(1).optional() });
 
 /** Today's `ResumeSessionRequestSchema`. */
-const ResumeBodySchema = z.strictObject({ message: z.string().min(1).optional() });
+const ResumeBodySchema = z
+  .strictObject({ message: z.string().min(1).optional(), firstMessage: z.literal(true).optional() })
+  .refine(body => body.message === undefined || body.firstMessage === undefined, {
+    message: 'send its first message, or one of your own, not both',
+  });
 
 const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
   const parsed = schema.safeParse(value);
@@ -116,4 +120,5 @@ export const parseRenameBody = (value: unknown): { readonly name?: string; reado
 
 export const parseStopBody = (value: unknown): { readonly reason?: string } => parse(StopBodySchema, value);
 
-export const parseResumeBody = (value: unknown): { readonly message?: string } => parse(ResumeBodySchema, value);
+export const parseResumeBody = (value: unknown): { readonly message?: string; readonly firstMessage?: true } =>
+  parse(ResumeBodySchema, value);

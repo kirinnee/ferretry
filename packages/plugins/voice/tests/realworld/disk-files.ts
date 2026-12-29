@@ -31,10 +31,6 @@ export class DiskFiles implements EnginePathsPort {
   async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void> {
     await putOnDisk(this.dir, file, chunks);
   }
-  async write(file: { role: string }, bytes: Uint8Array): Promise<void> {
-    await mkdir(this.dir, { recursive: true });
-    await replaceFile(this.pathOf(file), bytes);
-  }
   async remove(file: { role: string }): Promise<void> {
     await unlink(this.pathOf(file)).catch(() => undefined);
   }

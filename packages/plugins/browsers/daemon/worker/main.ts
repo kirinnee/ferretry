@@ -1084,6 +1084,8 @@ async function input(page: Page, value: unknown, named: number | undefined): Pro
   const send = async () => {
     if (documents.number(id) !== meant && documents.verdict(id, received, isWatched, meant) === 'drop') return;
     documents.sent(id, received);
+    // Here and not before: a picture may be taken until the input has its turn, and its look would be the one from before it.
+    capture.personTypes(page, received);
     await Promise.all(pointerSequence(last, received).map(event => dispatch(session, event)));
   };
   await (passes ? capture.pass(page, send) : capture.write(page, send));
@@ -1307,10 +1309,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
             : {}),
           ...(params.boxes === true ? { boxes: true } : {}),
         },
-        async text => {
-          await capture.inspect([page]);
-          return capture.masks(page).text(text);
-        },
+        async text => await capture.read(page, text),
       );
       return await acted(page, { text: read });
     }
@@ -1351,10 +1350,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
             : {}),
         },
         () => crypto.randomUUID(),
-        async text => {
-          await capture.inspect([page]);
-          return capture.masks(page).text(text);
-        },
+        async text => await capture.answered(page, text),
       );
       return await acted(page, { text: ran.text, ...(ran.origin === undefined ? {} : { scriptOrigin: ran.origin }) });
     }

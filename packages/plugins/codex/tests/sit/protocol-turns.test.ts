@@ -404,6 +404,10 @@ trust_level = "trusted"
               {
                 registry: { get: () => record },
                 requireMayTouch: () => {},
+                stopFirst: {
+                  stopping: () => false,
+                  deliver: (runner, handle, delivery, id) => runner.deliver(handle, delivery, id),
+                },
                 ports: {
                   runner: () => undefined,
                   harness: () => provider,
