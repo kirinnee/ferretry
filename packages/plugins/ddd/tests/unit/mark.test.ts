@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Mark } from '../../contract/index.ts';
+import { CrossingSchema, type Mark } from '../../contract/index.ts';
 import { readContextsFile } from '../../daemon/lib/contexts-file.ts';
 import { MarkBook, type MarkStore, together } from '../../daemon/lib/mark-book.ts';
 import { markOf } from '../../daemon/lib/mark.ts';
@@ -114,4 +114,9 @@ describe('the marks in memory', () => {
     expect(await book.ofTopic('A10')).toBeUndefined();
     expect(together([])).toBeUndefined();
   });
+});
+
+test('a reason is one line: a line end a page would show as one is refused too', () => {
+  const taken = (why: string) => CrossingSchema.safeParse({ context: 'Stock', why }).success;
+  expect(['needs the amount', 'a\nb', 'a\u2028b', 'a\u2029b'].map(taken)).toEqual([true, false, false, false]);
 });

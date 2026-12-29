@@ -15,7 +15,7 @@ import { builderPrompt, fixerPrompt, reviewerPrompt } from '../../daemon/lib/rou
 import { buildRunVerbs } from '../../../rounds/cli/lib/run-commands.ts';
 import type { CommandResult, RoundCommands } from '../../daemon/lib/rounds/ports.ts';
 import { HEAD_A, SPEC, digestOf, facts, pr } from '../support/rounds-facts.ts';
-import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';
+import { CONFIG, NEED, review, rig, type Rig, toReviewing } from '../support/rounds-rig.ts';
 import { world } from '../support/world.ts';
 
 /** A Placement that runs the command as given: the lead's limits are there, and add nothing the test cares about. */
@@ -73,6 +73,19 @@ describe('what each role is told', () => {
     expect(prompt).toContain('latency, cost; absolute');
     expect(prompt).toContain('iss-1');
     expect(prompt).toContain(`--sha ${HEAD_A}`);
+    expect(prompt).not.toContain('THE BORDER OF THIS TASK');
+  });
+});
+
+describe('what other plugins tell a reviewer', () => {
+  test('stands in the prompt, asked for this task and its project, with how to send what breaks it', async () => {
+    const r = await rig();
+    r.fakes.border = 'F12 stays on the shelf Tea.';
+    await toReviewing(r, HEAD_A);
+    const prompt = r.fakes.started.find(each => each.requestId.includes('reviewer'))?.prompt ?? '';
+    expect(prompt).toContain('THE BORDER OF THIS TASK. What it calls a finding you send with `--evidence rule:');
+    expect(prompt).toContain('\nF12 stays on the shelf Tea.\n\nWhen you are done');
+    expect(r.fakes.borderAsked).toEqual([['F12', 'unfiled']]);
   });
 });
 

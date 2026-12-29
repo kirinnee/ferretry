@@ -5,7 +5,7 @@ A plugin can add to a task, and the Board does not learn what it is. Three place
 | Place       | What it is                                                                    | Who shows it       |
 | ----------- | ----------------------------------------------------------------------------- | ------------------ |
 | `planLines` | lines in a task's plan; a line may be a new decision                          | Board, in the plan |
-| `border`    | text for the ferret that starts on the thing, or for the one that reviews it  | Board at a start   |
+| `border`    | text for the ferret that starts on the thing, or for the one that reviews it  | Board, Loops       |
 | `says`      | a sentence after the answer of a verb, and after the owner's yes (`approved`) | Board              |
 
 What a plugin draws on a page is not here: it is a panel of its own in a slot the page offers (docs/design/plugin-system.md), so with the plugin off
@@ -40,8 +40,9 @@ shape has nothing to say, and the log names it. So a place is **no lock**: a rul
 - **A verb.** `fy task triage`, `spec`, `stage … built` and `… done` print the sentences after their own answer; they are never stored. After
   the owner's yes they end the one line the task's ferret is sent.
 
+## What Loops does with it
+
+A loop asks `border(task, 'review')` when it starts a reviewer and puts the text into its prompt, with how to send what breaks it as a finding. A
+reviewer that runs already keeps the text it started with.
+
 With no such plugin on, the plan, the start and every answer are the same, word for word, as without this.
-
-## Not there yet
-
-The text for a reviewer (`border(task, 'review')`) is for the plugin that starts the reviewer to ask for; none asks yet.

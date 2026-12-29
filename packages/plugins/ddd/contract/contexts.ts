@@ -50,7 +50,7 @@ export const CrossingSchema = z.strictObject({
     .trim()
     .min(1)
     .max(CONTEXT_LIMITS.why)
-    .regex(/^[^\p{Cc}]*$/u, 'one line'),
+    .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u, 'one line'),
 });
 export type Crossing = z.infer<typeof CrossingSchema>;
 
