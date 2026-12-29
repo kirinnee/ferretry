@@ -121,6 +121,11 @@ describe("a ferret's Requests", () => {
     expect(String(none.body).replace('f-nobody', 'X')).toBe(String(stranger.body).replace('f-lead', 'X'));
   });
 
+  test('a ferret id that cannot be read is refused as such, not as an unknown ferret', async () => {
+    const response = await read(human, '%E0%A4%A');
+    expect(response.status, String(response.body)).toBe(400);
+  });
+
   test('a ferret with none gets an empty list', async () => {
     const response = await read(human, 'f-none');
     expect(response.status).toBe(200);
