@@ -31,6 +31,10 @@ import { InputCard } from './input-card.tsx';
 /** A card older than this was observed a while ago: opening it reads the request again at once. */
 export const STALE_CARD_MS = 60_000;
 
+/** What the card warns of, in one line. */
+const warnings = (request: InputRequest): string =>
+  [request.risk, ...(request.risks ?? [])].map(risk => risk?.reason ?? '').join('\n');
+
 /** One input request as a card of the Requests modal. */
 export function inputCard(client: VaultClient, request: InputRequest, agentName?: string): RequestCard {
   return {
@@ -39,6 +43,9 @@ export function inputCard(client: VaultClient, request: InputRequest, agentName?
     // A value is typed into this card: the chat of the ferret that asked says "Open the request" and never draws the field.
     from: request.sessionId,
     pending: request.state === 'pending',
+    // A warning that was not there when the card was read makes it another version: its answers wait again. What was typed stays, for the machine
+    // redraws a request only while it is the same place.
+    ...(request.signIn === undefined ? { version: warnings(request) } : {}),
     rank: asksCode(request) ? 0 : 1,
     raisedAt: request.raisedAt,
     title: titleWords(request, agentName ?? 'The ferret'),
