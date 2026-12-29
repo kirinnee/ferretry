@@ -57,6 +57,7 @@ import {
   useLockedDaemons,
   useRequestKinds,
   useRequestsOnScreen,
+  useRequestsMustWait,
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -420,7 +421,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const settled = card !== undefined && settledKey === card.key;
   // A tap on a locked machine has no card to show yet: the notice alone is drawn, so the tap is never met by nothing.
   const noticeOnly = card === undefined && locked && tappedWait !== undefined;
-  // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing; one the person put off (Later) never again.
+  // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing, and never over a page that must be finished first (a new device's
+  // passkey); one the person put off (Later) never again.
+  const mustWait = useRequestsMustWait();
   const paused = useTypingPause(card !== undefined && card.pending);
   const madeHere = (each: RequestCard): boolean => {
     if (each.own !== true || live.current.ownHere.has(each.key)) return true;
@@ -432,7 +435,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     card === undefined ||
     card.key === askedKey ||
     card.key === live.current.shownKey ||
-    (paused && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
+    (paused && !mustWait && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
