@@ -28,6 +28,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
       'queue',
       'cards-of-ferret',
       'project-side',
+      'loops',
       'terminals',
       'console',
       'processes',

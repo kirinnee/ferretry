@@ -89,7 +89,7 @@ alone says what such a link stands for (`ReferenceSurface.pageLink`): it opens t
 | `&ID`                           | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
 | `^AN`                           | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine)                                                                          |
 | `#TN`                           | A topic                 | `#T12`                         | Always `T` + a positive number; machine-wide; the number is the one it is kept under (`#T12` is `A12`)                                                       |
-| `~LN`                           | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it                                                                                    |
+| `~LN`                           | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; plain text where Loops is off                                                                                  |
 | `+handle`                       | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
 | `/name` or `$name`              | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
 | `%terminal:<key>`               | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
@@ -215,9 +215,9 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
 
 - **Machine-wide**, like `&task`: a loop id is minted by one counter on its machine, so no session or daemon travels in the
   envelope. A run is `L12:r7`; it is an id, not a reference form, and is cited as `~L12`.
-- **Inert until proved.** The grammar parses `~L12` and gives it an envelope, identity and title, but `ReferenceResolvers.loop`
-  is supplied by nobody until the Loops plugin lands, so every surface renders the token as plain text. A proved loop has no
-  opener yet either (§8 step 4): the Loops screens add `onLoopOpen`.
+- **Proved by Loops** (`packages/plugins/rounds`, which starts off): one read of the loop by its id. Where Loops is off nobody proves it,
+  so the token is plain text. A loop that still waits for the person's yes is not there either: its token becomes a link when the text is
+  drawn again after the yes, not at the moment of it.
 - **No picker.** `~` is not in `DIRECT_REFERENCE_SIGILS` yet; the composer offers it when the Loops screens exist.
 - `^A` is an agenda item, **machine-wide** like `&task`: an ask's id is minted by one counter on its machine (`core/asks/contract/v2/ids.ts`), so `^A702` in a sub-ferret's chat names the lead's ask whoever raised it. Never another MACHINE's.
 
@@ -288,7 +288,7 @@ What a press opens:
 | `&task`      | That task as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/task/<id>`) |
 | `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
 | `#topic`     | That topic in the Topics tab beside the chat; with no such chat, the chat of its own ferret with that topic open  |
-| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |
+| `~loop`      | That loop as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/loop/<id>`) |
 | `%pull:`     | That pull request in a tab beside the chat, at the file and lines it names; with no such chat, its whole page     |
 | `+project`   | That project's page **on the machine it was proved on** (`/d/<daemon>/projects/<id>`), archived or not            |
 | `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
@@ -448,7 +448,7 @@ What "proved" means per kind:
 | `file`       | The session filesystem answers with a canonical, readable path                                                                                                                                                                                            |
 | `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below)                                                                                                                                 |
 | `attention`  | The ask exists on THIS machine and the caller may read it (one read of that ask by id), open or resolved, whoever raised it                                                                                                                               |
-| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                                                                                                                                                       |
+| `loop`       | The loop exists on THIS machine (one read of that loop by id); where Loops is off a `~L` token stays prose                                                                                                                                                |
 | `project`    | The handle (or an old one) is in **this machine's** project list, read once per machine and shared by every surface; archived links and says so; a deleted or unknown handle stays text; a device that may not read projects learns nothing and sees text |
 | `skill`      | The name is in THIS ferret's own skills catalog (never another ferret's)                                                                                                                                                                                  |
 | `surface`    | THIS ferret's terminal listing (Terminals) or browser status (Browsers) holds that shell or page right now; a settled list that lacks it proves it gone                                                                                                   |
@@ -520,13 +520,19 @@ as prose, because silently reprinting the token would leave the reader and the a
 still share a shell. No listing at all still proves nothing, and stays prose. In short: a shell or page is a tombstone once the read that asks about it is back and lacks it; it is prose while that read runs and when it failed (a failed read also takes back a tombstone it had drawn, until a read comes back); and a skill is never a tombstone: a name no catalog holds is simply prose.
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
-name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.skill` (Skills), `.terminal`
+name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.loop` (Loops), `.skill` (Skills), `.terminal`
 (Terminals), `.browser` (Browsers), `.phone` (Devices), `.pull` (Pulls) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
 says whether it showed it, as a topic named in a chat opens in that chat's Topics tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
 through the same layer as the other six) and spreads them into its one surface, so both readers, and code spans, prove
 alike. A kind nobody provides stays prose. Two cost rules hold, and each has a test that counts:
+
+A page with no ferret chat of its own and no readers (a loop's page, Warden's report, a file of a project) BORROWS them: it asks for the hook
+`ferrets.text-reader` (`core/ferrets/contract/app-hooks/text-reader.provided-hook.ts`) and hands it what it draws and whose words they are. The
+ferret's files, terminals, pages and skills prove for that ferret only; without one, only what belongs to the whole machine. Nothing is taken from
+a chat the page stands beside: its files and terminals are another ferret's. A new page uses
+this and writes no reader of its own. The words of strangers (a pull request, an issue) get none.
 
 - **A read starts only for a text that holds its kind.** A reader asks for the reads its text needs (`useReferenceAnswers`), the
   kinds in it are watched once however many texts hold them, and the last to leave gives the read back **after 30 seconds**, so a

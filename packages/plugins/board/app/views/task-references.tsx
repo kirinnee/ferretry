@@ -5,7 +5,6 @@ import {
   useAppHook,
   useOpenBeside,
   useReferenceProofs,
-  useReferenceSurface,
   useViewPlace,
 } from '@ferretry/app';
 import {
@@ -37,8 +36,9 @@ const fleetPortsOf = (client: object): FleetPorts => ({
  * WHAT A TASK'S WORDS MAY LINK TO. Syntax is not proof: `&F12` in a task's text links only when that task is one this
  * machine holds (`useTaskReferenceProof`, the same proof the agenda's reference renderer uses), and a press goes to
  * the task (`navigateTo`: a tab beside the chat, else its page). The link is a real address, `/d/<daemon>/task/F4`, so a new tab or a middle click opens the task itself; a plain
- * click is taken after the task is proved again. Every other kind of reference keeps what the surrounding shell already proved, so the one Work prose view reads a
- * task's text as it reads the chat's.
+ * click is taken after the task is proved again. Every other kind is proved by its owner for the ferret of THIS task, so the one Work prose view reads a
+ * task's text as it reads the chat's. Nothing is taken from a surface around it: a task may stand beside the chat of ANOTHER ferret, whose files
+ * and terminals are not the ones these words name.
  */
 export function TaskReferences({
   store,
@@ -58,10 +58,9 @@ export function TaskReferences({
   readonly children: ReactNode;
 }) {
   const proves = useTaskReferenceProof(store, connection, tasks);
-  const outer = useReferenceSurface();
   // The machine this view is drawn for: its address is the task's destination, so a new tab opens THAT machine's task.
   const daemon = useViewPlace()?.daemon;
-  // The chat's own readers once (`+project`, `^item`, `#topic`, and with a ferret `/skill`, `%terminal`, `%browser`), unless the shell already proves a kind.
+  // The chat's own readers once (`+project`, `^item`, `#topic`, and with a ferret `/skill`, `%terminal`, `%browser`).
   const proofs = useReferenceProofs(daemon, ferret, onNavigate);
   // `:ferret` and `@file`: the ferrets' list is read once, only when a text holds one of them, by Ferrets' one reader; an `@file` proves only in the
   // folder of this task's own ferret, and a press shows Files beside that ferret's chat.
@@ -101,12 +100,11 @@ export function TaskReferences({
       ...fleetFields,
       ...proofs.props,
       referenceAnswers: proofs.answers,
-      ...outer,
       taskReferenceResolver: proves,
       taskHref: (id: string) => taskPagePath(id.toUpperCase(), daemon),
       onTaskOpen: (id: string) => onNavigate(taskPagePath(id.toUpperCase(), daemon)),
     }),
-    [outer, proves, proofs, fleetFields, onNavigate, daemon],
+    [proves, proofs, fleetFields, onNavigate, daemon],
   );
   return (
     <ReferenceSurfaceProvider surface={surface}>

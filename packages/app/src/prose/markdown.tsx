@@ -83,6 +83,7 @@ import {
   type ProjectReferenceResolver,
   type TaskReferenceResolver,
   type TopicReferenceResolver,
+  type LoopReferenceResolver,
 } from '../references/grammar.ts';
 import { ReferenceLink } from '../references/reference-link.tsx';
 import { useScreenHref } from '../router/screen-href.ts';
@@ -194,6 +195,8 @@ export interface MarkdownProps {
   readonly agendaReferenceResolver?: AgendaReferenceResolver;
   /** Proves `#T12` against this machine's topics. */
   readonly topicReferenceResolver?: TopicReferenceResolver;
+  /** Proves `~L4` against this machine's loops. */
+  readonly loopReferenceResolver?: LoopReferenceResolver;
   /** Proves `%terminal:…` against the surfaces THIS session owns. It is also what
    *  makes a tombstone possible: only this resolver can say "closed" rather than
    *  "unknown". */
@@ -217,6 +220,9 @@ export interface MarkdownProps {
   /** Where a proved `#topic` points as an ordinary address: its ferret's chat with the topic open beside it. */
   readonly topicHref?: (id: string) => string | undefined;
   readonly onTopicOpen?: (id: string, opener?: HTMLElement | null) => void;
+  /** The page of a proved `~loop`. */
+  readonly loopHref?: (id: string) => string | undefined;
+  readonly onLoopOpen?: (id: string, opener?: HTMLElement | null) => void;
   /** Where a proved `%pull:` points as an ordinary address: the page of the pull request, at the file and lines it names. */
   readonly pullHref?: (reference: PullReference) => string | undefined;
   readonly onPullOpen?: (reference: PullReference, opener?: HTMLElement | null) => void;
@@ -478,6 +484,7 @@ export const Markdown = memo(function Markdown({
   taskReferenceResolver,
   agendaReferenceResolver,
   topicReferenceResolver,
+  loopReferenceResolver,
   surfaceReferenceResolver,
   skillReferenceResolver,
   projectReferenceResolver,
@@ -487,6 +494,8 @@ export const Markdown = memo(function Markdown({
   agendaHref,
   topicHref,
   onTopicOpen,
+  loopHref,
+  onLoopOpen,
   projectHref,
   onProjectOpen,
   pullReferenceResolver,
@@ -542,6 +551,7 @@ export const Markdown = memo(function Markdown({
     task: taskReferenceResolver,
     attention: agendaReferenceResolver,
     topic: topicReferenceResolver,
+    loop: loopReferenceResolver,
     surface: surfaceReferenceResolver,
     skill: skillReferenceResolver,
     project: projectReferenceResolver,
@@ -582,7 +592,7 @@ export const Markdown = memo(function Markdown({
         onTopicOpen?.(target.id, opener);
         break;
       case 'loop':
-        // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
+        onLoopOpen?.(target.id, opener);
         break;
       case 'pull':
         onPullOpen?.(target, opener);
@@ -615,7 +625,7 @@ export const Markdown = memo(function Markdown({
       case 'topic':
         return onTopicOpen !== undefined;
       case 'loop':
-        return false;
+        return onLoopOpen !== undefined;
       case 'pull':
         return onPullOpen !== undefined;
       case 'project':
@@ -636,11 +646,13 @@ export const Markdown = memo(function Markdown({
           ? (agendaHref?.(target.id) ?? referenceHref(target))
           : target.kind === 'topic'
             ? (topicHref?.(target.id) ?? referenceHref(target))
-            : target.kind === 'project'
-              ? (projectHref?.(target.handle) ?? referenceHref(target))
-              : target.kind === 'pull'
-                ? (pullHref?.(target) ?? referenceHref(target))
-                : referenceHref(target);
+            : target.kind === 'loop'
+              ? (loopHref?.(target.id) ?? referenceHref(target))
+              : target.kind === 'project'
+                ? (projectHref?.(target.handle) ?? referenceHref(target))
+                : target.kind === 'pull'
+                  ? (pullHref?.(target) ?? referenceHref(target))
+                  : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A
