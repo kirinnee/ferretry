@@ -20,7 +20,7 @@ const BASE = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n';
 const THEIRS = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nL8\n';
 const NOW = new Date(2026, 11, 22, 13, 5).getTime();
 
-let fixture: FsFixture = {};
+const fixture: FsFixture = {};
 let calls: FsCall[] = [];
 const waiting: { id: number; run: () => void; ms: number }[] = [];
 let nextTimer = 0;
@@ -57,7 +57,10 @@ const setDisk = (content: string, version: string): void => {
   fixture.files = { 'a.ts': { path: 'a.ts', content, version } };
 };
 
+/** The window's own width: a plain value left there would hide `setViewport` from every later file in this process. */
+let putWidthBack = (): void => undefined;
 beforeEach(() => {
+  putWidthBack = rememberOwn(window, 'innerWidth');
   held = null;
   waiting.length = 0;
   setDisk(BASE, V1);
@@ -67,6 +70,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1_280 });
 });
 afterEach(() => {
+  putWidthBack();
   resetFsProbes();
   for (const made of scopes.splice(0)) {
     const drafts = draftsFor(made);
