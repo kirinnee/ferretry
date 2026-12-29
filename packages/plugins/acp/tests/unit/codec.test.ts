@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { MAX_LINE_BYTES } from '../../contract/index.ts';
+import { MAX_LINE_BYTES, MAX_TOOL_TITLE, SessionUpdateSchema } from '../../contract/index.ts';
 import {
   codeLabel,
   decodeFrame,
@@ -12,6 +12,17 @@ import {
 } from '../../daemon/lib/codec.ts';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
+
+describe('a tool call whose title is longer than any that is kept', () => {
+  test('stays in the chat, without the title and never with a cut one', () => {
+    for (const sessionUpdate of ['tool_call', 'tool_call_update'] as const) {
+      const call = { sessionUpdate, toolCallId: 't', kind: 'execute', rawInput: { command: 'ls' } };
+      const kept = 'a'.repeat(MAX_TOOL_TITLE);
+      expect(SessionUpdateSchema.parse({ ...call, title: kept })).toMatchObject({ title: kept });
+      expect(SessionUpdateSchema.parse({ ...call, title: `${kept}a` })).toEqual({ ...call, title: undefined } as never);
+    }
+  });
+});
 
 describe('the line splitter', () => {
   test('cuts at newlines, holds a partial line, and joins it with the rest', () => {

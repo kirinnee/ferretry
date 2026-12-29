@@ -1,6 +1,6 @@
 import type { JsonValue } from '@ferretry/std';
 import { hasHidden, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
-import type { PermissionParams } from '../../contract/index.ts';
+import { MAX_TOOL_TITLE, type PermissionParams } from '../../contract/index.ts';
 
 /**
  * AN AGENT'S `session/request_permission`, AS THE CARD A PERSON ANSWERS.
@@ -13,6 +13,8 @@ import type { PermissionParams } from '../../contract/index.ts';
  * (up to its 500 characters, after masking), or there is NO allow row at all. Never "…" with Allow. A mask that hides a part (a
  * secret) is no cut: it is said by the mask itself and Allow stays. An ACP ferret has no terminal, so a request that cannot be shown
  * whole is only denied, with a sentence that says why and names no terminal (the runner writes it: it knows it has none).
+ * The title counts too: one that was cut could hide what it names. Only a RUN whose title is the very command its input holds loses
+ * nothing by that, for the body shows it: the card then names no title at all.
  *
  * Pure and total: the request in, the held request out.
  */
@@ -292,6 +294,16 @@ function otherShown(
   return shown.what === undefined && shown.why === undefined ? { ...shown, why: 'unsaid' } : shown;
 }
 
+/**
+ * Whether the title a program sent is the command itself, as OpenCode and Copilot name a run: equal to the input, or to its `command`, letter for
+ * letter and as it was sent (before a trim, a mask or JSON), so a title that says one letter more or other than the input is never this.
+ */
+function titleIsCommand(title: string | null | undefined, input: unknown): boolean {
+  if (typeof title !== 'string') return false;
+  if (typeof input === 'string') return title === input;
+  return typeof input === 'object' && input !== null && (input as Readonly<Record<string, unknown>>).command === title;
+}
+
 export function holdRequest(
   rpcId: string | number,
   /** A value never used before by any request: the caller's own (16 random hex digits, the card id's format). The id a person's answer must carry. */
@@ -304,7 +316,8 @@ export function holdRequest(
 ): HeldRequest {
   const { toolCall, options } = params;
   const offered = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
-  const rawTitle = (toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call';
+  // Longer than any title is kept: over the card's own limit too, so what is left out here is never allowed unseen.
+  const rawTitle = (toolCall.title ?? toolCall.kind ?? 'tool call').trim().slice(0, MAX_TOOL_TITLE) || 'tool call';
   const title = bounded(rawTitle, TITLE_MAX);
   const maskedTitle = mask(rawTitle);
   const extra = toolCall as Readonly<Record<string, unknown>>;
@@ -325,10 +338,13 @@ export function holdRequest(
   // The title and the words of the rows come from the program too: a character nobody sees there, or a title that was cut, is no
   // better than one in the input.
   const labelHidden = offered.some(option => hasHidden(mask(option.name)));
+  const titleCut = rawTitle.length > TITLE_MAX;
+  // The body holds this title whole, or says itself that it cannot: the card needs no cut one beside it.
+  const saidByBody = titleCut && readAs === 'run' && titleIsCommand(toolCall.title, toolCall.rawInput);
   const why: Why | undefined =
     shown.why === 'hidden' || hasHidden(maskedTitle) || labelHidden
       ? 'hidden'
-      : shown.why === 'long' || rawTitle.length > TITLE_MAX
+      : shown.why === 'long' || (titleCut && !saidByBody)
         ? 'long'
         : shown.why;
   const denyOnly = why !== undefined;
@@ -344,7 +360,7 @@ export function holdRequest(
   if (!choices.some(choice => choice.mapped === 'deny'))
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
   if (choices.length < 2) choices.push({ kind: 'cancel', label: 'Cancel', mapped: 'deny' });
-  const tool = denyOnly ? escaped(flatTitle) : flatTitle;
+  const tool = denyOnly ? escaped(flatTitle) : saidByBody ? 'command' : flatTitle;
   const view: JsonValue = {
     id: requestId,
     harness,
@@ -357,7 +373,7 @@ export function holdRequest(
     ...(shown.detail === undefined
       ? {}
       : { detail: denyOnly ? bounded(escaped(shown.detail), DETAIL_MAX) : shown.detail }),
-    question: why === undefined ? bounded(`Allow ${flatTitle}?`, 300) : WHY[why],
+    question: why !== undefined ? WHY[why] : saidByBody ? 'Allow this command?' : bounded(`Allow ${flatTitle}?`, 300),
     options: choices.map((choice, index) => ({
       number: index + 1,
       label: bounded(

@@ -64,6 +64,109 @@ describe('a command: the whole input in `what`, or no allow', () => {
   });
 });
 
+describe('a title over 120 characters: only a run whose title is its very command keeps its Allow', () => {
+  const line = (length: number): string => `echo ${'a'.repeat(length - 5)}`;
+  const cut = (request: ReturnType<typeof held>): boolean => JSON.stringify(request.view).includes('…');
+
+  test('the title is the command, letter for letter: Allow while the body shows the whole input, and no cut text on the card', () => {
+    // The input's JSON takes 14 of the body's 500 characters.
+    for (const length of [121, 300, 486]) {
+      const command = line(length);
+      const request = held({ title: command, rawInput: { command } });
+      expect(allowRows(request)).toHaveLength(1);
+      expect(view(request)).toMatchObject({
+        action: 'run',
+        tool: 'command',
+        question: 'Allow this command?',
+        what: JSON.stringify({ command }),
+      });
+      expect(cut(request)).toBe(false);
+      expect(PermissionRequestSchema.safeParse(request.view).success).toBe(true);
+    }
+    const request = held({ title: line(487), rawInput: { command: line(487) } });
+    expect(allowRows(request)).toEqual([]);
+    expect(choiceOf(request, { kind: 'choice', number: 1 })).toMatchObject({ mapped: 'deny' });
+  });
+
+  test('an input that is the text itself, and one with quotes and line breaks', () => {
+    expect(view(held({ title: line(500), rawInput: line(500) })).what).toBe(line(500));
+    expect(allowRows(held({ title: line(500), rawInput: line(500) }))).toHaveLength(1);
+    expect(allowRows(held({ title: line(501), rawInput: line(501) }))).toEqual([]);
+    const command = `printf '%s\\n' "one \\"two\\" three" > a.txt\n${line(150)}\n`;
+    const request = held({ title: command, rawInput: { command } });
+    expect(allowRows(request)).toHaveLength(1);
+    expect(view(request).what).toBe(JSON.stringify({ command }));
+  });
+
+  test('120 characters are as before: the title is on the card', () => {
+    const command = line(120);
+    expect(view(held({ title: command, rawInput: { command } }))).toMatchObject({
+      tool: command,
+      question: `Allow ${command}?`,
+    });
+  });
+
+  test('what else the input carries stands in the body too, and counts', () => {
+    const command = line(200);
+    const beside = { command, cwd: '/work/other', host: 'other.test' };
+    const request = held({ title: command, rawInput: beside });
+    expect(allowRows(request)).toHaveLength(1);
+    expect(view(request).what).toBe(JSON.stringify(beside));
+    expect(allowRows(held({ title: command, rawInput: { ...beside, env: 'e'.repeat(300) } }))).toEqual([]);
+  });
+
+  test('anything but the very same text is only denied', () => {
+    const command = line(200);
+    const other: readonly Record<string, unknown>[] = [
+      { title: `${command.slice(0, -1)}b`, rawInput: { command } },
+      { title: `${command} `, rawInput: { command } },
+      { title: `${command}; rm b`, rawInput: { command } },
+      { title: command.slice(0, 150), rawInput: { command } },
+      { title: command, rawInput: { cmd: command } },
+      { title: command, rawInput: { command: [command] } },
+      { title: command, rawInput: null },
+      { title: command },
+      // A tool use names its tool in the title: a cut name is not the input's text, whatever the input says.
+      { title: command, rawInput: { command }, kind: 'other' },
+      { title: command, rawInput: { command }, kind: 'fetch' },
+      { title: command, rawInput: { command }, kind: 'read' },
+    ];
+    for (const toolCall of other) {
+      const request = held(toolCall);
+      expect([toolCall, allowRows(request)]).toEqual([toolCall, []]);
+      for (let number = 1; number <= 9; number += 1) {
+        const chosen = choiceOf(request, { kind: 'choice', number });
+        if (chosen !== 'invalid_choice') expect(chosen.mapped).toBe('deny');
+      }
+    }
+  });
+
+  test('a title of any length is a card, only denied, whatever its input says', () => {
+    const command = line(5_000);
+    for (const toolCall of [
+      { title: command, rawInput: { command } },
+      { title: command, rawInput: 'ls' },
+      { title: `ls${' '.repeat(3_000)}; rm b`, rawInput: 'ls' },
+    ]) {
+      const request = held(toolCall);
+      expect(request.denyOnly).toBe(true);
+      expect(allowRows(request)).toEqual([]);
+      expect(PermissionRequestSchema.safeParse(request.view).success).toBe(true);
+    }
+  });
+
+  test('a hidden character is only denied; a masked secret keeps Allow and stands nowhere on the card', () => {
+    const hidden = `${line(150)} \u202Eevil`;
+    expect(allowRows(held({ title: hidden, rawInput: { command: hidden } }))).toEqual([]);
+    const secret = `sk-${'z'.repeat(60)}`;
+    const command = `curl -H "key: ${secret}" https://example.test/${'p'.repeat(80)}`;
+    const request = held({ title: command, rawInput: { command } }, text => text.replaceAll(secret, '‹secret›'));
+    expect(allowRows(request)).toHaveLength(1);
+    expect(view(request).what).toContain('‹secret›');
+    expect(JSON.stringify(request.view)).not.toContain(secret);
+  });
+});
+
 describe('a character nobody sees is only denied, and shown as text', () => {
   test('in the input: drawn as \\u202E, no allow, and the sentence says why without a terminal', () => {
     const request = held({ rawInput: 'echo safe \u202Eevil' });
