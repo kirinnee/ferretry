@@ -1,8 +1,10 @@
 /** An item raised through the real Asks, its words kept and served by the real UL: kept, damaged alone, and absent when UL is off. */
 import { describe, expect, test } from 'bun:test';
+import { AgendaContext } from '@ferretry/core-asks/contract';
 import asks from '@ferretry/core-asks/daemon';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { type ShownWord, WORDS } from '../../contract/index.ts';
 import ul from '../../daemon/index.ts';
@@ -10,11 +12,43 @@ import { as, gateStanding } from '../support/callers.ts';
 
 const FERRET = 'f-own';
 
+/** Stands for Ferrets in the hook Asks asks it: the one ferret of this machine, nobody's helper. */
+const standIn = implementDaemon(
+  definePlugin({
+    id: 'ferrets',
+    title: 'Ferrets',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: AgendaContext, key: 'ferrets' }] },
+  }),
+  {
+    build: () => ({
+      hooks: {
+        'agenda.context:ferrets': {
+          has: async () => true,
+          leadOf: async () => undefined,
+          addressOf: async (id: string) => id,
+          get: async (id: string) => ({
+            id,
+            origin: 'human',
+            mode: 'interactive',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+            live: true,
+          }),
+          all: async () => [FERRET],
+        } as never,
+      },
+    }),
+  },
+);
+
 const world = async (withUl: boolean) => {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: FERRET as never });
   return await testHost({
-    plugins: withUl ? [asks, ul] : [asks],
+    plugins: withUl ? [asks, standIn, ul] : [asks, standIn],
     gate: gateStanding,
     fakes: { gate: new FakeGate(), ferrets },
     everyDirectory: true,
