@@ -11,7 +11,7 @@ test('Install is a press, said before the install begins: its proof loads the mo
       return { state: 'installing' };
     },
   } as never;
-  const call = { request: new Request('http://box.test/'), params: new Map() } as never;
+  const call = { request: { query: new Map() }, params: new Map() } as never;
   const pressed = () => void order.push('pressed');
   const speech = engineRoutes(parts, pressed);
   const reply = replyVoiceRoutes(parts, {} as never, pressed);

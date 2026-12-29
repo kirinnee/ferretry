@@ -360,12 +360,12 @@ describe('room in memory for hearing', () => {
     asked.length = 0;
     full = true;
     await expect(engine.warm()).rejects.toMatchObject({ code: 'no_memory', message: 'Voice needs about 1.1 GB.' });
-    expect(asked).toEqual(['google']);
+    expect(asked).toEqual(['native']);
     expect([hosts.length, voices.length]).toEqual(before);
     expect(logged).not.toContain('voice.engine.google_failed');
     full = false;
     await engine.warm();
-    expect(asked).toEqual(['google', 'google']);
+    expect(asked).toEqual(['native', 'native']);
     expect((await engine.view()).loaded).toBe(true);
   });
 

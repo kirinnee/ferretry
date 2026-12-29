@@ -110,6 +110,8 @@ interface Waiting {
   readonly resolve: (reply: never) => void;
   readonly reject: (error: Error) => void;
   readonly cancel: () => void;
+  /** Its time begins: called once the process it is for was really started. */
+  readonly arm: () => void;
 }
 
 const SIGNALS: Readonly<Record<number, string>> = {
@@ -255,6 +257,8 @@ class HostProcess {
   private startLate(slice: string | undefined): void {
     try {
       this.start(slice);
+      // Their time runs from here: a host that is still waiting for its place has not been asked anything.
+      for (const pending of this.waiting.values()) pending.arm();
       for (const piece of this.unsent.splice(0)) this.child?.write(piece);
     } catch {
       this.fail('it could not be started');
@@ -380,7 +384,7 @@ class HostProcess {
         return;
       }
       const deadline = deadlineOf(request.kind);
-      const cancel = this.parts.clock.after(milliseconds(deadline), () => {
+      const missed = (): void => {
         const pending = this.waiting.get(id);
         if (pending === undefined) return;
         // Only this call is given up on; what happens to the channel (or the host) is for the owner of the miss to say.
@@ -391,11 +395,22 @@ class HostProcess {
           ),
         );
         this.events.missed(channel, deadline);
+      };
+      let cancel: (() => void) | undefined;
+      const arm = (): void => void (cancel = this.parts.clock.after(milliseconds(deadline), missed));
+      this.waiting.set(id, {
+        channel,
+        resolve: resolve as (reply: never) => void,
+        reject,
+        cancel: () => cancel?.(),
+        arm,
       });
-      this.waiting.set(id, { channel, resolve: resolve as (reply: never) => void, reject, cancel });
       try {
         if (this.child === undefined) this.unsent.push(...frame);
-        else for (const piece of frame) this.child.write(piece);
+        else {
+          arm();
+          for (const piece of frame) this.child.write(piece);
+        }
       } catch {
         this.fail('it could not be written to');
       }
@@ -434,6 +449,8 @@ interface ChannelState {
   /** Resolves when the host has opened it; rejects when it could not. */
   readonly ready: Promise<void>;
   over: boolean;
+  /** Why it ended, when that was not on purpose. */
+  reason?: string | undefined;
   wanted: boolean;
   readonly openedMs: number;
   /** Why its engine let it go, once it did. */
@@ -512,7 +529,7 @@ export class VoiceHost {
         try {
           await state.ready;
         } catch (error) {
-          if (state.over) throw new ChildStopped(`The ${words} stopped.`);
+          if (state.over) throw state.reason === undefined ? new ChildStopped(`The ${words} stopped.`) : stopped(state.reason);
           throw error;
         }
         if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
@@ -680,6 +697,7 @@ export class VoiceHost {
   private endChannel(state: ChannelState, reason: string | undefined, said = reason): void {
     if (state.over) return;
     state.over = true;
+    state.reason = reason;
     this.channels.delete(state.number);
     state.process.rejectChannel(
       state.number,
