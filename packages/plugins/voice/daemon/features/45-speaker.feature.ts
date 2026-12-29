@@ -28,6 +28,7 @@ export default {
       files: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs, SPEAKER_DIR),
       native: built(f.late.native, 'native parts'),
       start: () => host.channel('speaker', 'speaker recognition') as SpeakerThread,
+      room: async () => await built(f.late.room, 'room keeper').take('speaker'),
       log: {
         info: (message, fields) => log.info(message, fields),
         warn: (message, fields) => log.warn(message, fields),
