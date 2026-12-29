@@ -97,7 +97,18 @@ const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off
   // Moved out sideways.
   if (stop <= start) return false;
   // Under its top, its middle and over its foot, so half a line under a head that sticks is none; for a mark of no height a little over it, inside the text and never on its edge.
-  const heights = bottom - top > EDGE_NEAR ? [top + LINE_OFF, (top + bottom) / 2, bottom - LINE_OFF] : [top - 2];
+  // Letters set close stand some pixels out of the text's own box: the part beside the text lies there, and that is no cover. So it is asked no further than one
+  // pixel inside that box, and never past the line's middle (a text can hang out of a box of a fixed height).
+  const own = text.getBoundingClientRect();
+  const middle = (top + bottom) / 2;
+  const heights =
+    bottom - top > EDGE_NEAR
+      ? [
+          Math.min(middle, Math.max(top + LINE_OFF, own.top + 1)),
+          middle,
+          Math.max(middle, Math.min(bottom - LINE_OFF, own.bottom - 1)),
+        ]
+      : [top - 2];
   const isClear = (x: number, height: number): boolean => {
     const hit = document.elementFromPoint(x, Math.max(from + 1, Math.min(to - 2, height)));
     if (hit === null) return false;
