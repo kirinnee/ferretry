@@ -1,10 +1,11 @@
 /**
- * r12 H1 → H8 fix — NO YAML IS READ IN A MESSAGE. Durian's parser reaches its YAML parser for a front matter block (this app reads
- * none) and a chart fence's data (every chart fence is held as code); no other part does. So the host setting is a parser that
- * refuses, and the bounded YAML reader (`@ferretry/std/yaml`, ~29 KB gzip) is not in the message path at all.
+ * r12 H1 → H8 fix — THE ONLY YAML READ IN A MESSAGE IS A LIST OF REFERENCES. Durian's parser reaches its YAML parser for a front matter
+ * block (this app reads none), a chart fence's data (every chart fence is held as code) and a references list that the text cites; no
+ * other part of a message does. So the host setting reads that one shape and refuses the rest, and the bounded YAML reader (`@ferretry/std/yaml`, ~29 KB gzip) is not in the message path at all.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { parse, setYamlParser, VERSION } from 'durian-hypermedia';
+import { parse, setYamlParser, VERSION } from 'durian-markdown';
+import { readReferenceList } from '../../../../contract/cited-references.ts';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 
@@ -32,30 +33,44 @@ const EVERY_PART = [
     '    data: [1, 2, 3]',
   ),
   fence('codewalk', 'file: a.ts'),
+  // Not cited, so not a list: code.
+  fence('references', '- id: smith2020', '  title: A paper'),
 ].join('\n\n');
 
-let calls = 0;
 beforeAll(() => {
   configureDurian();
 });
 afterAll(() => setYamlParser(null));
 
+/** Every YAML text Durian asks for while the app reads `text`. (`readMessage` sets its own parser first, so the spy goes in at the parse.) */
+function yamlReadFor(text: string): readonly string[] {
+  const read: string[] = [];
+  const spied = ((held: string, options?: Parameters<typeof parse>[1]) => {
+    setYamlParser(asked => {
+      read.push(asked.trim());
+      return readReferenceList(asked);
+    });
+    return parse(held, options);
+  }) as typeof parse;
+  expect(readMessage(text, 'yaml-', false, spied)).not.toBeNull();
+  configureDurian();
+  return [...new Set(read)];
+}
+
 describe('configureDurian', () => {
   it('is the pinned release (no later API under us)', () => {
-    expect(VERSION).toBe('0.6.2');
+    expect(VERSION).toBe('0.12.0');
   });
 
   it('no part of a message reaches a YAML parser', () => {
-    setYamlParser(text => {
-      calls += 1;
-      throw new Error(`YAML was read: ${text}`);
-    });
-    readMessage(EVERY_PART, 'every-');
-    expect(calls).toBe(0);
-    configureDurian();
+    expect(yamlReadFor(EVERY_PART)).toEqual([]);
   });
 
-  it('refuses when something does reach it: a forced front matter is a problem, never data', () => {
+  it('but a list of references that the text cites, and only that text of it', () => {
+    expect(yamlReadFor(`${EVERY_PART}\n\nAs shown [@smith2020].`)).toEqual(["- id: 'smith2020'\n  title: 'A paper'"]);
+  });
+
+  it('refuses when something else does reach it: a forced front matter is a problem, never data', () => {
     const doc = parse('---\ntitle: A title\n---\n\n# Body\n');
     expect(doc.frontMatter).not.toEqual({ title: 'A title' });
     expect(doc.problems.length).toBeGreaterThan(0);

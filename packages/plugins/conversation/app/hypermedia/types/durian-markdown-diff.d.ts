@@ -1,6 +1,6 @@
 /**
- * THE TYPES OF `durian-diff/diff` AS WE USE THEM (the diff of `durian-markdown` v0.12.0, `vite-durian-diff.ts`), mapped in by the root
- * `tsconfig.json` (`paths`) exactly as `./durian-hypermedia.d.ts` is, and for the same reason: the package's `types` entry is its
+ * THE TYPES OF `durian-markdown/diff` AS WE USE THEM (the diff of `durian-markdown`, `packages/app/scripts/vite-durian-diff.ts`), mapped in by the root
+ * `tsconfig.json` (`paths`) exactly as `./durian-markdown.d.ts` is, and for the same reason: the package's `types` entry is its
  * TypeScript SOURCE, written without `noUncheckedIndexedAccess`, which this workspace's compiler would read as OURS and reject
  * (measured at this release: errors from `src/core/align.ts` on the first import). This declaration stands in for that source for the type
  * checker only; the bundler still builds the real source. Every shape is copied from `src/diff/model.ts` and `src/core/textdiff.ts` of

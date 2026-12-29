@@ -36,10 +36,10 @@ const durianStyles = async (page: Page) => {
     document.head.prepend(sheet);
   }, css);
 };
-/** Durian's DIFF stylesheet (the second name, `durian-diff`), made by its own script and laid under `.fy-dh12` as the app's build does (`vite-durian-diff.ts`). */
+/** Durian's DIFF stylesheet (the viewer's own sheet of the one package), made by its own script and laid under `.fy-dh12` as the app's build does (`vite-durian-diff.ts`). */
 const durianDiffStyles = async (page: Page) => {
   const owner = resolve(import.meta.dir, '../../../plugins/conversation');
-  const root = dirname(Bun.resolveSync('durian-diff/package.json', owner));
+  const root = dirname(Bun.resolveSync('durian-markdown/package.json', owner));
   const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
   const css = execFileSync(process.execPath, ['--eval', script], {
     encoding: 'utf8',

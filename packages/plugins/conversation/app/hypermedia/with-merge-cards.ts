@@ -1,5 +1,5 @@
 import type { PullReference } from '@ferretry/app/references/grammar';
-import type { Block, Document, HostBlock, MarkdownBlock } from 'durian-hypermedia';
+import type { Block, Document, HostBlock, MarkdownBlock } from 'durian-markdown';
 import { type Inline, REFERENCE_INLINE, type ReferenceData } from './with-references.ts';
 
 /**

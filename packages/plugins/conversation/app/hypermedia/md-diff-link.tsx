@@ -1,5 +1,5 @@
 import { TextLink } from '@ferretry/app/ui';
-import type { LinkSlotProps } from 'durian-diff/react/strict';
+import type { LinkSlotProps } from 'durian-markdown/react/strict';
 
 /**
  * EVERY LINK OF THE DIFF IS OURS. Without this slot the package draws its own bare `<a>`, and the address that stands beside a stranger's

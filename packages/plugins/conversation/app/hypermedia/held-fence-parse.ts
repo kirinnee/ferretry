@@ -1,5 +1,7 @@
-import type { BlockDef } from 'durian-hypermedia';
-import { DURIAN_FENCE, durianCloser, durianFences, linesOf } from './fence-boundaries.ts';
+import type { BlockDef } from 'durian-markdown';
+import { citedReferencesFence } from '../../contract/cited-references.ts';
+import { DURIAN_FENCE, durianCloser, durianFences, plainFences } from '../../contract/durian-fences.ts';
+import { linesOf } from './fence-boundaries.ts';
 import { durianAsIs } from './fy-render-parse.ts';
 
 /**
@@ -130,16 +132,20 @@ function plainContainers(lines: string[]): boolean {
  * `text` with every fence Durian reads as a held part renamed to its host block; `text` itself when it holds none. It reads
  * the fences the way Durian does (its own pattern and its own line scan), so it holds exactly the ones Durian would
  * evaluate, whatever CommonMark makes of them. Line numbers do not move.
+ *
+ * A fence word Durian made a part of since 0.6.2 stays the plain code block it was (`contract/durian-fences.ts`), and so does a
+ * `references` fence the text cites nothing from (`contract/cited-references.ts`), or every one of them when `references` is false.
  */
-export function holdFences(text: string): string {
+export function holdFences(text: string, references = true): string {
   // `:::` alone is the container test: Durian allows spaces between it and the name, so the name is not part of the test.
-  if (!text.includes('chart') && !text.includes('codewalk') && !text.includes(':::') && !text.includes('animation'))
-    return text;
+  if (!text.includes('```') && !text.includes('~~~') && !text.includes(':::')) return text;
   const lines = [...linesOf(text)];
   // Containers first: what one holds is then inside one longer fence, which the scan below reads past, so a chart inside
   // it is shown exactly as written and is no second block.
   let held = holdContainers(lines);
   if (plainContainers(lines)) held = true;
+  const cited = references ? citedReferencesFence(lines) : undefined;
+  if (plainFences(lines, (open, word) => word === 'references' && open !== cited)) held = true;
   for (const { open } of durianFences(lines)) {
     const parts = DURIAN_FENCE.exec(lines[open] ?? '');
     const word = parts?.[3];

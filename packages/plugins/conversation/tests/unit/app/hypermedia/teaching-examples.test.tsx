@@ -163,8 +163,11 @@ describe('every example of the guide passes `fy render check` and draws', () => 
       // A held example is a host block that keeps its source: no container part, no animation part.
       if (isHeld(example)) expect(types).toEqual(['host']);
       else {
-        expect(drawnParts(example)).not.toEqual([]);
-        for (const part of drawnParts(example)) expect(types).toContain(part as never);
+        // Mermaid is a host block of ours, not a part of Durian's; a whole message that cites sources also holds the references list.
+        const expected = drawnParts(example).map(part => (part === 'mermaid' ? 'host' : part));
+        if (firstWord(example.info) === 'md' && example.body.includes('references')) expected.push('references');
+        expect(expected).not.toEqual([]);
+        for (const part of expected) expect(types).toContain(part as never);
       }
     });
 
@@ -179,9 +182,12 @@ describe('every example of the guide passes `fy render check` and draws', () => 
         expect(container.querySelector('.dh-doc .tabs, .dh-doc .accordion, [data-fy-animation], .scn')).toBeNull();
       } else if (word === 'mermaid')
         expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();
-      else
-        for (const part of drawnParts(example))
+      else {
+        for (const part of drawnParts(example).filter(each => each !== 'mermaid'))
           expect(container.querySelector(`.dh-doc [data-dh-part="${part}"]`)).not.toBeNull();
+        if (word === 'md' && example.body.includes('references'))
+          expect(container.querySelector('.dh-doc .cite-mark, .dh-doc .refs-item')).not.toBeNull();
+      }
       await unmount();
     });
   }

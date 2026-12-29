@@ -91,7 +91,7 @@ class ViewerBoundary extends Component<
 }
 
 /**
- * THE ONE VIEW OF A RENDERED MARKDOWN DIFF (Durian's own diff viewer, `durian-diff`), for the two surfaces that have one: a
+ * THE ONE VIEW OF A RENDERED MARKDOWN DIFF (Durian's own diff viewer, `durian-markdown/diff`), for the two surfaces that have one: a
  * changed `.md` / `.dh.md` file of a pull request and of a ferret's change. Conversation provides it (it owns Durian), loaded
  * only when somebody opens Rendered on such a file, never on a first load. `fallback` is what draws until it is here, where it
  * may not draw (that machine has Conversation off, no machine, not a shell) and when it cannot (over its limit, did not load, threw): the

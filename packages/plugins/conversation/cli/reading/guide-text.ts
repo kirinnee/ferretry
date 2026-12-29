@@ -199,6 +199,21 @@ $ bun test
 \`\`\`
 \`\`\`\`
 
+**Sources.** To cite what you read, write \`[@id]\` in the sentence and list the sources once in a \`references\` fence of the same message: the mark becomes a number the reader taps for the source. The fence is a list of \`key: value\` lines: \`id\`, \`author\` as \`Family, Given; Family, Given\`, \`title\`, \`in\`, \`year\`, \`publisher\`, \`pages\`, \`doi\`, \`url\`, \`accessed\`. \`id\`, \`title\` and \`author\` are needed (\`type: web\` may give a \`publisher\` instead of an author), and \`year\` is four digits. A list nothing in the text cites is shown as code.
+
+\`\`\`\`md
+Marks make a study easier to read [@smith2020].
+
+\`\`\`references title="Sources"
+- id: smith2020
+  author: Smith, Jane; Lee, Kim
+  title: A study of marks
+  in: Journal of Studies
+  year: 2020
+  url: https://example.com/marks
+\`\`\`
+\`\`\`\`
+
 ### svg
 
 One self-contained \`<svg>…</svg>\` (CSS animation welcome). No \`<script>\` or \`on*\` handler, no \`<foreignObject>\`, \`<use>\`, \`<!DOCTYPE>\` or \`<!ENTITY>\`, and no external reference — no web font, remote \`<image>\`, stylesheet, filter or mask: none of it loads in the \`<img>\` sink an SVG renders through. Give the root a \`viewBox\`, with \`width\`/\`height\` in plain numbers, \`px\`, or \`%\` of the viewBox. Caps: 100 KiB, 500 elements, 32 filter primitives, 8192 per axis, 16,777,216 pixels. Colours are yours — pick marks that read on light and dark, or set a background rectangle — and give text a real \`font-family\`.
