@@ -35,6 +35,9 @@ let view: Awaited<ReturnType<typeof mount>> | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  // A pressed file goes to its ferret's chat and waits there for a workspace. No row has one: leaving that address ends the wait, or it
+  // would go on into whatever test runs next.
+  window.history.replaceState(null, '', '/');
 });
 function Words({ text }: { readonly text: string }) {
   return <Markdown text={text} {...useReferenceSurface()} />;
@@ -76,6 +79,7 @@ describe('ferrets.text-reader', () => {
     expect(links(root)).toEqual(['@src/boats.ts']);
     expect(calls.filter(call => call.endsWith('f-zelda')).length).toBeGreaterThan(0);
     await interact(() => root.querySelector('a')?.click());
+    expect(window.location.pathname).toBe('/d/d1/ferrets/f-zelda/chat');
   });
 
   it('a file of a text that is no ferret’s stays a word: there is no folder to prove it in', async () => {
