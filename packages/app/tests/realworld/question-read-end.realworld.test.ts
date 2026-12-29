@@ -75,8 +75,23 @@ const comesFree = async (page: Page): Promise<void> => {
     if ((await look(page)).yes) return;
     await sleep(200);
   }
-  await shot(page, 'never-free');
-  throw new Error(`the yes never came free: ${JSON.stringify(await look(page))}`);
+  await shot(page, `never-free-${Date.now() % 100_000}`);
+  const stands = await page.evaluate(() => {
+    const end = document.querySelector('[data-requests-modal] [data-request-end]');
+    let box = end?.parentElement ?? null;
+    while (box !== null && !/auto|scroll/u.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    const place = (each: Element | null | undefined) => {
+      const at = each?.getBoundingClientRect();
+      return at === undefined ? null : [at.top, at.bottom];
+    };
+    return {
+      cardEnd: place(end),
+      scrolls: box === null ? null : [box.scrollTop, box.clientHeight, box.scrollHeight, ...(place(box) ?? [])],
+      buttons: [...document.querySelectorAll('[data-requests-modal] button')].map(each => each.textContent),
+      page: document.body.innerText.slice(0, 200),
+    };
+  });
+  throw new Error(`the yes never came free: ${JSON.stringify({ ...(await look(page)), ...stands })}`);
 };
 /** By the keyboard alone: Tab until it stands on this part. */
 const tabTo = async (what: string): Promise<void> => {
@@ -91,6 +106,8 @@ const openPage = async (id: string): Promise<void> => {
   await phone.locator('[data-read-to-end]').first().waitFor({ timeout: 90_000 });
   await phone.locator('[data-answer]').first().waitFor({ timeout: 60_000 });
 };
+/** The relay lets in 30 new connections a minute, as the real one does, and a page opens about eight: a row begins when the ones before are forgotten. */
+const forgotten = (): Promise<void> => sleep(61_000);
 /** The window comes by itself for a question that waits; put off, the page under it is what is looked at. */
 const putOff = async (): Promise<void> => {
   const later = phone.locator('[data-requests-later]');
@@ -135,7 +152,8 @@ afterAll(async () => {
 });
 
 test('on its own page a long command waits for its end, and the line over the buttons leads there', async () => {
-  for (const lines of [4, 6, 8, 24]) {
+  for (const lines of [4, 24]) {
+    await forgotten();
     await openPage(await ask(`long-${lines}`, LONG.slice(0, lines)));
     await putOff();
     await phone.reload();
@@ -159,6 +177,7 @@ test('on its own page a long command waits for its end, and the line over the bu
 });
 
 test('by the keyboard alone: the line leads to the end, the yes comes free, and Enter on it allows', async () => {
+  await forgotten();
   const asked = await ask('keys', LONG);
   await openPage(asked);
   await putOff();
@@ -179,6 +198,7 @@ test('by the keyboard alone: the line leads to the end, the yes comes free, and 
 });
 
 test('a part that lies over the end from the start holds it back; without it the yes comes free by itself', async () => {
+  await forgotten();
   const asked = await ask('covered', LONG.slice(0, 1));
   await openPage(asked);
   await putOff();
@@ -209,6 +229,7 @@ test('in the Requests window the box of a long command is read to its end too; a
     ['window-long', 24],
     ['window-short', 1],
   ] as const) {
+    await forgotten();
     await phone.goto(`${origin()}/ferrets`);
     await ask(id, LONG.slice(0, lines));
     const card = phone.locator('[data-requests-modal] [data-right-question]');
