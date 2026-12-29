@@ -661,13 +661,42 @@ describe('the words of a busy or blocked screen, read only where the harness dra
     should({ ready: promptIsReady(signIn), idle: idlePromptShown(signIn) }).deepEqual({ ready: false, idle: false });
   });
 
-  it('should still read a blocker drawn in or under the composer as not ready', () => {
-    // Arrange — the words below the composer's top rule are the harness's, whatever they say.
-    const { frame, x, y } = fixture('claude-2.1.281-feedback-draft-idle');
-    const footer = frame.replace('2 feedback drafts', 'press enter to continue');
+  it('should still read a blocker that touches the composer from above, or stands under Codex’s, as not ready', () => {
+    // Arrange — a modal's question sits right on its own prompt; Codex's lone `›` proves too little to skip what is under it.
+    const touching = ['Paste the code to sign in:', '─'.repeat(40), '❯ ', '─'.repeat(40)].join('\n');
+    const { frame, x, y } = fixture('codex-0.156.1-idle-empty');
 
     // Act / Assert
-    should(promptIsReady(footer, y, x)).be.false();
+    should([promptIsReady(touching), idlePromptShown(touching)]).deepEqual([false, false]);
+    should(promptIsReady(`${frame.trimEnd()}\n  press enter to continue`, y, x)).be.false();
+  });
+
+  it('should read an idle Claude pane as ready when its name, its draft or its status line says a trap word', () => {
+    // Arrange — the rule above the box carries the session's name, in two shapes: set into the rule, or filling it from the left.
+    const said = ['● To read the forum you have to sign in again.', '', '✻ Crunched for 1m 32s', ''];
+    const rule = '─'.repeat(60);
+    const screen = (above: string, draft = '❯ ', under = '  ⏵⏵ bypass permissions on') =>
+      [...said, above, draft, rule, under].join('\n');
+    const names = [
+      `${'─'.repeat(20)} [Garden] GitHub Sign In ─`,
+      ' [2 messages, oldest first] [1/2 · log in … ─',
+      rule,
+    ];
+
+    // Act / Assert
+    for (const name of names)
+      should([name, ...Object.values(read(screen(name), 2, 5))]).deepEqual([name, true, true, 'none']);
+    should(promptIsReady(screen(rule, '❯ ', '  📂 garden log in page │ 🌿 sign in'), 5, 2)).be.true();
+    should(idlePromptShown(screen(rule, '❯ then sign in to the forum'))).be.true();
+  });
+
+  it('should read the whole screen when the row above the prompt only ends like a rule, with none under the box', () => {
+    // Act / Assert
+    should(idlePromptShown(['Sign in', '', ' a row that ends so ─', '❯ ', '', '  Continue'].join('\n'))).be.false();
+    // A rule above alone proves the box as before, but what stands under it is still read.
+    should(idlePromptShown(['Hi', '', '─'.repeat(40), '❯ ', '', '  press enter to continue'].join('\n'))).be.false();
+    // A prompt in the frame's second row under no rule proves nothing, whatever rule comes later.
+    should(idlePromptShown(['Sign in', '❯ Continue', '─'.repeat(40)].join('\n'))).be.false();
   });
 
   it('should still read the one-shot auto-mode dialog as not ready: its `❯ Yes` row proves no composer', () => {
