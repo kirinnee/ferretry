@@ -57,9 +57,9 @@ export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, 
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-password-change-steps="">
         {CHANGE_STEPS}
       </p>
-      {notice === null ? null : <AnswerNotice name="password-change" words={notice} />}
       {taken === null ? (
         <RequestButtons>
+          <AnswerNotice words={notice} />
           <ActionRow
             secondary={
               <Button

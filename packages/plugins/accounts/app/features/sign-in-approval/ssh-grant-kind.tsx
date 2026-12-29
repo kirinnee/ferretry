@@ -110,9 +110,9 @@ export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: 
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-ssh-grant-scope="">
         {sshScope(card, ferretName)}
       </p>
-      {notice === null ? null : <AnswerNotice name="ssh-grant" words={notice} />}
       {taken === null ? (
         <RequestButtons>
+          <AnswerNotice words={notice} />
           <ActionRow
             secondary={
               <Button

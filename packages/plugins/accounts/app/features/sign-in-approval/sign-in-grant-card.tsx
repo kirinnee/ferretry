@@ -134,9 +134,9 @@ export function SignInGrantCardView({
           {cannotAsk ? PASSKEY_MISSING_WORDS : PASSKEY_WORDS}
         </p>
       ) : null}
-      {notice === null ? null : <AnswerNotice name="sign-in-grant" words={notice} />}
       {taken === null ? (
         <RequestButtons>
+          <AnswerNotice words={notice} />
           <ActionRow
             secondary={
               <Button
