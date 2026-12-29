@@ -1038,9 +1038,9 @@ describe('the composer-facing half of the grammar', () => {
   });
 
   describe('acceptsDirectReferenceQuery', () => {
-    test('should name exactly the five sigils that open a family of their own', () => {
+    test('should name exactly the seven sigils that open a family of their own', () => {
       // Assert — `@`, `%` and `/` are composer triggers, not token prefixes.
-      should([...DIRECT_REFERENCE_SIGILS]).deepEqual([':', '&', '^', '$', '+']);
+      should([...DIRECT_REFERENCE_SIGILS]).deepEqual([':', '&', '^', '$', '+', '#', '~']);
     });
 
     test('should accept every prefix of a complete token, and the bare sigil', () => {
@@ -1052,6 +1052,8 @@ describe('the composer-facing half of the grammar', () => {
         ['^', 'A31'],
         ['$', 'summary'],
         ['+', 'my-project'],
+        ['#', 'T12'],
+        ['~', 'L4'],
       ];
 
       for (const [sigil, body] of complete)
