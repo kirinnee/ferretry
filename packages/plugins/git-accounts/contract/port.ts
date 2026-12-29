@@ -153,6 +153,11 @@ export interface GitAccountsApi {
    */
   mergedByPerson(merged: MergedByPerson): Promise<void>;
   /**
+   * GitHub says it is merged and no press here did it: an open question about it closes as no longer needed (never as the person's yes), and the
+   * ferret that asked hears so, once. After {@link mergedByPerson} it does nothing. Never rejects.
+   */
+  mergedAtGithub(merged: Omit<MergedByPerson, 'ferret'>): Promise<void>;
+  /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.
    */
