@@ -71,6 +71,18 @@ export class TokenRenewal {
     cancel();
   }
 
+  /**
+   * Does Ferretry renew this account's key by itself? True only when the sealed entry holds a renewal key that GitHub has not refused and that has not
+   * ended (a read of the vault; nothing is sent to GitHub). A token typed by hand, a key with no renewal key and an entry that cannot be read say
+   * nothing: false.
+   */
+  async renewsItself(id: GitAccountId): Promise<boolean> {
+    const credential = await this.deps.book.credential(id).catch(() => undefined);
+    if (credential?.refresh === undefined) return false;
+    if (this.#dead.get(id) === credential.refresh) return false;
+    return credential.refreshEndsAt === undefined || credential.refreshEndsAt > this.deps.nowMs();
+  }
+
   /** Told after each renewal that was written: the token this account is on has moved. */
   watch(renewed: (id: GitAccountId) => void): void {
     this.#renewed = renewed;

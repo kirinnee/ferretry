@@ -7,9 +7,11 @@ import { ExternalLink } from '@ferretry/app/ui';
 import { useState } from 'react';
 import {
   GITHUB_TOKENS_URL,
+  KEY_RENEWS_WORDS,
   SIGN_IN_REJECTED_WORDS,
   TOKEN_REJECTED_WORDS,
   type GitAccount,
+  type GitAccountListed,
   type GitProjectKeysAnswer,
 } from '../../../contract/index.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
@@ -19,7 +21,7 @@ import { ProjectKeyNotes } from './project-key-notes.tsx';
 import { SigningControls } from './signing-controls.tsx';
 
 export interface AccountRowProps {
-  readonly account: GitAccount;
+  readonly account: GitAccountListed;
   readonly busy: boolean;
   readonly onRemove: (account: GitAccount) => void;
   readonly client: GitAccountsClient;
@@ -67,6 +69,12 @@ export function AccountRow({ account, busy, onRemove, client, onChanged, project
               · {byToken ? 'by token' : 'by sign-in'}
             </span>
           </p>
+          {/* Said only where Ferretry holds a renewal key that is still good, and never beside a refusal. */}
+          {account.renewsItself === true && account.needsReconnect !== true ? (
+            <p className="m-0 break-words text-meta text-faint" data-renews-itself="">
+              {KEY_RENEWS_WORDS}
+            </p>
+          ) : null}
         </div>
         {/* Kept in place (invisible) while the question is open, so the row does not reflow. */}
         <button
