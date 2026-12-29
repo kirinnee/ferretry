@@ -255,6 +255,14 @@ const joinedRow = (
       queue: view,
     };
   }
+  // NEVER SENT, and the row is a TURN OF SEVERAL (it names a part of Ferretry where the message names none): the queue gives each of
+  // them back alone, so each stands with its own words, files and author. The row's text is the whole turn, other people's words too.
+  if (fate === 'timed_out' && row.by?.feature !== undefined && view.by?.feature === undefined)
+    return {
+      ...synthesize(message),
+      fate,
+      ...(row.unaccountedReason === undefined ? {} : { unaccountedReason: row.unaccountedReason }),
+    };
   if (fate === row.fate) return { ...row, queue: view };
   return { ...row, fate, fateAt: view.stateAt, queue: view };
 };
