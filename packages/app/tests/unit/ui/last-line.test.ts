@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
-import { endInSight, firstLineInSight, lastLineInSight, leadTo } from '../../../src/ui/last-line.ts';
+import {
+  boxHasRoom,
+  endInSight,
+  firstLineInSight,
+  lastLineInSight,
+  leadOn,
+  leadTo,
+} from '../../../src/ui/last-line.ts';
 import '../../support/dom.ts';
 
 /** This page has no layout of its own: every part stands where a row puts it, and the words of a part in the rows it is given. */
@@ -30,7 +37,8 @@ const draw = (text: string): void => {
   Object.defineProperty(find('#around'), 'scrollHeight', { configurable: true, value: 900 });
   over.hit = () => find('#text');
 };
-const seen = (began = false): boolean => endInSight(find('#mark'), find('#text'), began);
+/** `began`: its first line was in sight before. */
+const seen = (began = true): boolean => endInSight(find('#mark'), find('#text'), began);
 
 beforeEach(() => {
   page = document.createElement('div');
@@ -58,48 +66,30 @@ describe('the end of a text is its last line, not the place after it', () => {
     expect(lastLineInSight(find('#text'))).toBe(false);
   });
 
-  it('a text that fits is seen by its last line only when its first line was in sight before', () => {
+  it('a text is seen by its last line only when its first line was in sight before, however long it is', () => {
     draw('<p id="a">one</p><p id="b">two</p>');
     at(find('#text'), 90, 170);
     at(find('#mark'), 168, 169);
-    words(find('#a'), [92, 108]);
     words(find('#b'), [140, 156]);
-    expect([firstLineInSight(find('#text')), lastLineInSight(find('#text'))]).toEqual([false, true]);
-    expect([seen(), seen(true)]).toEqual([false, true]);
-    // One who has the last line before the eyes is led to the first one, everybody else to the end.
-    expect(leadTo(find('#text'))).toBe('start');
+    for (const top of [92, -900]) {
+      words(find('#a'), [top, top + 16]);
+      expect([firstLineInSight(find('#text')), lastLineInSight(find('#text'))]).toEqual([false, true]);
+      expect([seen(false), seen(true)]).toEqual([false, true]);
+      // It is led to its first line then, also before the last one is there.
+      expect(leadTo(find('#text'))).toBe('start');
+    }
     words(find('#a'), [102, 118]);
     expect(firstLineInSight(find('#text'))).toBe(true);
     expect(leadTo(find('#text'))).toBe('end');
-    words(find('#b'), [440, 456]);
-    words(find('#a'), [92, 108]);
-    expect(leadTo(find('#text'))).toBe('end');
   });
 
-  it('a text taller than its room is seen by its last line; 48 pixels less than the room is the most that fits', () => {
-    draw('<p id="a">one</p><p id="b">two</p>');
-    at(find('#text'), 0, 390);
-    at(find('#mark'), 380, 381);
-    words(find('#b'), [360, 376]);
-    // 253 pixels and 48 are more than the 300 there are.
-    words(find('#a'), [123, 139]);
-    over.hit = (_x, y) => (y < 150 ? find('#foot') : find('#text'));
-    expect(seen()).toBe(true);
-    words(find('#a'), [124, 140]);
-    expect(seen()).toBe(false);
-  });
-
-  it('a box that holds all it has cuts nothing off, so it says nothing about the room', () => {
-    draw('<div id="box" style="overflow-x:auto;overflow-y:auto"><p id="a">one</p><p id="b">two</p></div>');
-    at(find('#text'), 60, 200);
-    at(find('#box'), 60, 190);
-    at(find('#mark'), 195, 196);
-    Object.defineProperty(find('#box'), 'clientHeight', { configurable: true, value: 130 });
-    Object.defineProperty(find('#box'), 'scrollHeight', { configurable: true, value: 130 });
-    words(find('#a'), [70, 86]);
-    words(find('#b'), [160, 176]);
-    // The first line is above the edge: the text would fit, so it is not seen.
-    expect(seen()).toBe(false);
+  it('of a first line that wraps only its first drawn row is asked for, so one taller than the room is seen as well', () => {
+    draw('<p id="a">a very long line</p>');
+    at(find('#text'), 100, 900);
+    words(find('#a'), [102, 118], [122, 138], [882, 898]);
+    expect(firstLineInSight(find('#text'))).toBe(true);
+    words(find('#a'), [90, 106], [110, 126], [870, 886]);
+    expect(firstLineInSight(find('#text'))).toBe(false);
   });
 
   it('counts the last drawn row of a line that wraps, whole, inside every part that cuts it off', () => {
@@ -191,13 +181,65 @@ describe('the end of a text is its last line, not the place after it', () => {
     words(find('#a'), [112, 128]);
     words(find('#b'), [640, 656]);
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
-    // Its last line is in sight and its first is not: a long text still leads to its end, one that fits to its start.
-    Object.defineProperty(find('#box'), 'clientHeight', { configurable: true, value: 290 });
     words(find('#a'), [-300, -284]);
     words(find('#b'), [270, 286]);
-    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
-    words(find('#a'), [60, 76]);
     expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['start', 0]);
+    // Its first line was seen before: only the end is left.
+    find('#text').setAttribute('data-read-began', '');
+    expect([leadTo(find('#text')), find('#box').scrollTop]).toEqual(['end', 700]);
+  });
+
+  it('a press on the way always changes something: where one side moves nothing it goes to the other', () => {
+    draw('<p id="a">one</p><p id="b">two</p>');
+    at(find('#text'), 110, 310);
+    words(find('#a'), [112, 128]);
+    words(find('#b'), [290, 306]);
+    const around = find('#around');
+    /** Where each side brings the scroll; the end is asked for first, the first line is in sight. */
+    const goes = (places: { start: number; end: number }) => {
+      const went: unknown[] = [];
+      around.scrollTop = 50;
+      leadOn(find('#text'), (side, isTry) => {
+        went.push([side, isTry, around.scrollTop]);
+        around.scrollTop = places[side];
+      });
+      return { went, stands: around.scrollTop };
+    };
+    // Nothing scrolls: there is nothing to try.
+    Object.defineProperty(around, 'scrollHeight', { configurable: true, value: 300 });
+    expect(goes({ start: 0, end: 90 }).went).toEqual([['end', false, 50]]);
+    Object.defineProperty(around, 'scrollHeight', { configurable: true, value: 900 });
+    expect(goes({ start: 0, end: 90 })).toEqual({
+      went: [
+        ['end', true, 50],
+        ['end', false, 50],
+      ],
+      stands: 90,
+    });
+    expect(goes({ start: 0, end: 50 })).toEqual({
+      went: [
+        ['end', true, 50],
+        ['start', true, 50],
+        ['start', false, 50],
+      ],
+      stands: 0,
+    });
+    // It can go nowhere: it stays with the side that is missing.
+    expect(goes({ start: 50, end: 50 }).went.at(-1)).toEqual(['end', false, 50]);
+  });
+
+  it('a box has room where it fits with 48 pixels to spare in what scrolls around it, not only in the window', () => {
+    draw('<p id="a">one</p>');
+    at(find('#text'), 0, 252);
+    expect(boxHasRoom(find('#text'))).toBe(true);
+    at(find('#text'), 0, 253);
+    expect(boxHasRoom(find('#text'))).toBe(false);
+    // What hides and does not scroll, and holds more than the window: there the window decides.
+    Object.defineProperty(find('#around'), 'clientHeight', { configurable: true, value: 9_000 });
+    at(find('#text'), 0, window.innerHeight - 48);
+    expect(boxHasRoom(find('#text'))).toBe(true);
+    at(find('#text'), 0, window.innerHeight - 47);
+    expect(boxHasRoom(find('#text'))).toBe(false);
   });
 
   it('what is written inside a drawing is the drawing: its lower edge counts', () => {
