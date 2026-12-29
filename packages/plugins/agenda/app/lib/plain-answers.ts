@@ -11,7 +11,7 @@ import { groupAsks } from './group-asks.ts';
 import { itemPageOf } from './item-page.ts';
 
 /** How many answers still stand side by side over the box. */
-const MOST_IN_DOCK = 3;
+export const MOST_IN_DOCK = 3;
 
 /** What the owner ALLOWS with a press: a permission, a Request's yes, a yes with a word to type. */
 export const allowsSomething = (type: AskFull['type'] | undefined, round: AgendaRound | undefined): boolean =>
@@ -52,6 +52,21 @@ export const plainAnswers = ({
   choices.length <= MOST_IN_DOCK &&
   !wordy &&
   (opensWords || !choices.some(choice => asksForWords(subject, choice.key)));
+
+/**
+ * The PAGE's own rule for its bottom, beside the one above: what ALLOWS something stands there too, where the page holds it (`waits`) until its whole text stood on
+ * the screen to its end. Up to four: a yes that can last has four. The chat never asks this: nothing there is read to its end.
+ */
+export const bottomAnswers = ({
+  waits,
+  ...asked
+}: Omit<Parameters<typeof plainAnswers>[0], 'opensWords'> & { readonly waits: boolean }): boolean =>
+  plainAnswers({ ...asked, opensWords: true }) ||
+  (waits &&
+    asked.round === undefined &&
+    asked.choices.length > 0 &&
+    asked.choices.length <= MOST_IN_DOCK + 1 &&
+    !asked.wordy);
 
 /**
  * Whether an item's own tabs may DRAW a diagram, a chart or an inline picture: only an item a ferret raised for itself, with no Request on its
