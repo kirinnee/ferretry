@@ -670,11 +670,9 @@ describe('what an account row may say about its key’s renewal', () => {
       );
     expect((await make(it.renewal).list())[0]?.renewsItself).toBe(true);
     expect((await make(undefined).list())[0]?.renewsItself).toBeUndefined();
-    // GitHub refuses the key: the row says to sign in again, and says nothing about renewal
-    it.setUserStatus(401);
-    const refused = make(it.renewal);
-    await refused.api(ID, { method: 'GET', path: '/user' }).catch(() => undefined);
-    const [row] = await refused.list();
+    // GitHub refused the key (recorded as signed out): the row says to sign in again, and says nothing about renewal
+    await it.book.markSignedOut(ID, '2026-12-29T00:00:00.000Z');
+    const [row] = await make(it.renewal).list();
     expect(row?.needsReconnect).toBe(true);
     expect(row?.renewsItself).toBeUndefined();
   });
