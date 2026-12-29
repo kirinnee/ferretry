@@ -215,6 +215,30 @@ describe('a text that is allowed only after its end was in sight', () => {
       await close();
     });
 
+    for (const kind of ['pointerdown', 'keydown'])
+      it(`the text slid away and the page has not looked since: ${kind} looks first, and the yes is gone before the press counts`, async () => {
+        const { heard, slides, close } = await open();
+        const press = () => interact(() => document.dispatchEvent(new Event(kind)));
+        slides(100);
+        await waits(STAYS * 2);
+        expect(heard.at(-1)).toBe(true);
+        slides(window.innerHeight + 90);
+        // The clock stands still: no look of its own.
+        expect(heard.at(-1)).toBe(true);
+        await press();
+        expect(heard.at(-1)).toBe(false);
+        // No dead end: brought back, it is read anew; a press with the end in sight takes nothing away, and holds from then on.
+        slides(100);
+        await waits(STAYS * 2);
+        expect(heard.at(-1)).toBe(true);
+        await press();
+        slides(window.innerHeight + 90);
+        await waits(STAYS * 2);
+        await press();
+        expect(heard.at(-1)).toBe(true);
+        await close();
+      });
+
     it('a page that nobody touched for a while is in place: read stays read', async () => {
       const { heard, slides, close } = await open();
       slides(100);
