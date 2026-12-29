@@ -99,12 +99,16 @@ export class FileConversationFiles implements ConversationFilesPort {
   }
 
   /**
-   * Whether `text` stands in ANOTHER conversation of this one's folder, written since `sinceMs`, that also names `session`, the folder
-   * every turn of this session is handed over from. That is what is left when Claude went on in a copy of the conversation: the
-   * message arrived, only not in the file the daemon reads.
+   * Whether `text` stands in ANOTHER conversation of this one's folder, written since `sinceMs`, that came from this one: Claude went
+   * on in a copy or after a `/clear`, and the message arrived, only not in the file the daemon reads.
+   *
+   * Claude names the conversation it came from among the first records (`derived-from`, and `forkedFrom` before that). Many ferrets
+   * keep their conversations in one folder, so that is looked for FIRST, in the first megabyte: the others are not read any further.
    */
-  async arrivedBeside(file: string, text: string, session: string, sinceMs: number): Promise<boolean> {
+  async arrivedBeside(file: string, text: string, sinceMs: number): Promise<boolean> {
     const folder = dirname(file);
+    const id = basename(file, '.jsonl');
+    const origins = [`"id":"${id}"`, `"forkedFrom":{"sessionId":"${id}"`];
     // One row of it, as JSON holds it: a transcript is JSON, and the harness may keep the rows apart.
     const row = text.split('\n').find(line => line.trim() !== '') ?? '';
     const needle = JSON.stringify(row.trim()).slice(1, -1);
@@ -112,7 +116,8 @@ export class FileConversationFiles implements ConversationFilesPort {
     for (const name of await readdir(folder).catch(() => [])) {
       const beside = join(folder, name);
       if (beside === file || !name.endsWith('.jsonl') || (await modified(beside)) < sinceMs) continue;
-      if ((await mentions(beside, needle)) && (await mentions(beside, session))) return true;
+      for (const origin of origins)
+        if ((await mentions(beside, origin, MENTION_CHUNK_BYTES)) && (await mentions(beside, needle))) return true;
     }
     return false;
   }
@@ -221,18 +226,19 @@ const MENTION_CHUNK_BYTES = 1024 * 1024;
  * the daemon down. Each chunk keeps the previous one's last bytes, so a mention split across the
  * boundary between two chunks is still found.
  */
-async function mentions(file: string, needle: string): Promise<boolean> {
+async function mentions(file: string, needle: string, within = Number.POSITIVE_INFINITY): Promise<boolean> {
   const wanted = Buffer.from(needle, 'utf8');
   const handle = await open(file, 'r').catch(() => undefined);
   if (handle === undefined) return false;
   try {
-    return await search(handle, wanted).catch(() => false);
+    return await search(handle, wanted, within).catch(() => false);
   } finally {
     await handle.close();
   }
 }
 
-async function search(handle: FileHandle, wanted: Buffer): Promise<boolean> {
+/** `within`: how many bytes from the start are read at most, in whole chunks. */
+async function search(handle: FileHandle, wanted: Buffer, within: number): Promise<boolean> {
   const chunk = Buffer.allocUnsafe(MENTION_CHUNK_BYTES + wanted.byteLength);
   let carried = 0;
   let position = 0;
@@ -240,7 +246,7 @@ async function search(handle: FileHandle, wanted: Buffer): Promise<boolean> {
     const { bytesRead } = await handle.read(chunk, carried, MENTION_CHUNK_BYTES, position);
     const filled = carried + bytesRead;
     if (chunk.subarray(0, filled).includes(wanted)) return true;
-    if (bytesRead === 0) return false;
+    if (bytesRead === 0 || position + bytesRead >= within) return false;
     carried = Math.min(wanted.byteLength, filled);
     chunk.copy(chunk, 0, filled - carried, filled);
     position += bytesRead;

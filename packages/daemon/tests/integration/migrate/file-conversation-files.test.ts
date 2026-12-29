@@ -78,26 +78,40 @@ describe('FileConversationFiles', () => {
     should(await subject.account(home)).deepEqual(account);
   });
 
-  it('should find a message in a copy of the conversation, only when that copy is this session’s and newer', async () => {
+  it('should find a message where Claude went on from this conversation, reading only the first megabyte of the others', async () => {
     // Arrange
     const home = await tempDirectory('conversation-beside');
-    const ours = join(home, 'ours.jsonl');
+    const id = 'cc4c82a7-0000-4000-8000-000000000001';
+    const ours = join(home, `${id}.jsonl`);
     const said = 'Plant the "beans"\nand water them';
     const row = (text: string) => `${JSON.stringify({ type: 'user', message: { content: text } })}\n`;
+    const derived = (from: string) =>
+      `${JSON.stringify({ type: 'derived-from', v: 1, sessionId: 'new', sessions: [{ type: 'claude_code_session', id: from, via: 'branch' }] })}\n`;
     const subject = new FileConversationFiles(new NodeCodexRolloutIndex());
-    const beside = async (since = 1_800_000_000_000) => await subject.arrivedBeside(ours, said, SESSION, since);
-    await put(ours, row(`${SESSION}/turns/turn-001.md`) + row(said), 1_800_000_100);
-    await put(join(home, 'other.jsonl'), row(said), 1_800_000_100);
-    await put(join(home, 'copy.txt'), row(SESSION) + row(said), 1_800_000_100);
-    await put(join(home, 'early.jsonl'), row(SESSION) + row(said), 1_700_000_000);
+    const beside = async (since = 1_800_000_000_000) => await subject.arrivedBeside(ours, said, since);
+    await put(ours, derived(id) + row(said), 1_800_000_100);
+    await put(
+      join(home, 'another-ferret.jsonl'),
+      derived('someone-else') + row(`see ${ours}`) + row(said),
+      1_800_000_100,
+    );
+    await put(join(home, 'copy.txt'), derived(id) + row(said), 1_800_000_100);
+    await put(join(home, 'early.jsonl'), derived(id) + row(said), 1_700_000_000);
+    // Twenty big ones of other ferrets that name it only behind their first megabyte: they are not read that far.
+    for (let n = 0; n < 20; n += 1)
+      await put(join(home, `big-${n}.jsonl`), row('z'.repeat(1024 * 1024)) + derived(id) + row(said), 1_800_000_100);
 
     // Act / Assert
     should(await beside()).be.false();
-    await put(join(home, 'copy.jsonl'), row(`${SESSION}/turns/turn-001.md`) + row(said), 1_800_000_100);
-    should(await beside()).be.true();
-    should(await beside(1_800_000_200_000)).be.false();
-    should(await subject.arrivedBeside(ours, ' \n ', SESSION, 0)).be.false();
-    should(await subject.arrivedBeside(join(home, 'absent', 'x.jsonl'), said, SESSION, 0)).be.false();
+    for (const from of [derived(id), `${JSON.stringify({ type: 'user', forkedFrom: { sessionId: id } })}\n`]) {
+      await put(join(home, 'copy.jsonl'), from + row('w'.repeat(1024 * 1024)) + row(said), 1_800_000_100);
+      should(await beside()).be.true();
+      should(await beside(1_800_000_200_000)).be.false();
+    }
+    await put(join(home, 'copy.jsonl'), derived(id) + row('something else'), 1_800_000_100);
+    should(await beside()).be.false();
+    should(await subject.arrivedBeside(ours, ' \n ', 0)).be.false();
+    should(await subject.arrivedBeside(join(home, 'absent', 'x.jsonl'), said, 0)).be.false();
   });
 
   it('should leave nothing behind when the copy fails', async () => {

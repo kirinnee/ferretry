@@ -9278,7 +9278,6 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
             return await new FileConversationFiles(codexRollouts).arrivedBeside(
               file,
               record.matchText ?? record.message,
-              createSessionPaths(paths, id).directory,
               Date.parse(record.acceptedAt),
             );
           },
