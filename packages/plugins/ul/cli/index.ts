@@ -10,7 +10,7 @@ import manifest from '../manifest.ts';
  */
 const placeOf = (invocation: VerbInvocation): { kind: 'item' | 'topic'; id: string } => {
   const said = (invocation.args[0] ?? '').trim();
-  if (/^#?T/iu.test(said)) return { kind: 'topic', id: requireTopicId(said) };
+  if (/^#?T[1-9]/iu.test(said)) return { kind: 'topic', id: requireTopicId(said) };
   const item = stripAskReferenceSigil(said);
   if (!/^A[1-9][0-9]*$/u.test(item)) throw new Error('name an item (^A12) or a topic (T12)');
   return { kind: 'item', id: item };
