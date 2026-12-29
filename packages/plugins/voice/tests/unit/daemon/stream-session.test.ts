@@ -121,11 +121,14 @@ async function rig(
           },
           bufferedBytes,
         }
-      : waitingSocket(
-          frame => void frames.push(frame),
-          (code, reason) => void closes.push({ code, reason }),
-          overrides.socket === 'stuck',
-        );
+      : {
+          ...waitingSocket(
+            frame => void frames.push(frame),
+            (code, reason) => void closes.push({ code, reason }),
+            overrides.socket === 'stuck',
+          ),
+          ...(overrides.buffered === undefined ? {} : { bufferedBytes }),
+        };
   const registry = overrides.registry ?? new StreamRegistry();
   let ended = 0;
   const decode =
@@ -721,6 +724,22 @@ describe('the voice stream: an engine that cannot keep up fails out loud', () =>
     lost.start(chat);
     await settle();
     expect(lost.closes).toEqual([STREAM_CLOSES.forbidden]);
+  });
+
+  test('a socket that cannot say any more what still waits in it is closed at once', async () => {
+    let ended = (): number => 0;
+    const r = await rig({
+      socket: 'queued',
+      claimFerret: () => undefined,
+      buffered: () => {
+        if (ended() > 0) throw new Error('the socket is gone');
+        return 0;
+      },
+    });
+    ended = () => r.ended;
+    r.start(chat);
+    await settle();
+    expect(r.closes).toEqual([STREAM_CLOSES.busy]);
   });
 
   test('a close that fails is said in the log and goes nowhere else: a timer or the socket called it', async () => {
