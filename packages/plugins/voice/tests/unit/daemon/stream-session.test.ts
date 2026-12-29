@@ -88,6 +88,8 @@ async function rig(
     registry?: StreamRegistry;
     streamId?: string;
     buffered?: number | (() => number);
+    /** The socket as the kernel's: a unit waits until it is sealed, and a close throws away what still waits. `stuck`: nothing goes out. */
+    socket?: 'queued' | 'stuck';
     codecs?: ReturnType<typeof fakeCodecs>;
     /** The machine's reply voice, for a stream that asks for it. */
     reply?: StreamParts['reply'];
@@ -114,6 +116,31 @@ async function rig(
     },
     bufferedBytes: () => (typeof overrides.buffered === 'function' ? overrides.buffered() : (overrides.buffered ?? 0)),
   };
+  if (overrides.socket !== undefined) {
+    const waiting: Uint8Array[] = [];
+    const listeners = new Set<() => void>();
+    downstream.send = frame => {
+      waiting.push(frame as Uint8Array);
+      if (overrides.socket === 'queued')
+        void Bun.sleep(0).then(() => {
+          const next = waiting.shift();
+          if (next === undefined) return;
+          frames.push(next);
+          for (const listener of [...listeners]) if (listeners.delete(listener)) listener();
+        });
+      return (frame as Uint8Array).byteLength;
+    };
+    downstream.bufferedBytes = () => waiting.reduce((sum, frame) => sum + frame.byteLength, 0);
+    downstream.drained = listener => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    };
+    const close = downstream.close;
+    downstream.close = (code, reason) => {
+      waiting.length = 0;
+      close(code, reason);
+    };
+  }
   const registry = overrides.registry ?? new StreamRegistry();
   let ended = 0;
   const decode =
@@ -679,14 +706,165 @@ describe('the voice stream: an engine that cannot keep up fails out loud', () =>
     const r = await rig({
       engine: {
         detectSpeech: async () => {
-          throw new VoiceEngineError('no_memory', 'x');
+          throw new VoiceEngineError('no_memory', 'Voice needs about 1.7 GB and 0.6 GB is free for it.');
         },
       },
     });
     r.start(test_);
     await settle();
-    expect(r.snapshot().error).toMatchObject({ code: 'voice_no_memory' });
-    expect(r.closes).toHaveLength(1);
+    expect(r.snapshot().error).toEqual({
+      code: 'voice_no_memory',
+      message: 'Voice needs about 1.7 GB and 0.6 GB is free for it.',
+    });
+    // A close of its own: the page does not open the stream again by itself.
+    expect(r.closes).toEqual([STREAM_CLOSES.noRoom]);
+  });
+
+  test('a sentence that cannot be sent still ends the stream with a short one, and no error is left that nobody catches', async () => {
+    const unhandled: unknown[] = [];
+    const seen = (error: unknown): void => void unhandled.push(error);
+    process.on('unhandledRejection', seen);
+    try {
+      const long = 'x'.repeat(211);
+      const loading = await rig({
+        engine: {
+          detectSpeech: async () => {
+            throw new VoiceEngineError('no_memory', long);
+          },
+        },
+      });
+      loading.start(test_);
+      await settle();
+      const open = await rig();
+      open.start(test_);
+      await settle();
+      open.stream.madeRoom(long);
+      await Bun.sleep(5);
+      for (const r of [loading, open]) {
+        expect(r.snapshot().error).toEqual({
+          code: 'voice_no_memory',
+          message: 'This machine does not have enough free memory to load speech right now.',
+        });
+        expect(r.closes).toEqual([STREAM_CLOSES.noRoom]);
+      }
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', seen);
+    }
+  });
+
+  test('an error nobody waits for ends this stream with a sentence, and never leaves an unhandled one', async () => {
+    const unhandled: unknown[] = [];
+    const seen = (error: unknown): void => void unhandled.push(error);
+    process.on('unhandledRejection', seen);
+    try {
+      let broken = false;
+      // The timer of the stream: the socket cannot even say what it holds.
+      const r = await rig({
+        buffered: () => {
+          if (broken) throw new Error('the socket is gone');
+          return 0;
+        },
+      });
+      r.start(test_);
+      await settle();
+      broken = true;
+      await r.clock.advance(400);
+      await Bun.sleep(5);
+      expect(r.snapshot().error?.code).toBe('engine_failed');
+      expect(r.closes).toEqual([STREAM_CLOSES.failed]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', seen);
+    }
+  });
+
+  test('the close goes out when not one word can be sent, and when the stream cannot be put away in order', async () => {
+    const mute = await rig();
+    mute.start(test_);
+    await settle();
+    mute.frames.push = () => {
+      throw new Error('the socket is gone');
+    };
+    mute.stream.madeRoom('Voice stopped so that your ferrets can go on.');
+    expect(mute.closes).toEqual([STREAM_CLOSES.noRoom]);
+
+    const said: string[] = [];
+    const registry = new StreamRegistry();
+    const untidy = await rig({
+      registry,
+      log: {
+        info: message => {
+          if (message === 'voice.stream.end') throw new Error('the log is full');
+          said.push(message);
+        },
+      },
+    });
+    untidy.start(chat);
+    await settle();
+    untidy.stream.madeRoom('Voice stopped so that your ferrets can go on.');
+    expect(untidy.closes).toEqual([STREAM_CLOSES.noRoom]);
+    expect(said).toContain('voice.stream.unclosed');
+    // Its ferret is free again: the next call gets it.
+    const next = await rig({ registry });
+    next.start(chat);
+    await next.talk(200);
+    expect(next.snapshot().error).toBeUndefined();
+    expect(next.closes).toEqual([]);
+  });
+
+  test('the reason arrives: a close throws away what still waits in the socket, so it goes out behind it', async () => {
+    const r = await rig({ socket: 'queued' });
+    r.start(test_);
+    await settle();
+    await Bun.sleep(5);
+    r.stream.madeRoom('Voice stopped so that your ferrets can go on.');
+    expect(r.closes).toEqual([]);
+    await Bun.sleep(10);
+    expect(r.snapshot().error?.message).toBe('Voice stopped so that your ferrets can go on.');
+    expect(r.closes).toEqual([STREAM_CLOSES.noRoom]);
+  });
+
+  test('a device that does not read any more is waited for one second, and a lost permission is not waited for at all', async () => {
+    const stuck = await rig({ socket: 'stuck' });
+    stuck.start(test_);
+    await settle();
+    stuck.stream.madeRoom('Voice stopped so that your ferrets can go on.');
+    expect(stuck.closes).toEqual([]);
+    await stuck.clock.advance(1_000);
+    expect(stuck.closes).toEqual([STREAM_CLOSES.noRoom]);
+
+    let allowed = true;
+    const lost = await rig({ socket: 'stuck', mayChat: () => allowed });
+    lost.start(chat);
+    await settle();
+    allowed = false;
+    lost.stream.grantsChanged();
+    expect(lost.closes).toEqual([STREAM_CLOSES.forbidden]);
+  });
+
+  test('a full socket does not swallow the reason', async () => {
+    let buffered = 0;
+    const r = await rig({ buffered: () => buffered });
+    r.start(test_);
+    await settle();
+    buffered = 1_000_000;
+    r.stream.madeRoom('Voice stopped so that your ferrets can go on.');
+    expect(r.snapshot().error?.message).toBe('Voice stopped so that your ferrets can go on.');
+    expect(r.closes).toEqual([STREAM_CLOSES.noRoom]);
+  });
+
+  test('voice that gives its memory back says why in the stream and ends it, once', async () => {
+    const r = await rig();
+    r.start(test_);
+    await settle();
+    r.stream.madeRoom('Voice stopped so that your ferrets can go on.');
+    r.stream.madeRoom('again');
+    expect(r.snapshot().error).toEqual({
+      code: 'voice_no_memory',
+      message: 'Voice stopped so that your ferrets can go on.',
+    });
+    expect(r.closes).toEqual([STREAM_CLOSES.noRoom]);
   });
 
   test('a load that was superseded (the engine unloaded while this waited) is asked again once', async () => {

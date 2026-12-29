@@ -12,13 +12,13 @@
  * spoken the machine's voice is the one.
  *
  * A machine that HAS a reply voice installed is never replaced by the browser's. Late sound waits ("Catching up…"). A voice that is
- * BROKEN (the stream says `absent`, a line fails as `reply_voice_absent` or `reply_voice_slow`) speaks nothing: the text stays in the
+ * BROKEN (the stream says `absent`, a line fails as `reply_voice_absent`, `reply_voice_slow` or `reply_voice_no_room`) speaks nothing: the text stays in the
  * chat, `onBroken` says so once (one plain sentence), and the next message tries the machine's voice again; the first line it
  * says again ends the sentence (`onBroken(false)`). A refused line (`queue_full`) or a failed one (`reply_voice_failed`) is not a broken voice.
  */
 import type { ReplyState } from '../../../contract/index.ts';
 import type { SpeechLineEvent } from '../stream/voice-stream.ts';
-import { isVoiceGone } from './machine-speaker.ts';
+import { isVoiceGone, REPLY_NO_ROOM } from './machine-speaker.ts';
 
 /**
  * How long the call waits for the read of "is a reply voice installed" before it stops waiting and lets the stream's first reply state decide (`settle(undefined)`),
@@ -97,8 +97,11 @@ export function createSessionVoice(onBroken: (broken: boolean, reason?: string) 
       else if (state === 'absent') breaks('reply_absent');
     },
     onSpeech: event => {
-      if (event.event === 'failed' && isVoiceGone(event.code)) breaks(event.code ?? 'reply_voice_absent');
-      else if (event.event === 'started' && broken) {
+      if (event.event === 'failed' && isVoiceGone(event.code)) {
+        // The stream's `absent` came first and knows no reason; the line that failed does.
+        if (broken && !installing && event.code === REPLY_NO_ROOM) onBroken(true, REPLY_NO_ROOM);
+        else breaks(event.code ?? 'reply_voice_absent');
+      } else if (event.event === 'started' && broken) {
         broken = false;
         onBroken(false);
       }

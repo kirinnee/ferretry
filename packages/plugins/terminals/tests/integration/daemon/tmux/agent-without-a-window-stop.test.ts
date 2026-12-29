@@ -234,6 +234,7 @@ describe('the stop of a ferret without a window', () => {
       {
         command: async (_ferret, command) => command,
         voice: async () => ({ kind: 'open', because: 'not asked here' }),
+        voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
       },
       new TmuxRunner(w.options),
     );

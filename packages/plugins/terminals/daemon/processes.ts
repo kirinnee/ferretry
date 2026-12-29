@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
-import type { VoicePlace } from '../contract/index.ts';
+import type { VoicePlace, VoiceRoom } from '../contract/index.ts';
 import { targetRef } from '@ferretry/core-vault/contract';
 import type { FerretId, KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -26,6 +26,7 @@ import {
   ProcPaneProcesses,
   SpawnCgroupCommands,
   SysfsDiskScheduler,
+  VoiceRoomReader,
   unmeasuredHostFacts,
 } from './adapters/cgroups/index.ts';
 import {
@@ -168,6 +169,8 @@ interface LaunchLimits {
   personCommand(command: readonly string[]): Promise<readonly string[]>;
   /** Makes the voice host's slice ready and says it. */
   voice(): Promise<VoicePlace>;
+  /** The room voice has now, beside the ferrets. */
+  voiceRoom(hostPid?: number): Promise<VoiceRoom>;
 }
 
 export interface Processes {
@@ -338,7 +341,14 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       now: nowMs,
       warn: message => log.warn(message),
     });
-    return { host, planner, watcher, service, reaper, enforcement, ledger };
+    const room = new VoiceRoomReader({
+      host,
+      enforcement,
+      limited: async () => (await limitsInEffect()).enabled ?? true,
+      tree,
+      daemonPid: hostPid,
+    });
+    return { host, planner, watcher, service, reaper, enforcement, ledger, room };
   });
   // The kernel's own counters are read on THIS timer only — never per request.
   kernel.jobs.add({
@@ -534,6 +544,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       browserCommand: async command => await (await built).planner.browserCommand(command),
       personCommand: async command => await (await built).planner.personCommand(command),
       voice: async () => await (await built).planner.voice(),
+      voiceRoom: async voicePid => await (await built).room.read(voicePid),
     },
     look,
   };

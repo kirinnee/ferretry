@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { LiveLines, PendingLine } from '../lib/voice-mode/live-lines.ts';
+import { REPLY_NO_ROOM } from '../lib/voice-mode/machine-speaker.ts';
 import { createSessionVoice, createWaitingMeter } from '../lib/voice-mode/session-voice.ts';
 
 /** The lines that waited for a stream when it was lost, for the next stream's lines to say. */
@@ -16,7 +17,7 @@ interface LineCarry {
 }
 
 export function useSessionVoice(machine: string) {
-  const [gone, setGone] = useState<false | 'stopped' | 'installing'>(false);
+  const [gone, setGone] = useState<false | 'stopped' | 'installing' | 'no-room'>(false);
   const [catchingUp, setCatchingUp] = useState(false);
   const voice = useMemo(
     () =>
@@ -24,7 +25,8 @@ export function useSessionVoice(machine: string) {
         // The machine's voice stopped: nothing is spoken (the browser's voice never takes over), the text stays in the chat and the next
         // message tries the machine's voice again; it speaking again ends the sentence.
         console.info('[voice-mode] reply voice', { broken, ...(reason === undefined ? {} : { reason }) });
-        setGone(broken ? (reason === 'installing' ? 'installing' : 'stopped') : false);
+        const why = reason === 'installing' ? 'installing' : reason === REPLY_NO_ROOM ? 'no-room' : 'stopped';
+        setGone(broken ? why : false);
       }),
     [],
   );
@@ -68,8 +70,10 @@ export function useSessionVoice(machine: string) {
     goneSentence:
       gone === 'installing'
         ? ' The voice is still installing.'
-        : gone === 'stopped'
-          ? ` ${machine}'s voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
-          : '',
+        : gone === 'no-room'
+          ? ` ${machine} has too little free memory for its voice. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
+          : gone === 'stopped'
+            ? ` ${machine}'s voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
+            : '',
   };
 }
