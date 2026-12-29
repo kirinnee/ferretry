@@ -196,6 +196,11 @@ export interface Live {
    */
   readonly heldIds: (string | undefined)[];
   /**
+   * The send id of the message that has left the queue and is being written (`#startPrompt` to the first byte), if it came with one. A Stop
+   * that comes before the first byte gives that message up, and its id is then told as never sent. Cleared as the first byte goes.
+   */
+  leavingId: string | undefined;
+  /**
    * From the first moment of a Stop (`#endAgent`): the agent is being ended, so NOTHING more is begun or taken. A held message that
    * was never sent must never be sent into a session that is closing (it would be written as read and never arrive).
    */
@@ -610,6 +615,7 @@ export class AcpRunner implements Runner, AcpApi {
       correlateTool: toolIds.correlate,
       queue: [],
       heldIds: [],
+      leavingId: undefined,
       ending: false,
       refused: undefined,
       told: false,
@@ -1043,7 +1049,8 @@ export class AcpRunner implements Runner, AcpApi {
 
   // ── prompts ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  #startPrompt(live: Live, text: string): void {
+  #startPrompt(live: Live, text: string, sendId?: string): void {
+    live.leavingId = sendId;
     const running = this.#prompt(live, text).finally(() => {
       if (live.prompting === running) live.prompting = undefined;
     });
@@ -1133,6 +1140,9 @@ export class AcpRunner implements Runner, AcpApi {
     // gone is another case: the send then fails as it always did, and that failure is what ends the turn).
     const stopped = async (): Promise<boolean> => {
       if (!live.ending || live.view.phase === 'exited') return false;
+      // A message that left the queue but was never written is given up here: the runner knows it never reached the agent, so it says so.
+      if (live.leavingId !== undefined) this.#noteUnsent(live.ferret, [live.leavingId]);
+      live.leavingId = undefined;
       await this.deps.pending.clear(live.ferret);
       return true;
     };
@@ -1169,6 +1179,7 @@ export class AcpRunner implements Runner, AcpApi {
       undefined,
       () => {
         this.#record(live, { t: 'prompt-sent', text, at: this.deps.clock.now() });
+        live.leavingId = undefined;
         wrote();
         live.steps?.change(run => (run.prompt === undefined ? run : { ...run, prompt: { ...run.prompt, sent: true } }));
       },
@@ -1223,9 +1234,13 @@ export class AcpRunner implements Runner, AcpApi {
     // The agent is being ended (a Stop): the turn that just ended begins nothing, and what was held was already given back.
     if (live.ending) return;
     if (!answered.ok) return;
+    live.leavingId = undefined;
     const next = live.queue.shift();
-    live.heldIds.shift();
-    if (next !== undefined && live.view.phase === 'idle') return await this.#prompt(live, next);
+    const nextId = live.heldIds.shift();
+    if (next !== undefined && live.view.phase === 'idle') {
+      live.leavingId = nextId;
+      return await this.#prompt(live, next);
+    }
     const { refused } = live;
     live.refused = undefined;
     // Some agents tell their model only that a call was refused. One that ended its prompt with the rule still unmet hears why, once; a
@@ -1288,7 +1303,7 @@ export class AcpRunner implements Runner, AcpApi {
     }
     if (options?.sendId !== undefined) this.#forgetUnsent(live.ferret, options.sendId);
     if (idle()) {
-      this.#startPrompt(live, text);
+      this.#startPrompt(live, text, options?.sendId);
       return 'left';
     }
     this.#hold(live, text, options?.sendId);
@@ -1296,18 +1311,20 @@ export class AcpRunner implements Runner, AcpApi {
     return 'held';
   }
 
-  async send(ferret: string, text: string): Promise<AcpSendOutcome> {
+  async send(ferret: string, text: string, sendId?: string): Promise<AcpSendOutcome> {
     await this.#held.ready(ferret);
     if (this.#closing) return 'unavailable';
+    // The same send taken anew: what was noted about its earlier life is no longer true.
+    if (sendId !== undefined) this.#forgetUnsent(ferret as FerretId, sendId);
     const live = this.#byFerret.get(ferret as FerretId);
     if (live === undefined || live.view.phase === 'exited' || live.ending) return 'unavailable';
     if (live.view.phase === 'idle' && live.desk.head === undefined && !live.configuring) {
-      this.#startPrompt(live, text);
+      this.#startPrompt(live, text, sendId);
       return 'handed';
     }
     if (live.queue.length >= MAX_QUEUED_PROMPTS || (live.steps !== undefined && !queueHasRoom(live.queue, text)))
       return 'unavailable';
-    this.#hold(live, text, undefined);
+    this.#hold(live, text, sendId);
     await this.#saveQueue(live);
     return 'handed';
   }
@@ -1402,8 +1419,8 @@ export class AcpRunner implements Runner, AcpApi {
       ) {
         // The same start as after a prompt: the prompt's own step saves the queue without this message in the same commit as the prompt.
         const next = live.queue.shift();
-        live.heldIds.shift();
-        if (next !== undefined) this.#startPrompt(live, next);
+        const nextId = live.heldIds.shift();
+        if (next !== undefined) this.#startPrompt(live, next, nextId);
       }
     }
   }

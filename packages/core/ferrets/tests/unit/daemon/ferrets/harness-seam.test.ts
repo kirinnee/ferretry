@@ -693,19 +693,21 @@ describe('codex-protocol-send: a harness that can be handed a message types noth
   async function injecting(answer: 'handed' | 'unavailable' | 'uncertain' | 'throws', busy = false) {
     const f = await running({ queueing: { held: new Set() } });
     const handedText: string[] = [];
+    const handedIds: (string | undefined)[] = [];
     let looks = 0;
     (f.runner as { look?: unknown }).look = async () => {
       looks += 1;
       return busy ? { working: true, atPrompt: false, permission: false } : undefined;
     };
-    f.harness.inject = async (_ferret, text) => {
+    f.harness.inject = async (_ferret, text, sendId) => {
       handedText.push(text);
+      handedIds.push(sendId);
       if (answer === 'throws') throw new Error('boom');
       return answer;
     };
     const told: string[] = [];
     f.ports.delivered = ferret => void told.push(ferret);
-    return { ...f, handedText, told, looks: () => looks };
+    return { ...f, handedText, handedIds, told, looks: () => looks };
   }
   const nothingTyped = (f: Awaited<ReturnType<typeof injecting>>) => {
     expect((f.runner as ActingRunner).typed).toEqual([]);
@@ -744,6 +746,14 @@ describe('codex-protocol-send: a harness that can be handed a message types noth
     expect(f.handedText).toEqual([long]);
     expect(f.told).toEqual([f.id]);
     nothingTyped(f);
+  });
+
+  test('queue + handed: the send id of the message goes to the harness with the text, and none where none came', async () => {
+    const f = await injecting('handed');
+    await f.seam.queue('with an id', { sendId: 'send-9' });
+    await f.seam.queue('without one');
+    expect(f.handedText).toEqual(['with an id', 'without one']);
+    expect(f.handedIds).toEqual(['send-9', undefined]);
   });
 
   test('the text handed over is EXACTLY the text that would have been typed: a banner line included, untouched', async () => {
