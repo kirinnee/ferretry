@@ -188,16 +188,23 @@ export function useGiveAnswer({
     giving.current = true;
     setPhase({ kind: 'sending' });
     try {
-      const posted = await post();
+      const posting = post();
+      if (stays) {
+        // AT THE PRESS, not when it is kept: the next line is typed a moment later, into an empty box, and is a further one from its first letter on.
+        const outcome = posting.then(each => each.outcome);
+        // Told below; a page that has gone on is told by `tellIfWrong`.
+        outcome.catch(() => undefined);
+        stay(outcome);
+        words?.went(said);
+      }
+      const posted = await posting;
       const landed = (outcome: AnswerOutcome): void => {
         setPhase(outcome === 'undone' ? { kind: 'idle' } : { kind: 'sent', maybe: outcome === 'maybe' });
         readAgain();
       };
       if (posted.kept) {
-        // Known before the box is empty: the next line he types is a further one from its first letter on.
-        if (stays) stay(posted.outcome);
-        words?.went(said);
         if (!stays) {
+          words?.went(said);
           // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
           tellIfWrong(leave(), posted.outcome);
           posted.outcome.then(
@@ -225,13 +232,16 @@ export function useGiveAnswer({
       landed(outcome);
       if (outcome === 'maybe') answers.seen(daemon, id);
       if (outcome === 'sent') {
-        if (stays) stay(posted.outcome);
-        words?.went(said);
+        if (!stays) words?.went(said);
         words?.landed(said);
         if (!stays) leave();
-      } else deck?.onUnknown(id);
+      } else {
+        deck?.onUnknown(id);
+        if (stays) comesBack();
+      }
     } catch (failure) {
       deck?.onRefused(id);
+      if (stays) comesBack();
       // Nothing is in flight any more: the same button can be pressed again, and what is on screen is read afresh (a rewrite is why an answer is refused).
       setPressed(null);
       setPhase({ kind: 'refused', message: failureWords(failure) });
@@ -241,19 +251,35 @@ export function useGiveAnswer({
       giving.current = false;
     }
   };
+  /** The words that left the box at the press stand in it again (they are kept under this item), and Send answers the item as before. */
+  const comesBack = (): void => {
+    setStayed(null);
+    words?.back();
+  };
   // The machine did not take the last answer to this item (it was refused after the page had gone on, or before a reload): the page says why
   // where the owner reads it, his words and picks are in it again, and from then on he has seen it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per refusal
   useEffect(() => {
     if (refusal === undefined || giving.current || !inSight) return;
     // The answer itself came back: the item is open again and its box holds the words, so Send answers it.
-    if (refusal.more !== true) setStayed(null);
+    const answer = refusals.findLast(each => each.daemonId === daemon && each.itemId === id && each.more !== true);
+    if (answer !== undefined) setStayed(null);
     setPressed(null);
-    setPhase({ kind: 'refused', message: refusal.message });
+    // A line that came back after its answer did says nothing new: why the answer did not count stays on screen.
+    setPhase(held =>
+      answer === undefined && held.kind === 'refused'
+        ? held
+        : { kind: 'refused', message: (answer ?? refusal).message },
+    );
     words?.back();
     answers.seen(daemon, id);
     readAgain();
   }, [refusal?.id, inSight]);
+  // A page before this one was closed the moment a further line was sent.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per item
+  useEffect(() => {
+    void answers.leftOver(daemon, id).then(left => left && here.current && words?.back());
+  }, [id]);
 
   /** An ordinary answer (Done, Yes, an option, Not needed, words), by the act its kind of ask takes. */
   const act = async (
@@ -296,18 +322,15 @@ export function useGiveAnswer({
     );
   };
   /** One more line on the item the page stayed on. A refusal is heard by the effect above, which puts the words back. */
-  const more = async (said: string): Promise<void> => {
-    if (subject === undefined || giving.current) return;
-    giving.current = true;
+  const more = (said: string): void => {
+    if (subject === undefined) return;
     setPhase(held => (held.kind === 'refused' ? { kind: 'sent', maybe: false } : held));
-    try {
-      await answers.more(daemon, subject, said);
-      words?.went(said);
-    } catch (failure) {
+    words?.went(said);
+    // Kept under the item before it is sent, and behind the answer in the outbox however soon after it he sends it.
+    answers.more(daemon, subject, said).catch((failure: unknown) => {
       setPhase({ kind: 'refused', message: failureWords(failure) });
-    } finally {
-      giving.current = false;
-    }
+      void answers.leftOver(daemon, id).then(() => words?.back());
+    });
   };
   return { phase, pressed, sending: phase.kind === 'sending', away, refusal, giving, here, act, reply, stayed, more };
 }

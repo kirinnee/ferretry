@@ -574,6 +574,12 @@ export class AsksService {
           // A topic answers nothing, and a secret is never typed as words.
           if (row.raised_by !== 'agent' || row.from_ferret === null || row.kind === 'topic' || row.kind === 'input')
             throw new AskRefusedError('no ferret reads words on this item: they stay yours', 'invalid');
+          // The answer it followed did not count, or the ferret asks anew: a line that goes alone would answer nothing and tell half of it.
+          if (row.state === 'open')
+            throw new AskRefusedError(
+              'This item waits for an answer again, so this line did not go. Send answers it.',
+              'not_answered',
+            );
         },
         decide: row => {
           const at = this.#deps.clock.now();

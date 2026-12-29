@@ -54,7 +54,7 @@ import { type AgendaRound, type AgendaRoundReply, roundMatch, takesWords } from 
 import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
-import { answerWordsKey, type PostedAnswer } from '../../lib/ask-answers.ts';
+import { answerWordsKey, inLines, type PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteApproved, noteLater } from '../../lib/answered-notice.ts';
@@ -399,6 +399,8 @@ export function AskPage({
       : undefined,
   );
   /** THE ANSWER'S OWN WAY OUT, the same one the chat's answers take (`use-give-answer.ts`); the words of the box are this page's. */
+  /** What came back into the message box last: a line that comes back after it stands behind it. */
+  const returned = useRef('');
   const {
     phase,
     pressed,
@@ -422,7 +424,17 @@ export function AskPage({
     words: {
       went: said => emptyBox(said),
       landed: said => setText(typed => (typed.trim() === said ? '' : typed)),
-      back: () => setText(() => peekKept(runtime.store, wordsKey)),
+      back: () => {
+        const kept = peekKept(runtime.store, wordsKey);
+        const box = canType && kept !== '' ? composer() : null;
+        if (box === null) return setText(() => kept);
+        // In front of what was typed since, and behind a line that came back a moment before it: the order they were written in.
+        const now = box.draft().trim();
+        const first = returned.current !== '' && now.startsWith(returned.current) ? returned.current : '';
+        returned.current = inLines(first, kept);
+        box.replaceDraft(inLines(returned.current, now.slice(first.length).trim()));
+        setText(() => '');
+      },
     },
   });
 
@@ -1481,13 +1493,12 @@ export function AskPage({
   const answersGoTo = subject.raisedBy === 'agent' && subject.from !== undefined ? 'ferret' : 'plugin';
   /** Send on an item whose answer in words went a moment ago: one more line about it, after the answer. */
   const sendMore = (): void => {
-    if (giving.current) throw new Error('Your last message is on its way. Try again in a moment.');
     const held = heldBack();
     if (held !== undefined) throw new Error(held);
     const said = words();
     if (said === '') throw new Error('Write something first.');
     if (said.length > FORM_ANSWER_LIMIT) throw new Error(tooLongBy(said));
-    void giveMore(said);
+    giveMore(said);
   };
   const slot: AgendaConversationSlotProps | undefined =
     ferret === undefined

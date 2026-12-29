@@ -11,7 +11,8 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
 import { onwardTo } from '../../../../app/hooks/use-next-item.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
-import { TOO_OLD_FOR_MORE } from '../../../../app/lib/ask-answers.ts';
+import { peekKept, putKept } from '../../../../app/hooks/use-kept.ts';
+import { moreWordsKey, TOO_OLD_FOR_MORE } from '../../../../app/lib/ask-answers.ts';
 import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, row } from '../../../support/app/ask-world.ts';
 import { FERRET, openWithBox } from '../../../support/app/item-box.tsx';
@@ -113,6 +114,80 @@ describe('a typed answer', () => {
     expect(box.draft).toBe('');
     expect(went).toEqual([]);
     expect(says(root)).toMatch(/^Sent to .+\.$/u);
+  });
+
+  it('the box is empty AT the press: a line typed while the first is still being kept is whole, and goes after it', async () => {
+    const { root, box, type, send, sent, table } = await open();
+    let store: () => void = () => undefined;
+    const slow = new Promise<void>(resolve => (store = resolve));
+    const put = table.backend.put.bind(table.backend);
+    table.backend.put = async entry => {
+      await slow;
+      await put(entry);
+    };
+    await type('Green, please.');
+    await interact(send);
+    expect(box.draft).toBe('');
+    await type('And the frame too.');
+    await interact(send);
+    expect([box.draft, sent().length]).toEqual(['', 0]);
+    expect(says(root)).toBe('Sending…');
+    store();
+    await spin(20);
+    expect(sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }]);
+  });
+
+  it('where this device keeps nothing and the machine says no, both lines stand in the box again in their order, with why', async () => {
+    const table = itemOf();
+    table.backend.put = () => Promise.reject(new Error('private window'));
+    let refuse: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (refuse = resolve));
+    const no = (message: string, code: string) =>
+      Promise.reject(Object.assign(new Error(message), { status: 409, code }));
+    table.world.daemon.routes = {
+      'POST /v1/agendas/:id/answer': (request: { readonly body?: unknown }) =>
+        'more' in (request.body as object)
+          ? no('This item waits again.', 'not_answered')
+          : held.then(() => no('Not now.', 'refused')),
+    };
+    const { root, box, line, type } = await open(table);
+    await line('Green, please.');
+    await line('And the frame too.');
+    await type('Not sent yet.');
+    refuse();
+    await spin(40);
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('Not now.');
+    expect(root.querySelector('[data-dock-stays]')).toBeNull();
+    expect(box.draft).toBe('Green, please.\n\nAnd the frame too.\n\nNot sent yet.');
+  });
+
+  it('left while the first line is still being kept: both go to their own item, and the next page stays as it is', async () => {
+    const { root, line, sent, posts, table } = await open();
+    let store: () => void = () => undefined;
+    const slow = new Promise<void>(resolve => (store = resolve));
+    const put = table.backend.put.bind(table.backend);
+    table.backend.put = async entry => {
+      await slow;
+      await put(entry);
+    };
+    await line('Green, please.');
+    await line('And the frame too.');
+    await click(root, '[data-ask-onward]');
+    await page?.mounted.unmount();
+    store();
+    await spin(20);
+    expect(sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }]);
+    expect(new Set(posts().map(each => each.params?.id))).toEqual(new Set(['A1']));
+  });
+
+  it('a line whose page closed before this device had stored it stands with its own item again, once', async () => {
+    const table = itemOf();
+    putKept(table.runtime.store, moreWordsKey(table.runtime.connection.daemonId, 'A1'), 'And the frame too.');
+    const { box, sent } = await open(table);
+    await spin(20);
+    expect(box.draft).toBe('And the frame too.');
+    expect(sent()).toEqual([]);
+    expect(peekKept(table.runtime.store, moreWordsKey(table.runtime.connection.daemonId, 'A1'))).toBe('');
   });
 
   it('one line leads on, by the title of the next item, and the next page says what was answered', async () => {
@@ -238,7 +313,7 @@ describe('a further line', () => {
     const { root, box, line, table } = await open();
     await line('Green, please.');
     await spin();
-    table.runtime.answers.more = async () => Promise.reject(new Error('This device is full.'));
+    table.runtime.answers.post = () => Promise.reject(new Error('This device is full.'));
     await line('And the frame too.');
     await spin();
     expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This device is full.');

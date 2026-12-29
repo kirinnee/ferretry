@@ -93,6 +93,13 @@ test('two lines written one after the other reach the ferret of that item in tha
   expect(after?.state).toBe('answered');
 });
 
+test('a line on an item that still waits for its answer goes nowhere, and says that Send answers it', async () => {
+  const id = await itemOf('Stack the wood');
+  const refused = await send('POST', `/v1/agendas/${id}/answer`, human, { more: 'And cover it.' });
+  expect([refused.status, String(refused.body)]).toEqual([409, expect.stringContaining('waits for an answer again')]);
+  expect(await delivered()).toEqual([]);
+});
+
 test('one line sent twice under its one id, as after a reload in the middle, is one line at the ferret', async () => {
   const id = await itemOf('Sweep the yard');
   const path = `/v1/agendas/${id}/answer`;

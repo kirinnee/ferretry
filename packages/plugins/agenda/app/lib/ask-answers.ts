@@ -70,6 +70,12 @@ export const CHANGED_SINCE = 'Your answer did not count: this changed in the mea
 /** The device's key for the words typed for an item outside its composer, and for words that came back. */
 export const answerWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/words`;
 
+/** The key a further line is kept under until the machine has it: a page that closes in between loses nothing. */
+export const moreWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/more`;
+
+/** Several lines as one text, in their order. */
+export const inLines = (...parts: readonly string[]): string => parts.filter(part => part !== '').join('\n\n');
+
 /** Whether an answer takes its item out of the lists: every one but the Undo of a Later, and a further line, which is no answer. */
 const hides = (request: AgendaOutboxRequest): boolean =>
   request.route === 'round' ||
@@ -176,9 +182,13 @@ export class AgendaAnswers {
       this.store.confirm(daemon, item);
     }
     // Words written since (another tab, the same item asked again) are not the ones that went.
+    this.#letGo(drafts);
+    this.answered(daemon);
+  }
+
+  #letGo(drafts: AgendaOutboxEntry['drafts']): void {
     for (const [key, words] of Object.entries(drafts ?? {}))
       if (peekKept(this.store, key) === words) forgetKept(this.store, key);
-    this.answered(daemon);
   }
 
   /** The machine said no: the words are back where they are kept, and the item is back in its lists. */
@@ -190,7 +200,8 @@ export class AgendaAnswers {
       // After what is kept there: the answer it followed may have come back too, and two lines come back in the order they were written.
       const key = answerWordsKey(daemon, entry.itemId ?? '');
       const { more } = entry.request.body as { readonly more: string };
-      putKept(this.store, key, [peekKept(this.store, key), more].filter(part => part !== '').join('\n\n'));
+      putKept(this.store, key, inLines(peekKept(this.store, key), more));
+      this.#letGo(entry.drafts);
       return;
     }
     if (entry.itemId !== undefined) {
@@ -242,7 +253,26 @@ export class AgendaAnswers {
 
   /** One more line on the item this device has just answered with words: it follows that answer to the same ferret, on the same road. */
   more(daemon: DaemonId, ask: Answered, words: string): Promise<PostedAnswer> {
-    return this.post(daemon, ask, { route: 'more', body: { more: words } });
+    const key = moreWordsKey(daemon, ask.id);
+    const kept = inLines(peekKept(this.store, key), words);
+    putKept(this.store, key, kept);
+    return this.post(daemon, ask, { route: 'more', body: { more: words } }, { [key]: kept });
+  }
+
+  /** The lines a page closed over before this device had stored them: they stand with the item's words again. Asked as the item opens. */
+  async leftOver(daemon: DaemonId, item: string): Promise<boolean> {
+    await this.outbox.load();
+    const key = moreWordsKey(daemon, item);
+    const left = peekKept(this.store, key);
+    if (left === '' || this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item))
+      return false;
+    forgetKept(this.store, key);
+    putKept(
+      this.store,
+      answerWordsKey(daemon, item),
+      inLines(peekKept(this.store, answerWordsKey(daemon, item)), left),
+    );
+    return true;
   }
 
   /**

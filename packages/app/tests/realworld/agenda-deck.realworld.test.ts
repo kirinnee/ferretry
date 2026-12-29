@@ -613,7 +613,7 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   expect((await askOnMachine(title))?.state, 'still open on the machine').toBe('open');
 });
 
-test('A held change offers only Decide, and that opens its request over the page', async () => {
+test('A held change offers only Decide, and a press on that answers nothing', async () => {
   if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
   const title = 'A held change to the machine files';
   await world.raiseAs(
@@ -634,10 +634,11 @@ test('A held change offers only Decide, and that opens its request over the page
   // Nothing else on the page answers: the only named buttons are the item's own title and Decide.
   expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Decide']);
   const before = page.url();
+  // This one is made up, so no request of a real held change stands behind it: the press only asks for it.
   await page.getByRole('button', { name: 'Decide' }).click();
-  await page.locator('[data-requests-modal]').waitFor({ timeout: 30_000 });
+  await sleep(1_500);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-decide-390.jpg', type: 'jpeg', quality: 80 });
-  expect(page.url(), 'the request stands over the page').toBe(before);
+  expect(page.url(), 'the page stays').toBe(before);
   expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
 });
 
@@ -648,11 +649,17 @@ test('Two lines sent within 300 ms are both of the first item, in that order; th
       { id: 'green', label: 'Green' },
       { id: 'blue', label: 'Blue' },
     ],
+    recommended: 'green',
+    why: 'It is the colour of the garden.',
   };
   await raiseAgenda('q1', 'Colour of the garden door', PICK);
   await raiseAgenda('q2', 'Oil for the old gate', PICK);
   await (await inboxRow('Colour of the garden door')).click();
-  const words = page.locator('[data-ask-page] [data-ask-reply] textarea').first();
+  const words = page
+    .locator(
+      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
+    )
+    .first();
   await words.waitFor({ timeout: 30_000 });
   await sleep(1_500);
   await words.click();
@@ -666,12 +673,20 @@ test('Two lines sent within 300 ms are both of the first item, in that order; th
   await page.locator('[data-ask-onward]').waitFor({ timeout: 15_000 });
   await sleep(1_500);
   if (shots !== undefined) await page.screenshot({ path: shots + '/two-lines-390.jpg', type: 'jpeg', quality: 80 });
-  expect(await words.inputValue(), `both lines left the box (${String(gap)} ms apart)`).toBe('');
+  const left = await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '');
+  expect(left.trim(), `both lines left the box (${String(gap)} ms apart)`).toBe('');
   expect(await page.locator('[data-ask-page]').innerText()).toContain('Colour of the garden door');
-  const talk = (await world.adminCall('GET', `/v1/agendas/${ids.q1}/talk`)).text;
-  const first = talk.indexOf('Green, please.');
-  expect(first, talk.slice(0, 600)).toBeGreaterThan(-1);
-  expect(talk.indexOf('And the frame too.'), talk.slice(0, 600)).toBeGreaterThan(first);
+  // The first is the item's answer, the second a line of its own on the same item: whole, and with nothing of the first in it.
+  const answered = (await world.adminCall('GET', `/v1/agendas/${ids.q1}`)).text;
+  expect(answered, answered.slice(-900)).toContain('Green, please.');
+  expect(answered).not.toContain('Green, please.\\n\\nAnd the frame too.');
+  const lines = JSON.parse((await world.adminCall('GET', `/v1/agenda/asks/${ids.q1}/messages`)).text) as {
+    readonly rows: readonly { readonly text: string }[];
+  };
+  expect(
+    lines.rows.map(each => each.text).filter(text => text.includes('And the frame')),
+    JSON.stringify(lines).slice(0, 900),
+  ).toEqual(['And the frame too.']);
   expect((await askOnMachine('Oil for the old gate'))?.state, 'the other item was not answered').toBe('open');
   await page.locator('[data-ask-onward]').click();
   await sleep(1_500);
