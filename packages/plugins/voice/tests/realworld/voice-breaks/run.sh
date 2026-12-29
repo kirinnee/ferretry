@@ -49,7 +49,7 @@ if [ "$HOSTNICE" != 10 ]; then
   grep -n "^const HOST_NICE" packages/plugins/voice/daemon/worker/voice-host.ts
 fi
 
-RUNWRAP=""
+RUNWRAP=()
 if [ "$SLICES" = 1 ]; then
   export XDG_RUNTIME_DIR=/run/user/$(id -u)
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
@@ -59,7 +59,7 @@ if [ "$SLICES" = 1 ]; then
     printf '[Slice]\nCPUWeight=50\n' >"$UNIT"
     systemctl --user daemon-reload
   fi
-  RUNWRAP="systemd-run --user --scope --quiet --collect -p CPUWeight=100 --"
+  RUNWRAP=(systemd-run --user --scope --quiet --collect -p CPUWeight=100 --)
 fi
 
 ferret() { # one busy ferret on core $1
@@ -77,14 +77,14 @@ if [ "$FERRETS" != 0 ]; then
   echo "FERRETS|$FERRETS busy ferret(s) over $CORES, slices=$SLICES; load now $(cut -d' ' -f1-3 /proc/loadavg); nice of the loops: $(for p in "${PIDS[@]}"; do ps -o ni= -p "$p" 2>/dev/null | tr -d ' '; done | sort | uniq -c | tr '\n' ' '); the first one is in $(cat /proc/${PIDS[0]}/cgroup 2>/dev/null | cut -c1-120)"
 fi
 if [ "$BUSY_PER_CORE" != 0 ]; then
-  for c in $(seq "$((LO + BUSY_SKIP))" "$HI"); do for k in $(seq 1 "$BUSY_PER_CORE"); do
+  for c in $(seq "$((LO + BUSY_SKIP))" "$HI"); do for _ in $(seq 1 "$BUSY_PER_CORE"); do
     nice -n "$BUSY_NICE" taskset -c "$c" timeout "$BUSY_S" sh -c 'while :; do :; done' >/dev/null 2>&1 &
     PIDS+=($!)
   done; done
   sleep 1
   echo "BUSY|$BUSY_PER_CORE loop(s) per core on $CORES, nice $BUSY_NICE; load now $(cut -d' ' -f1-3 /proc/loadavg)"
 fi
-env "$@" RIG_CELL="$CELL" RIG_OUT="$OUTDIR" $RUNWRAP taskset -c "$CORES" bun packages/plugins/voice/tests/realworld/voice-breaks/breaks.ts 2>&1 | tee "$OUTDIR/stdout.log" | grep -E '^(BREAKS|RESULT)' | cut -c1-260
+env "$@" RIG_CELL="$CELL" RIG_OUT="$OUTDIR" "${RUNWRAP[@]}" taskset -c "$CORES" bun packages/plugins/voice/tests/realworld/voice-breaks/breaks.ts 2>&1 | tee "$OUTDIR/stdout.log" | grep -E '^(BREAKS|RESULT)' | cut -c1-260
 RC=${PIPESTATUS[0]}
 # Only our own loops, by the numbers noted when they were started.
 if [ "${#PIDS[@]}" != 0 ]; then kill "${PIDS[@]}" 2>/dev/null; fi

@@ -1,8 +1,10 @@
 /**
  * The verdict of one proof call (`proof.sh`): reads the call's JSON line from the rig and says GREEN or RED, exit 0 or 1.
- *   bun proof-verdict.ts <breaks-cell.jsonl> [--needs-hole]
+ *   bun proof-verdict.ts <breaks-cell.jsonl> [--needs-hole | --holes=<n>]
  * RED when no line was written, the call failed, the daemon's line is missing or says "not known", or `countsAgree` is not true in every part.
  * With `--needs-hole` a call with no hole at all in the rig's own count is "EMPTY" (exit 2): it proves nothing, so the caller tries another seed.
+ * With `--holes=<n>` (a call whose way of sound was stopped n times on purpose) the rig must count EXACTLY n holes, the longest about a second (500 to 2000 ms),
+ * and the daemon's gaps and pauses together must be n too: else RED. A stop that made no hole is RED, not empty: the stop is the proof's own work.
  */
 import { readFileSync } from 'node:fs';
 
@@ -53,6 +55,15 @@ const verdict = agree as Record<string, boolean>;
 if (verdict.known !== true) say('RED', 'the daemon says "not known"');
 const bad = ['sameCount', 'longestWithin50', 'totalWithin50'].filter(key => verdict[key] !== true);
 if (bad.length > 0) say('RED', `does not agree: ${bad.join(', ')}`);
+if (flag?.startsWith('--holes=') === true) {
+  const want = Number(flag.slice('--holes='.length));
+  const got = result.gapCount ?? -1;
+  const longest = result.longestGapMs ?? 0;
+  const theirCount = Number(d.gaps) + Number(d.pauses);
+  if (got !== want) say('RED', `the rig counts ${String(got)} holes, ${String(want)} were made`);
+  if (longest < 500 || longest > 2_000) say('RED', `the longest hole is ${String(longest)} ms, about 1000 was made`);
+  if (theirCount !== want) say('RED', `the daemon counts ${String(theirCount)} holes, ${String(want)} were made`);
+}
 if (flag === '--needs-hole' && (result.gapCount ?? 0) === 0) say('EMPTY', 'the call had no hole: it proves nothing');
 say(
   'GREEN',

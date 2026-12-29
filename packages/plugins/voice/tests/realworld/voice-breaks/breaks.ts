@@ -10,7 +10,8 @@
  *
  * Run it under `taskset` through `run.sh`. Environment: RIG_CELL (a name), RIG_RUNS, RIG_ENGINE (native|wasm: the REPLY voice), RIG_JITTER
  * (ms spread of the jitter model, `gaps.ts`), RIG_LOSS (probability per segment of a one second stall: the shaper's TCP model), RIG_RTT
- * (ms), RIG_OUT, RIG_SEED, RIG_MAX_S (longest session), FY_VOICE_ENGINE_DIR, FY_REPLY_VOICE_DIR, FY_NATIVE_LD.
+ * (ms), RIG_STALL_MS and RIG_STALLS (the way of the sound is stopped for that many ms, that many times, each in the middle of a long line: the one
+ * way to MAKE a hole when sound is sent ahead, `proof.sh`), RIG_OUT, RIG_SEED, RIG_MAX_S (longest session), FY_VOICE_ENGINE_DIR, FY_REPLY_VOICE_DIR, FY_NATIVE_LD.
  */
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
@@ -44,6 +45,12 @@ const JITTER = Number(process.env.RIG_JITTER ?? '0');
 const LOSS = Number(process.env.RIG_LOSS ?? '0');
 const RTT = Number(process.env.RIG_RTT ?? '0');
 const SEED = Number(process.env.RIG_SEED ?? '1');
+/** The way of the sound stops for this long (ms) … */
+const STALL_MS = Number(process.env.RIG_STALL_MS ?? '0');
+/** … this many times, the first after STALL_FIRST_UNIT sound units went out and then one every STALL_EVERY_UNITS (a unit is 200 ms of sound). */
+const STALLS = Number(process.env.RIG_STALLS ?? '0');
+const STALL_FIRST_UNIT = 40;
+const STALL_EVERY_UNITS = 60;
 const MAX_S = Number(process.env.RIG_MAX_S ?? '300');
 const OUT = process.env.RIG_OUT ?? `${tmpdir()}/voice-breaks`;
 const CLIP = join(import.meta.dir, '../dev/speed-bench/clip-5s.wav');
@@ -242,6 +249,8 @@ async function oneRun(
   const jitter = JITTER > 0 ? jitterOf(JITTER, random) : undefined;
   let lastPacketAt = 0;
   let packetFrames = 0;
+  /** How many stops of the way this call has had so far. */
+  let stallsDone = 0;
   /** Every downlink unit with sound as the machine sent it (epoch ms), for the three clocks of a gap: made, sent, played. */
   const sentUnits: { at: number; packets: number }[] = [];
   const streamLog: string[] = [];
@@ -257,7 +266,18 @@ async function oneRun(
     },
     { codecs },
     {
-      ...(jitter === undefined ? {} : { hold: () => jitter() }),
+      ...(jitter === undefined && STALL_MS === 0
+        ? {}
+        : {
+            hold: () => {
+              const due =
+                STALL_MS > 0 &&
+                stallsDone < STALLS &&
+                sentUnits.length >= STALL_FIRST_UNIT + stallsDone * STALL_EVERY_UNITS;
+              if (due) stallsDone += 1;
+              return (jitter?.() ?? 0) + (due ? STALL_MS : 0);
+            },
+          }),
       frame: ({ at, packets }) => {
         if (packets > 0) {
           lastPacketAt = at;
@@ -324,6 +344,8 @@ async function oneRun(
       run: index,
       engine: spoke[0]?.engine ?? 'none',
       jitterMs: JITTER,
+      stallMs: STALL_MS,
+      stalls: stallsDone,
       loss: LOSS,
       rttMs: RTT,
       cpus: availableParallelism(),
