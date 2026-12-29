@@ -68,18 +68,3 @@ export const requestTabName = (title: string): string => {
   const deed = title.replace(/^.{1,60}? wants to /u, '');
   return deed === title ? title : `${deed.slice(0, 1).toUpperCase()}${deed.slice(1)}`;
 };
-
-/** How a Request ended, for the one quiet line: what, who and when. `undefined` while it waits. */
-export const requestEnd = (
-  request: ShownRequest,
-  clock: (at: string) => string,
-): { readonly words: string; readonly who?: string; readonly when?: string } | undefined => {
-  if (request.ended === undefined) return undefined;
-  const { said, at, by } = request.ended;
-  const pressed = requestEndedByPerson(request);
-  return {
-    words: SAID_WORDS[said],
-    ...(pressed && by !== undefined ? { who: isOwner(by) ? 'you' : 'another ferret' } : {}),
-    ...(at === '' ? {} : { when: clock(at) }),
-  };
-};
