@@ -104,6 +104,8 @@ export function useMergeQuestion(
   readonly holdsYes: boolean;
   /** Yes has only just come up. */
   readonly yesWaits: boolean;
+  /** The card has not said yet what it offers, and Yes does not stand yet. */
+  readonly reads: boolean;
   /** The card shows the pull request, read from GitHub: the page does not say it all again. */
   readonly tells: boolean;
   /** What the card says of the merge (`checks-running`, …). */
@@ -173,7 +175,7 @@ export function useMergeQuestion(
     const settled = setTimeout(() => setYes({ of, settled: true }), YES_SETTLE_MS);
     return () => clearTimeout(settled);
   }, [yesWaits, of]);
-  if (!drawn) return { holdsYes: false, yesWaits: false, tells: false };
+  if (!drawn) return { holdsYes: false, yesWaits: false, reads: false, tells: false };
   const offer = given?.of === of ? given?.act : undefined;
   // "Show the new version" stands also beside a Yes: without it nobody could look.
   const act: MergeAct | undefined =
@@ -192,6 +194,7 @@ export function useMergeQuestion(
     card: <RendererView daemon={daemon} key={of} rendererKey={CARD_RENDERER} value={value} />,
     holdsYes: !stands,
     yesWaits,
+    reads: waiting,
     tells: told !== undefined && told.of === of,
     stand: told?.of === of ? told?.stand : undefined,
   };

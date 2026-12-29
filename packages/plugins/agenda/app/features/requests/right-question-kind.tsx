@@ -22,6 +22,7 @@ import {
   type RequestSurface,
   ShownWhole,
   useRegisterRequestKind,
+  useStillReading,
 } from '@ferretry/app';
 import { Button, ReadToEnd } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
@@ -150,6 +151,7 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
   // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
   const merge = useMergeQuestion(daemon, ask, true, surface === 'item' ? { onMerged: () => onDone('yes') } : undefined);
   const mergeAct = merge.act;
+  useStillReading(merge.reads);
   /** While the box offers the merge it says all of it, read from GitHub; a Yes needs the question's own words, read to their end. */
   const wordsStand = !merge.holdsYes || tabs.some(tab => !isMoreTab(tab));
   const beside = !merge.holdsYes && merge.tells ? mergeWordsBeside(ask.title, ask.why, merge.stand) : undefined;

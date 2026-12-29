@@ -27,7 +27,6 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { END_NEAR, isInSight } from '../ui/in-sight.ts';
 import { Button } from '../ui/primitives.tsx';
 import { usePageCovered } from './overlay-layers.tsx';
 import { useLockedDaemons } from './passkey-mount.tsx';
@@ -66,6 +65,19 @@ const RowPlace = createContext<Row | undefined>(undefined);
 
 /** Whether this stands in a card whose every press is guarded already ({@link RequestBody}): a part of it with a guard of its own leaves it to the card. */
 export const useGuardedHere = (): boolean => useContext(RowPlace) !== undefined;
+
+/** Tells the place that draws the card that a part of it began (1) or ended (-1) to read. */
+const Reading = createContext<((by: 1 | -1) => void) | undefined>(undefined);
+
+/** A kind says that it still reads what it allows: its end is not the end yet, so a card that stood in sight meanwhile does not count as seen. */
+export function useStillReading(reads: boolean): void {
+  const tell = useContext(Reading);
+  useEffect(() => {
+    if (!reads || tell === undefined) return undefined;
+    tell(1);
+    return () => tell(-1);
+  }, [reads, tell]);
+}
 
 /** A kind's row of answers: in the card, or where the page that draws the card asked for it. Every press that answers belongs in here. */
 export function RequestButtons({ children }: { readonly children: ReactNode }) {
@@ -310,28 +322,15 @@ export function RequestHere({
   const end = useRef<HTMLSpanElement>(null);
   const endInFront = useInFront(end, stands && buttonsAt !== undefined);
   const [seenFor, setSeenFor] = useState<string | undefined>();
+  const [readers, setReaders] = useState(0);
+  const tellReading = useCallback((by: 1 | -1): void => setReaders(now => now + by), []);
+  const reads = readers > 0;
   useEffect(() => {
-    if (!endInFront || version === undefined) return undefined;
+    if (!endInFront || reads || version === undefined) return undefined;
     const timer = setTimeout(() => setSeenFor(version), STOOD_STILL.ms);
     return () => clearTimeout(timer);
-  }, [endInFront, version]);
+  }, [endInFront, reads, version]);
   const seen = seenFor !== undefined && seenFor === version;
-  // A card that grows after that (a merge box that was still reading) has a new end: below the edge, it is to be seen again. Not once a press on it
-  // counted: then what grows is what came of the press.
-  const pressedOn = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    const element = box.current;
-    if (!seen || element === null || typeof ResizeObserver === 'undefined') return undefined;
-    let high = element.offsetHeight;
-    const grows = new ResizeObserver(() => {
-      const grew = element.offsetHeight > high + END_NEAR;
-      high = element.offsetHeight;
-      if (grew && pressedOn.current !== version && end.current !== null && !isInSight(end.current))
-        setSeenFor(undefined);
-    });
-    grows.observe(element);
-    return () => grows.disconnect();
-  }, [seen, version]);
   const told = useRef(onStands);
   told.current = onStands;
   useEffect(() => {
@@ -398,24 +397,23 @@ export function RequestHere({
             buttonsAt,
           )
         : null}
-      <RequestBody
-        buttonsAt={buttonsAt === undefined ? undefined : seen ? buttonsAt : null}
-        card={card}
-        // Another version is another card: what was read of the old one does not count for the new.
-        key={version}
-        {...(left ? { live: false } : {})}
-        onPress={() => {
-          pressedOn.current = version;
-          onPressed?.();
-        }}
-        onDone={only => {
-          setDoneFor(requestVersion(card));
-          onAnswered?.(only);
-          refresh();
-        }}
-        onRefresh={refresh}
-        surface={surface}
-      />
+      <Reading.Provider value={tellReading}>
+        <RequestBody
+          buttonsAt={buttonsAt === undefined ? undefined : seen ? buttonsAt : null}
+          card={card}
+          // Another version is another card: what was read of the old one does not count for the new.
+          key={version}
+          {...(left ? { live: false } : {})}
+          onPress={onPressed}
+          onDone={only => {
+            setDoneFor(requestVersion(card));
+            onAnswered?.(only);
+            refresh();
+          }}
+          onRefresh={refresh}
+          surface={surface}
+        />
+      </Reading.Provider>
       {buttonsAt === undefined ? null : (
         <span aria-hidden="true" className="block h-px" data-request-end="" ref={end} />
       )}

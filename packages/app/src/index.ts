@@ -133,6 +133,7 @@ export {
   type RequestHereProps,
   RequestLine,
   useGuardedHere,
+  useStillReading,
   useLiveAfter,
 } from './shell/request-card.tsx';
 export {
