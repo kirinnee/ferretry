@@ -44,6 +44,7 @@ const KeptFormSchema = z.object({
       mode: z.enum(['auto', 'interactive']),
       fast: z.boolean(),
       remoteControl: z.boolean(),
+      task: z.object({ id: z.string().min(1), title: z.string() }).optional(),
       harnessConversation: z.string().optional(),
       conversationSource: ConversationSourceSchema.optional(),
       harness: HarnessKeySchema.optional(),
