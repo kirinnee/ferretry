@@ -7,7 +7,7 @@ import type { HelperRow, TimeBetween, TimeBetweenRequest } from '@ferretry/plugi
 import { WishReader } from '../../daemon/lib/wish.ts';
 
 export const HOUR = 3_600_000;
-export const T0 = Date.parse('2026-11-02T08:00:00.000Z');
+const T0 = Date.parse('2026-11-02T08:00:00.000Z');
 /** The instant `hours` after the start of the story. */
 export const at = (hours: number): string => new Date(T0 + hours * HOUR).toISOString();
 export const ms = (hours: number): number => T0 + hours * HOUR;
@@ -111,7 +111,7 @@ export const builtTask = (id: string, extra: Record<string, unknown> = {}): Task
 export const ferret = (id: string, extra: Record<string, unknown> = {}): FerretSummary =>
   ferretSummary({ id, name: `name of ${id.slice(0, 6)}`, createdAt: at(-10), stateAt: at(0), ...extra });
 
-export const spend = (usdMicros: number | null) => ({
+const spend = (usdMicros: number | null) => ({
   usdMicros,
   inputTokens: 100,
   cachedInputTokens: 1_000,
@@ -119,7 +119,7 @@ export const spend = (usdMicros: number | null) => ({
 });
 
 /** What a ferret did, for the fake Usage: spans and turns by the hour. The windows are cut as the real one cuts them. */
-export interface Did {
+interface Did {
   readonly spans?: readonly (readonly [TimeBetween['spans'][number]['kind'], number, number])[];
   readonly turns?: readonly (readonly [number, number | null])[];
   readonly older?: TimeBetween['older'];
