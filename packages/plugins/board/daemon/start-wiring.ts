@@ -14,12 +14,14 @@ import {
   type BoardService,
   type FerretNames,
   ferretStartOf,
+  heldBy,
   ownerDelegation,
   startedPast,
   startOnTask,
   startStateOf,
   takenBefore,
   type StartOnTaskPorts,
+  type StartStatePorts,
   TaskStartRefused,
 } from './lib/board/index.ts';
 import type { KeyedSerial } from './lib/projects/index.ts';
@@ -39,8 +41,8 @@ export interface StartWiringNeeds {
   readonly projects: () => ProjectsApi | undefined;
   readonly names: Pick<FerretNames, 'nameOf'>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
-  /** Whether the task's spec or design waits for the owner's yes, and whether that yes itself starts a ferret. */
-  readonly waitsForYes: (id: TaskId) => Promise<'no' | 'waits' | 'starts'>;
+  /** Whether the task's spec or design waits for the owner's yes, and what that yes starts. */
+  readonly waitsForYes: StartStatePorts['waitsForYes'];
   readonly runtimes: () => Pick<RuntimesApi, 'default' | 'catalog'> | undefined;
   readonly log: { readonly warn: (message: string) => void };
 }
@@ -121,6 +123,8 @@ export const startWiring = (needs: StartWiringNeeds) => {
   const nameOf = async (ferret: string): Promise<string> => await names.nameOf(ferret);
   return {
     start: async (id: TaskId, caller: BoardCaller, key?: string) => await startOnTask(startPorts, id, caller, key),
+    /** Who has the task now, by the rule the page and the start go by. */
+    holder: async (id: TaskId) => heldBy((await startPorts.card(id)).card, await startPorts.live()),
     // In the start's own line: a start whose answer was lost may still be on its way, and is waited for.
     takenBefore: async (id: TaskId, own?: string) =>
       await startPorts.exclusive(

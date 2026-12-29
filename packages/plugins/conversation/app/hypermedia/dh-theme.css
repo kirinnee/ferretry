@@ -281,6 +281,13 @@
   color: var(--fg);
 }
 
+/* The "#" that links to a heading shows while a mouse is over it. A finger has no "over": a tap on the heading would leave it standing there. */
+@media (hover: none) {
+  .fy-hm .dh-doc .h-anchor {
+    display: none;
+  }
+}
+
 /* ---- links, inline code, quotes, tables: the app's markdown slots, so a style shapes them ---- */
 .fy-hm .dh-doc a:not(.h-anchor, .kt-btn) {
   background: var(--md-link-bg);

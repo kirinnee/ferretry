@@ -111,6 +111,7 @@ import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { nobodyLeads, yesStarts } from './yes-starts.ts';
+import { yesWakes } from './lib/work/line-rule.ts';
 import { writeStamp } from './lib/board/working-index.ts';
 import { stoppedLead } from './adapters/stopped-lead.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
@@ -506,6 +507,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     serial,
     diagnostics,
     note,
+    waits: async task => (await waitingOn(task, workPorts)).length > 0,
+    holder: async id => await holder(id),
   });
   const leadNow = async (ferret: string) => await stoppedLead(ferrets, ferret);
   const boardStarts = (): boolean => kernel.config.file(defs.config)?.work.dispatch === 'on';
@@ -521,10 +524,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await note(id, text, requestId);
       return true;
     },
-    holder: async id => {
-      const ferret = (await store.get(id))?.assignee ?? undefined;
-      return ferret !== undefined && (await leadNow(ferret)) === 'running' ? ferret : undefined;
-    },
+    holder: async id => await holder(id),
     note,
   });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
@@ -616,7 +616,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   });
   stackKeeper = stack;
-  const { start, startState, takenBefore } = startWiring({
+  const { start, startState, takenBefore, holder } = startWiring({
     service,
     stack,
     work,
@@ -628,17 +628,21 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     runtimes: needs.runtimes ?? (() => undefined),
     waitsForYes: async id => {
       const owner = { kind: 'owner' } as const;
-      // A yes to a task that waits on another one starts nobody.
-      const starts = async (): Promise<'waits' | 'starts'> => {
+      // With nobody as its lead the yes starts a new ferret, and a stopped lead is started again. A task that waits on another one starts nobody
+      // yet; only the lead that is there goes on from a design, for the spec it writes next waits for nothing.
+      const starts = async (plan: 'spec' | 'design') => {
         const task = await store.get(id);
-        if (task === undefined || !(await nobodyLeads(leadNow, task))) return 'waits';
-        return (await waitingOn(task, workPorts)).length === 0 ? 'starts' : 'waits';
+        if (task === undefined) return 'waits';
+        const free = (await waitingOn(task, workPorts)).length === 0;
+        if (await nobodyLeads(leadNow, task)) return free ? 'starts' : 'waits';
+        if (!free && plan === 'spec') return 'waits';
+        return yesWakes(await leadNow(task.owner).catch(() => 'unread' as const)) ? { wakes: task.owner } : 'waits';
       };
       if ((await specs.service.approvalState(id, owner)).state === 'waiting-owner')
-        return boardStarts() ? 'waits' : await starts();
+        return boardStarts() ? 'waits' : await starts('spec');
       const design = await designs.service.view(id, owner);
       if (design?.state !== 'waits' || !design.canApprove) return 'no';
-      return (await store.get(id))?.work.kind === 'find-out' ? 'waits' : await starts();
+      return (await store.get(id))?.work.kind === 'find-out' ? 'waits' : await starts('design');
     },
     log: kernel.log,
   });

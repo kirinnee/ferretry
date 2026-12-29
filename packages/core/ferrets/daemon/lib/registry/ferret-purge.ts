@@ -31,6 +31,8 @@ export interface FerretPurgeDeps {
   readonly held: (id: FerretId) => boolean;
   /** A sentence naming what is not finished (a send, a receipt, an outbox row, a move), or none. */
   readonly inUse: (id: FerretId) => Promise<string | undefined>;
+  /** Whether the owner keeps it or let go of it less than a day ago, asked with no wait in the step that writes the tombstone: a Keep pressed until then saves it. */
+  readonly kept: (id: FerretId) => boolean;
   /** Removes the ferret's files and its archive entry. Idempotent: a missing file is fine. Throws on a real fault. */
   readonly removeFiles: (id: FerretId) => Promise<void>;
   readonly warn: (message: string, fields: Record<string, string | number | boolean | null | undefined>) => void;
@@ -69,6 +71,12 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
         if (busy !== undefined) return { done: false, why: 'in_use', sentence: `ferret ${raw} is kept: ${busy}` };
         // The check and the tombstone are ONE synchronous step: a revive that held the record during `inUse` is seen here.
         if (!stillArchived()) return notArchived();
+        if (deps.kept(id))
+          return {
+            done: false,
+            why: 'in_use',
+            sentence: `ferret ${raw} is kept: you chose to keep it, or let go of it less than a day ago`,
+          };
         deps.lineage.setPurge(id, 'started');
         if (!(await deps.flush())) {
           deps.lineage.clearStartedPurge(id);
