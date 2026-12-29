@@ -8,7 +8,7 @@ import { type MarkBook, together } from './mark-book.ts';
 /** What ddd asks the owners of the things: only who holds one, and what an item is about. */
 export interface ThingReads {
   /** `undefined` too while Board is off. */
-  task(id: TaskId): Promise<Pick<TaskView, 'owner' | 'assignee' | 'effectiveTopic'> | undefined>;
+  task(id: TaskId): Promise<Pick<TaskView, 'owner' | 'assignee' | 'effectiveTopic' | 'work'> | undefined>;
   ask(ref: AskRef): Promise<Pick<AskFull, 'type' | 'from' | 'about'> | undefined>;
   /** The tasks an item of a topic is about. */
   itemTasks(ref: AskRef): Promise<readonly string[]>;
@@ -42,6 +42,12 @@ export class Things {
     if (task === undefined || !(mine(task.owner) || mine(task.assignee))) return undefined;
     const topic = task.effectiveTopic?.id;
     return topic === undefined ? {} : { topic };
+  }
+
+  /** The plan of a task as it stands, and whether it may be built on: somebody said yes to it. */
+  async planOf(id: string): Promise<{ readonly markdown: string; readonly agreed: boolean } | undefined> {
+    const spec = (await this.reads.task(id as TaskId))?.work.spec;
+    return spec?.markdown === undefined ? undefined : { markdown: spec.markdown, agreed: spec.approved !== undefined };
   }
 
   /** The mark a thing shows, by its id alone: an item and a topic are both `A7`, so Asks says which one it is. */

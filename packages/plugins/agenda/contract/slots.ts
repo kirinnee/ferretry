@@ -94,12 +94,20 @@ export const AGENDA_DECISION_ACTION_SLOT = 'agenda.decision-action' as const;
  */
 export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
 
+/**
+ * A small section of notes under the facts at the head of an item's page (who it is from, how it stands): any plugin may say a short thing
+ * about the item there. The `subject` is the item's ask id and the props are `{ stamp }`, which changes whenever the item did. Nothing is drawn
+ * where no plugin fills it.
+ */
+export const AGENDA_ITEM_NOTES_SLOT = 'agenda.item-notes' as const;
+
 /** Every slot Agenda's pages offer but the page of a topic inside an item (`ITEM_TOPIC_PAGE_SLOT`, `topic-slots.ts`), in one list a test can pair against the panels other plugins contribute. */
 export const AGENDA_SLOTS = [
   AGENDA_CONVERSATION_SLOT,
   AGENDA_BANNER_SLOT,
   AGENDA_DECISION_ACTION_SLOT,
   AGENDA_ITEM_WORK_SLOT,
+  AGENDA_ITEM_NOTES_SLOT,
 ] as const;
 export type AgendaSlot = (typeof AGENDA_SLOTS)[number];
 

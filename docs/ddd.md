@@ -54,12 +54,14 @@ After `fy task triage`, and after a plan, a ferret whose task names none is aske
 The plan, the ferret and the reviewer hear it through the general places ([places.md](places.md)); a page shows it in a slot it offers to every
 plugin. So Board, Agenda and Topics do not know this plugin, and with it off no page asks for anything.
 
-| Place        | What stands there                                                                                        |
-| ------------ | -------------------------------------------------------------------------------------------------------- |
-| Plan         | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the owner's yes covers it |
-| Ferret       | where it stands, what it may use, what is agreed, and how to say a crossing before the yes               |
-| Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one         |
-| `fy ddd F12` | what the context is, its folders, what it may use, each crossing                                         |
+| Place        | What stands there                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Page         | a small section on a task, a topic and an item: what the context is, its folders, what it may use, each crossing |
+| Plan         | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the owner's yes covers it         |
+| Ferret       | where it stands, what it may use, what is agreed, and how to say a crossing before the yes                       |
+| Reviewer     | the same border; a crossing is agreed only when the plan somebody said yes to names it                           |
+| Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one                 |
+| `fy ddd F12` | what the context is, its folders, what it may use, each crossing                                                 |
 
 An item with no mark of its own shows the contexts of the tasks it is about; a topic, those of its tasks. A tiny task that crosses a border stays
 tiny: its result says so.
@@ -73,5 +75,4 @@ takes only its own mark. A later change of `CONTEXTS.yaml` reaches a thing when 
 ## Declared gaps
 
 - A ferret that works in a folder below the project's own finds only a file in or below that folder.
-- No page draws the context yet, and a loop's reviewer is not told the border yet: both read it in the plan.
-- A crossing named after the plan was written stands in it only once the plan is written again; `fy ddd set` says so.
+- A crossing named after the plan was written stands in it only once the plan is written again; `fy ddd set` says so, and a plan that lost one says so.
