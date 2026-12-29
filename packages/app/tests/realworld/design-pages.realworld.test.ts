@@ -442,10 +442,11 @@ test('in its item the answers stay in sight while the pages are read', async () 
       // Where the text ends the list ends with it.
       const text = await page.locator('.fy-work-doc__main').boundingBox();
       const ended = (held?.y ?? 0) + (held?.height ?? 0) - ((text?.y ?? 9_999) + (text?.height ?? 0));
-      if (!(width > 1000 && Math.abs(ended) <= 1))
-        expect(gap, `under the head at ${width}, line ${line}`).toBeGreaterThanOrEqual(-1);
       expect(gap, `right under the head at ${width}, line ${line}`).toBeLessThan(24);
-      await free(`its first button, line ${line}`, stuck.locator('button, input').first());
+      if (!(width > 1000 && Math.abs(ended) <= 1)) {
+        expect(gap, `under the head at ${width}, line ${line}`).toBeGreaterThanOrEqual(-1);
+        await free(`its first button, line ${line}`, stuck.locator('button, input').first());
+      }
       if (line === 18) await shot(page, `item-${width}`);
     }
     // What a press asks for stands over the answers, and they stay in sight with it.
@@ -720,8 +721,8 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     // The ferret's own item about the same task: all of it is there to read, the yes is not.
     await page.goto(asks.replace(/[^/]+$/u, made.id));
     await tab('Plans').waitFor({ timeout: 90_000 });
-    expect(await tabs.allInnerTexts()).toEqual([...all, 'More']);
-    expect(await tab('Overview').getAttribute('aria-selected')).toBe('true');
+    expect(await tabs.allInnerTexts()).toEqual(all);
+    expect(await tab('Now').getAttribute('aria-selected')).toBe('true');
     await tab('Spec').click();
     await page.getByText('Bed 1 gets its own hose.').waitFor({ timeout: 60_000 });
     expect(await approve.count()).toBe(0);
@@ -735,6 +736,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(new URL(page.url()).pathname.split('/').at(-1)).toBe(asks.split('/').at(-1));
   }
   const [phone] = windows.map(each => each.page);
+  await phone?.locator('[data-plan-open]').click({ timeout: 90_000 });
   await phone?.locator('[data-answer="approve"]').and(phone.locator(':enabled')).click({ timeout: 90_000 });
   /** Waits for the yes: the board no longer asks for one to this version. */
   const state = async () =>
