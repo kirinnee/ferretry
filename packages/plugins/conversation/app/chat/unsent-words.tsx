@@ -7,6 +7,8 @@ import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '@ferre
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { shelfFor } from '../composer/attachment-shelf.ts';
 import { type DaemonDraftStore, documentDraftStore } from '../composer/drafts.ts';
+import { onWordsBack, recoverHeldWords, waitingMessages } from '../composer/instant-send.ts';
+import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { flushPendingDrafts } from '../composer/use-saved-draft.ts';
 import { daemonConnection, daemonFerretKey, daemonFerretScope } from '../composer/seam.ts';
 
@@ -21,7 +23,7 @@ export function UnsentWords({
   readonly ferretId: string;
   /** The item whose own box the words stood in; absent is the ferret's chat. */
   readonly item?: string | undefined;
-  readonly store?: Pick<DaemonDraftStore, 'load'>;
+  readonly store?: Pick<DaemonDraftStore, 'load' | 'save' | 'clear'>;
   readonly write?: ClipboardWriter;
 }) {
   const scope = useMemo(
@@ -31,11 +33,24 @@ export function UnsentWords({
   const shelf = shelfFor(daemonFerretKey(scope));
   const files = useSyncExternalStore(shelf.subscribe, shelf.snapshot, shelf.snapshot);
   const [words, setWords] = useState('');
+  const outbox = useSendOutbox();
   // After the commit in which the box went: a box writes its last words as it goes, and one that stays is asked to.
+  // A message that was on its way in that moment is refused a little later, and its words come back then; one that a
+  // closed tab left on its way is taken back here, as a box would.
   useEffect(() => {
+    let here = true;
+    const read = (): void => setWords(store.load(scope));
     flushPendingDrafts();
-    setWords(store.load(scope));
-  }, [scope, store]);
+    read();
+    const stop = onWordsBack(scope, read);
+    void waitingMessages(outbox, scope).then(waiting => {
+      if (here) recoverHeldWords(store, scope, waiting);
+    });
+    return () => {
+      here = false;
+      stop();
+    };
+  }, [outbox, scope, store]);
   const written = words.trim() !== '';
   if (!written && files.length === 0) return null;
   return (
