@@ -289,23 +289,27 @@ describe('RemoteBrowserViewer', () => {
     expect(sockets).toHaveLength(5);
   });
 
-  it('asks again when the page closed while it was watched, once per close, and not when the browser stopped', async () => {
+  it('asks again when the page closed while it was watched, once per close, and when the browser stopped only while it is said to run', async () => {
     const sockets: FakeSocket[] = [];
-    const renderer = render(
+    const socketFactory = () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    };
+    const makeUrl = () => 'blob:left';
+    const dropUrl = () => undefined;
+    const viewer = (status: BrowserStatus) => (
       <RemoteBrowserViewer
         daemon={daemonA}
         scope={daemonSessionScope(daemonA, 'session-a')}
-        status={running('session-a', 'page-b')}
+        status={status}
         reconnectAfterMs={1}
-        createObjectUrl={() => 'blob:left'}
-        revokeObjectUrl={() => undefined}
-        socketFactory={() => {
-          const socket = new FakeSocket();
-          sockets.push(socket);
-          return socket;
-        }}
-      />,
+        createObjectUrl={makeUrl}
+        revokeObjectUrl={dropUrl}
+        socketFactory={socketFactory}
+      />
     );
+    const renderer = render(viewer(running('session-a', 'page-b')));
     const end = (reason: string) =>
       run(() => sockets.at(-1)?.emit('close', new CloseEvent('close', { code: 1000, reason })));
     const state = () =>
@@ -327,9 +331,16 @@ describe('RemoteBrowserViewer', () => {
     });
     expect(state()).toBe('live');
 
+    // Stopped and up again before the status was read: it says "running" all along, and the picture comes back all the same.
     end('browser stopped');
-    await wait();
     expect(sockets).toHaveLength(3);
+    await wait();
+    expect(sockets).toHaveLength(4);
+    // Stopped, and the status says so before the pause is over: nothing is asked again.
+    end('browser stopped');
+    run(() => renderer.update(viewer({ ...running('session-a', 'page-b'), state: 'stopped' } as BrowserStatus)));
+    await wait();
+    expect(sockets).toHaveLength(4);
     expect(state()).toBe('idle');
     expect(JSON.stringify(renderer.toJSON())).not.toContain('reconnecting');
   });

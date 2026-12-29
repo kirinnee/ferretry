@@ -653,6 +653,8 @@ export function RemoteBrowserViewer({
   useEffect(() => {
     if (!isActive || !running || !documentVisible) {
       setDisplayState('idle');
+      // A browser that does not run is not asked again, so no word may still say that it is.
+      if (!running) setError(null);
       return;
     }
 
@@ -789,11 +791,11 @@ export function RemoteBrowserViewer({
       confirmationRef.current = false;
       setConfirming(false);
       setDisplayState('disconnected');
-      if (event instanceof CloseEvent && event.code === 1000) {
-        // The page is gone and the browser runs on: a new stream begins on the page that is left, so it is asked for at once. Any other
-        // clean end is the browser's own (it stopped): the status says that, and nothing is asked again.
-        if (event.reason === BROWSER_PAGE_CLOSED_REASON) setRetry(value => value + 1);
-        else setDisplayState('idle');
+      // The page is gone and the browser runs on: a new stream begins on the page that is left, so it is asked for at once. Every other end
+      // waits a moment first, the browser's own stop too: it may be up again before the status ever says so. Once the status says that it
+      // does not run, this effect is taken down and its timer with it.
+      if (event instanceof CloseEvent && event.code === 1000 && event.reason === BROWSER_PAGE_CLOSED_REASON) {
+        setRetry(value => value + 1);
         return;
       }
       // A refusal asking again cannot change: say so, and leave the retry to the person.
