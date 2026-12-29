@@ -105,6 +105,8 @@ export interface QueueMove {
   readonly failure?: string;
 }
 
+const NEVER_REACHED = 'it never reached the agent';
+
 /**
  * The moves that bring a message handed to the send path up to what the send ledger now proves.
  *
@@ -112,7 +114,8 @@ export interface QueueMove {
  * harness's queue) is delivered, `delivered` (a user record in the transcript) is read. A message
  * `typing` with no ledger record, or a withdrawn one, never had a key typed — a daemon that stopped
  * between the two writes — and simply waits again. Nothing here ever types it again: a fate that cannot
- * say whether it landed is `unconfirmed`, never a failure, and a later proof still moves it on.
+ * say whether it landed is `unconfirmed`, never a failure, and a later proof still moves it on: that it arrived,
+ * or that it never did.
  */
 export function movesFrom(message: QueuedMessage, fate: SendFate | undefined): readonly QueueMove[] {
   if (message.state === 'typing') {
@@ -127,7 +130,7 @@ export function movesFrom(message: QueuedMessage, fate: SendFate | undefined): r
       case 'delivered':
         return [{ state: 'delivered' }, { state: 'read' }];
       case 'timed_out':
-        return [{ state: 'failed', failure: 'it never reached the agent' }];
+        return [{ state: 'failed', failure: NEVER_REACHED }];
       case 'unaccounted':
         // May have landed: the owner read "✗ failed, may have reached" for a message the agent had.
         return [{ state: 'unconfirmed' }];
@@ -135,7 +138,9 @@ export function movesFrom(message: QueuedMessage, fate: SendFate | undefined): r
         return [{ state: 'failed', failure: 'its send was cancelled' }];
     }
   }
-  if (message.state === 'unconfirmed')
+  if (message.state === 'unconfirmed') {
+    if (fate === 'timed_out') return [{ state: 'failed', failure: NEVER_REACHED }];
     return fate === 'delivered' ? [{ state: 'read' }] : fate === 'queued' ? [{ state: 'delivered' }] : [];
+  }
   return message.state === 'delivered' && fate === 'delivered' ? [{ state: 'read' }] : [];
 }

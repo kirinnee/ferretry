@@ -81,6 +81,7 @@ function world(rotateEvents: number) {
           return answers.shift() ?? { kind: 'landed' };
         },
         fate: async (_id: SessionId, messageId: string) => fates.get(messageId),
+        neverTyped: async () => false,
         clearOwnDraft: async () => ({ kind: 'foreign' }),
         recheck: async () => undefined,
       },
