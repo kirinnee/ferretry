@@ -631,7 +631,8 @@ export class Uploads {
 
   /** Every file of the ferret, newest first: what was sent, whatever its size, under the name the person gave it. */
   async list(ferret: string): Promise<readonly StoredFile[]> {
-    const door = await this.needs.doorOf(ferret);
+    // Asked for only when there is a large file to look for: the door is a writer's, and asking for it brings an archived ferret back.
+    let door: Awaited<ReturnType<typeof this.needs.doorOf>> | null = null;
     const files: StoredFile[] = (await this.needs.store.list(ferret)).map(view => ({
       id: view.id,
       filename: view.filename,
@@ -647,6 +648,7 @@ export class Uploads {
       const read = await this.needs.state.read(ATTACHMENT_LARGE_STATE, name);
       if (!read.ok || read.value === undefined) continue;
       const note = read.value;
+      door = door === null ? await this.needs.doorOf(ferret) : door;
       const present =
         door !== undefined &&
         (await door.sizeOf(note.id, deliveredFilename(note.filename)).catch(() => undefined)) !== undefined;

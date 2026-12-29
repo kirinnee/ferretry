@@ -32,6 +32,24 @@ describe('FerretsApi.prompt: a failed read is not an empty one', () => {
     expect(await f.service.prompt(f.id)).toEqual({ unreadable: true });
   });
 
+  test('an archived ferret has no pane: {} without a look at its state, and undefined once it is deleted', async () => {
+    let looked = 0;
+    const f = additivesFixture({
+      promptState: async () => {
+        looked += 1;
+        return {};
+      },
+    });
+    const held = f.registry.get(f.id);
+    if (held === undefined) throw new Error('the seeded ferret');
+    f.registry.put({ ...held, state: 'stopped', mode: 'auto' });
+    expect(f.registry.evict(f.id)).toBe(true);
+    expect(await f.service.prompt(f.id)).toEqual({});
+    f.registry.lineage.setPurge(f.id, 'done');
+    expect(await f.service.prompt(f.id)).toBeUndefined();
+    expect(looked).toBe(0);
+  });
+
   test('answers undefined for a ferret this daemon does not know', async () => {
     const f = additivesFixture({ empty: true, promptState: async () => ({}) });
     expect(await f.service.prompt(f.id)).toBeUndefined();
