@@ -1,0 +1,136 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  ACCOUNT,
+  FERRET,
+  NAME,
+  PROFILE,
+  SECOND,
+  SITE,
+  type Stop,
+  wholeWayWorld,
+  WORD,
+} from '../../support/daemon/whole-way-world.ts';
+
+// The whole way of one press, page to daemon and back, over the three real halves (the world says what is real and what is made up).
+const ELSEWHERE = 'https://shop.example.net';
+/** The name on one page, the password on the next, each at an address of its own. */
+const TWO_PAGES: readonly Stop[] = [
+  { kind: 'username', origin: SITE },
+  { kind: 'password', origin: SECOND },
+  { kind: 'home', origin: SITE },
+];
+const WAY = {
+  start: SITE,
+  steps: [
+    { origin: SITE, kind: 'username' as const },
+    { origin: SECOND, kind: 'password' as const },
+  ],
+};
+
+describe('one press on a saved account, the whole way', () => {
+  it('should ask once for an account that never signed in here, type each value at its own address, and be signed in at the next call', async () => {
+    const w = await wholeWayWorld({ site: TWO_PAGES, way: WAY });
+
+    const first = await w.sign(`${SITE}/start`);
+    const card = await w.request();
+    should(first).eql({ status: 'waiting', request: card.id, window: 'machine' });
+    should(w.opened).eql([`${SITE}/start`]);
+    should(card.signIn?.saved?.entry).equal(ACCOUNT);
+    should(card.signIn?.steps.map(step => [step.origin, step.kind])).eql([
+      [SITE, 'username'],
+      [SECOND, 'password'],
+    ]);
+    should(w.windows[0]?.typed).eql([]);
+
+    await w.press();
+    await w.until('the graph to know the sign-in', async () => (await w.live()).length > 0);
+
+    should(w.windows[0]?.typed).eql([
+      { origin: SITE, text: NAME },
+      { origin: SECOND, text: WORD },
+    ]);
+    should(w.cards).have.length(1);
+    should(await w.pending()).eql([]);
+    should(await w.sign(SITE)).eql({ status: 'signed-in', account: { id: ACCOUNT, label: 'Work' }, profile: PROFILE });
+    should(w.windows).have.length(1);
+  });
+
+  it('should open the one sign-in request for a page whose session ran out, and end signed back in after one press', async () => {
+    const w = await wholeWayWorld({
+      site: [],
+      own: [
+        { kind: 'login', origin: SITE },
+        { kind: 'home', origin: SITE },
+      ],
+    });
+    await w.knownHere();
+    let over = false;
+
+    const came = await w.recovery.signIn(
+      { sessionId: FERRET, page: w.own.id, identity: PROFILE, from: new URL(SITE).host, origin: SITE },
+      w.control(w.own.id),
+      async () => {
+        over = true;
+      },
+    );
+    const card = await w.request();
+    should(came.kind).equal('waiting');
+    should(came.request).equal(card.id);
+    should(card.signIn?.saved?.entry).equal(ACCOUNT);
+    should(w.carded).eql([]);
+
+    await w.press();
+    await w.until('the recovery to end', () => over);
+
+    should(w.own.typed).eql([
+      { origin: SITE, text: NAME },
+      { origin: SITE, text: WORD },
+    ]);
+    should(w.presses).eql(['signed-back-in']);
+    should(w.cards).have.length(1);
+    should(w.windows).eql([]);
+  });
+
+  it('should type nothing at an address the card did not show, and not offer the account there', async () => {
+    const [name] = TWO_PAGES as [Stop];
+    const w = await wholeWayWorld({
+      site: [name, { kind: 'password', origin: ELSEWHERE }, { kind: 'home', origin: ELSEWHERE }],
+      way: WAY,
+    });
+    await w.sign(SITE);
+    await w.press();
+    await w.until('the page to lead elsewhere', () => w.windows[0]?.at === 1);
+    const next = await w.request();
+
+    should(w.windows[0]?.typed).eql([{ origin: SITE, text: NAME }]);
+    should(next.signIn?.saved).equal(undefined);
+    should(next.signIn?.steps.find(step => step.state === 'now')?.origin).equal(ELSEWHERE);
+    await w.stop();
+    should(w.windows[0]?.typed).have.length(1);
+  });
+
+  it('should type nothing when the page turns to another address in the moment of the press', async () => {
+    const w = await wholeWayWorld({
+      site: [
+        { kind: 'login', origin: SITE },
+        { kind: 'home', origin: SITE },
+      ],
+    });
+    await w.sign(SITE);
+    await w.request();
+    const page = w.windows[0];
+    if (page === undefined) throw new Error('no window was opened');
+    page.beforeType = () => {
+      page.stops = [{ kind: 'login', origin: ELSEWHERE }];
+    };
+    await w.press();
+    const next = await w.request();
+
+    should(page.beforeType).equal(undefined);
+    should(page.typed).eql([]);
+    should(next.signIn?.saved).equal(undefined);
+    await w.stop();
+    should(page.typed).eql([]);
+  });
+});
