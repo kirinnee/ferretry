@@ -28,11 +28,14 @@
   flex-wrap: wrap;
   gap: var(--gap-sm);
 }
+.fy-work-doc__actions:empty {
+  display: none;
+}
 .fy-work-doc .fy-work-doc__next {
   display: none;
 }
-/* The foot: how much was read, the next page and the yes stay in sight while the page is read. In a narrow view, and at every width where they are
-   the item's own answers, which stand nowhere else. */
+/* The foot: how much was read, the next page and the yes stay in sight while the page is read. In a narrow view, and at every width where the view
+   is asked to keep them there. */
 .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
   position: sticky;
   z-index: 2;
@@ -47,10 +50,6 @@
 /* A link or a button the keyboard goes to is not left behind the row above or the foot. */
 .fy-work-doc[data-foot='always'] .fy-work-doc__main :is(a, button) {
   scroll-margin-block: 4rem 9rem;
-}
-.fy-work-doc__host {
-  min-width: 0;
-  flex: 1 1 100%;
 }
 @container (max-width: 639.98px) {
   .fy-work-doc[data-foot] .fy-work-doc__actions {
@@ -80,9 +79,7 @@
     display: inline-flex;
     min-width: max-content;
   }
-  /* Not the host's own buttons: they keep the look they have in the item. */
-  .fy-work-doc[data-foot] .fy-work-doc__yes > .kt-btn,
-  .fy-work-doc[data-foot] .fy-work-doc__yes > :not(.fy-work-doc__host) .kt-btn {
+  .fy-work-doc[data-foot] .fy-work-doc__yes .kt-btn {
     justify-content: center;
     white-space: nowrap;
   }

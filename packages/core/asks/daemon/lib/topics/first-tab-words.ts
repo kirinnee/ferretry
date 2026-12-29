@@ -1,4 +1,4 @@
-import { type ItemDocument, OVERVIEW_ROOM, OVERVIEW_TOO_LONG } from '../../../contract/v2/index.ts';
+import type { ItemDocument } from '../../../contract/v2/index.ts';
 
 /**
  * THE FIRST TAB OF AN ITEM IS SHORT (owner, 2026-12-27: "at most about 80 words on the first tab"). `now` has about
@@ -27,16 +27,6 @@ export function wordsRead(text: string): number {
     .split(/\s+/u)
     .filter(word => /[\p{L}\p{N}]/u.test(word)).length;
   return spaced + Math.ceil(east / 2);
-}
-
-/** What no page shows yet is not taken from a ferret: its words would be lost without a sentence. `undefined` when the lines over the tabs are whole. */
-export function linesProblem({ overview }: Pick<ItemDocument, 'overview'>): string | undefined {
-  if (overview === undefined) return 'overview is 1 to 3 lines of {label, text}';
-  if (overview.some(({ label, text }) => label.length > OVERVIEW_ROOM.label || text.length > OVERVIEW_ROOM.text))
-    return OVERVIEW_TOO_LONG;
-  return overview.some(line => line.more !== undefined)
-    ? 'a line of overview is {label, text}: no page shows its `more` yet, so say it in now or in a tab'
-    : undefined;
 }
 
 /** The sentence for an item whose first tab is too long; `undefined` when it fits. */

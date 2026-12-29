@@ -4,8 +4,13 @@ import { type ReactNode, type RefObject, useCallback } from 'react';
 /** How Board begins the paragraph, for a spec and for a design (`noteBeforeYes` in `plan-item.ts`). Only a paragraph that STARTS so is the note: a ferret's own words stand behind a list mark. */
 const NOTE = '**Before you say yes:**';
 
-export const holdsNote = (where: string | undefined): boolean =>
-  where?.split('\n\n').some(paragraph => paragraph.startsWith(NOTE)) === true;
+/** The note whole: when it ends in ":" the list under it, a paragraph of its own, belongs to it (the decisions nobody made yet). */
+export const noteOf = (where: string | undefined): string | undefined => {
+  const parts = where?.split('\n\n') ?? [];
+  const at = parts.findIndex(part => part.startsWith(NOTE));
+  const [note, list] = at < 0 ? [] : parts.slice(at, at + 2);
+  return note?.trimEnd().endsWith(':') === true && list?.startsWith('- ') === true ? `${note}\n\n${list}` : note;
+};
 
 /** The card with the note in it. `onSight` says whether any of it is in sight; a browser that cannot tell says nothing, and the line stays. */
 export function NoteBeforeYes({

@@ -145,7 +145,7 @@ const picked = (label: string | undefined, why: string | undefined): string | un
 export function wordsOfItem(item: ItemDocument): RaisedWords {
   const { title, overview, now } = item;
   return wordsOfParts('item', title, [
-    overview?.map(({ label, text }) => `${label}: ${text}`).join('\n'),
+    overview?.map(({ label, text, more }) => [`${label}: ${text}`, more].filter(Boolean).join('\n')).join('\n'),
     now,
     plainContext(item, { topic: item.topic ?? 'A1', tabTitles: {} }),
     optionLines(item.options),

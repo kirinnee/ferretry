@@ -28,7 +28,7 @@ const TYPED: readonly (readonly [name: string, raw: readonly string[], item: Rec
     {
       type: 'form',
       title: 'Colour of the badge',
-      overview: [{ label: 'About', text: 'Colour of the badge' }],
+      overview: [{ label: 'Context', text: 'Colour of the badge' }],
       now: 'The badge is plain. It ships Friday, with the new sign.\n\nWhich colour?',
       fields: [{ id: 'q1', type: 'text', label: 'Which colour?' }],
     },

@@ -1,0 +1,30 @@
+/* A PART OF THE TAB "NOW" (now-part.tsx): its name bold over its words. */
+.fy-now-part {
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  --md-font-size: 15px;
+}
+.fy-now-part__name {
+  margin: 0 0 2px;
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+/* The words begin right under their name (three classes: see item-overview.css). */
+.fy-now-part .fy-now-text .fy-work-prose :is(p, ul, ol):first-child {
+  margin-top: 0;
+}
+.fy-now-part .fy-now-text .fy-work-prose :is(p, ul, ol):last-child {
+  margin-bottom: 0;
+}
+.fy-now-part__line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* What a yes deletes, costs or shows to everybody is not read past. */
+.fy-now-part__line[data-ask-yes] {
+  font-weight: var(--weight-medium);
+}
