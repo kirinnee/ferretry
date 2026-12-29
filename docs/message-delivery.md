@@ -75,7 +75,8 @@ this page, which is still how a message reaches the pane.
   message typed mid-turn, so its hand-over is proven at once; Codex steers it into the running turn and
   shows nothing, so it stays `typing` — holding the next message — until Codex's transcript proves it.
   Once the ferret has really stopped it is marked `unconfirmed` and holds nobody: its terminal is gone, the
-  ledger row stays the tracker's, and a proof that comes later still makes it `read`. (A stop nobody confirmed
+  ledger row stays the tracker's, and a proof that comes later still makes it `read`, or `failed` when it is
+  proven absent. One NOTHING was typed for is not marked: the tracker fails it at once. (A stop nobody confirmed
   marks nothing. A restart so quick that no look falls between its stop and its start marks nothing either.)
   A `typing` message whose ledger row is still `accepted` after `recheckMs` (60 s) is put to the send
   tracker (`QueueTransport.recheck` → `SendTracker.check`), at most once per `recheckMs` per session, so a
