@@ -37,7 +37,7 @@ const world = (over: Partial<PickKeeperPorts> = {}, options: Record<string, unkn
       state.basis = model;
     },
     updateConfig: async (_ferret, change) => {
-      state.config = change(state.config);
+      state.config = change(state.config as never);
     },
     exclusive: async (_ferret, work) => await work(),
     namesStandingEffort: () => true,
