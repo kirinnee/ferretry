@@ -70,6 +70,7 @@ for (const [status, kept] of [
   [503, true],
   [undefined, true],
   [404, false],
+  [410, false],
 ] as const)
   it(`a re-read that fails with ${status ?? 'no status'} ${kept ? 'keeps' : 'lets go of'} a ferret whose surface holds a person's words`, async () => {
     let refused: Error | undefined;
