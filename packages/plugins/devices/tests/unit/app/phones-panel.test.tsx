@@ -3,6 +3,7 @@
  * pointer and keys going up the stream only while a person holds the phone, and the plain sentence when the grant is missing.
  */
 import { ensureDom, interact, mount, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
+import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { encodePictureChunks, type PhoneView } from '../../../contract/index.ts';
 import { PhonesPanel } from '../../../app/features/phones-panel.tsx';
@@ -52,13 +53,13 @@ function daemon(initial: PhoneView[]) {
 }
 
 const PANEL = 'devices.phones';
-const mountPanel = async (fake: ReturnType<typeof daemon>) => {
+const mountPanel = async (fake: ReturnType<typeof daemon>, intent?: PanelIntent) => {
   const store = new WorkspaceInstances();
   // The Phones panel is the one on show, as when a person picked it in the shell.
   store.select(PANEL);
   const page = await mount(
     <WorkspaceInstancesProvider store={store}>
-      <PhonesPanel client={fake.client} pollMs={3_600_000} />
+      <PhonesPanel client={fake.client} pollMs={3_600_000} {...(intent === undefined ? {} : { intent })} />
     </WorkspaceInstancesProvider>,
   );
   await settle();
@@ -115,6 +116,58 @@ describe('PhonesPanel', () => {
     expect(fake.calls.some(call => call.route.endsWith('/close'))).toBe(true);
     expect(store.list()).toEqual([]);
     await page.unmount();
+  });
+
+  describe('asked for one phone (a pressed %phone:)', () => {
+    const asks = (target: string, action = 'show-phone'): PanelIntent => ({ id: 1, action, target });
+    const opens = (fake: ReturnType<typeof daemon>): (string | undefined)[] =>
+      fake.calls.filter(call => call.route.endsWith('/open')).map(call => call.params?.phone);
+
+    test('opens it and shows its tab, once: a panel drawn anew does not open a phone that was closed since', async () => {
+      const fake = daemon([phoneView('emu-1'), phoneView('emu-2')]);
+      const { store, page } = await mountPanel(fake, asks('w1/emu-2'));
+      expect(opens(fake)).toEqual(['emu-2']);
+      expect(store.active()).toBe('devices.phones:w1/emu-2');
+      await interact(async () => {
+        await store.close('devices.phones:w1/emu-2');
+      });
+      await settle();
+      await page.unmount();
+      const again = await mount(
+        <WorkspaceInstancesProvider store={store}>
+          <PhonesPanel client={fake.client} intent={asks('w1/emu-2')} pollMs={3_600_000} />
+        </WorkspaceInstancesProvider>,
+      );
+      await settle();
+      expect(opens(fake)).toEqual(['emu-2']);
+      await again.unmount();
+    });
+
+    test('shows one that is open already without opening it again', async () => {
+      const fake = daemon([phoneView('emu-1', { open: true }), phoneView('emu-2', { open: true })]);
+      const { store, page } = await mountPanel(fake, asks('w1/emu-2'));
+      expect(opens(fake)).toEqual([]);
+      expect(store.active()).toBe('devices.phones:w1/emu-2');
+      await page.unmount();
+    });
+
+    test('leaves a phone that is not listed, and another panel’s request, alone', async () => {
+      for (const intent of [asks('w1/emu-9'), asks('w1/emu-1', 'show-page')]) {
+        const fake = daemon([phoneView('emu-1')]);
+        const { page } = await mountPanel(fake, intent);
+        expect(opens(fake)).toEqual([]);
+        await page.unmount();
+      }
+    });
+
+    test('outside a shell it is answered too, once', async () => {
+      const fake = daemon([phoneView('emu-1')]);
+      const page = await mount(<PhonesPanel client={fake.client} intent={asks('w1/emu-1')} pollMs={3_600_000} />);
+      await settle();
+      expect(opens(fake)).toEqual(['emu-1']);
+      expect(document.body.querySelector('[data-phone-screen]')).not.toBeNull();
+      await page.unmount();
+    });
   });
 
   test('"All phones" goes back to the list; Show returns to the screen', async () => {

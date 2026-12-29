@@ -13,7 +13,7 @@ import { ReferenceLink } from '../../../src/references/reference-link.tsx';
 import { ICONS } from '../../../src/shell/icons.tsx';
 
 const inFerret = { daemonId: 'd1', sessionId: 's1' };
-const surface = (kind: 'terminal' | 'browser' | 'attachment', key: string) =>
+const surface = (kind: 'terminal' | 'browser' | 'phone' | 'attachment', key: string) =>
   ({ kind: 'surface', surface: kind, key, ...inFerret }) as const;
 
 /** One proved reference of every kind, and how it is written. */
@@ -29,6 +29,7 @@ const EVERY: { readonly [Kind in ReferenceKindName]: readonly [ResolvedReference
   pull: [{ kind: 'pull', repo: 'octo/timetable', number: 118 }, '%pull:octo/timetable#118'],
   terminal: [surface('terminal', 'dev'), '%terminal:dev'],
   browser: [surface('browser', 'shop'), '%browser:shop'],
+  phone: [surface('phone', 'pixel'), '%phone:pixel'],
   attachment: [surface('attachment', 'aaaaaaaaaa/prices.pdf'), 'prices.pdf'],
 };
 const KINDS = Object.keys(REFERENCE_KINDS) as ReferenceKindName[];
@@ -58,7 +59,7 @@ describe('the icon of each kind', () => {
   });
 
   test('only the paw is a solid shape', () => {
-    expect(KINDS.filter(kind => drawn(kind).includes('stroke="none"'))).toEqual(['agent']);
+    expect(KINDS.filter(kind => drawn(kind).includes('fill="currentColor"'))).toEqual(['agent']);
   });
 });
 
@@ -68,21 +69,21 @@ describe('the words of a reference', () => {
   const seen = (html: string): string =>
     html.replace(/<span[^>]*data-reference-unsaid[^>]*>[^<]*<\/span>/gu, '').replace(/<[^>]+>/gu, '');
 
-  test('a terminal, a page and a pull request show their name, and a screen reader hears what they are', () => {
-    expect(['terminal', 'browser', 'pull'].map(kind => seen(drawn(kind as ReferenceKindName)))).toEqual([
-      'dev',
-      'shop',
-      'timetable#118',
-    ]);
-    expect(['terminal', 'browser', 'pull'].map(kind => said(kind as ReferenceKindName))).toEqual([
+  /** The kinds whose sign says nothing the icon does not. */
+  const NAMED: readonly ReferenceKindName[] = ['terminal', 'browser', 'phone', 'pull'];
+
+  test('a terminal, a page, a phone and a pull request show their name, and a screen reader hears what they are', () => {
+    expect(NAMED.map(kind => seen(drawn(kind)))).toEqual(['dev', 'shop', 'pixel', 'timetable#118']);
+    expect(NAMED.map(kind => said(kind))).toEqual([
       'terminal dev',
       'browser page shop',
+      'phone pixel',
       'pull request timetable#118',
     ]);
   });
 
   test('every other kind is seen as it is written, and needs no other words for a screen reader', () => {
-    for (const kind of KINDS.filter(each => !['terminal', 'browser', 'pull'].includes(each))) {
+    for (const kind of KINDS.filter(each => !NAMED.includes(each))) {
       expect(seen(drawn(kind)), kind).toBe(EVERY[kind][1].replace('&', '&amp;'));
       expect(said(kind), kind).toBeUndefined();
     }

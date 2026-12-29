@@ -44,6 +44,7 @@ export const REFERENCE_PROOF_KINDS = [
   'skill',
   'terminal',
   'browser',
+  'phone',
   'attachment',
   'pull',
 ] as const;

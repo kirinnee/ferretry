@@ -21,8 +21,7 @@ function ReferenceMark({ kind }: { readonly kind: ReferenceKindName }) {
       data-reference-mark={kind}
       focusable="false"
       size="0.95em"
-      strokeWidth={2.2}
-      {...(solid ? { fill: 'currentColor', stroke: 'none' } : {})}
+      {...(solid ? { fill: 'currentColor', strokeWidth: 1.6 } : { strokeWidth: 2.2 })}
     />
   );
 }

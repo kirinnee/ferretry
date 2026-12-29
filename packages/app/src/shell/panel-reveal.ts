@@ -8,7 +8,7 @@
  *   ferret and decides. No workspace takes the announcement, so no plugin writes its own focus grab.
  *
  * What a workspace does with an announcement:
- * - The ferret whose page is on screen: its panel is shown, and handed a `show-page` intent for the page (`show-topic` for a topic, `show-task` for a task). Every panel
+ * - The ferret whose page is on screen: its panel is shown, and handed a `show-page` intent for the page (`show-topic` for a topic, `show-task` for a task, `show-phone` for a phone). Every panel
  *   of the column hears the one request, so each kind of thing has an action of its own: a page's id is never taken for a topic, nor the other way.
  * - Any other ferret, or no workspace at all: nothing moves; that ferret is marked (`usePanelRevealMark`, the dot on its row).
  * - A PHONE with a sign-in card modal open: nothing moves either, the ferret is marked. A card the owner is typing a code into
@@ -93,7 +93,7 @@ export interface PanelRevealEvent {
   /** What it is about, when it is about one thing (the page id). */
   readonly page?: string;
   /** What the panel is asked to do with it; `show-page` when not said. */
-  readonly action?: 'show-page' | 'show-topic';
+  readonly action?: 'show-page' | 'show-topic' | 'show-phone';
 }
 
 /** What a workspace is asked: an announcement, or a task, a pull request, a CI run or an issue pressed anywhere beside it (whichever ferret's chat is on screen takes that one). */

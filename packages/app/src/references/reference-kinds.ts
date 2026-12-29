@@ -5,7 +5,7 @@
  */
 import type { ResolvedReference, SurfaceKind } from './grammar.ts';
 
-/** A kind as a person tells them apart: a surface is its terminal, its page or its sent file. */
+/** A kind as a person tells them apart: a surface is its terminal, its page, its phone or its sent file. */
 export type ReferenceKindName = Exclude<ResolvedReference['kind'], 'surface'> | SurfaceKind;
 
 export interface ReferenceKindRow {
@@ -29,6 +29,7 @@ export const REFERENCE_KINDS: { readonly [Kind in ReferenceKindName]: ReferenceK
   pull: { icon: 'git-pull-request', word: 'pull request' },
   terminal: { icon: 'terminal', word: 'terminal' },
   browser: { icon: 'globe', word: 'browser page' },
+  phone: { icon: 'smartphone', word: 'phone' },
   attachment: { icon: 'paperclip', word: 'file' },
 };
 
@@ -36,7 +37,7 @@ export const referenceKindName = (reference: ResolvedReference): ReferenceKindNa
   reference.kind === 'surface' ? reference.surface : reference.kind;
 
 /** The part of a written token that only says its kind, or whose repository it is: the icon says the first, the link's title the second. */
-const UNSAID = /^%(?:(?:terminal|browser):|(?:pull|merge):[^/]+\/)/iu;
+const UNSAID = /^%(?:(?:terminal|browser|phone):|(?:pull|merge):[^/]+\/)/iu;
 
 /** More than this beside the icon in one piece would be wider than a phone's line. */
 const HEAD_CHARS = 24;
