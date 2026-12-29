@@ -492,7 +492,7 @@ describe('a person decides', () => {
     expect(w.closed).toEqual(['refused']);
     expect(w.told[0]?.text).toContain('limits.yaml stays as it is');
     const again = await refusal(() => w.set([{ ...MORE[0]!, value: '32G' }], HERON));
-    expect([again.code, again.message]).toEqual(['refused_lately', expect.stringContaining('before 2026-12-30 18:00')]);
+    expect([again.code, again.message]).toEqual(['refused_lately', expect.stringContaining('in the next 24 hours.')]);
     // Nor by naming the section it stands in.
     const section = [{ path: 'limits.yaml', key: ['fleet'], value: { memoryMax: '40G', swapMax: '2G' } }];
     expect((await refusal(() => w.set(section))).code).toBe('refused_lately');
