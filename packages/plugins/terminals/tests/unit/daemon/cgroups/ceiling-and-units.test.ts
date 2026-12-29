@@ -99,12 +99,12 @@ describe('the unit properties for this box', () => {
     // Arrange / Act
     const actual = fleetSliceProperties(resolved.fleet, THIS_BOX);
 
-    // Assert — 44 GiB soft (budget − 4), 46 GiB hard (budget − 2), 4.8 GiB swap.
+    // Assert — 44 GiB soft (budget − 4), 45 GiB hard (budget − 3), 4.8 GiB swap.
     should(actual).deepEqual([
       'CPUWeight=50',
       'CPUQuota=',
       `MemoryHigh=${44 * GIBIBYTE}`,
-      `MemoryMax=${46 * GIBIBYTE}`,
+      `MemoryMax=${45 * GIBIBYTE}`,
       `MemorySwapMax=${Math.floor(4.8 * GIBIBYTE)}`,
       'TasksMax=16384',
     ]);

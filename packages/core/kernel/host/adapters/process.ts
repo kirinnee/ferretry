@@ -15,6 +15,7 @@ import type {
   WorkersPort,
 } from '../../contract/ports.ts';
 import { detachedAsked, detachedHandle, plainEnvironment } from '../detached.ts';
+import { inSlice } from '../slices.ts';
 import { PLUGIN_CHILD_FLAG } from '../plugin-child.ts';
 import { tiedAsked } from '../tied-start.ts';
 import { programName } from '../../manifest/reach.ts';
@@ -335,11 +336,13 @@ export function bunSpawn(
     if (!Number.isInteger(extra) || extra < 0 || extra > MAX_EXTRA_PIPES)
       throw new RangeError(`extraPipes must be a whole number from 0 to ${String(MAX_EXTRA_PIPES)}`);
     const discard = options?.discardOutput === true;
+    const slice = options?.slice;
     let child: Bun.Subprocess<'pipe', 'pipe' | 'ignore', 'pipe' | 'ignore'>;
     try {
-      child = Bun.spawn([program, ...args], {
+      child = Bun.spawn(slice === undefined ? [program, ...args] : [...inSlice(slice, program, args)], {
         ...(cwd === undefined ? {} : { cwd: typeof cwd === 'string' ? cwd : '.' }),
-        env: env(program, options, args),
+        // The child's own environment; in a slice also the two names that reach the user's manager.
+        env: { ...env(program, options, args), ...(slice === undefined ? {} : managers) },
         ...(extra === 0
           ? { stdin: 'pipe', stdout: discard ? 'ignore' : 'pipe', stderr: discard ? 'ignore' : 'pipe' }
           : {
