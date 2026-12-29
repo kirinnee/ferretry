@@ -1,5 +1,5 @@
 /** A design through the Board's own routes, its database threads and the owner's committed answers. */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { AskAnsweredV2, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import {
@@ -10,6 +10,7 @@ import {
   type TriageRecord,
 } from '../../../contract/index.ts';
 import { DesignPartsState } from '../../../contract/designs-db.ts';
+import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
 import { PNG, shaOf } from '../../support/design-world.ts';
 import { as, boot, makeTask, triagedBefore } from './harness.ts';
 
@@ -163,6 +164,49 @@ describe('a design over the wire', () => {
     expect((await world.store.get(id as never))?.work?.stage).toBe('discovery');
     expect(item(world, id, 1).id).toBe(ask.id);
   });
+
+  test('a dropped task takes its question back; the owner brings the task back and is asked anew, and that yes counts', async () => {
+    const world = await boot({ through });
+    const id = await inDiscovery(world);
+    await hand(world, id, { start: START });
+    const first = item(world, id, 1);
+    const act = async (path: string, body: object) => {
+      const answer = await world.host.request('POST', `/v1/board/tasks/${id}${path}`, { body, ...owner });
+      expect(answer.status === 200 ? 'ok' : answer.body).toBe('ok');
+    };
+    const asked = () => world.openAsks().filter(ask => ask.raiseKey?.startsWith(`board.design:${id}:`) === true);
+    await act('', { action: 'drop', reason: 'no garden this year' });
+    expect(asked()).toEqual([]);
+    expect(await view(world, id)).toMatchObject({ state: 'waits', canApprove: false });
+
+    await act('/stage', { stage: 'discovery', reason: 'a garden after all' });
+    const [again, ...more] = asked();
+    expect(more).toEqual([]);
+    expect(again?.raiseKey).toBe(`board.design:${id}:v1:after-${first.id}`);
+    await world.ownerAnswer(again?.id ?? '', 'approve', undefined, 'host', undefined, again?.version);
+    await deliver(world, again?.id ?? '');
+    expect(await view(world, id)).toMatchObject({ state: 'approved', inForce: 1 });
+    expect((await world.store.get(id as never))?.work?.stage).toBe('spec');
+  });
+
+  test.each(['approve', 'change', 'not-now'])(
+    '"%s" pressed in the moment of the drop brings nothing back',
+    async choice => {
+      const world = await boot({ through });
+      const id = await inDiscovery(world);
+      await hand(world, id, { start: START });
+      const ask = item(world, id, 1);
+      // The task is dropped, and the question is not taken back yet.
+      const late = spyOn(DroppedAsks.prototype, 'over').mockImplementation(async () => undefined);
+      await world.host.request('POST', `/v1/board/tasks/${id}`, { body: { action: 'drop', reason: 'no' }, ...owner });
+      late.mockRestore();
+      const said = await world
+        .ownerAnswer(ask.id, choice, 'less', 'host', undefined, ask.version)
+        .then(() => 'taken', String);
+      expect(said).toContain('does not wait for a yes any more');
+      expect((await world.store.get(id as never))?.work?.stage).toBe('dropped');
+    },
+  );
 
   test('"Not now" puts the task aside', async () => {
     const world = await boot({ through });

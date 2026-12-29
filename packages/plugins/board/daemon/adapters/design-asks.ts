@@ -11,16 +11,25 @@ import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './spec-asks.ts';
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
 
+/** Between an entry and the id of the closed item whose place the new one takes, as a spec's question has it. */
+const AFTER = ':after-';
+
 /** What the title takes of the task's own: "Approve the design: " is 20 of the 50. */
 const TITLE_TASK = 30;
 
-/** The owner's yes to one version of a design, as ONE agenda item for each version (raise key `board.design:<task>:v<version>`), like a spec's. */
+/** The owner's yes to one version of a design, as ONE agenda item for each version (raise key `board.design:<task>:v<version>`), like a spec's.
+ * One that was closed while the version still waits (its task was dropped, and is back) gets a new item in its place: a raise key is used once.
+ */
 export class AsksDesignAsks implements DesignAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>) {}
 
   async raise(item: DesignItem): Promise<void> {
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    const key = boardKeyOf(designEntry(item.task.id, item.version));
+    const rows = await this.rows(item.task.id, item.version, ['open', 'answered', 'dismissed', 'archived']);
+    if (rows.some(row => row.state === 'open')) return;
+    const last = rows.toSorted((one, other) => Number(other.id.slice(1)) - Number(one.id.slice(1)))[0];
+    const entry = designEntry(item.task.id, item.version);
+    const key = boardKeyOf(last === undefined ? entry : `${entry}${AFTER}${last.id}`);
     const { premise, context, whereWeAre, tabs } = designItemWords(item);
     const later = item.inForce !== undefined;
     const after =
@@ -91,6 +100,9 @@ export class AsksDesignAsks implements DesignAsks {
   }
 
   private async rows(task: TaskId, version: number, state: AskState[]): Promise<readonly AskRow[]> {
-    return (await this.asks.find({ key: boardKeyOf(designEntry(task, version)), state })).rows;
+    const key = boardKeyOf(designEntry(task, version));
+    const own = await this.asks.find({ key, state });
+    const later = await this.asks.find({ keyPrefix: `${key}${AFTER}`, state });
+    return [...own.rows, ...later.rows];
   }
 }

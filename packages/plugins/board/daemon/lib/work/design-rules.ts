@@ -20,7 +20,7 @@ export const namePages = (id: Task['id']): string => `Name in it the pages it st
 /** `design:<task id>:v<version>`: the entry of the owner's yes to one version (the raise key is `board.<entry>`). */
 export const designEntry = (id: Task['id'], version: number): string => `design:${id}:v${String(version)}`;
 export const parseDesignEntry = (entry: string): { readonly id: Task['id']; readonly version: number } | undefined => {
-  const found = /^design:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
+  const found = /^design:([A-Za-z0-9]+):v([1-9][0-9]*)(?::after-A[1-9][0-9]*)?$/u.exec(entry);
   return found?.[1] === undefined || found[2] === undefined
     ? undefined
     : { id: found[1] as Task['id'], version: Number(found[2]) };

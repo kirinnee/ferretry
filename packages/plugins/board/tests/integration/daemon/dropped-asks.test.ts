@@ -75,19 +75,18 @@ describe('a task dropped while its plan waits for the yes', () => {
     expect(w.asked(stays)).toEqual([OPEN]);
   });
 
-  test('its ferret brings it back to its plan: the owner is asked again, once', async () => {
-    const w = await world();
-    const id = await w.waiting();
-    await w.drop(id, `ferret:${LEAD}`);
+  test.each(['owner', `ferret:${LEAD}`])(
+    'back at its plan, by %s who dropped it: the owner is asked again, once',
+    async who => {
+      const w = await world();
+      const id = await w.waiting();
+      await w.drop(id, who);
 
-    await w.post(
-      `/v1/board/tasks/${id}/stage`,
-      { stage: 'spec', reason: 'the owner wants it after all' },
-      `ferret:${LEAD}`,
-    );
+      await w.post(`/v1/board/tasks/${id}/stage`, { stage: 'spec', reason: 'the owner wants it after all' }, who);
 
-    expect(w.asked(id).map(each => each.state)).toEqual(['dismissed', 'open']);
-  });
+      expect(w.asked(id).map(each => each.state)).toEqual(['dismissed', 'open']);
+    },
+  );
 
   test('a question that outlived its task goes after the next start, and one of a task that stands is left', async () => {
     const w = await world();

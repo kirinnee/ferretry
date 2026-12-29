@@ -560,6 +560,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     {
       leaving: async (task, caller) => await specs.service.leaving(task, caller),
       arrived: async (id, caller) => await specs.service.arrived(id, caller),
+      back: async (id, caller) => await designs.service.back(id, caller),
     },
   );
   const answers = new AnswerService(workPorts, service, work, async (task, sentence) => {

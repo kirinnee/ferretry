@@ -149,6 +149,7 @@ describe('the rules', () => {
   });
   test('an entry names its task and version', () => {
     expect(parseDesignEntry(designEntry(task.id, 3))).toEqual({ id: task.id, version: 3 });
+    expect(parseDesignEntry(`${designEntry(task.id, 3)}:after-A7`)).toEqual({ id: task.id, version: 3 });
     expect(parseDesignEntry('spec:C12:v3')).toBeUndefined();
   });
 });
