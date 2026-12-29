@@ -17,11 +17,12 @@ describe('current launch facts', () => {
   test('keeps newer pane model and effort, using the move keep check helpers', async () => {
     expect(
       await read(
-        launchConfig({ model: 'old', launchReasoningEffort: 'low' }),
+        launchConfig({ model: 'old', launchReasoningEffort: 'low', launchEffortAt: '2027-01-15T08:00:00.000Z' }),
         launchState({
           observedModel: 'new',
           observedReasoningEffort: 'high',
           observedModelAt: LATER,
+          observedEffortAt: LATER,
         }),
       ),
     ).toEqual({ model: 'new', effort: 'high' });

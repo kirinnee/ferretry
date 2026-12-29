@@ -30,13 +30,20 @@ export interface ObservedModel {
   readonly at?: string;
   /** The timestamp of the newest record that NAMED a model — the same one again included. */
   readonly modelAt?: string;
+  /** The timestamp of the newest record that NAMED an effort — the same one again included. */
+  readonly effortAt?: string;
 }
 
 /** The durable fields an observation is compared against. */
 export type ObservedFacts = Partial<
   Pick<
     SessionState,
-    'observedModel' | 'observedModelAt' | 'observedModelEvidenceAt' | 'observedReasoningEffort' | 'observedFast'
+    | 'observedModel'
+    | 'observedModelAt'
+    | 'observedModelEvidenceAt'
+    | 'observedReasoningEffort'
+    | 'observedEffortAt'
+    | 'observedFast'
   >
 >;
 
@@ -78,6 +85,7 @@ export function projectObservedModel(events: readonly TranscriptEvent[]): Observ
   let fast: boolean | undefined;
   let at: string | undefined;
   let modelAt: string | undefined;
+  let effortAt: string | undefined;
   for (const event of events) {
     let stateModel: string | undefined;
     let effort: string | undefined;
@@ -95,7 +103,10 @@ export function projectObservedModel(events: readonly TranscriptEvent[]): Observ
       model = stateModel;
       modelAt = instant(event.timestamp) ?? modelAt;
     }
-    if (effort !== undefined) reasoningEffort = effort;
+    if (effort !== undefined) {
+      reasoningEffort = effort;
+      effortAt = instant(event.timestamp) ?? effortAt;
+    }
     if (tier !== undefined) fast = tier;
     at = instant(event.timestamp) ?? at;
   }
@@ -105,6 +116,7 @@ export function projectObservedModel(events: readonly TranscriptEvent[]): Observ
     ...(fast === undefined ? {} : { fast }),
     ...(at === undefined ? {} : { at }),
     ...(modelAt === undefined ? {} : { modelAt }),
+    ...(effortAt === undefined ? {} : { effortAt }),
   };
 }
 
@@ -120,12 +132,14 @@ export function observedModelStatePatch(current: ObservedFacts, observed: Observ
   const fast = observed.fast ?? current.observedFast;
   const at = observed.at ?? current.observedModelAt;
   const modelAt = observed.modelAt ?? current.observedModelEvidenceAt;
+  const effortAt = observed.effortAt ?? current.observedEffortAt;
   if (
     model === current.observedModel &&
     reasoningEffort === current.observedReasoningEffort &&
     fast === current.observedFast &&
     at === current.observedModelAt &&
-    modelAt === current.observedModelEvidenceAt
+    modelAt === current.observedModelEvidenceAt &&
+    effortAt === current.observedEffortAt
   )
     return {};
   return {
@@ -134,5 +148,6 @@ export function observedModelStatePatch(current: ObservedFacts, observed: Observ
     ...(fast === undefined ? {} : { observedFast: fast }),
     ...(at === undefined ? {} : { observedModelAt: at }),
     ...(modelAt === undefined ? {} : { observedModelEvidenceAt: modelAt }),
+    ...(effortAt === undefined ? {} : { observedEffortAt: effortAt }),
   };
 }

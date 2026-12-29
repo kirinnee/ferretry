@@ -441,6 +441,8 @@ export const SessionStateSchema = z.object({
    */
   observedModelEvidenceAt: InstantSchema.optional(),
   observedReasoningEffort: z.string().optional(),
+  /** When the harness last NAMED its effort: `observedModelAt` moves with every record, so an old level would read as a new choice. */
+  observedEffortAt: InstantSchema.optional(),
   /** Whether the harness last reported fast mode on; moves `observedModelAt` like a model switch. */
   observedFast: z.boolean().optional(),
   activity: z.string().optional(),

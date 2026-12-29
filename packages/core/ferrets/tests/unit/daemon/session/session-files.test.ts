@@ -804,8 +804,8 @@ describe('c58-16 the ferret’s own compact-at is one field of its session confi
     const { subject, storage } = await documented();
     const id = ferretId(FERRET);
     const read = async () => await subject.port.launchEffort?.(id);
-    const reports = async (observedModelAt: string) =>
-      await storage.writeState(FERRET, sessionState(FERRET, { observedReasoningEffort: 'low', observedModelAt }));
+    const reports = async (observedEffortAt: string) =>
+      await storage.writeState(FERRET, sessionState(FERRET, { observedReasoningEffort: 'low', observedEffortAt }));
     await reports('2999-01-01T00:00:00.000Z');
     expect(await read()).toBeUndefined();
 

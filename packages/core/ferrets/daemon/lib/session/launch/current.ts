@@ -164,14 +164,18 @@ export function currentLaunchFast(config: SessionConfig, state: SessionState): b
 
 /**
  * The reasoning effort the session is on: the newest choice. A level that was picked stands until the harness reports another one
- * AFTER Ferretry really gave it the picked one (`launchEffortAt`); with no such moment on record the pick stands, because the report
+ * AFTER Ferretry really gave it the picked one (`launchEffortAt`, against the moment the harness last NAMED a level: its other records
+ * say nothing about the effort, and a level from before a move must not look new). With no such moment on record the pick stands, because the report
  * may be the default of a harness that never got it. Where nothing was picked, the report since the last decision. (Claude Code's
  * own report of its effort is not read yet, so for it the pick always stands: docs/launch-settings.md.)
  */
 export function currentLaunchEffort(config: SessionConfig, state: SessionState): string | undefined {
   const { launchReasoningEffort: picked, launchEffortAt: given } = config;
-  const { observedReasoningEffort: reported, observedModelAt: at } = state;
-  if (picked === undefined) return observedSinceDecision(config, state) ? reported : undefined;
+  const { observedReasoningEffort: reported, observedEffortAt: at } = state;
+  if (picked === undefined) {
+    const named = at ?? state.observedModelAt;
+    return named !== undefined && Date.parse(named) > Date.parse(decidedAt(config)) ? reported : undefined;
+  }
   if (reported === undefined || given === undefined || at === undefined) return picked;
   return Date.parse(at) > Date.parse(given) ? reported : picked;
 }

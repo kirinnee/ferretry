@@ -29,6 +29,7 @@ export interface QuestionLook {
       | 'observedModelAt'
       | 'observedModelEvidenceAt'
       | 'observedReasoningEffort'
+      | 'observedEffortAt'
       | 'observedFast'
       | 'contextTokens'
       | 'contextAt'
