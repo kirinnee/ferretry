@@ -722,7 +722,7 @@ describe('M3 a resume tells its caller what it typed for the message (ResumeOpti
       [{ kind: 'not_ready', why: 'exited' }, false],
     ] as const) {
       const w = await world();
-      const id = await started(w);
+      const id = await started(w, 'Build the thing.');
       await w.service.stop(id as never, 'now');
       w.runner.deliver = async () => {
         throw Object.assign(new Error('fixture'), { deliveryFailure: failure });
