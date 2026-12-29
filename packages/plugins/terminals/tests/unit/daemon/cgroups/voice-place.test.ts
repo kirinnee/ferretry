@@ -156,7 +156,8 @@ describe('what ferrets and voice may take together', () => {
     [4.5, 1.8, 2.25, 1.4],
     [5, 2, 2.5, 1.5],
     [8, 4, 5, 2.4],
-    [16, 12, 13, 2.5],
+    [10, 6, 7, 3],
+    [16, 12, 13, 3],
     [48, 44, 45, 2.5],
   ] as const)
     it(`should be ${soft} / ${hard} GiB on a computer with ${gib} GiB, of that ${voice} for voice`, () => {
