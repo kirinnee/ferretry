@@ -174,6 +174,32 @@ describe('tmux runner message delivery', () => {
   const isEnter = (write: readonly string[]) => write[0] === 'send-keys' && write.at(-1) === 'Enter';
   const enters = (world: ReturnType<typeof subject>) => world.server.calls.filter(isEnter).length;
 
+  for (const [what, comes] of [
+    ['a person’s own words join the text', 'words'],
+    ['a dialog comes up', 'dialog'],
+  ] as const)
+    it(`F13803 ${what} after a redraw had held the Enter back: no Enter is pressed, and nothing is typed again`, async () => {
+      const world = subject();
+      let tries = 0;
+      world.beforeGuard(write => {
+        if (!isEnter(write)) return;
+        tries += 1;
+        world.server.transcript = `${world.server.transcript}\none more startup line`;
+        if (comes === 'words') world.server.composer = 'one send and my own words';
+        else world.server.modal = 'Do you trust the files in this folder?\n> No, exit\n  Yes';
+      });
+
+      const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(runnerDeliveryFailure(error)).toEqual({ kind: 'unconfirmed', stranded: false });
+      expect(tries).toBe(1);
+      expect(enters(world)).toBe(0);
+      expect(world.server.submitted).toEqual([]);
+      expect(world.server.composer).toBe(comes === 'words' ? 'one send and my own words' : 'one send');
+    });
+
   it('F13803 a screen no reading knows that takes the composer away right before Enter gets no Enter', async () => {
     const world = subject();
     world.beforeGuard(write => {

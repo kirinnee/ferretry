@@ -4,6 +4,7 @@ import {
   actsOnlyAsFerret,
   credentialPlan,
   inPane,
+  lostCredentialRefusal,
   ownFerretId,
   paneCredential,
   paneCredentialWarnings,
@@ -26,6 +27,25 @@ describe('credentialPlan', () => {
     });
   });
 
+  it('dsh’s name for the credential is asked last: a ferret of another kind started out of a dsh shell speaks as itself', () => {
+    const inherited = { DSH_FERRETRY_SESSION: 'fys_the-dsh-ferret' };
+    should(paneCredential(inherited)).equal('fys_the-dsh-ferret');
+    should(paneCredential({ ...inherited, FY_SESSION_TOKEN: 'fys_itself' })).equal('fys_itself');
+    should(paneCredential({ ...inherited, FY_SESSION_BOARD_CAPABILITY: 'fys_itself' })).equal('fys_itself');
+    // Nothing but a ferret's own shape is taken under that name, and it is no person's shell either.
+    should(credentialPlan({ DSH_FERRETRY_SESSION: 'the-owners-token' }, { asOwner: false })).deepEqual({
+      kind: 'lost',
+    });
+  });
+
+  it('inside a dsh ferret the refusal names dsh’s own way, elsewhere the variable of the launch', () => {
+    should(lostCredentialRefusal({ FY_SESSION_ID: 's1', DSH_SHELL: '1' })).match(
+      /DSH_FERRETRY_SESSION.*did not load it/u,
+    );
+    should(lostCredentialRefusal({ FY_SESSION_ID: 's1' })).match(/FY_SESSION_TOKEN/u);
+    should(lostCredentialRefusal({ FY_SESSION_ID: 's1' })).not.match(/dsh/u);
+  });
+
   it('S53 the choice is made from the credential alone: a ferret without FY_SESSION_ID is still on its own bearer, never the admin token', () => {
     const plan = credentialPlan({ FY_SESSION_TOKEN: 'fys_abc' }, { asOwner: false });
     should(plan.kind).equal('ferret');
@@ -46,6 +66,7 @@ describe('credentialPlan', () => {
       'FY_MEDIA_DIR',
       'FY_SESSION_TOKEN',
       'FY_SESSION_BOARD_CAPABILITY',
+      'DSH_FERRETRY_SESSION',
     ]) {
       should(credentialPlan({ [mark]: 'x' }, { asOwner: false })).deepEqual({ kind: 'lost' }, mark);
       should(inPane({ [mark]: 'x' })).be.true();

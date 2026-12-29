@@ -6,23 +6,19 @@
  * credential at all.
  */
 
-import { FERRET_MARKS } from '@ferretry/kernel/contract';
+import { FERRET_CREDENTIAL_NAMES, FERRET_MARKS } from '@ferretry/kernel/contract';
 
 /** Every ferret session credential is minted with this prefix. */
 export const SESSION_BEARER_PREFIX = 'fys_';
 
-/**
- * Where a ferret's pane carries its own credential: the documented name first. The second name stays because
- * Codex's `shell_environment_policy` strips every variable whose name contains TOKEN, KEY or SECRET from its shell
- * when a config turns the default excludes on, and this name is the one that survives it.
- */
-const SESSION_TOKEN_VARIABLES = ['FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY'] as const;
-
 export type Environment = Readonly<Record<string, string | undefined>>;
 
-/** The `fys_` credential this process was started with, if any. A blank or unprefixed value is absent. */
+/**
+ * The `fys_` credential this process was started with, if any: the documented name first, dsh's last ({@link FERRET_CREDENTIAL_NAMES}).
+ * A blank or unprefixed value is absent.
+ */
 export function paneCredential(environment: Environment): string | undefined {
-  for (const name of SESSION_TOKEN_VARIABLES) {
+  for (const name of FERRET_CREDENTIAL_NAMES) {
     const value = environment[name]?.trim() ?? '';
     if (value.startsWith(SESSION_BEARER_PREFIX)) return value;
   }
@@ -67,8 +63,15 @@ export function credentialPlan(environment: Environment, options: { readonly asO
 }
 
 /** Said, with nothing sent, when a command runs inside a ferret whose own credential did not reach it. */
-export const LOST_CREDENTIAL_REFUSAL =
+const LOST_CREDENTIAL_REFUSAL =
   'this ferret’s own session credential is missing here (FY_SESSION_TOKEN, starting with fys_), so nothing was sent and the host admin token is not used in its place: restart this ferret, or see whether its harness drops that variable from its shell';
+
+/** The same inside a dsh ferret (dsh marks its shells with `DSH_SHELL`): the credential comes through a plugin there, so that is what to look at. */
+const LOST_IN_DSH_REFUSAL =
+  'this ferret’s own session credential did not reach its dsh shell (DSH_FERRETRY_SESSION, starting with fys_), so nothing was sent and the host admin token is not used in its place: Ferretry hands it over through a small dsh plugin, and this dsh did not load it; restart this ferret, and if it stays so, this dsh version no longer takes that plugin';
+
+export const lostCredentialRefusal = (environment: Environment): string =>
+  (environment.DSH_SHELL?.trim() ?? '') === '' ? LOST_CREDENTIAL_REFUSAL : LOST_IN_DSH_REFUSAL;
 
 /**
  * Said on stderr when `--as-owner` sets the ferret's own credential aside: the daemon cannot tell the result from

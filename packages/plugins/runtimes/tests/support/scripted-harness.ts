@@ -11,6 +11,8 @@ import type { Reply, ScriptedModel } from './over-world.ts';
 export interface ScriptedHarness {
   readonly options: FreshDaemonOptions;
   readonly stop: () => Promise<void>;
+  /** Its next starts move their prompt while they are typed to (`claude-turns.ts`); absent: the program is the real one and does as it likes. */
+  readonly restless?: (on: boolean) => void;
 }
 
 /**
@@ -121,11 +123,13 @@ export function scriptedCodex(model: ScriptedModel): ScriptedHarness {
 const CLAUDE = path.resolve(import.meta.dir, 'claude-turns.ts');
 
 export function scriptedClaude(model: ScriptedModel): ScriptedHarness {
+  let restless = false;
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     idleTimeout: 120,
     async fetch(request) {
+      if (request.method === 'GET') return new Response(restless ? 'yes' : 'no');
       const { messages, called } = (await request.json()) as { messages: string[]; called: boolean };
       return Response.json(await model.answer(messages, called));
     },
@@ -145,5 +149,11 @@ export function scriptedClaude(model: ScriptedModel): ScriptedHarness {
       await writeFile(path.join(bin, 'claude'), words.join('\n'), { mode: 0o755 });
     },
   };
-  return { options, stop: async () => await server.stop(true) };
+  return {
+    options,
+    stop: async () => await server.stop(true),
+    restless: on => {
+      restless = on;
+    },
+  };
 }
