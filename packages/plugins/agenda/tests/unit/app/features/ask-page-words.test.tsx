@@ -19,13 +19,16 @@ afterEach(async () => {
   mounted = null;
 });
 
+/** The same list every time, as the plugin gives it while nothing changed (a new one each time would never settle). */
+const NO_WORDS: readonly unknown[] = [];
+
 /** What the plugin that keeps words is asked, as the shell's door asks it. */
 const keeper = () => {
   const asked: unknown[] = [];
   return {
     asked,
     value: {
-      read: () => [],
+      read: () => NO_WORDS,
       watch: (shown: unknown) => {
         asked.push(shown);
         return () => undefined;

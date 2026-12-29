@@ -11,6 +11,9 @@ import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 
+/** The same list every time, as the plugin gives it while nothing changed (a new one each time would never settle). */
+const NO_WORDS: readonly unknown[] = [];
+
 let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
@@ -40,7 +43,7 @@ describe('the words of a topic on its page', () => {
     const asked: unknown[] = [];
     const root = await draw({
       'ul.words': {
-        read: () => [],
+        read: () => NO_WORDS,
         watch: (shown: unknown) => {
           asked.push(shown);
           return () => undefined;

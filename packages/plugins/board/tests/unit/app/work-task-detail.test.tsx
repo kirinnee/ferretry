@@ -348,13 +348,15 @@ describe('the words that explain a task’s texts come from the place that keeps
   const termsIn = (root: ParentNode): (string | null)[] =>
     [...root.querySelectorAll('section[data-terms]')].map(item => item.getAttribute('data-terms'));
   const OWN = [{ term: 'Lane', meaning: 'A column of the board.' }];
+  // The same list every time, as the plugin gives it while nothing changed (a new one each time would never settle).
+  const WORDS = [{ term: 'cache', meaning: 'work kept for later', from: 'From the project' }];
 
   it('asks once for the task it shows, and its own terms stand first in every text', async () => {
     freshStorage();
     const asked: unknown[] = [];
     hooks = {
       'ul.words': {
-        read: () => [{ term: 'cache', meaning: 'work kept for later', from: 'From the project' }],
+        read: () => WORDS,
         watch: (shown: unknown) => {
           asked.push(shown);
           return () => undefined;
