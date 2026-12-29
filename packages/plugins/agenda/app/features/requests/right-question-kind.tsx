@@ -14,6 +14,7 @@
  */
 import {
   type BackgroundViewProps,
+  NOT_HERE_WORDS,
   controlState,
   LinkPlaceProvider,
   RequestButtons,
@@ -49,9 +50,6 @@ const DECIDED_STAYS_MS = 3_000;
 
 /** What a decided card says in place of its buttons. */
 export const sentWords = (label: string): string => `Sent: ${label}`;
-
-/** In place of the buttons on a device whose access is limited: the machine would refuse every press, a No too. */
-export const NOT_HERE_WORDS = 'This device may not answer requests. Use another one.';
 
 /** The most questions one machine's window lists; a longer list is cut here, and the rest are still on their own pages. */
 export const MOST_CARDS = 100;
@@ -109,7 +107,7 @@ export function RightQuestionCard({
   /** The answer that was taken: once it was, nothing is left to press and the card says what was sent. */
   const [sent, setSent] = useState<string | null>(null);
   /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
-  const { seen, allowed, words } = useAllowedText(ask, tabs, tabsRead);
+  const { seen, stays, allowed, words } = useAllowedText(ask, tabs, tabsRead);
   const now = useRef(Date.now()).current;
   const answers = askAnswers(ask).filter(answer => !merge.holdsYes || answer.label !== 'Yes');
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
@@ -170,7 +168,11 @@ export function RightQuestionCard({
       {sent !== null || !mayAnswer ? null : (
         <RequestButtons
           // Said beside the buttons it holds, wherever they stand.
-          note={wordsStand && tabsRead && !seen ? <span data-right-question-gate="">{READ_FIRST_WORDS}</span> : null}
+          note={
+            wordsStand && tabsRead && !seen && !stays ? (
+              <span data-right-question-gate="">{READ_FIRST_WORDS}</span>
+            ) : null
+          }
           says={
             notice === null ? null : (
               <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
