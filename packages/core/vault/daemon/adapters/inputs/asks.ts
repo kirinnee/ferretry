@@ -2,6 +2,7 @@ import {
   type AsksApiV2,
   AskIdSchema,
   type AskId,
+  type CloseReason,
   NOTICE_LINE_LENGTH,
   NOTICE_TITLE_LENGTH,
   RaiseKeySchema,
@@ -71,6 +72,8 @@ export interface InputPromptSource {
   /** null: a live legacy record whose generation was not stored; keep it until its producer ends or replaces it. */
   currentCard?(requestId: string): Promise<InputCardState | null | undefined>;
   pendingCards?(): Promise<readonly string[]>;
+  /** How the request ended, so its card says it: a value that was given is not one nobody waits for any more. */
+  endOf?(requestId: string): Promise<string | undefined>;
   rememberCard?(state: InputCardState): Promise<void> | void;
   forgetCard?(requestId: string, id: AgendaId): void;
   promptForCard?(sessionId: string, id: AgendaId): Promise<string | undefined>;
@@ -197,6 +200,13 @@ export class InputAsksAdapter implements InputAgendaPort {
     return current === null ? null : current?.pending === true ? current : undefined;
   }
 
+  /** Why the card of an ended request closes. What is not known, and a card a newer one replaces, is taken back as before. */
+  async #ending(request: string, desired: DesiredOneOff | undefined): Promise<CloseReason> {
+    if (desired !== undefined) return 'withdrawn';
+    const end = await this.records.endOf?.(request).catch(() => undefined);
+    return end === 'delivered' ? 'approved' : end === 'expired' ? 'expired' : 'withdrawn';
+  }
+
   async raise(sessionId: string, card: InputCard): Promise<InputCardResult> {
     try {
       if (unstorablePath(card) !== undefined) throw new Error(UNSTORABLE_TEXT_MESSAGE);
@@ -268,7 +278,15 @@ export class InputAsksAdapter implements InputAgendaPort {
         const desired = current == null ? undefined : desiredOf(current.sessionId, current.card);
         if (this.#active.get(request)?.id === id) this.#active.delete(request);
         this.records.forgetCard?.(request, id);
-        await reconcileOneOff(this.asks, inputRaiseKey(request), familyOf, desired?.key === key ? undefined : desired);
+        const next = desired?.key === key ? undefined : desired;
+        await reconcileOneOff(
+          this.asks,
+          inputRaiseKey(request),
+          familyOf,
+          next,
+          undefined,
+          await this.#ending(request, next),
+        );
       })
       .catch(() => undefined);
   }
@@ -284,13 +302,9 @@ export class InputAsksAdapter implements InputAgendaPort {
       }),
       async ({ current, keep }, cancelled) => {
         if (current === null || (keep && current === undefined)) return;
-        const id = await reconcileOneOff(
-          this.asks,
-          inputRaiseKey(request),
-          familyOf,
-          current === undefined ? undefined : desiredOf(current.sessionId, current.card),
-          cancelled,
-        );
+        const desired = current === undefined ? undefined : desiredOf(current.sessionId, current.card);
+        const ended = await this.#ending(request, desired);
+        const id = await reconcileOneOff(this.asks, inputRaiseKey(request), familyOf, desired, cancelled, ended);
         card = id as string as AgendaId | undefined;
         if (current !== undefined && id !== undefined && id !== current.id)
           await this.records.rememberCard?.({ ...current, id: id as string as AgendaId });

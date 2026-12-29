@@ -215,6 +215,14 @@ export class InputStateJournal implements InputJournal {
     };
   }
 
+  /** How a request ended, from its record: what its card is closed with, also after a restart. One whose time is over ended so, though nobody wrote it yet. */
+  async endOf(requestId: string): Promise<InputRequestRecord['state'] | undefined> {
+    const record = await this.record(requestId);
+    return record?.state === 'pending' && Date.parse(record.expiresAt) <= Date.parse(this.now())
+      ? 'expired'
+      : record?.state;
+  }
+
   async pendingCards(): Promise<readonly string[]> {
     const pending: string[] = [];
     for await (const record of this.records()) {

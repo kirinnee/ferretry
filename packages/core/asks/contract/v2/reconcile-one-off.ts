@@ -1,6 +1,6 @@
 import type { AsksApiV2 } from './api.ts';
 import type { AskId } from './ids.ts';
-import type { RaiseInput } from './input.ts';
+import type { CloseReason, RaiseInput } from './input.ts';
 import { oneOffHash, oneOffKey, oneOffTopicKey } from './topics.ts';
 
 export type ReconcileAsks = Pick<AsksApiV2, 'find' | 'show' | 'raise' | 'close'>;
@@ -59,7 +59,7 @@ export async function oneOffRows(asks: Pick<ReconcileAsks, 'find' | 'show'>, pre
 /**
  * Run ONLY under the producer's request queue (raise, close and startup share it). Make actual = desired:
  * close old cards and what an older build made beside them, then raise the missing current card. Topics follow the normal seven-day prune.
- * Repeating a pass changes nothing.
+ * Repeating a pass changes nothing. `ended` is why what is closed ended, where its producer knows it.
  */
 export async function reconcileOneOff(
   asks: ReconcileAsks,
@@ -67,11 +67,12 @@ export async function reconcileOneOff(
   familyOf: (generationKey: string) => string | undefined,
   desired: DesiredOneOff | undefined,
   cancelled: () => boolean = () => false,
+  ended: CloseReason = 'withdrawn',
 ): Promise<AskId | undefined> {
   for (const row of await oneOffRows(asks, key)) {
     if (cancelled()) return undefined;
     if (!row.topic && familyOf(row.key) === key && row.key !== desired?.key)
-      await asks.close(row.id, { reason: 'withdrawn' }, { requestId: `oneoff-end:${row.id}:v${row.version}` });
+      await asks.close(row.id, { reason: ended }, { requestId: `oneoff-end:${row.id}:v${row.version}` });
   }
   if (desired === undefined) return undefined;
   const known = await asks.find({ key: desired.key, limit: 1 });
