@@ -2048,7 +2048,7 @@ actions** name the route they call; the app hides an action the Gate would refus
 The app reads `GET /v1/plugins` from each daemon and shows a plugin's views only where it is on **and** its contract
 effective contract hash matches the app's (§9.6). The check is in the generated per-daemon client, so it also
 blocks calls, subscriptions and sockets, not just views; a blocked plugin and the plugins that consume it show one
-line, "Update this daemon to use <plugin>" or "Reload the app to use <plugin>", and every other plugin keeps working.
+line, "<plugin> is closed until this computer is updated" or "Reload the app to use <plugin>", and every other plugin keeps working.
 
 **Two kinds of settings, stated plainly.** Daemon settings are one tab per plugin per daemon: with two daemons you
 see a Board tab under each, and each edits that daemon's files. This-device settings (theme, layout, carrier choice)
