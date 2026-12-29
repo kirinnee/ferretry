@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { type StreamSnapshot, SPEAK_FRAME_BYTES, decodeLineFrame } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
+import { registerSpeakerLock } from '../../../app/features/speaker-lock/speaker-lock.tsx';
 import { noteClientDaemon } from '@ferretry/app/testing';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
@@ -401,6 +402,21 @@ describe('the call decides before its first sound', () => {
     ['not_started', "desk's voice did not start. This device's own voice reads this call."],
     ['no_memory', "There is not enough free memory on desk for its voice. This device's own voice reads this call."],
   ] as const;
+
+  test('the note that every voice is heard, which has no height, stands BEFORE the line that says who reads: after it, it would lie on it', async () => {
+    const r = rig({ first: { reply: 'absent', replyWhy: 'no_memory', speaker: { lock: 'unavailable' } } });
+    const off = registerSpeakerLock(r.store);
+    try {
+      await begin(r);
+      const lock = mounted?.container.querySelector('[data-speaker-note]');
+      expect(lock?.textContent).toContain('every voice is heard');
+      expect(note()?.textContent).toContain('There is not enough free memory on desk for its voice.');
+      const behind = lock === null || lock === undefined ? 0 : lock.compareDocumentPosition(note() as Node);
+      expect(behind & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    } finally {
+      off();
+    }
+  });
 
   for (const stream of ['ready', 'absent'] as const)
     test(`a computer that is switching voices keeps the machine’s voice when its stream says ${stream}: the browser’s never speaks`, async () => {

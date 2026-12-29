@@ -934,6 +934,8 @@ export function VoiceModeSession({
 
   return (
     <>
+      {/* First: the lock's note and question take no height and lie over what stands BEFORE them. After a line they would cover it. */}
+      <SlotOutlet props={slotProps} registry={voiceModeSlots.banner} />
       {reconnecting && retryWait !== null ? <RetryNote machine={machine} wait={retryWait} /> : null}
       <DeviceVoiceNote
         device={ownCall}
@@ -955,7 +957,6 @@ export function VoiceModeSession({
           </Button>
         </p>
       ) : null}
-      <SlotOutlet props={slotProps} registry={voiceModeSlots.banner} />
       <SlotOutlet props={slotProps} registry={voiceModeSlots.notices} />
     </>
   );

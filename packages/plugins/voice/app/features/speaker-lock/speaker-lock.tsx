@@ -188,7 +188,7 @@ export function registerSpeakerLock(store: VoiceModeStore): () => void {
   const offPanel = voiceModeSlots.banner.register(
     'speaker-lock',
     props => <SpeakerLockPanel {...props} store={store} />,
-    120,
+    90, // before the other lines of the panel: it lies over what stands before it
   );
   return () => {
     offRow();
