@@ -29,7 +29,14 @@ import { FAST_VOICE, slowVoice } from './voice-words.ts';
 import { OfflineTurn } from './offline-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
-import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
+import {
+  INSTALL_MADE_ROOM,
+  MAX_CONSECUTIVE_STOPS,
+  madeRoom,
+  startedOr,
+  StopLedger,
+  wasStopped,
+} from '../native/stopped.ts';
 import { ENGINE_FILES, ENGINE_LABEL, type EngineFile } from './catalog.ts';
 import {
   CANCELLED_SENTENCE,
@@ -71,6 +78,11 @@ export interface EngineParts {
     info(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
     warn(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
   };
+  /** Room in memory for one model, asked right before it is loaded (`room-keeper.ts`): a refusal in one sentence, or what to call when the load is over. */
+  readonly room?: (
+    model: 'google' | 'google-small' | 'native' | 'wasm',
+    fastByInstall?: boolean,
+  ) => Promise<() => void>;
   /** The WebAssembly engine's files, which are all of them on a machine with no native build. */
   readonly catalog?: readonly EngineFile[];
   /** The native engine: this machine's pinned library and its thread budget. Absent: WebAssembly only. */
@@ -155,6 +167,10 @@ const VAD_ROLES: readonly string[] = ['ort-wasm', 'vad'];
 /** The roles only the WebAssembly engine reads (everything else is read by both). */
 const WASM_ONLY_ROLES: readonly string[] = ['sherpa-wasm'];
 
+/** A load that never began: no other engine is tried after it, and no engine is blamed. */
+const isRefusal = (error: unknown): boolean =>
+  error instanceof VoiceEngineError && (error.code === 'not_ready' || error.code === 'no_memory');
+
 /** The one line that says why a native start failed (a refused hash or the loader's own words). */
 const reasonFor = (error: unknown): string =>
   error instanceof VoiceEngineError && error.code === 'hash_mismatch'
@@ -168,7 +184,8 @@ const STOPPED_WHILE_SAVING =
 function failureOf(error: unknown): VoiceFailure {
   const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
   // A download whose voice process stopped is not the disk's fault.
-  if (code === 'write_failed' && wasStopped(error)) return { code, sentence: STOPPED_WHILE_SAVING };
+  if (code === 'write_failed' && wasStopped(error))
+    return { code, sentence: madeRoom(error) ? INSTALL_MADE_ROOM : STOPPED_WHILE_SAVING };
   return {
     code,
     sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code],
@@ -1388,7 +1405,7 @@ export class SpeechEngine implements VoiceEngineApi {
         // A load that was given up says nothing about the engine that has taken its place: only the current one is blamed.
         if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
         // Google's engine failed to start here: today's engine, when its files are there, carries on.
-        if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+        if (isRefusal(error)) throw error;
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.googleFailure === undefined) throw error;
         this.googleFailure ??= reasonFor(error);
@@ -1408,7 +1425,7 @@ export class SpeechEngine implements VoiceEngineApi {
         // A load that was given up says nothing about the engine that has taken its place: only the current one is blamed.
         if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
         // The native library failed to start here: the WebAssembly files, when they are there, carry on.
-        if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+        if (isRefusal(error)) throw error;
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.nativeFailure === undefined) throw error;
         this.nativeFailure ??= reasonFor(error);
@@ -1449,8 +1466,14 @@ export class SpeechEngine implements VoiceEngineApi {
       throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
     }
     const small = this.pinnedOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
-    if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
-    const voice = this.parts.start('wasm');
+    // Remove and then Install ends on the fast engine only where there is one of ours and nobody picked Google (`googleIsOurs`).
+    const fastByInstall = this.nativeAddonFiles.length > 0 && this.parts.choice?.() === undefined;
+    const loaded = await this.parts.room?.(choice, fastByInstall);
+    if (generation !== this.generation) {
+      loaded?.();
+      throw new VoiceEngineError('not_ready', SUPERSEDED);
+    }
+    const voice = startedOr(loaded, () => this.parts.start('wasm'));
     let google: GoogleThread | undefined;
     const end = async (): Promise<void> =>
       void (await Promise.all([voice.terminate(), google === undefined ? undefined : this.endGoogle(google)]));
@@ -1510,6 +1533,8 @@ export class SpeechEngine implements VoiceEngineApi {
         engine: 'google',
       });
       throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: error });
+    } finally {
+      loaded?.();
     }
   }
 
@@ -1549,8 +1574,12 @@ export class SpeechEngine implements VoiceEngineApi {
       }
       call = [{ kind: 'load', engine: 'wasm', files: this.pinnedOf<LoadRole>(LOAD_ROLES) }];
     }
-    if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
-    const thread = this.parts.start(kind);
+    const loaded = await this.parts.room?.(kind);
+    if (generation !== this.generation) {
+      loaded?.();
+      throw new VoiceEngineError('not_ready', SUPERSEDED);
+    }
+    const thread = startedOr(loaded, () => this.parts.start(kind));
     thread.onEnd(stopped => {
       if (this.thread === thread) {
         this.thread = undefined;
@@ -1584,6 +1613,8 @@ export class SpeechEngine implements VoiceEngineApi {
         engine: kind,
       });
       throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: error });
+    } finally {
+      loaded?.();
     }
   }
 }

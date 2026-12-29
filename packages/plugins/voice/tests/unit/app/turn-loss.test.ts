@@ -18,6 +18,8 @@ describe('turn-loss', () => {
     expect(shouldReconnect({ code: 1000 })).toBe(false);
     expect(shouldReconnect({ code: 4401 })).toBe(false);
     expect(shouldReconnect({ code: 4403 })).toBe(false);
+    // Not enough memory: the person decides when to try again.
+    expect(shouldReconnect({ code: 4413 })).toBe(false);
     expect(shouldReconnect({ code: 1006 })).toBe(true);
     expect(shouldReconnect({ code: undefined })).toBe(true);
     // Refused before it opened: a permission is an answer; a busy machine, or one that is starting, is not.
