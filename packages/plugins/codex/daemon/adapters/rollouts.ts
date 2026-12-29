@@ -32,6 +32,7 @@ import {
   type Result,
 } from '@ferretry/std';
 import { CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
+import { lastTurnOf, rolloutRows, type LastTurn } from '../lib/background-work.ts';
 import { cutRollout, rolloutName } from '../lib/fork.ts';
 import { CodexTranscriptParser } from '../lib/transcript/codex.ts';
 import { ProofCache } from '../lib/transcript/proof-cache.ts';
@@ -725,6 +726,21 @@ export class CodexRollouts {
       return undefined;
     }
   };
+
+  /**
+   * What Codex itself wrote last about a turn of this ferret's conversation, from the end of its proved rollout. `undefined`
+   * when no rollout is proved, it cannot be read, or its newest window names no turn (one that has run for long).
+   */
+  async lastTurn(ferret: FerretId): Promise<LastTurn | undefined> {
+    try {
+      const found = await this.proved(ferret);
+      if (found === undefined) return undefined;
+      const read = await found.root.readTail(found.rollout.file, TAIL_READ_BYTES);
+      return lastTurnOf(rolloutRows(decoder.decode(read.bytes)));
+    } catch {
+      return undefined;
+    }
+  }
 
   /** Whether the object a handle holds is the rollout the proof chose: judged on what the DESCRIPTOR reads, not on a name. */
   async #ownsOpened(handle: HarnessTranscriptBytes, rollout: Rollout, binding: Binding): Promise<boolean> {

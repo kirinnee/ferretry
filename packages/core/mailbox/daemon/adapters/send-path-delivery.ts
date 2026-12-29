@@ -96,6 +96,10 @@ export class SendPathQueueTransport implements QueueTransport {
     return fate === 'withdrawn' ? undefined : fate;
   }
 
+  async neverTyped(id: SessionId, messageId: string): Promise<boolean> {
+    return (await this.ledger.list(id)).find(record => record.sendId === messageId)?.untyped === true;
+  }
+
   async clearOwnDraft(id: SessionId): Promise<OwnDraft> {
     return await this.typing.finishOwnDraft(id);
   }

@@ -73,6 +73,7 @@ function world(options: { mode?: InteractionMode; stopped?: boolean; fails?: Err
           return { kind: 'landed' };
         },
         fate: async () => undefined,
+        neverTyped: async () => false,
         clearOwnDraft: async () => ({ kind: 'foreign' }),
         recheck: async () => undefined,
       },

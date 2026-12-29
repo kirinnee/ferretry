@@ -369,6 +369,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
       const own = records.find(row => row.sendId === sendId);
       return await lookAtPane.heldAt(id, own?.matchText ?? own?.message ?? text);
     },
+    neverSent: async (id: SessionId, sendId: string) => {
+      await withPane(id);
+      return await lookAtPane.neverSent(id, sendId);
+    },
   };
   /**
    * ONE SNAPSHOT of the screen a stuck send met, so the cause can be found afterwards: v4 retried a message for six and a
@@ -1077,9 +1081,22 @@ export function buildSendHalf(deps: SendHalfDeps) {
       );
       return notCut === undefined ? sent : { ...sent, notCut };
     };
-    return ferrets.exclusive === undefined
-      ? await typed()
-      : await ferrets.exclusive(ferret, timing.waited(ferret, request.sendId, 'mutationWaitMs', typed));
+    if (ferrets.exclusive === undefined) return await typed();
+    // It may have waited here behind a stop, so the ferret is read again: what it was before the wait says nothing now. A
+    // stopped one is refused before any record, in the words of every message that finds it stopped.
+    const answered = await ferrets.exclusive(
+      ferret,
+      timing.waited(ferret, request.sendId, 'mutationWaitMs', async () =>
+        request.liveLead !== true && TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status)
+          ? ('stopped' as const)
+          : await typed(),
+      ),
+    );
+    if (answered !== 'stopped') return answered;
+    if (resume !== undefined)
+      return { ferret, disposition: 'queued', sendId: request.sendId, fate: 'accepted', waitReason: 'stopped' };
+    await tellStopped(ferret, request);
+    throw await neverRevives(ferret, request);
   };
   /** Types one message into a live ferret's pane (a ferret that was running when {@link typeLocked} read it). */
   const typeOnPane = async (

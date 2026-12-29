@@ -191,10 +191,15 @@ describe('joinQueue', () => {
       }
     });
 
-    test('stays a tombstone when the queue gave the message up, no longer has it, or this device took it back', () => {
-      for (const state of ['cancelled', 'failed'] as const) {
-        expect(joinQueue([tombstone()], [spokenMessage({ state })])[0]?.withdrawn).toBe(true);
-      }
+    test('was never sent, and is shown so, when the queue gave the message up; not when this device took it back', () => {
+      const failed = spokenMessage({ state: 'failed' });
+      expect(joinQueue([tombstone()], [failed])[0]).toMatchObject({ fate: 'timed_out', queue: { state: 'failed' } });
+      expect(joinQueue([tombstone()], [failed])[0]?.withdrawn).toBeUndefined();
+      expect(joinQueue([tombstone()], [failed], new Set(['m1']))[0]?.withdrawn).toBe(true);
+    });
+
+    test('stays a tombstone when the queue cancelled the message, no longer has it, or this device took it back', () => {
+      expect(joinQueue([tombstone()], [spokenMessage({ state: 'cancelled' })])[0]?.withdrawn).toBe(true);
       expect(joinQueue([tombstone()], [spokenMessage({ id: 'other' })])[0]?.withdrawn).toBe(true);
       // The cancel was pressed here, and a read that was already on its way still says "queued" for one poll.
       expect(joinQueue([tombstone()], [spokenMessage()], new Set(['m1']))[0]?.withdrawn).toBe(true);
