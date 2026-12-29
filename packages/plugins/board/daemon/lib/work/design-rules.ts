@@ -89,10 +89,11 @@ export const specOnOlder = (
 
 /**
  * Why a move of the task to `to` has to wait for its design, or `undefined`. It holds only a move FORWARD, only while no version is in force, and
- * never the owner's own hand (the caller asks for ferrets alone). `said`: the owner's own words let the task begin without a plan.
+ * never the owner's own hand (the caller asks for ferrets alone). As far as Discovery, where a design is made, no move passes one.
+ * `said`: the owner's own words let the task begin without a plan.
  */
 export const designHolds = (
-  task: Pick<Task, 'id' | 'work' | 'history'>,
+  task: Pick<Task, 'id' | 'work' | 'history' | 'dropped'>,
   to: CardStage,
   standing: DesignStanding | undefined,
   said: boolean,
@@ -100,9 +101,12 @@ export const designHolds = (
   const row = standing?.unsettled;
   if (row === undefined || standing?.inForce !== undefined || !isPhase(to) || rank(to) <= rank(standsAt(task)))
     return undefined;
+  if (rank(to) <= rank('discovery')) return undefined;
   const ref = formatTaskRef(task);
   const version = String(row.version);
   const takeBack = `fy task design ${task.id} --withdraw "why"`;
+  if (row.state === 'waits' && task.dropped !== null)
+    return `${ref} was dropped while version ${version} of its design waited for the owner’s yes, and that question went with it. Bring it back to its Discovery first, then they are asked again: fy task stage ${task.id} discovery --reason "why"`;
   if (row.state === 'waits')
     return `version ${version} of the design of ${ref} waits for the owner’s yes, so ${ref} does not go on to ${to}. Their yes moves it. If the design is not needed after all, take it back: ${takeBack}`;
   if (row.state === 'changes')

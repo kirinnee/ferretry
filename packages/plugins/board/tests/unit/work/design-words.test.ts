@@ -141,6 +141,10 @@ describe('the rules', () => {
     expect(designHolds(task, 'spec', designStanding([row(1, 'waits')]), true)).toContain('waits for the owner');
     expect(designHolds(task, 'triage', designStanding([row(1, 'waits')]), false)).toBeUndefined();
     expect(designHolds(task, 'parked', designStanding([row(1, 'waits')]), false)).toBeUndefined();
+    expect(designHolds(task, 'discovery', designStanding([row(1, 'waits')]), false)).toBeUndefined();
+    // Nobody is asked about a dropped task, so its ferret is not told to wait for a yes.
+    const dropped = { ...task, dropped: { at: NOW, by: 'ferret', reason: 'x' } as never };
+    expect(designHolds(dropped, 'spec', designStanding([row(1, 'waits')]), false)).toContain('to its Discovery first');
   });
   test('a task that is done takes no new version of its design', () => {
     const done = boardTask({ work: { kind: 'make', stage: 'done', triage: triage() } });
