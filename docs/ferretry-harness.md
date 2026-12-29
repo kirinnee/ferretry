@@ -64,6 +64,68 @@ All optional, so agents that send none (dsh, OpenCode) are read as before.
 
 `AcpApi.request(ferret, method, params, deadlineMs)` is the runner's way to send an extension request.
 
+## Which questions reach a person
+
+`permissions` in `harness-ferretry.yaml` says it, one word for both agents or a word for each:
+
+```yaml
+permissions:
+  free: allow-once
+  strict: auto
+```
+
+| Word         | In the app     | What happens                                                                            |
+| ------------ | -------------- | --------------------------------------------------------------------------------------- |
+| `ask`        | Ask every time | A person is asked before each change and each command.                                  |
+| `auto`       | Auto           | Local work and code run by themselves. A person is asked for what the list below names. |
+| `allow-once` | Never ask      | Nobody is asked.                                                                        |
+
+**Nothing said means `auto` for Strict and `allow-once` for Free.** What a file says stays, for both agents when it is one word. The
+setting is read at **every question**, so a changed one counts for a running ferret at its next question. A change that asks less is a
+loosening and is held for the owner. The app's place for it is Settings › Agents.
+
+**How Auto decides.** One list of fixed rules (`contract/auto.ts`), no second model and no cost per call. The agent looks at each call
+before it asks, because it holds the whole input and stands beside the files: it reads a shell line (pipes, `sh -c`, variables,
+loops, here-documents), follows every path to its real place and asks git where that matters (`agent/auto`). It sends its finding beside its
+question (`_meta["ferretry.dev"].auto`). The daemon answers by the setting of now, and adds what the agent cannot know: a change in
+another worktree asks when another ferret, not a helper of this one, works there.
+
+**Local work and code run without a question, known word or not**: builds, tests, scripts, program text, packages, git inside the project,
+services of this computer. It asks before deleting files that cannot be brought back, and before publishing, sending or changing something
+outside this computer:
+
+- deleting or writing outside the project: the home, another ferret's folder, the system. In `/tmp`, which every ferret shares, it deletes
+  only what it was seen to make itself;
+- the project whole, or work git has not kept, one file like many. Git is asked first: `git reset --hard`, `rm` or `find -delete` goes while
+  nothing would be lost, and so does what the ferret was seen to make itself, but not what it only moved. What a build makes again counts for nothing; an ignored key or database counts. No answer in five seconds asks;
+- a push to a main or release branch or by force, a release, a deploy;
+- showing or sending a key or a sign-in, sending data out;
+- a cloud or a cluster (`kubectl`, `helm`, `argocd`, `aws`, `gcloud`, `az`, `terraform` and their kind): looking goes, a change asks, and so
+  does a word it does not know;
+- changing a database that stands on another computer. One of this computer asks only before it is emptied, also behind `docker exec`;
+- emptying a database or a disk, changing this computer, ending programs it did not start, and a script it has only just loaded.
+
+The question says why in one fixed sentence, never with a piece of the command. After a no the ferret reads the same sentence.
+A command that brings files or makes a link and uses them at once is sent back without a question: the ferret runs it in two steps.
+
+**What it does not ask about:** changing, overwriting or putting back a file (an edit, `>`, `cp` or `mv` onto it, `git restore` of a named file),
+also when git has not kept your last change; a key file or a database asks. Nor a push of the ferret's own branch, or reading from the web.
+
+**Tools of MCP servers run without a question** under Auto, whatever they do; under "Ask every time" they ask.
+
+**It is a help and no lock.** A script a ferret writes and runs may do anything, and the look is made in the ferret's own process.
+A pattern over more than 20,000 names is not searched for links when it only reads or writes; a delete then asks.
+What has a gate of its own (a right a ferret asks for, the owner's own yes, a secret) keeps that gate in every mode.
+
+An agent that was started before Auto was there sends no finding: under `auto` its questions are asked until it is restarted.
+
+## What a question shows
+
+A tool call an agent asks about is shown **whole, or it can only be denied**. A command stands bare, exactly as it runs; other short
+fields of the call (`workdir`) are named beside it. The request carries up to 16,000 characters (`REQUEST_SHOWN_LIMIT`). A long one
+stands in a box that scrolls, Allow waits until its end was in sight, and Deny never waits. A longer one can only be denied, and says so.
+A question that is open stands in the ferret's `state.json` too, which is why that file is at format 2.
+
 ## MCP Apps
 
 A tool result that names a `ui://` resource is shown in the chat in an opaque-origin sandbox frame. The agent stores the HTML
@@ -102,7 +164,7 @@ own exists yet.
 - **An app's tool call is asked of the ferret's own permission layer; on `allow-once` that is an automatic yes.** The consent sheet
   is drawn by the page, so it is not the gate. The agent finds the app by the hash in the session's own journal, then sends
   `session/request_permission` (kind `other`, the server, the tool and its arguments, one-time options only) on THAT session, and
-  calls the MCP server only on an explicit allow. A ferret on `ask` shows its person the question (recorded like any other tool's ask; under `allow-once` it is only the automatic "chose" line), so a
+  calls the MCP server only on an explicit allow. A ferret on `ask` or `auto` shows its person the question (recorded like any other tool's ask; under `allow-once` it is only the automatic "chose" line), so a
   device that posts `POST /v1/ferrets/:ferretId/apps/:sha256/call` directly (including one paired with `fy pair --limited`) can no
   longer run a tool unseen. A ferret on `allow-once` (free mode's default) answers yes by itself, exactly as it does for its own
   tools, so on such a ferret an unlocked `fleet.use` device can still run an app-visible tool of that app's server with any

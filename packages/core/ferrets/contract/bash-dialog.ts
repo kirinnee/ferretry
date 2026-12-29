@@ -248,6 +248,11 @@ export type CodexCommandReading =
  * of more is not, and neither is a last row ending in the cut mark. (A request `what` is cut at this length, with the mark.)
  */
 export const COMMAND_SHOWN_LIMIT = 500;
+/**
+ * The longest `what` of a request a PROGRAM sent as data (an ACP agent): nothing of it was read off a screen, so it is known whole at any
+ * length, and what does not fit can only be denied. An agent's commands are long, so the card carries them long and scrolls.
+ */
+export const REQUEST_SHOWN_LIMIT = 16_000;
 const RULE_AT_EDGE = /^[─━]/u;
 export const mayBeCut = (command: string): boolean => command.length > COMMAND_SHOWN_LIMIT || command.endsWith('…');
 /**

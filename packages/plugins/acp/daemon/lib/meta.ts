@@ -59,3 +59,8 @@ export const ruleMeta = (sentence: string): { readonly _meta: Record<string, { r
 export const resumeMeta = (lastSeq: number): { readonly _meta: Record<string, { readonly lastSeq: number }> } => ({
   _meta: { [META_NS]: { lastSeq } },
 });
+
+/** The `_meta` of a no that a person could only give: why, so the agent can go on another way. An agent that does not know it ignores it. */
+export const refusedMeta = (refused: string): { readonly _meta: Record<string, { readonly refused: string }> } => ({
+  _meta: { [META_NS]: { refused } },
+});

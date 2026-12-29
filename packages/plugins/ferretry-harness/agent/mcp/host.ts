@@ -57,6 +57,12 @@ const sentence = (failure: unknown, mask: (text: string) => string): string =>
     .replace(/\s+/gu, ' ')
     .slice(0, 300);
 
+/** Whether the server says of a tool that it only reads. Anything else, silence included, is a tool that may change something. */
+const onlyReads = (annotations: unknown): boolean =>
+  typeof annotations === 'object' &&
+  annotations !== null &&
+  (annotations as { readOnlyHint?: unknown }).readOnlyHint === true;
+
 const timedOut = (failure: unknown, timer: AbortSignal): boolean =>
   timer.aborted || (typeof failure === 'object' && failure !== null && (failure as { code?: unknown }).code === -32001);
 
@@ -140,7 +146,13 @@ export class Host implements McpHost {
         qualified: '',
         ui: toolUi(raw._meta),
         meta: raw._meta,
-        spec: { name: '', description, input: raw.inputSchema ?? { type: 'object' }, kind: 'other' },
+        spec: {
+          name: '',
+          description,
+          input: raw.inputSchema ?? { type: 'object' },
+          kind: 'other',
+          ...(onlyReads(raw.annotations) ? {} : { asks: true as const }),
+        },
       });
     }
     return entries;

@@ -46,6 +46,13 @@ export function runnerLookCases(): void {
       should(evidence.frame).equal('f1');
     });
 
+    it('should carry a long request whole: one that is dropped can only be denied', () => {
+      const look = { frame: 'f3', working: false, atPrompt: false, permission: true };
+      const long = (length: number): JsonValue => ({ ...REQUEST, what: 'a'.repeat(length) }) as unknown as JsonValue;
+      should(turnPaneEvidenceOfLook({ ...look, request: long(16_000) }).request?.what).have.length(16_000);
+      should(turnPaneEvidenceOfLook({ ...look, request: long(16_001) }).request).be.undefined();
+    });
+
     it('should carry a request the schema accepts', () => {
       // Act
       const evidence = turnPaneEvidenceOfLook({

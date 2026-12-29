@@ -5,6 +5,7 @@
  */
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { AutoLook } from '../auto/index.ts';
 import { summarizeWith } from './summarize.ts';
 import { handleAppCall } from './app-call.ts';
 import { openHandoff, withNote } from './handoff.ts';
@@ -90,6 +91,8 @@ export interface AgentDeps {
     /** A short note for the journal; never a secret. */
     readonly note: (text: string) => void;
   }) => Promise<ToolSession>;
+  /** Auto's look at the calls of one session, for its folder. */
+  readonly autoFor?: (session: { readonly id: string; readonly cwd: string }) => AutoLook;
   readonly limits: TurnLimits;
   readonly now: () => Date;
   readonly newId: () => string;
@@ -105,6 +108,8 @@ interface Live {
   readonly tools: ToolSession;
   readonly facts: WorkFacts;
   readonly lifetime: AbortController;
+  /** One look for as long as the session is open: it keeps what this ferret made, and where its folder lay at the start. */
+  readonly auto?: AutoLook;
   model: string;
   effort: string | undefined;
   /** The driver and the env it was made for; made again when the model or the effort changes. */
@@ -306,6 +311,7 @@ export class AcpAgent implements RpcHandlers {
       tools,
       facts,
       lifetime,
+      ...(this.deps.autoFor === undefined ? {} : { auto: this.deps.autoFor({ id, cwd }) }),
       model: this.deps.defaultModel,
       effort: undefined,
       driver: undefined,
@@ -337,6 +343,7 @@ export class AcpAgent implements RpcHandlers {
           provider: this.deps.provider,
           tools,
           limits: this.deps.limits,
+          ...(live.auto === undefined ? {} : { auto: live.auto }),
           ...(this.deps.flushMs === undefined ? {} : { flushMs: this.deps.flushMs }),
           now: () => this.deps.now().getTime(),
           ask: (toolCall, signal) =>
