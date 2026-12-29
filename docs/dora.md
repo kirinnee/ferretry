@@ -4,7 +4,8 @@
 that time went, what it cost, who worked on it and how often it came back. It is on by itself; off, a task's page is as before. The wire
 shape and its rules are `contract/wish.ts`.
 
-**It measures nothing and stores nothing.** It adds up what others already hold, when the section is opened:
+**It measures nothing and stores nothing.** It adds up what others already hold, once when the task's page is opened (the closed
+line says the length and the cost):
 
 | What                                                  | From                                                            |
 | ----------------------------------------------------- | --------------------------------------------------------------- |
@@ -30,6 +31,8 @@ Without Usage only the clock is known: the time a ferret held the task is "not k
   assignee. While the task lies still and the ferret works on another, it is the other's. While it works on both, it is NOT PLACED: said
   apart, never shared out, and its money is not in the sum. A helper belongs to the task it was started on, else to where its lead was.
 - **Nothing missing is 0.** A price nobody knows is "not known", a sum with a hole is "at least", a transcript that is gone is "not known".
+
+A wish that ended with a yes, or was dropped, is remembered (the newest 100), so its ferrets are read once.
 
 `GET /v1/dora/tasks/:taskId` is a person's read (it crosses lineages; a ferret reads its own in Time). It shares Time's gate and read
 limits, so it can answer `time_busy`; a read a limit cut says `partial` and the next one goes on.

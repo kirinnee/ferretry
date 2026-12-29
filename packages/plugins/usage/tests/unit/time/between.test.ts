@@ -157,18 +157,29 @@ describe('the reader', () => {
   });
 });
 
-test('every ferret under some: the archived ones too, nearest first, each once, and no more than the limit', () => {
+test('every ferret under some that was started in the window: the archived ones too, nearest first, each once', () => {
+  const at = (ms: number): string => new Date(ms).toISOString();
   const known = [
-    { id: 'b', parent: 'a' },
-    { id: 'b', parent: 'a' },
-    { id: 'c', parent: 'b' },
+    { id: 'b', parent: 'a', createdAt: null },
+    { id: 'b', parent: 'a', createdAt: at(50) },
+    { id: 'early', parent: 'a', createdAt: at(1) },
+    { id: 'c', parent: 'early', createdAt: at(60) },
+    { id: 'late', parent: 'a', createdAt: at(100) },
+    { id: 'unsaid', parent: 'b' },
     { id: 'a', parent: 'c' },
     { id: 'x', parent: null },
     { id: 'y' },
   ];
-  expect(helpersUnder([id('a')], known, 10) as unknown).toEqual([
-    { ferret: 'b', parent: 'a' },
-    { ferret: 'c', parent: 'b' },
-  ]);
-  expect(helpersUnder([id('a')], known, 1)).toHaveLength(1);
+  const window = { from: 10, to: 100, limit: 10 };
+  expect(helpersUnder([id('a')], known, window) as unknown).toEqual({
+    helpers: [
+      { ferret: 'b', parent: 'a' },
+      { ferret: 'unsaid', parent: 'b' },
+      { ferret: 'c', parent: 'early' },
+    ],
+    cut: false,
+  });
+  const some = helpersUnder([id('a')], known, { ...window, limit: 1 });
+  expect(some.helpers).toHaveLength(1);
+  expect(some.cut).toBe(true);
 });

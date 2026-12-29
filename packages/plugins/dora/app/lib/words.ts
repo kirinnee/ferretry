@@ -34,6 +34,12 @@ export function moneyText(spend: Pick<Spend, 'usdMicros' | 'why'> | null): strin
   return why === undefined ? amount : `at least ${amount}`;
 }
 
+/** The line of the closed section: the length and the cost. */
+export const closedLine = (wish: Pick<Wish, 'wallMs' | 'spend'>): string => {
+  const money = moneyText(wish.spend);
+  return `${lengthText(wish.wallMs)}, ${money === 'not known' ? 'cost not known' : money}`;
+};
+
 export const timesText = (count: number): string =>
   count === 1 ? 'once' : count === 2 ? 'twice' : `${String(count)} times`;
 

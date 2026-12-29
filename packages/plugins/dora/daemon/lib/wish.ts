@@ -5,7 +5,7 @@
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, FerretIdSchema, type FerretSummary, type FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import type { BoardApi, Task, TaskId } from '@ferretry/plugin-board/contract';
+import type { BoardApi, Task, TaskFamily, TaskId } from '@ferretry/plugin-board/contract';
 import type { TimeBetween, TimeKind, UsageApi } from '@ferretry/plugin-usage/contract';
 import {
   type Spend,
@@ -77,15 +77,40 @@ interface OnIt {
   readonly summary: FerretSummary | undefined;
 }
 
+/** The ended wishes remembered: their clock stands, so only the first look at one reads its ferrets. */
+const REMEMBERED = 100;
+
 export class WishReader {
+  readonly #ended = new Map<TaskId, { readonly story: string; readonly wish: Wish }>();
+  readonly #reading = new Map<TaskId, Promise<Wish>>();
+
   constructor(private readonly deps: WishDeps) {}
 
   async read(id: TaskId): Promise<Wish> {
-    const { board, nowMs } = this.deps;
+    const { board } = this.deps;
     if (board.family === undefined || board.tasksOf === undefined)
       throw new ApiError(503, 'This Board cannot say what hangs below a task.', 'plugin_unavailable');
     const found = await board.family(id);
     if (found === undefined) throw new ApiError(404, `There is no task ${id}.`, 'not_found');
+    // The newest event of every task in it: a move, a note or a new part makes the wish a new one to read.
+    const story = [found.task, ...found.below].map(each => `${each.id}:${String(each.history.at(-1)?.seq)}`).join();
+    const known = this.#ended.get(id);
+    if (known?.story === story) return known.wish;
+    const joined = this.#reading.get(id);
+    if (joined !== undefined) return await joined;
+    const reading = this.#read(id, found).finally(() => this.#reading.delete(id));
+    this.#reading.set(id, reading);
+    const wish = await reading;
+    if ((wish.end.kind === 'yes' || wish.end.kind === 'dropped') && wish.status === 'read') {
+      this.#ended.delete(id);
+      if (this.#ended.size >= REMEMBERED) this.#ended.delete(this.#ended.keys().next().value as TaskId);
+      this.#ended.set(id, { story, wish });
+    }
+    return wish;
+  }
+
+  async #read(id: TaskId, found: TaskFamily): Promise<Wish> {
+    const { board, nowMs } = this.deps;
     const now = nowMs();
     const { task } = found;
     const start = startOf(task);
@@ -106,7 +131,7 @@ export class WishReader {
     const end = endOf(task, asked.replies, now);
     const whole: Range = { from: Math.min(start.at, end.at), to: end.at };
 
-    const onIt = await this.#ferrets(holders, family, holds, whole);
+    const { onIt, cut: helpersCut } = await this.#ferrets(holders, family, holds, whole);
     const shown = onIt.slice(0, WISH_LIMITS.ferrets);
     const read = await this.#did(shown);
     const { stretches, ferrets, byPart, several } = this.#each(shown, read, whole);
@@ -128,6 +153,7 @@ export class WishReader {
       notes.push('It hangs together with more tasks than are read, so some work can be missing.');
     if (onIt.length > shown.length)
       notes.push(`${String(onIt.length - shown.length)} more ferrets worked on it and are not counted.`);
+    if (helpersCut) notes.push('More helpers were started meanwhile than are looked at, so some work can be missing.');
     if (asked.short)
       notes.push('Not every question about it could be read, so the time it waited for you can be longer.');
     if (several !== null)
@@ -190,12 +216,11 @@ export class WishReader {
     family: readonly Task[],
     holds: readonly Hold[],
     whole: Range,
-  ): Promise<readonly OnIt[]> {
-    const rows =
-      (await this.deps.usage()?.helpersUnder?.(
-        holders.map(({ ferret }) => ferret as FerretId),
-        MAX_HELPERS,
-      )) ?? [];
+  ): Promise<{ readonly onIt: readonly OnIt[]; readonly cut: boolean }> {
+    const under = await this.deps.usage()?.helpersUnder?.(
+      holders.map(({ ferret }) => ferret as FerretId),
+      { ...whole, limit: MAX_HELPERS },
+    );
     const records = new Map<string, FerretSummary | undefined>();
     const record = async (id: string): Promise<FerretSummary | undefined> => {
       if (!records.has(id)) {
@@ -205,7 +230,7 @@ export class WishReader {
       return records.get(id);
     };
     const helpers: Helper[] = [];
-    for (const { ferret, parent } of rows) {
+    for (const { ferret, parent } of under?.helpers ?? []) {
       const summary = await record(ferret);
       if (summary === undefined) continue;
       helpers.push({
@@ -231,11 +256,12 @@ export class WishReader {
       here: overlapOf(each.here, [whole]),
       several: overlapOf(each.several, [whole]),
     }));
-    return await Promise.all(
+    const onIt = await Promise.all(
       placed
         .filter(({ here, several }) => here.length + several.length > 0)
         .map(async each => ({ placed: each, summary: await record(each.ferret) })),
     );
+    return { onIt, cut: under?.cut === true };
   }
 
   /** What Usage says each did in its windows, in the same order; `undefined` while Usage is off or cannot say. */

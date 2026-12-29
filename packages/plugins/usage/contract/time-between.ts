@@ -62,8 +62,19 @@ export interface TimeBetween {
 /** The most ferrets one {@link TimeBetweenRequest} list may name; the rest are not read and the caller says so. */
 export const TIME_BETWEEN_LIMIT = 40;
 
+/** The helpers asked for: those started from `from` and before `to` (epoch ms), at most `limit`. */
+export interface HelpersWindow extends BetweenWindow {
+  readonly limit: number;
+}
+
 /** A helper as the index of ended ferrets and the live list know it: who started it. */
 export interface HelperRow {
   readonly ferret: FerretId;
   readonly parent: FerretId;
+}
+
+export interface HelpersRead {
+  readonly helpers: readonly HelperRow[];
+  /** The limit left some out. */
+  readonly cut: boolean;
 }

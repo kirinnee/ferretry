@@ -755,11 +755,11 @@ export default implementDaemon(manifest, {
           },
           sessionSpend: context.sessionSpend,
           timeBetween: async requests => await time.between.read(requests),
-          helpersUnder: async (ferrets, limit) =>
+          helpersUnder: async (ferrets, window) =>
             helpersUnder(
               ferrets,
-              [...(await needs.ferrets.list()), ...opened.store.rows().map(({ raw }) => raw)],
-              limit,
+              [...opened.store.rows().map(({ raw }) => raw), ...(await needs.ferrets.list())],
+              window,
             ),
           pricing: async () => await pricing.view(),
           patchPricing: async patch => await pricing.patch(patch),

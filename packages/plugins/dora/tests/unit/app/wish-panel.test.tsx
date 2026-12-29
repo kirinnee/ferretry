@@ -5,6 +5,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type Wish, WISH_PARTS } from '../../../contract/index.ts';
 import {
   backLine,
+  closedLine,
   lengthText,
   moneyText,
   PART_LOOKS,
@@ -87,12 +88,14 @@ const open = async (client: Pick<PluginClient, 'call'>) => {
 };
 
 describe('the section on a task’s page', () => {
-  test('is closed and asks nothing until it is opened; with no task it is not there', async () => {
+  test('closed it already says the length and the cost, read once; with no task it is not there', async () => {
     const { client, asked } = daemon([wish]);
     const Panel = createWishPanel(client);
     mounted = await mount(<Panel subject="F7" />);
     await flush();
-    expect(asked).toEqual([]);
+    expect(asked).toHaveLength(1);
+    expect(mounted.container.querySelector('[data-fold-summary]')?.textContent).toBe('1 day 4 h, at least $12.40');
+    expect(mounted.container.querySelector('.fy-wish__length')).toBeNull();
     expect(mounted.container.textContent).toContain('From your words to your yes');
     await mounted.unmount();
     mounted = await mount(<Panel />);
@@ -123,6 +126,16 @@ describe('the section on a task’s page', () => {
     expect(box.querySelectorAll('.fy-wish__ferrets li')).toHaveLength(5);
     await press([...box.querySelectorAll('button')].find(button => button.textContent === 'Show all 7 ferrets'));
     expect(box.querySelectorAll('.fy-wish__ferrets li')).toHaveLength(7);
+  });
+
+  test('the five longest parts stand there, and the rest on a press', async () => {
+    const parts = WISH_PARTS.slice(0, 7).map((part, index) => ({ part, ms: (7 - index) * HOUR, spend: null }));
+    const box = await open(daemon([{ ...wish, parts }]).client);
+    const all = () => [...box.querySelectorAll('button')].find(button => button.textContent === 'Show all 7');
+    expect(box.querySelectorAll('.fy-wish__rows li')).toHaveLength(5);
+    await press(all());
+    expect(box.querySelectorAll('.fy-wish__rows li')).toHaveLength(7);
+    expect(all()).toBeUndefined();
   });
 
   test('a read that failed is said, and Try again reads once more', async () => {
@@ -179,6 +192,7 @@ describe('the words', () => {
     expect(moneyText(null)).toBe('not known');
     expect(moneyText({ usdMicros: null, why: 'x' })).toBe('not known');
     expect(moneyText({ usdMicros: 0 })).toBe('$0.00');
+    expect(closedLine({ wallMs: HOUR, spend: null })).toBe('1 h, cost not known');
     expect(moneyText({ usdMicros: 5 })).toBe('under $0.01');
     expect([1, 2, 5].map(timesText)).toEqual(['once', 'twice', '5 times']);
     expect([

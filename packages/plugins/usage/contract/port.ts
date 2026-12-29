@@ -15,7 +15,7 @@ import type { UsageFeedView } from './feed.ts';
 import type { SessionSpend } from './context.ts';
 import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
-import type { HelperRow, TimeBetween, TimeBetweenRequest } from './time-between.ts';
+import type { HelpersRead, HelpersWindow, TimeBetween, TimeBetweenRequest } from './time-between.ts';
 import type { BudgetsView } from './wire.ts';
 import type { UsageLoginReading, UsageReadingsRequest } from './readings.ts';
 
@@ -100,8 +100,8 @@ export interface UsageApi {
    * The caller has already checked who asks. Additive.
    */
   timeBetween?(requests: readonly TimeBetweenRequest[]): Promise<readonly TimeBetween[]>;
-  /** Every ferret started under these, the archived ones too, nearest first and at most `limit`. Additive. */
-  helpersUnder?(ferrets: readonly FerretId[], limit: number): Promise<readonly HelperRow[]>;
+  /** Every ferret started under these in a window, the archived ones too, nearest first and at most its `limit`. Additive. */
+  helpersUnder?(ferrets: readonly FerretId[], window: HelpersWindow): Promise<HelpersRead>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;

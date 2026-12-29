@@ -170,6 +170,22 @@ describe('one wish on one clock', () => {
   });
 });
 
+test('a wish that has its yes is read once, two looks at one moment are one read, and one that runs is read again', async () => {
+  const ended = reader({ now: 20, tasks: [builtTask('F1', onTime)], ferrets: [lead, builder], asks: [yes] });
+  const first = await ended.wishes.read(F1);
+  expect(await ended.wishes.read(F1)).toBe(first);
+  expect(ended.asked).toHaveLength(1);
+  const running = reader({
+    now: 4,
+    tasks: [task('F1', { ...builtTask('F1'), laneId: 'doing', lane: 'doing', work: { kind: 'make', stage: 'work' } })],
+    ferrets: [lead, builder],
+  });
+  await Promise.all([running.wishes.read(F1), running.wishes.read(F1)]);
+  expect(running.asked).toHaveLength(1);
+  await running.wishes.read(F1);
+  expect(running.asked).toHaveLength(2);
+});
+
 describe('what is not known is said', () => {
   test('without Usage only the clock is known: the held time is not known, and there is no money at all', async () => {
     const wish = await read({ now: 20, tasks: [builtTask('F1')], ferrets: [lead, builder], usageOff: true });
@@ -248,6 +264,7 @@ describe('what is not known is said', () => {
     expect(wish.notes.join(' ')).toContain('6 more ferrets');
     expect(wish.notes.join(' ')).toContain('more tasks than are read');
     expect(wish.notes.join(' ')).toContain('newest sixty moves');
+    expect(wish.notes.join(' ')).toContain('More helpers were started');
   });
 
   test('a task nobody has is a 404, and an older Board is said', async () => {

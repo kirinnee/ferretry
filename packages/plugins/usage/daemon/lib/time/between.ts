@@ -5,6 +5,8 @@ import {
   type BetweenTurn,
   type BetweenWindow,
   type HelperRow,
+  type HelpersRead,
+  type HelpersWindow,
   TIME_BETWEEN_LIMIT,
   type TimeBetween,
   type TimeBetweenRequest,
@@ -147,33 +149,43 @@ export class TimeBetweenReader {
   }
 }
 
+/** A ferret and who started it, as the live list and the index of ended ferrets both say it. */
+interface KnownFerret {
+  readonly id: string;
+  readonly parent?: string | null | undefined;
+  readonly createdAt?: string | null | undefined;
+}
+
 /**
- * Every ferret under `roots`, whatever its depth, nearest first: from the live list AND the index of ended ferrets, which keeps who
- * started a ferret after the archive took it out of the list. At most `limit`.
+ * Every ferret under `roots` that was started in the window, whatever its depth, nearest first: from the live list AND the index of ended
+ * ferrets, which keeps who started a ferret after the archive took it out of the list. One started outside the window is walked through and
+ * not named; one nobody knows the start of is named. At most `limit`, and `cut` when there were more.
  */
 export function helpersUnder(
   roots: readonly FerretId[],
-  known: readonly { readonly id: string; readonly parent?: string | null | undefined }[],
-  limit: number,
-): readonly HelperRow[] {
-  const byParent = new Map<string, Set<string>>();
-  for (const { id, parent } of known) {
-    if (parent === null || parent === undefined) continue;
-    const under = byParent.get(parent) ?? new Set<string>();
-    under.add(id);
-    byParent.set(parent, under);
+  known: readonly KnownFerret[],
+  { from, to, limit }: HelpersWindow,
+): HelpersRead {
+  const byParent = new Map<string, Map<string, KnownFerret>>();
+  for (const ferret of known) {
+    if (ferret.parent === null || ferret.parent === undefined) continue;
+    const under = byParent.get(ferret.parent) ?? new Map<string, KnownFerret>();
+    under.set(ferret.id, ferret);
+    byParent.set(ferret.parent, under);
   }
   const seen = new Set<string>(roots);
   const queue: string[] = [...seen];
-  const out: HelperRow[] = [];
+  const helpers: HelperRow[] = [];
   for (const parent of queue) {
-    for (const id of byParent.get(parent) ?? []) {
+    for (const [id, { createdAt }] of byParent.get(parent) ?? []) {
       if (seen.has(id)) continue;
-      if (out.length >= limit) return out;
       seen.add(id);
       queue.push(id);
-      out.push({ ferret: id as FerretId, parent: parent as FerretId });
+      const started = Date.parse(createdAt ?? '');
+      if (started < from || started >= to) continue;
+      if (helpers.length >= limit) return { helpers, cut: true };
+      helpers.push({ ferret: id as FerretId, parent: parent as FerretId });
     }
   }
-  return out;
+  return { helpers, cut: false };
 }

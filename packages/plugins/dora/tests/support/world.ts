@@ -180,7 +180,7 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
       world.usageOff === true
         ? undefined
         : {
-            helpersUnder: async () => world.helpers ?? [],
+            helpersUnder: async () => ({ helpers: world.helpers ?? [], cut: world.cut === true }),
             timeBetween: async requests => {
               asked.push(...requests);
               return requests.map(({ ferret: id, windows }): TimeBetween => {

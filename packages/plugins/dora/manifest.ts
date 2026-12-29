@@ -7,7 +7,7 @@ import { UsagePort } from '@ferretry/plugin-usage/contract';
 
 /**
  * DORA: how long a wish took from the owner's words to the owner's yes, where that time went and what it cost (docs/dora.md). It measures
- * nothing and stores nothing: it adds up what Board, Asks and Usage already hold, when its section is opened. Off, a task's page is as before.
+ * nothing and stores nothing: it adds up what Board, Asks and Usage already hold, when the task's page is. Off, a task's page is as before.
  *
  * Without Usage only the clock is known, and the answer says so.
  */
