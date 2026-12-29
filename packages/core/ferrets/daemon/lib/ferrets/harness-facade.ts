@@ -272,12 +272,12 @@ export async function openHarness(
    * stall the send. Not wrapped in an act: it types nothing (the act deadlock the notes above describe is about keys).
    * A throw is `unavailable`: nothing reached the harness's protocol call's acceptance.
    */
-  const inject = async (text: string): Promise<'handed' | 'unavailable' | 'uncertain'> => {
+  const inject = async (text: string, sendId?: string): Promise<'handed' | 'unavailable' | 'uncertain'> => {
     const record = registry.get(ferret);
     const harness = record === undefined ? undefined : ports.harness(record.harness);
     if (harness?.inject === undefined) return 'unavailable';
     try {
-      return await harness.inject(ferret, text);
+      return await harness.inject(ferret, text, sendId);
     } catch {
       return 'unavailable';
     }
@@ -362,7 +362,7 @@ export async function openHarness(
       if (injects(text)) {
         // Handed to the harness's own protocol: the text as given goes, nothing is typed, and where it landed is for
         // the transcript to say (`left`). Cut off after it may have been accepted: unconfirmed, never sent again.
-        const handed = await inject(text);
+        const handed = await inject(text, options?.sendId);
         if (handed === 'uncertain') return err({ unconfirmed: true, stranded: false });
         if (handed === 'handed') {
           ports.delivered?.(ferret);
