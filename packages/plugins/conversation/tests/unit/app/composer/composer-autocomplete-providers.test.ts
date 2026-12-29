@@ -552,10 +552,10 @@ describe('composer reference families', () => {
     const ladderOnly = createDirectReferenceProviders(
       optionsOf({}, { suggestions: composerSuggestionSwitches('ladder', true) }),
     );
-    // `+` has no rung on the ladder, so it opens in every mode; every other direct sigil stays shut in the ladder mode.
+    // `+`, `#` and `~` have no rung on the ladder, so they open in every mode; every other direct sigil stays shut in the ladder mode.
     expect(
       ladderOnly
-        .filter(provider => provider.trigger !== '+')
+        .filter(provider => !['+', '#', '~'].includes(provider.trigger))
         .some(provider => provider.shouldOpen?.(match(provider.trigger, '')) === true),
     ).toBe(false);
     expect(ladderOnly.find(provider => provider.trigger === '+')?.shouldOpen?.(match('+', 'f'))).toBe(true);
@@ -563,7 +563,7 @@ describe('composer reference families', () => {
 
   it('builds one provider per trigger, refusing crossed scopes at the boundary', () => {
     const providers = createComposerAutocompleteProviders(optionsOf({}));
-    expect(providers.map(provider => provider.trigger)).toEqual(['/', '$', '@', ':', '^', '&', '+', '%']);
+    expect(providers.map(provider => provider.trigger)).toEqual(['/', '$', '@', ':', '^', '&', '+', '#', '~', '%']);
     expect(() => createComposerAutocompleteProviders({ daemon: daemonB, scope: scopeA })).toThrow(
       'composer scope must belong to the requested daemon',
     );
