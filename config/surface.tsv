@@ -580,6 +580,8 @@ flag	daemon setup -y
 flag	daemon simple --no-restart
 flag	daemon status --json
 flag	daemon which --json
+flag	ddd --json
+flag	ddd set --cross
 flag	device grant --configure
 flag	device grant --no-configure
 flag	device grant --no-use
@@ -2153,6 +2155,8 @@ route	GET /v1/copy-saves
 route	GET /v1/copy-saves/:saveId
 route	GET /v1/daemon/update
 route	GET /v1/daemon/update/copies
+route	GET /v1/ddd/contexts
+route	GET /v1/ddd/marks/:id
 route	GET /v1/device-codes
 route	GET /v1/devices
 route	GET /v1/devices/:worker/:phone/stream
@@ -2939,6 +2943,7 @@ route	PUT /v1/board/tasks/:taskId/spec
 route	PUT /v1/config/file
 route	PUT /v1/connector
 route	PUT /v1/copy-rules/settings
+route	PUT /v1/ddd/marks/:id
 route	PUT /v1/ferrets/:ferretId/agenda/:id
 route	PUT /v1/ferrets/:ferretId/fs/file
 route	PUT /v1/git-accounts/:id/backup/:owner
@@ -3154,6 +3159,9 @@ verb	daemon tunnel
 verb	daemon uninstall
 verb	daemon update
 verb	daemon which
+verb	ddd
+verb	ddd remove
+verb	ddd set
 verb	device grant
 verb	device ls
 verb	device revoke
