@@ -89,7 +89,7 @@ export interface RecoveryDeps {
 }
 
 /** What the whole-sign-in reading is asked: names and ids only. */
-export interface WholeSignInAsk {
+interface WholeSignInAsk {
   readonly ferret: string;
   /** The browser profile (the identity that holds the site). */
   readonly profile: string;
