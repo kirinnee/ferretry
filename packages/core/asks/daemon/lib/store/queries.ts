@@ -1,3 +1,4 @@
+import { chatOfSql } from '../chats/statements.ts';
 import type { AskFindParsed } from '../../../contract/v2/index.ts';
 
 /** A read: its SQL and parameters. The shape is chosen by the query, never by the caller's words. */
@@ -24,7 +25,10 @@ export const isWordSearch = (query: AskFindParsed): boolean =>
   query.search !== undefined && searchedId(query.search) === undefined;
 
 /** One ask's whole row by its number (the read `AsksStorePort.ask` makes, as a plan a transaction of reads can carry). */
-export const planAskRow = (id: number): Plan => ({ sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [id] });
+export const planAskRow = (id: number): Plan => ({
+  sql: `SELECT asks.*, ${chatOfSql('asks.id')} AS chat FROM asks WHERE id = ? LIMIT 1`,
+  params: [id],
+});
 
 export interface FeedScope {
   readonly ask?: number;

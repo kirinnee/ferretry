@@ -61,7 +61,7 @@ export class LineAsks {
         urgency: 1,
       },
       { requestId: requestIdOf('lead-line', key), raiseKey: key },
-      // Nobody opens the chat of a ferret that is gone.
+      // Nobody opens the chat of a ferret that is gone: it has no record, so Asks' own look (`whose-item.ts`) does not know it either and leaves the item.
       stop.code === 'gone' ? undefined : leadOf(task),
     );
     return key;

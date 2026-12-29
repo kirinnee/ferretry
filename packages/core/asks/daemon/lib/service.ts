@@ -88,6 +88,7 @@ import {
   type StepsNote,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
+import { planItemFacts } from '../find/plans.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
 import {
@@ -116,7 +117,7 @@ import {
   planNearOwn,
   planVersion,
 } from './store/queries.ts';
-import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
+import { type AskDb, idNumber, idText, type ItemFacts, toFull } from './store/rows.ts';
 import {
   type NewAct,
   insertAct,
@@ -936,8 +937,11 @@ export class AsksService {
     await this.#act(by, requestId, `owner-${parsed.action}`, parsed.ask, parsed, {
       authorize: row => {
         requireOwner(by, 'an owner action');
-        // An item is the owner's to put off and to bring back, whoever it is about: the page's Undo comes this way.
-        if (row.about_kind !== 'machine' && row.kind !== 'agenda')
+        // An item is the owner's to put off and to bring back, whoever it is about: the page's Undo comes this way. So is what the program asks about a
+        // task while it stands in no ferret's chat.
+        const puts = parsed.action === 'snooze' || parsed.action === 'unsnooze';
+        const programs = puts && row.about_kind === 'task' && row.from_ferret === null;
+        if (row.about_kind !== 'machine' && row.kind !== 'agenda' && !programs)
           throw new AskForbiddenError('these actions belong to the machine agenda');
       },
       decide: async row => {
@@ -2086,7 +2090,8 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     if (row === undefined) return undefined;
-    const head = toFull(row, this.#deps.clock.now());
+    const item = row.kind === 'agenda' ? await this.#deps.store.one<ItemFacts>(planItemFacts(row.id)) : undefined;
+    const head = toFull({ ...row, ...item }, this.#deps.clock.now());
     // The words its closer wrote with the reason: a page says them beside "Closed". Warden's own asks keep theirs to themselves.
     const note =
       row.close_reason === null || row.raiser === WARDEN_RAISER
