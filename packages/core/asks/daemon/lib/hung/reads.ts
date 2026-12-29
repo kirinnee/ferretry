@@ -2,13 +2,14 @@ import {
   HUNG_ACTS_READ,
   type AnswerInput,
   type AskId,
+  type FerretRequest,
   type HungAct,
   hungThingOf,
   requestSaid,
   type ShownRequest,
 } from '../../../contract/v2/index.ts';
 import { idText } from '../store/rows.ts';
-import type { HeldDb, ShownDb } from './statements.ts';
+import type { FerretRequestDb, HeldDb, ShownDb } from './statements.ts';
 
 /** What each yes and no is called where it is pressed. Everything else that was said is `other`: the ferret goes on with it. */
 const YES: ReadonlySet<string> = new Set(['approve']);
@@ -82,4 +83,19 @@ export function actsRead(
     ...(on[0] === undefined ? {} : { on: idText(on[0].id) }),
     ...(rests ? { rests: true as const } : {}),
   };
+}
+
+/** The Requests of a ferret as its chat shows them: each as an item shows it, with its title and when it was raised. */
+export function ferretRequestsRead(rows: readonly FerretRequestDb[]): readonly FerretRequest[] {
+  const stands = shownRead(rows).requests ?? [];
+  return rows.map((row, at): FerretRequest => {
+    const shown = stands[at] as ShownRequest;
+    return {
+      id: shown.id,
+      title: row.title,
+      at: row.raised_at as never,
+      state: shown.state,
+      ...(shown.ended === undefined ? {} : { ended: shown.ended }),
+    };
+  });
 }

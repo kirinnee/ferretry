@@ -2209,6 +2209,7 @@ route	GET /v1/ferrets/:ferretId/question
 route	GET /v1/ferrets/:ferretId/queue
 route	GET /v1/ferrets/:ferretId/references
 route	GET /v1/ferrets/:ferretId/relaunch-settings
+route	GET /v1/ferrets/:ferretId/requests
 route	GET /v1/ferrets/:ferretId/result
 route	GET /v1/ferrets/:ferretId/sends
 route	GET /v1/ferrets/:ferretId/sends/:sendId
@@ -2373,6 +2374,7 @@ route	GET /v1/renders/:id
 route	GET /v1/renders/:id/meta
 route	GET /v1/rendezvous/:daemonId/client
 route	GET /v1/requests
+route	GET /v1/requests/ends
 route	GET /v1/requests/rows
 route	GET /v1/restarts
 route	GET /v1/retention/due
