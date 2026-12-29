@@ -571,7 +571,7 @@ function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
 /** The words of a direct push's question. They keep "wants to merge", which is how a restart finds the open ones again. */
 /** The first line of a direct push's question: the branch and the whole repository. */
 function pushWhy(repo: string, branch: string, gone: boolean): string {
-  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. Only this one ${gone ? 'deletion' : 'push'} goes through.`;
+  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. A yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
   return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
 }
 

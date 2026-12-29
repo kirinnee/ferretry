@@ -97,12 +97,13 @@ describe('the question of a waiting merge', () => {
     // The checks still run: what a Yes does then stands beside it, and goes when they are through.
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
     expect(facts()?.firstElementChild?.textContent).toContain(
-      'Yes merges now, without waiting for the checks, unless GitHub requires them.',
+      'This merges now, without waiting for the checks, unless GitHub requires them.',
     );
+    expect(labels(root)).toEqual(expect.arrayContaining(['Merge anyway', 'No']));
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-failed'));
     expect(facts()?.firstElementChild?.textContent).toContain('unless GitHub requires the failed check.');
     await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
-    expect(facts()?.firstElementChild?.textContent).not.toContain('Yes ');
+    expect(facts()?.firstElementChild?.textContent).not.toContain('This merges now');
     const details = root.querySelector<HTMLDetailsElement>('[data-ask-merge-details]');
     expect(details?.open).toBe(false);
     for (const line of ['Sort the baskets', 'octo/demo#7', 'ferret-1']) expect(details?.textContent).toContain(line);

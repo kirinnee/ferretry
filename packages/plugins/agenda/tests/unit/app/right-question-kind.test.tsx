@@ -5,12 +5,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { installManualClock, interact, mount, type Mounted, ShellContext } from '@ferretry/app/testing';
-import {
-  RightQuestionCard,
-  rightQuestionKind,
-  unfenced,
-  yesSays,
-} from '../../../app/features/requests/right-question-kind.tsx';
+import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
+import { yesSays } from '../../../app/lib/yes-says.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import { CARD_WAIT_MS, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
 import type { AskFull } from '../../../contract/index.ts';
@@ -448,8 +444,9 @@ describe('a merge in the window', () => {
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
     expect(card.labels()).toEqual(['Yes', 'No']);
     expect(card.container.querySelector('[data-right-question-beside]')?.textContent).toBe(
-      'Zoe wants to merge this. Only this one merge goes through. Yes merges now, without waiting for the checks, unless GitHub requires them.',
+      'Zoe wants to merge this. Only this one merge goes through. This merges now, without waiting for the checks, unless GitHub requires them.',
     );
+    expect(card.row()).toEqual(['Merge anyway', 'No']);
     expect(card.container.querySelector('[data-right-question-text]')?.textContent).toContain('Sort the baskets');
     expect(card.yes()?.disabled).toBe(true);
     await interact(() => clock?.advance(YES_SETTLE_MS));
@@ -521,9 +518,9 @@ describe('a merge in the window', () => {
         drawn.at(-1)?.onAct?.(act({ label: 'Checks running', held: true }));
         drawn.at(-1)?.onStands(false, true, 'checks-running');
       });
-      expect(card.row()).toEqual(['Yes', 'No']);
+      expect(card.row()).toEqual(['Merge anyway', 'No']);
       await interact(() => drawn.at(-1)?.onAct?.(act({ does: 'look', label: 'Show the new version' })));
-      expect(card.row()).toEqual(['Show the new version', 'Yes', 'No']);
+      expect(card.row()).toEqual(['Show the new version', 'Merge anyway', 'No']);
     });
 
     it('in the window and in a chat the box draws its own button', async () => {
@@ -551,6 +548,7 @@ describe('a merge in the window', () => {
 
 describe('the plain yes says what it allows', () => {
   const PUSH = 'No pull request: pushes to main of octo/demo.\n- A direct push, with no pull request, in octo/demo';
+  const GONE = PUSH.replace('pushes to main', 'deletes main');
   it.each([
     ['a GitHub command', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'Allow once', 'Allow this command'],
     [
@@ -563,6 +561,18 @@ describe('the plain yes says what it allows', () => {
     ['the no', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'No', 'No'],
     ['a tool', { raiser: 'tools', raiseKey: 'tool-ask:ab12' }, 'Allow once', 'Allow this tool'],
     ['a push', { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: PUSH }, 'Yes', 'Allow this push'],
+    [
+      'a push that deletes the branch',
+      { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: GONE },
+      'Yes',
+      'Delete this branch',
+    ],
+    [
+      'a push to a branch with such a name',
+      { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: PUSH.replace('to main', 'to deletes') },
+      'Yes',
+      'Allow this push',
+    ],
     ['a merge', { raiser: 'git-accounts', raiseKey: MERGE_KEY, why: MERGE_WHY }, 'Yes', 'Yes'],
     // Asked by an older Ferretry: its key does not say that it is about a pull request, and it is no push all the same.
     [

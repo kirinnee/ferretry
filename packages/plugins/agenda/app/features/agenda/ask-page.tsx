@@ -159,6 +159,7 @@ import { NOW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { MergeCardsHere } from './merge-cards-here.tsx';
+import { yesSays } from '../../lib/yes-says.ts';
 import { mergeWordsBeside, useMergeQuestion } from './merge-question.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
@@ -987,6 +988,8 @@ export function AskPage({
     if (readyRound !== undefined && words() === '' && heldBack() === undefined)
       void choose(readyRound, { type: 'got-it' });
   };
+  // The card below shows the pull request, so beside it stands who asks and how far a yes goes; Git accounts' own words stay whole under Details.
+  const besideCard = mergeQuestion.tells ? mergeWordsBeside(subject.title, shown?.why, mergeQuestion.stand) : undefined;
   const choices: readonly AskChoice[] = heldChange
     ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => openRequest({ daemon, ask: subject.id }) }]
     : readyRound !== undefined && open
@@ -1011,7 +1014,7 @@ export function AskPage({
             .filter(answer => !mergeQuestion.holdsYes || answer.label !== 'Yes')
             .map(answer => ({
               key: answer.key,
-              label: answer.label,
+              label: yesSays(shown ?? {}, answer.label, besideCard?.yes),
               detail: details.get(answer.label),
               recommended: answer.label === recommended.label,
               // Merge on the card is the main button; No beside it is never the bright one.
@@ -1047,8 +1050,6 @@ export function AskPage({
   // never pose as the need of a permission or a merge. The type comes from the subject (the row this device holds), not from the whole read.
   // A notice asks nothing, unless it carries words of what to do ("Sign in again on Settings, then press Got it"): then those words are its ask.
   const asks = readWhole && subject.type !== 'topic' && (subject.type !== 'notice' || need !== undefined);
-  // The card below shows the pull request, so beside it stands who asks and how far a yes goes; Git accounts' own words stay whole under Details.
-  const besideCard = mergeQuestion.tells ? mergeWordsBeside(subject.title, shown?.why, mergeQuestion.stand) : undefined;
   const once = saidOnce(
     title,
     readyRound !== undefined

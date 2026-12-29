@@ -1718,7 +1718,7 @@ describe('a direct push to the default branch asks the owner about that push (D1
     const [ask] = [...w.store.asks.values()];
     expect(ask?.full.title).toBe('Willow wants to merge by pushing to main');
     expect(ask?.full.why.split('\n')[0]).toBe(
-      'No pull request: pushes to main of acme/app. Only this one push goes through.',
+      'No pull request: pushes to main of acme/app. A yes lets only this one push through.',
     );
     expect(ask?.full.why).toContain('- From `');
     expect(ask?.full.context).toBeUndefined();
@@ -1729,7 +1729,7 @@ describe('a direct push to the default branch asks the owner about that push (D1
     await w.consent.decidePush(push({ newSha: '0'.repeat(40) }));
     expect([...w.store.asks.values()][0]?.full.title).toContain('by deleting main');
     expect([...w.store.asks.values()][0]?.full.why.split('\n')[0]).toBe(
-      'No pull request: deletes main of acme/app. Only this one deletion goes through.',
+      'No pull request: deletes main of acme/app. A yes lets only this one deletion through.',
     );
   });
 
