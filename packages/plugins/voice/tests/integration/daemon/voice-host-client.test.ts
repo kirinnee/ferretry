@@ -423,23 +423,48 @@ describe('deadlines', () => {
     await host.terminate();
   });
 
-  test('an engine opened in the very moment the last one leaves is answered, by a new host', async () => {
+  test('a host whose last engine left after the proof of an Install ends at once: the first call finds a new one', async () => {
     const host = hostOf({ clock: fixedClock(), idleMs: 5_000 });
-    const first = open(host);
-    const { pid } = await first.call(speak('hi'));
-    let heard: (stopped?: string) => void = () => undefined;
-    const stopped = new Promise<string | undefined>(resolve => {
-      heard = resolve;
-    });
-    first.onEnd(reason => heard(reason));
-    await first.terminate('idle');
-    const next = await open(host).call(speak('again'));
-    expect(next.pid).not.toBe(pid);
-    // Ended on purpose: the engine is told no reason, so it counts no stop.
-    expect(await stopped).toBeUndefined();
-    expect(alive(pid)).toBe(false);
+    const proof = open(host);
+    const { pid } = await proof.call(speak('one'));
+    await proof.terminate('tested');
+    expect(await gone(pid)).toBe(true);
+    expect((await open(host).call(speak('the first call'))).pid).not.toBe(pid);
     await host.terminate();
   });
+
+  test('two proofs that overlap: the host stays for the second, and ends with it', async () => {
+    const host = hostOf({ clock: fixedClock(), idleMs: 5_000 });
+    const hearing = open(host, 'speech');
+    const { pid } = await hearing.call(speak('one'));
+    const speaking = open(host, 'reply');
+    await hearing.terminate('tested');
+    expect((await speaking.call(speak('two'))).pid).toBe(pid);
+    await speaking.terminate('tested');
+    expect(await gone(pid)).toBe(true);
+    await host.terminate();
+  });
+
+  test.each(['idle', 'tested'] as const)(
+    'an engine opened in the very moment the last one leaves (%s) is answered, by a new host',
+    async why => {
+      const host = hostOf({ clock: fixedClock(), idleMs: 5_000 });
+      const first = open(host);
+      const { pid } = await first.call(speak('hi'));
+      let heard: (stopped?: string) => void = () => undefined;
+      const stopped = new Promise<string | undefined>(resolve => {
+        heard = resolve;
+      });
+      first.onEnd(reason => heard(reason));
+      await first.terminate(why);
+      const next = await open(host).call(speak('again'));
+      expect(next.pid).not.toBe(pid);
+      // Ended on purpose: the engine is told no reason, so it counts no stop.
+      expect(await stopped).toBeUndefined();
+      expect(alive(pid)).toBe(false);
+      await host.terminate();
+    },
+  );
 
   test.each(['install', 'pick', 'removed', 'stuck'] as const)(
     'a last engine let go for another reason (%s) leaves the host its idle time',
