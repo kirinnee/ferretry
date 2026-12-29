@@ -16,15 +16,13 @@ import { formatTaskRef, type TaskStartState, type TaskView } from '../../../cont
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { newFerretPath } from '../../lib/paths.ts';
-import { yesStartsWords, yesWakesWords } from './yes-starts-line.tsx';
+import { yesDoes } from './yes-starts-line.tsx';
 
 const START_ROUTE = 'POST /v1/board/tasks/:taskId/start';
 
 /** Said before the yes: what it does, and with whom. */
-const yesWords = ({ starts, wakes }: Extract<TaskStartState, { state: 'yes' }>): string => {
-  if (wakes !== undefined) return `It waits for your yes. ${yesWakesWords(wakes)}`;
-  return starts === undefined ? 'It waits for your yes.' : `It waits for your yes. ${yesStartsWords(starts)}`;
-};
+const yesWords = (state: Extract<TaskStartState, { state: 'yes' }>): string =>
+  ['It waits for your yes.', yesDoes(state)].filter(words => words !== undefined).join(' ');
 
 export interface TaskStartProps {
   readonly store: DaemonBoardStore;

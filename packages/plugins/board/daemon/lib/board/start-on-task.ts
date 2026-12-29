@@ -160,7 +160,7 @@ const isNotBegun = (task: TaskView): boolean => task.assignee === null && hasNoP
  * before a word of a plan, is on nothing): every write of a ferret puts the task into its focus, a triage and a note too, so the focus
  * says there only who looked at it last.
  */
-function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
+export function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
   if (hasNoPlan(task) && (task.assignee === null || !live.has(task.assignee))) return undefined;
   if (task.assignee !== null) {
     if (live.has(task.assignee)) return task.assignee;

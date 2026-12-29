@@ -34,7 +34,11 @@ function Holder({
   if (yes && state?.state === 'yes')
     return (
       <p className={LINE} data-yes-wakes={state.wakes === undefined ? 'no' : 'yes'} role="status">
-        {state.wakes === undefined ? 'A message starts it again.' : 'Your yes or a message starts it again.'}
+        {state.wakes === undefined
+          ? 'A message starts it again.'
+          : task.owner === own
+            ? 'Your yes or a message starts it again.'
+            : `Your yes starts ${state.wakes} again. A message starts this one.`}
       </p>
     );
   if (state?.state !== 'held' || state.ferret === own) return null;
@@ -43,7 +47,7 @@ function Holder({
       <RouteLink onNavigate={navigateTo} to={ferretPath(THIS_MACHINE.daemonId, state.ferret)}>
         {state.name}
       </RouteLink>{' '}
-      has this task now.
+      {yes ? 'has this task now and gets your yes. A message starts the stopped one again.' : 'has this task now.'}
     </p>
   );
 }

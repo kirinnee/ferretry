@@ -15,12 +15,12 @@ afterEach(async () => {
 });
 
 const HELD: TaskStartState = { state: 'held', ferret: 'f-ivo', name: 'Ivo' };
-const show = async (now: TaskStartState, props: object = { subject: 'f-nova', task: 'F3' }) => {
+const show = async (now: TaskStartState, props: object = { subject: 'f-nova', task: 'F3' }, owner = 'f-nova') => {
   const asked: string[] = [];
   const client = {
     call: async (route: string) => {
       asked.push(route);
-      if (route === 'GET /v1/board/tasks/:taskId') return { task: boardTask('F3') };
+      if (route === 'GET /v1/board/tasks/:taskId') return { task: boardTask('F3', { owner } as never) };
       if (route === 'GET /v1/board/tasks/:taskId/start') return now;
       throw Object.assign(new Error('none'), { status: 404 });
     },
@@ -57,10 +57,15 @@ it('over the item of a plan it says what starts the ended ferret again: the yes 
   for (const [now, words] of [
     [{ state: 'yes', wakes: 'Nova' }, 'Your yes or a message starts it again.'],
     [{ state: 'yes' }, 'A message starts it again.'],
-    [HELD, 'Ivo has this task now.'],
+    [HELD, 'Ivo has this task now and gets your yes. A message starts the stopped one again.'],
   ] as const) {
     expect((await show(now, plan)).root.textContent).toBe(words);
     await view?.unmount();
   }
   expect((await show({ state: 'yes', wakes: 'Nova' })).root.textContent).toBe('');
+});
+
+it('names the lead where the item’s own ferret is not the one the yes starts', async () => {
+  const { root } = await show({ state: 'yes', wakes: 'Mara' }, { subject: 'f-nova', task: 'F3', yes: true }, 'f-mara');
+  expect(root.textContent).toBe('Your yes starts Mara again. A message starts this one.');
 });

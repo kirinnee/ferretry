@@ -162,7 +162,9 @@ export function specWiring(wiring: SpecWiringPorts) {
     // Read now, not when the plan was written. A decision that cannot be read is no "no loop": the line is then as without one.
     const decision = await wiring.ports.loops?.of(event.task.id).catch(() => undefined);
     const noLoop = decision !== undefined && decision !== 'unreadable' && decision.loop === 'no';
-    const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true, noLoop);
+    const words = (of: SpecTold): string => leadLine(of, boardStarts, wiring.rounds?.inUse() === true, noLoop);
+    const line = words(event);
+    const { waitsFor, ...free } = event;
     const lead = event.task.owner;
     const { tell } = wiring;
     // A task that still waits on another one is not started by the yes: its page says on what.
@@ -180,8 +182,14 @@ export function specWiring(wiring: SpecWiringPorts) {
       return;
     }
     try {
-      if ((await wiring.lines.judge({ ...event, line, nothingToDo: boardStarts, sendId: sendIdOf(event) })) === 'tell')
-        await tell(lead, line, sendIdOf(event));
+      const hears = await wiring.lines.judge({
+        ...event,
+        line,
+        nothingToDo: boardStarts,
+        sendId: sendIdOf(event),
+        ...(waitsFor === undefined || waitsFor.length === 0 ? {} : { onceFree: words(free) }),
+      });
+      if (hears !== undefined) await tell(hears, line, sendIdOf(event));
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       // An answer of the owner's comes through the feed: it is not finished until the lead is told, and the feed tries it again. A yes typed at

@@ -12,10 +12,14 @@ export interface LineFacts {
   readonly verb: 'approve' | 'change' | 'park';
   /** The yes leaves this ferret nothing to do: the board itself starts the approved work, or the task is done with it. */
   readonly nothingToDo: boolean;
+  /** The approved task still waits on another one: there is work in it only once that is done. */
+  readonly waits: boolean;
   /** `unread`: whether it runs could not be read. */
   readonly lead: 'running' | 'unread' | StoppedLead;
   /** The answer is the owner's newest word on it: given now, or kept only because nobody could read the ferret. Once they were asked about a stop, it is not. */
   readonly newest: boolean;
+  /** When a yes was given that had to wait, for hours it may be: a stop after it is the newer word. */
+  readonly yesAt?: string | undefined;
 }
 
 export type LineRule =
@@ -27,17 +31,26 @@ export type LineRule =
 /** The stops that are the owner's own: their next answer takes them back. */
 const THEIR_OWN: readonly string[] = ['your-stop', 'closed'];
 
-export const lineRule = ({ verb, nothingToDo, lead, newest }: LineFacts): LineRule => {
+/** A terminal the owner closed says when its ferret started, not when it was closed: beside a yes that waited, nobody can tell which came first. */
+const takesBack = (stop: LeadStop, newest: boolean, yesAt: string | undefined): boolean =>
+  newest &&
+  THEIR_OWN.includes(stop.code) &&
+  (yesAt === undefined ||
+    (stop.code === 'your-stop' && stop.at !== undefined && Date.parse(stop.at) <= Date.parse(yesAt)));
+
+export const lineRule = ({ verb, nothingToDo, waits, lead, newest, yesAt }: LineFacts): LineRule => {
   if (lead === 'running') return { do: 'tell' };
   const gone = lead !== 'unread' && lead.ended === 'gone';
   if (verb === 'park') return { do: gone ? 'note' : 'hold' };
   if (verb === 'approve' && nothingToDo) return { do: 'note' };
   if (lead === 'unread') return { do: 'hold' };
   if (gone) return { do: 'hold', stop: { code: 'gone', why: 'its ferret is gone and cannot go on' } };
+  if (verb === 'approve' && waits) return { do: 'hold' };
   const stop = stopOf(lead);
-  return stop === undefined || (newest && THEIR_OWN.includes(stop.code)) ? { do: 'tell' } : { do: 'hold', stop };
+  return stop === undefined || takesBack(stop, newest, yesAt) ? { do: 'tell' } : { do: 'hold', stop };
 };
 
 /** Whether a yes given now starts this ferret again: what a page says before the press. */
 export const yesWakes = (lead: LineFacts['lead']): boolean =>
-  lead !== 'running' && lineRule({ verb: 'approve', nothingToDo: false, lead, newest: true }).do === 'tell';
+  lead !== 'running' &&
+  lineRule({ verb: 'approve', nothingToDo: false, waits: false, lead, newest: true }).do === 'tell';

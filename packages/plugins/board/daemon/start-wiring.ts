@@ -14,6 +14,7 @@ import {
   type BoardService,
   type FerretNames,
   ferretStartOf,
+  heldBy,
   ownerDelegation,
   startedPast,
   startOnTask,
@@ -122,6 +123,8 @@ export const startWiring = (needs: StartWiringNeeds) => {
   const nameOf = async (ferret: string): Promise<string> => await names.nameOf(ferret);
   return {
     start: async (id: TaskId, caller: BoardCaller, key?: string) => await startOnTask(startPorts, id, caller, key),
+    /** Who has the task now, by the rule the page and the start go by. */
+    holder: async (id: TaskId) => heldBy((await startPorts.card(id)).card, await startPorts.live()),
     // In the start's own line: a start whose answer was lost may still be on its way, and is waited for.
     takenBefore: async (id: TaskId, own?: string) =>
       await startPorts.exclusive(

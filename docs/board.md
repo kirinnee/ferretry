@@ -1621,7 +1621,13 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   | ----------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------- |
   | yes, and the ferret goes on; changes; design comments | told    | told, and that starts it                    | the words wait, a note on the task, ONE question            |
   | yes, with nothing left for that ferret to do          | told    | a note on the task                          | a note on the task                                          |
+  | yes to a spec whose task still waits on another one   | told    | kept until the task is free, then as a yes  | kept until the task is free, then as a yes                  |
   | not now                                               | told    | kept, and read when it runs next            | kept, and read when it runs next                            |
+
+  When the lead does not run and ANOTHER live ferret has the task (the one its page names), that one gets the words, and nobody is started or asked about: one yes is one start at most.
+  Judged at the press, so one that ended since the page was read has nothing any more. While nobody can tell who has it, the words wait.
+
+  A yes that waited for another task may be hours old: when the owner stopped its ferret after it, that stop is the newer word, so the words wait on and the one question comes.
 
   "Nothing left to do": the board itself starts the approved work, or the design was the result of a job that only finds out. The words that wait
   (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
@@ -1629,8 +1635,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   then start a ferret the owner had stopped, as an answer given now does. The question starts nothing: it shows the way by the ferret's own page. One the owner closed does not come back
   for the same stop; another answer of theirs asks again. If the file itself is damaged it stays as it is and nothing is kept: the
   answer still counts, the note and the question say that it could not be kept, and the owner writes the ferret a line. Before the press the task's page says "Your yes starts Mara again.", and
-  the item says it over its message box, by the same rule (`wakes` in `GET /v1/board/tasks/:taskId/start`). GAP: a wait for a ferret that cannot be read has no question, however long it lasts;
-  and a ferret the owner stops between the answer and the send (about a second; longer while nobody can read whether it runs) is started all the same.
+  the item says it over its buttons and over its message box, by the same rule (`wakes` in `GET /v1/board/tasks/:taskId/start`). GAP: a wait for a ferret that cannot be read has no question, however long it lasts;
+  and a ferret the owner stops between the answer and the send (about a second; longer while nobody can read whether it runs) is started all the same;
+  and where the owner stopped a ferret as well that the Warden had stopped, the owner's stop is the one that counts, so a yes starts it.
 
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is

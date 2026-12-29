@@ -155,8 +155,9 @@ export function designWiring(wiring: DesignWiringPorts) {
             }
           : {}),
       };
-      if ((await wiring.lines.judge(said)) !== 'tell') return 'waits';
-      await wiring.tell(lead, line, sendId);
+      const hears = await wiring.lines.judge(said);
+      if (hears === undefined) return 'waits';
+      await wiring.tell(hears, line, sendId);
       return 'told';
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);

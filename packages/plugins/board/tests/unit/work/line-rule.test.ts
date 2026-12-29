@@ -8,6 +8,7 @@ const WARDEN = { ended: 'stopped', causes: by({ kind: 'warden' }) } as const;
 const facts = (over: Partial<LineFacts>): LineFacts => ({
   verb: 'approve',
   nothingToDo: false,
+  waits: false,
   lead: ENDED,
   newest: true,
   ...over,
@@ -48,6 +49,28 @@ describe('may the board tell a ferret what the owner decided', () => {
       expect(lineRule(facts({ verb, lead: UNKNOWN }))).toMatchObject({ do: 'hold', stop: { code: 'unknown-stop' } });
     }
     expect(lineRule(facts({ lead: GONE }))).toMatchObject({ do: 'hold', stop: { code: 'gone' } });
+  });
+
+  test('a yes to a task that waits on another one starts nobody yet and asks nothing; a change does not wait for that', () => {
+    for (const lead of [ENDED, OWN, WARDEN, UNKNOWN] as const)
+      expect(lineRule(facts({ waits: true, lead }))).toEqual({ do: 'hold' });
+    expect(lineRule(facts({ waits: true, lead: 'running' }))).toEqual({ do: 'tell' });
+    expect(lineRule(facts({ waits: true, lead: GONE }))).toMatchObject({ do: 'hold', stop: { code: 'gone' } });
+    expect(lineRule(facts({ waits: true, verb: 'change', lead: OWN }))).toEqual({ do: 'tell' });
+    expect(lineRule(facts({ waits: true, nothingToDo: true }))).toEqual({ do: 'note' });
+  });
+
+  test('a stop that came after a yes that had to wait is the newer word; one before it is taken back', () => {
+    const BEFORE = '2026-12-20T09:00:00.000Z';
+    const AFTER = '2026-12-20T11:00:00.000Z';
+    expect(lineRule(facts({ lead: OWN, yesAt: AFTER }))).toEqual({ do: 'tell' });
+    expect(lineRule(facts({ lead: OWN, yesAt: BEFORE }))).toMatchObject({
+      do: 'hold',
+      stop: { code: 'your-stop', at: AT },
+    });
+    // When a terminal was closed is not known, and one that ended by itself was stopped by nobody.
+    expect(lineRule(facts({ lead: CLOSED, yesAt: AFTER }))).toMatchObject({ do: 'hold', stop: { code: 'closed' } });
+    expect(lineRule(facts({ yesAt: BEFORE }))).toEqual({ do: 'tell' });
   });
 
   test('an answer that is no more the newest word starts none that the owner stopped, only one that ended by itself', () => {

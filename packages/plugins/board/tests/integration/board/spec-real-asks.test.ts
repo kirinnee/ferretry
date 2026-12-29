@@ -136,6 +136,8 @@ const rigged = async (
     ferret?: Extract<LineFacts['lead'], object> | 'running';
     /** The records of the ferrets are not all read yet: nobody is found. */
     loading?: boolean;
+    /** Every task still waits on another one. */
+    waiting?: boolean;
     /** Nobody knows a name for the ferret. */
     nameless?: boolean;
     /** The Topics plugin is off, and the tasks lie on no topic. */
@@ -207,6 +209,8 @@ const rigged = async (
     serial: new KeyedSerial(),
     diagnostics: { warn: message => void warned.push(message) },
     note,
+    waits: async () => options.waiting === true,
+    holder: async () => undefined,
   });
   const wiring = specWiring({
     tell: lead.tell,
@@ -934,7 +938,8 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(await toldAbout(id(79))).toHaveLength(1);
   });
 
-  const causes = (actor: object, at = '2026-12-19T16:00:00.000Z') =>
+  /** Stopped before every answer of these rows, unless a row says when. */
+  const causes = (actor: object, at = '2026-10-30T09:00:00.000Z') =>
     ({ kind: 'read', causes: [{ at, act: 'stop', actor, bootId: 'b1' }] }) as never;
   const ENDED = { ended: 'completed', causes: causes({ kind: 'ferret', id: 'lead-ended' }) } as const;
   const BY_OWNER = { ended: 'stopped', causes: causes({ kind: 'owner' }) } as const;
@@ -1217,6 +1222,37 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     other.options.loading = false;
     await other.lead.look();
     expect((await lineItems(other, id(325))).map(each => each.context.includes('the Warden'))).toEqual([true]);
+  });
+
+  test('a yes to a task that waits on another one starts its stopped ferret once, when that is done; a stop after the yes is the newer word', async () => {
+    for (const [n, at, told, items] of [
+      // The board's clock stands at 10:00 on that day: the time of the yes.
+      [345, '2026-10-30T09:00:00.000Z', 1, 0],
+      [347, '2026-10-30T11:00:00.000Z', 0, 1],
+    ] as const) {
+      const [task, other] = [id(n), id(n + 1)];
+      const owner = `lead-${String(n)}`;
+      const set = await rigged(
+        [
+          { id: task, askedBy: 'person', owner, waitsOn: [other] },
+          { id: other, askedBy: 'person' },
+        ],
+        { waiting: true, ferret: BY_OWNER as never },
+      );
+      await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+      await set.reply(await set.agendaOf(`board.spec:${task}:v1`), 'approve');
+      await set.drain();
+      set.options.ferret = { ended: 'stopped', causes: causes({ kind: 'owner' }, at) } as never;
+      for (let look = 0; look < 3; look += 1) await set.lead.look();
+      expect([await toldAbout(task), await lineItems(set, task)]).toEqual([[], []]);
+      set.options.waiting = false;
+      for (let look = 0; look < 3; look += 1) await set.lead.look();
+      const lines = await toldAbout(task);
+      expect(lines).toHaveLength(told);
+      for (const line of lines)
+        expect(line.text).toContain(`The owner approved the spec of &${task} (version 1): go on with it.`);
+      expect(await lineItems(set, task)).toHaveLength(items);
+    }
   });
 
   test('an answer given over a restart starts the ferret the owner had stopped before it, once', async () => {
