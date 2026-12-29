@@ -24,7 +24,7 @@ const view = (over: Partial<VoiceEngineView>): VoiceEngineView => ({
 });
 
 describe('the speech memory line', () => {
-  test('the fast engine runs although the Google model is picked: its measured figure, not 1.8 GB', () => {
+  test('the fast engine runs although the Google model is picked: its measured figure, not about 2 GB', () => {
     const memory = speechMemory(
       view({
         choice: CHOICE,
@@ -34,7 +34,7 @@ describe('the speech memory line', () => {
     );
     expect(memory.of).toBe('measured');
     expect(memory.words).toContain('912 MiB');
-    expect(memory.words).not.toContain('1.8 GB');
+    expect(memory.words).not.toContain('about 2 GB');
   });
 
   test('the built-in engine runs with nothing measured yet: no figure is claimed', () => {
@@ -44,10 +44,8 @@ describe('the speech memory line', () => {
 
   test('Google runs: the picked model’s own figure, as before', () => {
     const run = { kind: 'google', sentence: 'Fast voice.' } as const;
-    expect(speechMemory(view({ choice: CHOICE, runtime: run })).words).toContain('1.8 GB');
-    expect(speechMemory(view({ choice: { ...CHOICE, selected: 'google-small' }, runtime: run })).words).toContain(
-      '440 MiB',
-    );
+    expect(speechMemory(view({ choice: CHOICE, runtime: run })).words).toContain('about 2 GB');
+    expect(speechMemory(view({ choice: { ...CHOICE, selected: 'google-small' }, runtime: run })).words).toContain('about 1 GB');
   });
 
   test('installing or failed: the plan is not known to the page, so no figure is claimed', () => {
@@ -59,7 +57,7 @@ describe('the speech memory line', () => {
   });
 
   test('not installed: the plan is Google’s when the machine can run it, nobody’s figure when not', () => {
-    expect(speechMemory(view({ state: 'not_installed', choice: CHOICE })).words).toContain('1.8 GB');
+    expect(speechMemory(view({ state: 'not_installed', choice: CHOICE })).words).toContain('about 2 GB');
     expect(speechMemory(view({ state: 'not_installed' }))).toEqual({ of: 'unknown', words: 'uses memory' });
   });
 });

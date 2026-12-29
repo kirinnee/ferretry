@@ -26,8 +26,13 @@ export const CLOSE_FOR: Readonly<Record<string, { readonly code: number; readonl
   engine_overloaded: STREAM_CLOSES.overloaded,
   voice_busy: STREAM_CLOSES.busy,
   fleet_not_granted: STREAM_CLOSES.forbidden,
+  voice_no_memory: STREAM_CLOSES.noRoom,
 };
 export const sentenceOf = (code: string): string => SENTENCES[code] ?? 'Something went wrong on the machine.';
+
+/** The refusal's own sentence, where it knows more than its code does: how much memory voice needs and how much there is (`room-keeper.ts`). */
+export const ownWords = (error: unknown): string | undefined =>
+  error instanceof VoiceEngineError && error.code === 'no_memory' ? error.message : undefined;
 
 /** The final decode did not answer within its budget. */
 export class StreamTimeout extends Error {}
