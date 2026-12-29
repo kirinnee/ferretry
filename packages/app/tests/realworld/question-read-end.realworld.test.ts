@@ -657,3 +657,75 @@ test('on its own page the same, and a text that only just has room there under a
     wrong.push(...(await readsRight('page', count, lines, spare)));
   expect(wrong).toEqual([]);
 });
+
+test('probe three answers', async () => {
+  if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+  await phone.setViewportSize({ width: 390, height: 660 });
+  const wrong: string[] = [];
+  const LONGER = ', and in the other two books of the garden behind the house, which nobody has opened since the spring';
+  for (const [count, lines, more] of [[3, 2, LONGER], [3, 1, ''], [3, 1, LONGER], [2, 3, '']] as const) {
+    const id = await world.raiseAs(
+      'git-accounts',
+      {
+        kind: 'choice',
+        title: `Tal wants to write in the garden book p${count}${lines}${more}`,
+        why: ['- Repository: `octo/garden`', '- Ferret: `Tal`', '', '```sh', ...LONG.slice(0, lines), '```'].join('\n'),
+        options: ANSWERS.slice(0, count),
+        about: { kind: 'ferret', ref: TALK_FERRET },
+      },
+      `probe-${count}-${lines}-${more.length}`,
+      `gh-ask:probe-${count}-${lines}-${more.length}:1`,
+    );
+    await forgotten();
+    await openPage(id);
+    await putOff();
+    await sleep(2_500);
+    const measured = (): Promise<unknown> =>
+      phone.evaluate(() => {
+        const box = document.querySelector('[data-ask-page] [data-read-to-end]') as HTMLElement;
+        const mark = box.querySelector('[data-read-end]') as HTMLElement;
+        const cut = (e: Element | null) => {
+          if (e === null) return null;
+          const r = e.getBoundingClientRect();
+          return [Math.round(r.top), Math.round(r.bottom)];
+        };
+        let around = box.parentElement;
+        while (around !== null && !/auto|scroll/u.test(getComputedStyle(around).overflowY)) around = around.parentElement;
+        const m = mark.getBoundingClientRect();
+        const at = (y: number): string => {
+          const hit = document.elementFromPoint(m.left + m.width / 2, y);
+          return hit === null ? 'none' : `${hit.tagName}.${String(hit.className).slice(0, 40)}${box.contains(hit) ? ' in' : ' OUT'}`;
+        };
+        const pre = [...box.querySelectorAll('pre')].at(-1) ?? null;
+        const words = document.createRange();
+        const text = box.innerText.trim().split('\n');
+        words.selectNodeContents(pre ?? box);
+        const rows = [...words.getClientRects()].filter(r => r.width > 1);
+        return {
+          box: cut(box), mark: [m.top, m.bottom], pre: cut(pre), first: text[0]?.slice(0, 20), rows: rows.length,
+          lastRow: rows.at(-1) === undefined ? null : [rows.at(-1)?.top, rows.at(-1)?.bottom],
+          sheet: around === null ? null : { at: cut(around), top: around.scrollTop, all: around.scrollHeight, sees: around.clientHeight, cls: String(around.className).slice(0, 40) },
+          foot: cut(document.querySelector('.fy-ask-foot')), head: cut(document.querySelector('[data-ask-page] .fy-ask-head, .fy-ask-sheet > :first-child')),
+          over: at(m.top - 2), under: at(m.bottom + 2), began: box.hasAttribute('data-read-began'),
+          free: [...document.querySelectorAll<HTMLButtonElement>('[data-ask-page] [data-answer]')].map(b => `${b.textContent?.trim().slice(0, 12)}:${b.disabled ? 'held' : 'free'}`),
+          line: document.querySelector('[data-read-first]')?.getAttribute('data-note-line'), win: innerHeight,
+        };
+      });
+    say(`probe ${count}/${lines}/${more.length} untouched ${JSON.stringify(await measured())}`);
+    await shot(phone, `probe-${count}-${lines}-${more.length}-untouched`);
+    for (let press = 1; press <= 2; press += 1) {
+      const way = phone.locator('[data-ask-page] [data-read-first]').first();
+      if ((await way.count()) === 0) break;
+      await way.focus();
+      await phone.keyboard.press('Enter');
+      await sleep(2_000);
+      say(`probe ${count}/${lines}/${more.length} pressed ${press} ${JSON.stringify(await measured())}`);
+    }
+    await phone.mouse.move(100, 250);
+    await phone.mouse.wheel(0, 60);
+    await sleep(1_500);
+    say(`probe ${count}/${lines}/${more.length} wheel ${JSON.stringify(await measured())}`);
+    await sayNo();
+  }
+  expect(wrong).toEqual([]);
+}, 900_000);
