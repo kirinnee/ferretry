@@ -77,8 +77,8 @@ export class CallTally {
 
   /** The page's totals (a later report replaces an earlier one). `unseen` pieces: the page did not hear the call whole, so nothing is known. */
   played(report: HeardHoles & { readonly unseen: number }): void {
-    const { unseen, ...holes } = report;
-    this.heard = unseen > 0 ? undefined : holes;
+    const { gaps, longestGapMs, gapMs, pauses, pauseMs, unseen } = report;
+    this.heard = unseen > 0 ? undefined : { gaps, longestGapMs, gapMs, pauses, pauseMs };
   }
 
   counts(): CallCounts {

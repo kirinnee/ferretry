@@ -1,7 +1,7 @@
 import type { PlayedCounts } from '../../../contract/index.ts';
 
 /** A hole shorter than this is not heard as one (the order's rule, the same as the machine's). */
-export const HEARD_GAP_MIN_MS = 30;
+const HEARD_GAP_MIN_MS = 30;
 
 /**
  * WHAT THE PERSON HEARD of the reply, in numbers: the holes between one piece of sound and the next, counted by the time of PLAYING on the
