@@ -65,6 +65,10 @@ describe('a text that is allowed only after its end was in sight', () => {
     };
     const finds = document.elementFromPoint;
     document.elementFromPoint = () => end;
+    // Its one line stands right over the end.
+    const rects = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = () =>
+      [new DOMRect(8, end.getBoundingClientRect().top - 20, 200, 16)] as unknown as DOMRectList;
     measure(box, { client: 120, scroll: 120, top: 0 });
     stands(around, 100, 400);
     stands(box, 330, 450);
@@ -88,6 +92,7 @@ describe('a text that is allowed only after its end was in sight', () => {
     await scrolled();
     expect(heard.at(-1)).toBe(true);
     document.elementFromPoint = finds;
+    Range.prototype.getClientRects = rects;
     await view.unmount();
   });
 

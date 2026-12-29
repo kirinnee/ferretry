@@ -500,6 +500,15 @@ const bring = async (where: string, which: 'first' | 'last'): Promise<void> => {
   }
 };
 
+/** The window comes by itself for a request whose card went out of sight; put off, the card under it is what is looked at. */
+const underNoWindow = async (): Promise<void> => {
+  const later = phone.locator('[data-requests-later]');
+  if (!(await later.isVisible())) return;
+  say('lines: the window came over it and is put off');
+  await later.click();
+  await sleep(900);
+};
+
 const ANSWERS = [
   { label: 'Allow once' },
   { label: 'No' },
@@ -567,8 +576,10 @@ const readsRight = async (
   };
   await sleep(2_500);
   await judge('untouched');
+  await underNoWindow();
   await wheel(20_000);
   await sleep(1_500);
+  await underNoWindow();
   await judge('thrown');
   // No dead end: the way to the end where there is one, pressed as often as a person would; it must do. Without one, by hand.
   const way = phone.locator(`${where} :is([data-read-first], button[data-right-question-gate])`).first();
@@ -580,10 +591,15 @@ const readsRight = async (
   if (presses > 0) await judge(`led by ${presses}`);
   if ((await stood()).free === null) {
     if (presses > 0) wrong.push(`${name}: the way to the end was pressed ${presses} times and no yes came`);
-    await bring(where, 'first');
-    await sleep(900);
-    await bring(where, 'last');
-    await sleep(1_500);
+    // Up to its first line, down to its last one; once more where the window came between.
+    for (let tries = 0; tries < 2 && (await stood()).free === null; tries += 1) {
+      await underNoWindow();
+      await bring(where, 'first');
+      await sleep(900);
+      await underNoWindow();
+      await bring(where, 'last');
+      await sleep(1_500);
+    }
     await judge('by hand');
   }
   if ((await stood()).free === null) wrong.push(`${name}: a dead end, no yes comes free`);
@@ -591,6 +607,7 @@ const readsRight = async (
     .locator(`${where} :is([data-answer], [data-right-question-answer])`)
     .filter({ hasText: /^No$/u })
     .first();
+  await underNoWindow();
   await no.scrollIntoViewIfNeeded();
   await sleep(800);
   await no.click();
