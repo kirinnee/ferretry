@@ -104,6 +104,7 @@ import { StackKeeper } from './lib/work/index.ts';
 import { waitingOn } from './lib/work/dependencies.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { AnswerService } from './lib/work/answer-service.ts';
+import { DroppedAsks } from './adapters/dropped-asks.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
@@ -240,6 +241,8 @@ export interface BoardWorld {
   readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
   /** Once after a start: a task whose loop stands still (Loops is off), or goes on again, says so, and its holder is told. */
   readonly loopsStand: () => Promise<void>;
+  /** Once after a start: a question about a plan or a design whose task was dropped is taken back. */
+  readonly droppedAsks: () => Promise<void>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   /** What the board offers retention for the `task` kind (`Archivable`): `build` offers it to the kernel, and CORE-20's runner takes it from there. */
   readonly archivable: Archivable;
@@ -419,6 +422,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unseen,
   );
   const threads = new AsksThreads(asks);
+  const droppedAsks = new DroppedAsks(asks, async id => await store.get(id), diagnostics.warn);
   const service = new BoardService({
     store,
     projects: projectBoards,
@@ -431,6 +435,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     reviews,
     unseen,
     answered: async task => await answers.judgeAgain(task),
+    dropped: async task => await droppedAsks.over(task),
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
@@ -1038,6 +1043,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     applyAnswer,
     drainAnswers: async signal => await drainWithoutHalting(signal),
+    droppedAsks: async () => await droppedAsks.look(),
     loopsStand: async () =>
       await sayLoopsStand({
         ...{ decisions: loops, note, tell: tellFerret, warn: diagnostics.warn },
