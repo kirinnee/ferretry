@@ -48,6 +48,63 @@ export interface SendTranscriptTail {
   tail(id: SessionId, bytes: number): Promise<string | undefined>;
 }
 
+/** One Claude transcript record, as far as {@link turnAnsweredInTail} reads it. */
+interface TurnRecord {
+  readonly type?: unknown;
+  readonly isSidechain?: unknown;
+  readonly isMeta?: unknown;
+  readonly message?: { readonly content?: unknown };
+}
+
+function blockTypes(record: TurnRecord): readonly unknown[] {
+  const content = record.message?.content;
+  if (typeof content === 'string') return ['text'];
+  return Array.isArray(content) ? content.map((block: { readonly type?: unknown } | null) => block?.type) : [];
+}
+
+/**
+ * Whether the RUNNING turn of a Claude transcript has been answered: a word or a tool call of the agent stands after the last prompt.
+ *
+ * Claude Code takes a prompt back when its turn is cut before that (measured on 2.1.353, 3 of 3): the turn is undone, its text stands
+ * unsent in the box, and every message behind it waits. A thought alone counts as no answer. A tail with no prompt in it is a long turn, answered
+ * when the agent said anything there. A line that does not parse (the cut first one) says nothing.
+ */
+export function turnAnsweredInTail(tail: string): boolean {
+  const lines = tail.split('\n');
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    let record: TurnRecord | null;
+    try {
+      record = JSON.parse(lines[index] as string) as TurnRecord | null;
+    } catch {
+      continue;
+    }
+    if (record === null || typeof record !== 'object' || record.isSidechain === true || record.isMeta === true)
+      continue;
+    const types = blockTypes(record);
+    if (record.type === 'assistant' && types.some(type => type === 'text' || type === 'tool_use')) return true;
+    if (record.type === 'user' && types.some(type => type !== 'tool_result')) return false;
+  }
+  return false;
+}
+
+/** The send path's port: whether cutting the running turn keeps it, instead of undoing it. */
+export interface SendTurnAnswer {
+  answered(id: SessionId): Promise<boolean>;
+}
+
+/** The answer read from the end of the transcript. One that cannot be read proves nothing: `false`, and the turn is not cut. */
+export class TranscriptTurnAnswer implements SendTurnAnswer {
+  constructor(
+    private readonly transcript: SendTranscriptTail,
+    private readonly bytes: number = RETRACTION_TAIL_BYTES,
+  ) {}
+
+  async answered(id: SessionId): Promise<boolean> {
+    const tail = await this.transcript.tail(id, this.bytes).catch(() => undefined);
+    return tail !== undefined && turnAnsweredInTail(tail);
+  }
+}
+
 /** The send path's port: whether a delivered send's user record is proven never answered. */
 export interface SendRetractionProof {
   unanswered(id: SessionId, record: SendRecord): Promise<boolean>;

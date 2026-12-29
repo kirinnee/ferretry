@@ -1,3 +1,13 @@
+## [4.297.4](https://github.com/kirinnee/ferretry/compare/v4.297.3...v4.297.4) (2026-12-20)
+
+### Fixes
+
+* **statusline:** a loser whose claim vanished sees the fresh stamp, and adjacent-minute claims back off ([b829308](https://github.com/kirinnee/ferretry/commit/b82930870d3d5b09bca6eeef971bd8539b8cd4ee))
+* **statusline:** claim a start by the stamp it replaces and validate every time before arithmetic ([d348dd0](https://github.com/kirinnee/ferretry/commit/d348dd0176b4c91c7dc4469264f1eb75ce10ba62))
+* **statusline:** claim the start atomically and derive the window from usage.interval ([7164bfc](https://github.com/kirinnee/ferretry/commit/7164bfc7ff9d3239fa3a5f17b30b71a29fbe6b21))
+* **statusline:** forward the usage interval, only the lock owner writes its time, recover malformed and future locks ([055da07](https://github.com/kirinnee/ferretry/commit/055da07fc43e257fe7bca99195c85de80bc09929))
+* **statusline:** start fy statusline at most once a minute per credential ([eba84e4](https://github.com/kirinnee/ferretry/commit/eba84e4a52584929fa8664bcb74b5281faf3cb4e))
+
 ## [4.297.3](https://github.com/kirinnee/ferretry/compare/v4.297.2...v4.297.3) (2026-12-17)
 
 ### Fixes

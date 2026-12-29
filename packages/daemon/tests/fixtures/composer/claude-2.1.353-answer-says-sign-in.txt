@@ -1,0 +1,15 @@
+  Q: Why do I have to sign in to the forum again every time?
+  A: It forgets you after a day. Log in once with "keep me", then it holds.
+
+  Next steps: none.
+
+✻ Crunched for 1m 32s · done 8:06 PM · 3 shells still running
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  👤 someone │ 🤖 Opus 5.6 │ 📂 garden
+  📊 65% (258k/1M) │ 💰 $3.91
+  ⏳ 5h 1% │ 📅 wk 88%
+  ⏵⏵ bypass permissions on · 3 shells · ↓ to manage
+

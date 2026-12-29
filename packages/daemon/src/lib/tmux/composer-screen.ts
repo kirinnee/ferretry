@@ -89,6 +89,12 @@ const SELECTOR_ROW = /^\s*[│|]?\s*[>›❯»]\s*\d+[.)]/u;
 /** Box and rule rows that close a boxed composer. */
 const CLOSER = /^\s*(?:[╰└]|[─━]{3,})/u;
 const BORDER = /\s*[│|]\s*$/u;
+/**
+ * A BOXED prompt row: the frame's sign stands before the glyph (`│ > hello │`). Only then is a `│` or `|` at the edge of a row the
+ * frame; between Claude's two rules it is the text's own. Taken off there, a message whose row ended in `|` never read back as itself,
+ * so its Enter was never pressed and everything behind it waited.
+ */
+const BOXED_PROMPT = /^\s*[│|]\s*[>›❯»]/u;
 /** The first column a typed character occupies, relative to the glyph's column. */
 const GLYPH_GAP = 2;
 
@@ -216,14 +222,13 @@ export function readComposer(visible: string, cursor: ComposerCursor = {}): Comp
   const prompt = lines[at] as string;
   const match = PROMPT_LINE.exec(prompt) as RegExpExecArray;
   const end = reachingCursor(lines, at, lastLineOfComposer(lines, at), cursor);
-  const parts = [(match[2] ?? '').replace(BORDER, '').trim()];
-  for (let index = at + 1; index <= end; index += 1)
-    parts.push(
-      (lines[index] as string)
-        .replace(/^\s*[│|]?/u, '')
-        .replace(BORDER, '')
-        .trim(),
-    );
+  const boxed = BOXED_PROMPT.test(prompt);
+  // The first row's opening sign stands before the glyph, where the prompt pattern took it; a later row has both.
+  const parts = [(boxed ? (match[2] ?? '').replace(BORDER, '') : (match[2] ?? '')).trim()];
+  for (let index = at + 1; index <= end; index += 1) {
+    const row = lines[index] as string;
+    parts.push((boxed ? row.replace(/^\s*[│|]?/u, '').replace(BORDER, '') : row).trim());
+  }
   const text = parts.join('\n').trim();
   const pasted = new RegExp(PASTE_PLACEHOLDER_PATTERN, 'iu').test(text);
   return { text, placeholder: placeholderOf(prompt, match, at, end, text, cursor), pasted };

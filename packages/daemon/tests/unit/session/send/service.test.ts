@@ -33,6 +33,7 @@ import {
   type SendTarget,
   type SendTerminal,
   type SendRetractionProof,
+  type SendTurnAnswer,
   type SendTracking,
   type SendTransition,
   type SendTurnStore,
@@ -357,6 +358,7 @@ function parts(
   senders: Readonly<Record<string, SendTarget>> = {},
   pause?: (ms: number) => Promise<void>,
   retraction?: SendRetractionProof,
+  turnAnswer?: SendTurnAnswer,
 ): Parts {
   const repository = new FakeRepository(current ?? undefined, senders);
   const ledger = new FakeLedger();
@@ -384,6 +386,7 @@ function parts(
       tracking,
       pause,
       retraction,
+      turnAnswer,
     },
     defaultSessionSendSettings,
   );
@@ -660,6 +663,63 @@ describe('send to a busy pane', () => {
     const outcome = await service.send(request({ now: true }));
     should(terminal.calls).eql(['observe', 'stopActiveTurn', 'deliver']);
     should(outcome.disposition).equal('delivered');
+  });
+
+  describe('a `now` at a Claude that has not answered yet, whose turn a stop would undo', () => {
+    const working = (answered: boolean | Error, harness = 'claude') =>
+      parts(
+        target({ status: 'thinking', harness }),
+        [pane({ activeWork: true }), pane({ activeWork: true })],
+        {},
+        undefined,
+        undefined,
+        {
+          answered: async () => {
+            if (answered instanceof Error) throw answered;
+            return answered;
+          },
+        },
+      );
+
+    it('is queued behind it, with no stop key, and so is one whose transcript cannot be read', async () => {
+      for (const answered of [false, new Error('unreadable')]) {
+        const { service, terminal, ledger } = working(answered);
+        const outcome = await service.send(request({ now: true }));
+        should(terminal.calls).eql(['observe', 'observe', 'queue']);
+        should(terminal.typed).have.length(1);
+        should(outcome.disposition).equal('queued');
+        should(ledger.records.size).equal(1);
+      }
+    });
+
+    it('stops the turn once it was answered, and a Codex turn as before', async () => {
+      for (const built of [working(true), working(false, 'codex')]) {
+        await built.service.send(request({ now: true }));
+        should(built.terminal.calls).containEql('stopActiveTurn');
+      }
+    });
+
+    it('takes a turn typed a moment ago for unanswered, though the last word on record is of the turn before', async () => {
+      const typed = (attemptAt: string, fate: SendRecord['fate']) => {
+        const built = working(true);
+        built.ledger.records.set('send-0', {
+          sendId: 'send-0',
+          acceptedAt: attemptAt,
+          acceptedTurn: 2,
+          path: 'direct',
+          message: 'the turn it runs',
+          fate,
+        });
+        return built;
+      };
+      const fresh = typed(NOW, 'accepted');
+      await fresh.service.send(request({ now: true }));
+      should(fresh.terminal.calls).not.containEql('stopActiveTurn');
+      for (const built of [typed(NOW, 'delivered'), typed('2026-08-01T11:00:00.000Z', 'accepted')]) {
+        await built.service.send(request({ now: true }));
+        should(built.terminal.calls).containEql('stopActiveTurn');
+      }
+    });
   });
 
   it('ends a declared wait mid-turn when the caller said `now` (&B153)', async () => {
