@@ -343,7 +343,8 @@ Free voices **built into the device** (`speechSynthesis`): no paid or cloud voic
   (`speech-chunks.ts`); the captions still move one sentence at a time.
 - **iOS** only lets speech start from a tap. Read aloud starts inside the tap itself, and `SpeakerPort.unlock()` (a silent, zero-volume
   space, once) lets it begin later without a fresh tap: the Talk button (and its Retry and Resume) calls it inside the tap
-  (`unlockDeviceVoice`), so the reply of a call that this device's voice reads is heard. Not tried on a real iPhone.
+  (`unlockDeviceVoice`) when this device was chosen to read the replies, so they are heard. Everybody else's tap says nothing: Safari may
+  cut the page's other sound off when speech begins, and the computer's voice is such a sound. Not tried on a real iPhone.
 
 ### Privacy
 

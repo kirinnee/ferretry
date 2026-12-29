@@ -108,29 +108,85 @@ describe('the Voice mode button', () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  test('the tap itself lets this device’s own voice begin later, once for the page, before the machine has answered anything', async () => {
+  /** Presses Talk on a page whose own voice notes what it is told, or refuses it. The machine never answers, so all of it is said inside the tap. */
+  const taps = async (replyOnPhone: boolean | 'unreadable', refusals: number, times: number) => {
     const said: { text: string; volume: number }[] = [];
+    const errors: unknown[] = [];
+    let refuse = refusals;
     const had = { synth: globalThis.speechSynthesis, utterance: globalThis.SpeechSynthesisUtterance };
+    const stored = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: () => {
+          if (replyOnPhone === 'unreadable') throw new Error('no storage here');
+          return JSON.stringify({ replyOnPhone });
+        },
+      },
+    });
+    const warned = spyOn(console, 'warn').mockImplementation(() => undefined);
     Object.assign(globalThis, {
-      speechSynthesis: { getVoices: () => [], speak: (each: { text: string; volume: number }) => void said.push(each) },
+      speechSynthesis: {
+        getVoices: () => [],
+        speak: (each: { text: string; volume: number }) => {
+          if (refuse > 0) {
+            refuse -= 1;
+            throw new Error('not allowed');
+          }
+          said.push(each);
+        },
+      },
       SpeechSynthesisUtterance: class {
         volume = 1;
         constructor(readonly text: string) {}
       },
     });
     try {
-      const store = createVoiceModeStore();
-      // The machine never answers: whatever is said here was said inside the tap (iOS lets speech start nowhere else).
-      const client = { call: () => new Promise<never>(() => undefined) };
+      const calls: string[] = [];
+      const client = {
+        call: (route: string) => {
+          calls.push(route);
+          return new Promise<never>(() => undefined);
+        },
+      };
       const createPlayer = (): never => {
         throw new Error('no audio here');
       };
-      for (let tap = 0; tap < 2; tap += 1)
-        void beginVoiceMode({ store, ferretId: 'ferret-1', client: client as never, createPlayer });
-      expect(said.map(each => [each.text, each.volume])).toEqual([[' ', 0]]);
+      for (let tap = 0; tap < times; tap += 1)
+        void beginVoiceMode({
+          store: createVoiceModeStore(),
+          ferretId: 'ferret-1',
+          client: client as never,
+          createPlayer,
+        }).catch((error: unknown) => void errors.push(error));
+      return {
+        said: said.map(each => [each.text, each.volume]),
+        asked: calls.length,
+        errors,
+        warned: warned.mock.calls.map(call => String(call[0])).filter(text => text.includes('own voice')),
+      };
     } finally {
+      if (stored === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
+      else Object.defineProperty(globalThis, 'localStorage', stored);
+      warned.mockRestore();
       Object.assign(globalThis, { speechSynthesis: had.synth, SpeechSynthesisUtterance: had.utterance });
     }
+  };
+
+  test('the computer reads the replies, or nobody knows who does: the tap says nothing with this device’s voice', async () => {
+    // Safari may cut the page's other sound off when speech begins, and the computer's voice is that other sound.
+    expect(await taps(false, 0, 2)).toEqual({ said: [], asked: 2, errors: [], warned: [] });
+    expect(await taps('unreadable', 0, 1)).toEqual({ said: [], asked: 1, errors: [], warned: [] });
+  });
+
+  test('this device was chosen to read: the tap lets its voice in, once for the page, and a refusal never stops the call', async () => {
+    // The first tap is refused (the call starts all the same, one line in the log), the second one lets it in, the third has nothing to do.
+    expect(await taps(true, 1, 3)).toEqual({
+      said: [[' ', 0]],
+      asked: 3,
+      errors: [],
+      warned: ['voice: this device refused to let its own voice begin'],
+    });
   });
 
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {

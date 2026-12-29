@@ -9,7 +9,7 @@
  *      recognition, no on-device engine (the phone keeps only its own REPLY voice).
  *
  * The sound output is made HERE, before anything is awaited: a browser (iOS above all) lets sound start only inside a tap. This device's own
- * voice is let in here for the same reason: whoever chose it, or has no reply voice on the machine, hears the reply from it.
+ * voice is let in here for the same reason, and only for a person who chose it to read the replies (`unlockDeviceVoice`).
  */
 import { installVoiceEngine, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
