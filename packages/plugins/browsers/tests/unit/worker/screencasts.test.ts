@@ -249,7 +249,20 @@ describe('Screencasts — a picture of another size than the page has', () => {
     expect(r.pictures()).toEqual(['own', 'back']);
   });
 
-  it('is sent when it comes again and again: then it is the size the page has', async () => {
+  it('is not sent however many come in a moment, as when a ferret takes one screenshot after another', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    for (let n = 1; n < 9; n += 1) {
+      await r.picture('narrow', n, n, NARROW);
+      r.clock.now += 200;
+    }
+    expect(r.pictures()).toEqual([]);
+    await r.picture('own', 9, 9, OWN);
+    expect(r.pictures()).toEqual(['own']);
+  });
+
+  it('is sent when it stays: then it is the size the page has', async () => {
     const r = rig();
     r.tab.shown = true;
     await r.watch();
@@ -257,6 +270,7 @@ describe('Screencasts — a picture of another size than the page has', () => {
       expect(r.pictures()).toEqual([]);
       await r.fire();
       await r.picture('narrow', n, n, NARROW);
+      r.clock.now += 1_000;
     }
     await r.picture('narrow too', 4, 4, NARROW);
     expect(r.pictures()).toEqual(['narrow', 'narrow too']);

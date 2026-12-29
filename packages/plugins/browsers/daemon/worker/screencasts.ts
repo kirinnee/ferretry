@@ -39,7 +39,8 @@ interface ScreencastPorts {
 const OVERTAKEN_STAMP_S = 2;
 /** A new document no picture of which has gone out by then is asked for. */
 const NEW_DOCUMENT_MS = 2_000;
-/** So many pictures of one other size in a row are the page's own size. */
+/** Pictures of one other size, and none of the page's, for so long and so many times: that is the size the page has. A ferret may take several screenshots in a row. */
+const ODD_MS = 2_000;
 const ODD_TIMES = 3;
 
 /** Chrome/session plumbing; all scheduling and held-frame decisions belong to one SharpSettle per cast. */
@@ -56,8 +57,8 @@ export class Screencasts {
   /** Pages whose viewers all wish every picture at the full pixels of their screen, also while the page moves. */
   private readonly crisp = new Set<string>();
 
-  /** The size of the last pictures that were not the page's own and how many came, by page, until one of the page's size comes. */
-  private readonly odd = new Map<string, { readonly size: string; readonly times: number }>();
+  /** The size of the last pictures that were not the page's own, since when and how many came, by page, until one of the page's size comes. */
+  private readonly odd = new Map<string, { readonly size: string; readonly since: number; readonly times: number }>();
 
   constructor(private readonly ports: ScreencastPorts) {
     this.rearm = new CastRearm({
@@ -256,7 +257,7 @@ export class Screencasts {
 
   /**
    * Chrome draws a page at another size for the moment of a ferret's screenshot, and a picture of the cast can come out of that moment. It is not
-   * what the page looks like, so another is asked for. A size that comes again and again is the size the page has, and is sent.
+   * what the page looks like, so another is asked for. A size that stays is the size the page has, and is sent.
    */
   private isOdd(id: string, metadata: CaptureFrameEvent['metadata']): boolean {
     const { deviceWidth: width, deviceHeight: height } = metadata ?? {};
@@ -268,9 +269,10 @@ export class Screencasts {
       return false;
     }
     const before = this.odd.get(id);
-    const times = before?.size === size ? before.times + 1 : 1;
-    this.odd.set(id, { size, times });
-    return times < ODD_TIMES;
+    const now = this.ports.now();
+    const next = before?.size === size ? { ...before, times: before.times + 1 } : { size, since: now, times: 1 };
+    this.odd.set(id, next);
+    return next.times < ODD_TIMES || now - next.since < ODD_MS;
   }
 
   async stop(id: string): Promise<void> {
