@@ -718,17 +718,60 @@ describe('browser viewer stream — upstream input', () => {
     should(downstream.closes).deepEqual([]);
   });
 
+  it('should send a scroll that waits as one with all that came meanwhile, and let nothing pass a press', async () => {
+    // Arrange — the page takes its time over the first
+    const { host, stream } = await connect();
+    const wheel = (deltaY: number) => message({ kind: 'mouse', type: 'mouseWheel', x: 5, y: 6, deltaX: 0, deltaY });
+    const press = message({
+      kind: 'mouse',
+      type: 'mousePressed',
+      x: 5,
+      y: 6,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    });
+    stream.fromClient(wheel(1));
+    const first = Promise.withResolvers<void>();
+    const send = host.dispatchHumanInput.bind(host);
+    let held = true;
+    host.dispatchHumanInput = async (...args) => {
+      await send(...args);
+      if (held) await first.promise;
+    };
+    await Promise.resolve();
+    await Promise.resolve();
+    should(host.dispatched).have.length(1);
+
+    // Act
+    for (const deltaY of [2, 4, 8]) stream.fromClient(wheel(deltaY));
+    stream.fromClient(press);
+    for (const deltaY of [16, 32]) stream.fromClient(wheel(deltaY));
+    held = false;
+    first.resolve();
+    await stream.settled;
+
+    // Assert
+    const sent = host.dispatched.map(input => (input.kind === 'mouse' ? [input.type, input.deltaY] : input));
+    should(sent).deepEqual([
+      ['mouseWheel', 1],
+      ['mouseWheel', 14],
+      ['mousePressed', 0],
+      ['mouseWheel', 48],
+    ]);
+  });
+
   it('should hand the host the size of the picture a pointer input was made over, and nothing when it names none or nonsense', async () => {
     // Arrange
     const { host, stream } = await connect();
     const over = (layout: unknown) => message({ ...mouseMove, layout });
 
     // Act
-    stream.fromClient(over({ width: 390, height: 844 }));
-    stream.fromClient(message(mouseMove));
-    stream.fromClient(over({ width: '390', height: 844 }));
-    stream.fromClient(over({ width: 0, height: 844 }));
-    await stream.settled;
+    const all = [{ width: 390, height: 844 }, undefined, { width: '390', height: 844 }, { width: 0, height: 844 }];
+    for (const layout of all) {
+      stream.fromClient(over(layout));
+      await stream.settled;
+    }
 
     // Assert
     should(host.dispatchedLayout).deepEqual([{ width: 390, height: 844 }, undefined, undefined, undefined]);
