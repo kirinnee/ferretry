@@ -36,6 +36,7 @@ const open = async (script: readonly (Lacking | Error)[]): Promise<string[]> => 
   const client = {
     request: async (path: string, schema: { parse: (value: unknown) => unknown }, options?: { method?: string }) => {
       if (options?.method === 'POST') posts.push(path);
+      if (options?.method === 'DELETE') posts.push(`DELETE ${path.split('?')[0]}`);
       if (!path.startsWith('/v1/voice/engine')) throw new Error(`no ${path}`);
       const next = script[Math.min(at, script.length - 1)];
       at += 1;
@@ -119,4 +120,35 @@ describe('the stop words’ model on Settings › Voice', () => {
     await wait(1200);
     expect(note()).toBeNull();
   }, 10_000);
+});
+
+describe('Remove, under that line', () => {
+  const find = (mark: string): HTMLButtonElement | null => mounted?.container.querySelector(`[${mark}]`) ?? null;
+
+  it('says that it takes the speech, not the one model, and the first press only asks', async () => {
+    const sent = await open(['failed']);
+    expect(find('data-voice-remove')?.textContent).toContain('Remove speech from Studio Mac');
+    await interact(() => find('data-voice-remove')?.click());
+    expect(sent).toEqual([]);
+    expect(find('data-voice-remove-ask')?.textContent).toContain('until you install it again (100 MB)');
+    expect(document.activeElement).toBe(find('data-voice-remove-no'));
+  });
+
+  it('Keep it sends nothing and gives the button back', async () => {
+    const sent = await open([undefined]);
+    await interact(() => find('data-voice-remove')?.click());
+    await interact(() => find('data-voice-remove-no')?.click());
+    expect(sent).toEqual([]);
+    expect(find('data-voice-remove-ask')).toBeNull();
+    expect(document.activeElement).toBe(find('data-voice-remove'));
+  });
+
+  it('Remove speech removes it once', async () => {
+    const sent = await open([undefined]);
+    await interact(() => find('data-voice-remove')?.click());
+    await interact(() => find('data-voice-remove-yes')?.click());
+    await wait(30);
+    expect(sent).toEqual(['DELETE /v1/voice/engine']);
+    expect(find('data-voice-remove-ask')).toBeNull();
+  });
 });

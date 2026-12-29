@@ -8,13 +8,14 @@
  * It names what leaves the browser (nothing now: Install only asks the machine to download public files) and what it
  * costs the machine (disk while installed, memory only while in use), because the person decides that.
  */
-import { AlertTriangle, Check, Download, Trash2, X, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Download, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
+import { RemoveSpeech } from './remove-speech.tsx';
 import { ReplySpeedRow } from './reply-speed-row.tsx';
 import { ShortWordsRow } from './short-words-row.tsx';
 import { StopWordsNote } from './stop-words-note.tsx';
@@ -244,9 +245,7 @@ function VoiceModePanel({
               </button>
             )}
             {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (
-              <button type="button" className="kt-btn" disabled={busy} onClick={onRemove}>
-                <Trash2 size={14} aria-hidden="true" /> Remove from {view.machine}
-              </button>
+              <RemoveSpeech machine={view.machine} size={megabytes(view.sizeBytes)} busy={busy} onRemove={onRemove} />
             )}
           </div>
           {error !== null && (
