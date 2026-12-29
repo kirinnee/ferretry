@@ -379,6 +379,20 @@ describe('no answers in the chat', () => {
       question(1, { type: 'agenda' }),
       roundOf({ page: { type: 'choice', need: 'Shall I delete the old branch?' } }),
     ],
+    [
+      'a round whose card Risk says so, and nothing else does',
+      question(1, { type: 'agenda' }),
+      roundOf({
+        page: {
+          type: 'choice',
+          need: 'Pick one.',
+          overview: [
+            { label: 'Context', text: 'A gate.' },
+            { label: 'Risk', text: 'The old branch is deleted for good.' },
+          ],
+        },
+      }),
+    ],
     ['a form round', question(1, { type: 'agenda' }), roundOf({ action: { type: 'form', fields: [] } })],
     [
       'a round with four choices',

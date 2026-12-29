@@ -7,7 +7,7 @@
 **Built (voice mode units 3 to 7):** the machine can install, load and run the speech models voice mode needs, a
 device can stream its microphone to them (below), a chat has **Voice mode** controls in its composer ([below](voice-mode.md#voice-works-inline-the-talk-controls-there-is-no-overlay)) that
 speaks replies in the machine's reply voice and can be talked over ([Barge-in](voice-mode.md#barge-in-talking-over-a-reply)), and Settings ›
-Voice › **Voice mode** installs, shows the state, removes, and offers **Talk to test**.
+Voice › **Voice mode** installs, shows the state, removes (it asks first, as the reply voice does), and offers **Talk to test**.
 
 - **What runs where.** Owner decision O2: the sherpa-onnx **WebAssembly** runtime first (the same `@sherpaw/asr` the
   app ships), on a worker thread **of the voice host** (`daemon/worker/speech.worker.ts`), never in the daemon. Parakeet TDT 0.6B v3 (int8, multilingual) decodes. **Silero VAD v5** finds the voice, run by
@@ -58,8 +58,8 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   **TitaNet-small** (192 numbers, L2-normalised, so the cosine of two is their dot product) on the native sherpa-onnx library the speech engine
   installed, so a machine with no native build has no speaker recognition (`available()` says so in one sentence, and voice mode runs without the lock).
   It is a thread of its own beside the speech worker, so a voiceprint is made WHILE Parakeet decodes; one thread of CPU is enough (measured
-  on the dev box, sherpa-onnx 2.0.3: 15 ms per second of audio on 1 thread, about 10 ms on 2). It loads at the first use, ends after the speech
-  engine's ten idle minutes, and lets go of its native handles first (`collectNative`). The daemon's end is `daemon/lib/speaker/embedder.ts`
+  on the dev box, sherpa-onnx 2.0.3: 15 ms per second of audio on 1 thread, about 10 ms on 2). It loads at the first use, ends when the
+  speech engine does, and lets go of its native handles first (`collectNative`). The daemon's end is `daemon/lib/speaker/embedder.ts`
   (`SpeakerEmbedder` of `contract/speaker.ts`); nothing in voice mode reads it until PR B. An embedding is never written anywhere and an
   error carries no audio. **The model file** (`nemo_en_titanet_small.onnx`, 40,257,283 bytes, SHA-256 `ad4a1802…789e`, a commit-pinned Hugging Face address
   byte-identical to the sherpa-onnx release asset) lives in `state/voice/models/speaker-titanet-small/`, apart from the speech files: the speech engine's own
@@ -78,10 +78,10 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   and the stream's is `daemon/lib/stream/keyword-spotter.ts`. It needs the native sherpa-onnx library (the same addon the speaker program uses), so a
   machine on the WebAssembly engine has no spotter. **The model** (the k2-fsa `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`: int8 encoder and joiner,
   fp32 decoder, vocabulary and its sample keyword file, 6,038,918 bytes in all, each pinned by size and SHA-256 in `KWS_FILES`) lives in
-  `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from ModelScope (by commit) in the background right
+  `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from ModelScope (by commit; it sends the larger files on to `cdn-lfs-cn-1.modelscope.cn`, the one other host allowed, over https only) in the background right
   after a speech Install, or at the first use on a machine that has the native library and not the files, and is re-proved against its pins at every
   load. **The hit rule**: every hit needs the uplink LOUD (RMS ≥ 0.05, read from the keyword's own units and no later audio) where the keyword began (the reply's own echo, after the page's canceller, is far quieter than a voice), and is dropped when the reply's own audio said the word within the echo window (3454's rule, on the daemon as well as on the page, which still decides every cut). A hit that passes lies inside an open or finishing turn that began over the reply (the keyword inside that turn's own audio): it is that turn's interim words at once, and its final words ONLY when the recogniser wrote no message (nothing, punctuation, a backchannel or a fragment) — a person's words are NEVER replaced. With no turn open it is a bare-stop turn of its own. **Never worse than today**: `voice.yaml` › `keywordSpotter` (default `true`) turns it off, and with it
-  off, the model missing, the library absent or the thread failing to load, no port is opened and the stream is byte-for-byte today's.
+  off, the model missing, the library absent or the thread failing to load, no port is opened and the stream is byte-for-byte today's. **A model that is missing is said**: Settings › Voice names it beside the speech engine (not here yet, downloading, or why its download did not end: no answer, no room on the disk, or a source that has moved, which only an update cures) with Download or Try again where a press can help (`POST /v1/voice/engine/stop-words`), and the log says once at each start how it stands (`voice.keywords.status`).
   **Licence and credit** (the notice is `KWS_NOTICE` in `lib/engine/catalog.ts`): the weights are Apache-2.0 (the model’s page, https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01;
   source https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), which an AGPL-3.0-only product may redistribute with attribution. They were
   trained on GigaSpeech XL, whose AUDIO is gated to "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech);
@@ -139,7 +139,7 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   1 GB are free; a write that fails leaves no temporary file behind. Grants (owner decision O3): the routes belong to
   their own `voice` capability — a read is `voice.use`, install and remove are a person's `voice.configure` — so
   narrowing `fleet` does not govern them.
-- **Memory.** The models load on the first call and the engine's worker ends **10 idle minutes** after the last one, which
+- **Memory.** The models load on the first call and the engine's worker ends **one minute after a voice call and ten after anything else** (a dictation, a test in Settings), which
   returns its memory. **After a call it is one minute** (`daemon/lib/engine/stay.ts`, one rule for hearing, the reply voice, the speaker lock and the stop words, which hold 1.5 to 2 GB
   together): it begins when the LAST call on any device ends, a call opened inside it keeps all of them, a dictation keeps hearing, and what a call was still loading when
   it ended leaves too. A call opened later loads again while it opens (about 1.3 s). **Before a load the daemon asks for room** (`daemon/lib/room/room-keeper.ts`, the rule is

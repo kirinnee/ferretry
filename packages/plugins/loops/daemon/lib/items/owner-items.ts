@@ -66,6 +66,8 @@ export interface WatchFacts {
   readonly alone: boolean;
   readonly generation: number;
   readonly command: string;
+  /** The check reads a pull request on GitHub through Ferretry's account, not a command on this machine. */
+  readonly github: boolean;
   readonly everySec: number;
   readonly until: string | undefined;
 }
@@ -247,7 +249,7 @@ export class OwnerItems {
               {
                 kind: 'reply',
                 title: watchItemTitle(task?.title),
-                why: watchItemWhy(),
+                why: watchItemWhy(watch.github),
                 context: watchItemContext({ taskTitle: task?.title, purpose: task?.purpose }),
                 urgency: 2,
                 about: { kind: 'task', ref: watch.task },
@@ -344,7 +346,7 @@ export class OwnerItems {
             kind: 'notice',
             title: aloneItemTitle(task?.title),
             why: aloneItemWhy(),
-            context: aloneItemContext({ everySec: watch.everySec, until: watch.until }),
+            context: aloneItemContext({ everySec: watch.everySec, until: watch.until, github: watch.github }),
             urgency: 0,
             about: { kind: 'task', ref: watch.task },
             raisedBy: 'daemon',

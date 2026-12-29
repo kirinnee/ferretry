@@ -1,17 +1,26 @@
 /**
- * THE WORDS OF AN ITEM AS EVERY READER GETS THEM (the page, `fy agenda show`, the MCP server): the short lines over its tabs, and "Now", its first
- * tab, whose last paragraph says what is needed. A ferret writes exactly these two (`overview`, `now`). An item stored before has its words in more parts
- * (what the owner wanted, where it stood, the context, what it rested on, the need); {@link itemWords} puts them into the same two, in one order, and loses none.
+ * THE WORDS OF AN ITEM AS EVERY READER GETS THEM (the page, `fy agenda show`, the MCP server): the boxes over its tabs, three at most, and "Now", its first
+ * tab, whose last paragraph says what is needed. A ferret writes exactly these two (`overview`, `now`) and may leave the boxes out. An item stored before has
+ * its words in more parts (what the owner wanted, where it stood, the context, what it rested on, the need); {@link itemWords} puts them into the same two and
+ * loses none. A box is never cut: a part too long for one stands whole in "Now".
  */
 
-/** One line over the tabs: a short label and what it says. */
+/** One box over the tabs: its name, what it says, and (under "More") a person's own words. */
 export interface OverviewLine {
   readonly label: string;
   readonly text: string;
+  readonly more?: string | undefined;
 }
 export const MAX_OVERVIEW_LINES = 3;
-export const MAX_OVERVIEW_LABEL = 16;
-export const MAX_OVERVIEW_TEXT = 90;
+export const MAX_OVERVIEW_LABEL = 24;
+export const MAX_OVERVIEW_TEXT = 240;
+export const MAX_OVERVIEW_MORE = 1_000;
+/** The one sentence for a box that is too long, whichever of its two limits it met. */
+export const OVERVIEW_TOO_LONG = `a box of overview is short: its label up to ${MAX_OVERVIEW_LABEL} characters, its text up to ${MAX_OVERVIEW_TEXT}`;
+/** The names of the boxes an item gets when its ferret picks none (the app's `item-cards.ts` draws them). */
+export const CONTEXT_CARD = 'Context';
+export const WHERE_CARD = 'Where we are';
+export const NEED_CARD = 'What I need from you';
 
 export interface ItemWords {
   readonly overview: readonly OverviewLine[];
@@ -69,19 +78,26 @@ export const needOf = (now: string): string | undefined => {
   return last === undefined || NO_SENTENCE.test(last) ? undefined : last;
 };
 
-const WANTED = 'You wanted';
 const IDEA = 'My idea';
 
-/** The line for a text of any length: its first line, cut at a word. */
-const lineOf = (text: string): string => {
-  const line = (text.trim().split(/\r?\n/u)[0] ?? '').replace(/^(?:>|#{1,6}|[-*+])\s+/u, '').trim();
-  if (line.length <= MAX_OVERVIEW_TEXT) return line;
-  const cut = line.slice(0, MAX_OVERVIEW_TEXT - 1);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 40)).trimEnd()}…`;
+/** Whether a text stands whole on a box: one short paragraph of plain words. */
+const fitsCard = (text: string): boolean =>
+  text !== '' && text.length <= MAX_OVERVIEW_TEXT && !/[\r\n]/u.test(text) && !NO_SENTENCE.test(text);
+
+/** A text without the lines a person wrote ("> ..."), and those lines by themselves. */
+const withoutQuote = (text: string): { readonly said: string; readonly quoted: string } => {
+  const lines = text.trim().split(/\r?\n/u);
+  const said = lines.filter(line => !/^\s*>/u.test(line));
+  const quoted = lines.flatMap(line => (/^\s*>/u.test(line) ? [line.replace(/^\s*>\s?/u, '')] : []));
+  return { said: said.join('\n').trim(), quoted: quoted.join('\n').trim() };
 };
 
-/** The line for an item that has none of its own: its title. */
-export const aboutLine = (title: string): OverviewLine => ({ label: 'About', text: lineOf(title) });
+/** The box for a part, or nothing when it is too long for one: it then stands whole in "Now". A person's words stand under its "More". */
+export const cardOf = (label: string, part: string): OverviewLine | undefined => {
+  const { said, quoted } = withoutQuote(part);
+  if (!fitsCard(said) || quoted.length > MAX_OVERVIEW_MORE) return undefined;
+  return { label, text: said, ...(quoted === '' ? {} : { more: quoted }) };
+};
 
 /** `need` is given, never guessed: an item of before that left its need out has none, whatever its last paragraph says. */
 const withNeed = (overview: readonly OverviewLine[], now: string, need: string | undefined): ItemWords => {
@@ -95,27 +111,29 @@ export function itemWords(stored: StoredWords): ItemWords {
   if (page?.overview !== undefined) return withNeed(page.overview, whereWeAre, needOf(whereWeAre));
   const leftOut = new Set(page?.leftOut);
   const about = leftOut.has('about') ? '' : premise.trim();
-  const line = lineOf(about);
-  // What the line cannot hold whole stands whole in "Now": no word of an item is lost.
-  const whole = line === about ? undefined : about;
-  const said =
-    page === undefined
-      ? [whole, whereWeAre, stored.context]
-      : [
-          page.around,
-          whole,
-          leftOut.has('where') ? undefined : whereWeAre,
-          page.basis === undefined ? undefined : `Based on: ${page.basis}`,
-          leftOut.has('need') ? undefined : page.need,
-        ];
+  const where = leftOut.has('where') ? '' : whereWeAre.trim();
+  const context = cardOf(page?.idea === true ? IDEA : CONTEXT_CARD, about);
+  // Of a longer "where" its first paragraph is the box and the rest stands in "Now".
+  const [first = '', ...rest] = paragraphs(where);
+  const stands = first === about ? undefined : cardOf(WHERE_CARD, first);
+  const need = leftOut.has('need') ? undefined : page?.need;
+  // What a box does not hold stands whole in "Now": no word of an item is lost.
+  const said = [
+    page?.around,
+    context === undefined ? about : undefined,
+    stands === undefined ? where : rest.join('\n\n'),
+    page === undefined ? stored.context : undefined,
+    page?.basis === undefined ? undefined : `Based on: ${page.basis}`,
+    need,
+  ];
   const parts: string[] = [];
   for (const part of said) {
     const text = part?.trim() ?? '';
     if (text !== '' && !parts.includes(text)) parts.push(text);
   }
   return withNeed(
-    line === '' ? [] : [{ label: page === undefined ? 'About' : page.idea === true ? IDEA : WANTED, text: line }],
+    [context, stands].filter(box => box !== undefined),
     parts.join('\n\n'),
-    page === undefined ? undefined : leftOut.has('need') ? undefined : page.need,
+    need,
   );
 }

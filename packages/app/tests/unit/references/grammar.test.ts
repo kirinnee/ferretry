@@ -725,6 +725,12 @@ describe('surface references', () => {
       });
     });
 
+    test('should parse a phone token, and find it in a sentence', () => {
+      // Assert
+      should(parseReferenceToken('%phone:pixel-8')).deepEqual({ kind: 'surface', surface: 'phone', key: 'pixel-8' });
+      should(findReferences('try it on %phone:pixel-8.').map(match => match.raw)).deepEqual(['%phone:pixel-8']);
+    });
+
     test('should case-fold the surface kind but never the owner-issued key', () => {
       // Assert
       should(parseReferenceToken('%TERMINAL:AB12')).deepEqual({
@@ -1032,9 +1038,9 @@ describe('the composer-facing half of the grammar', () => {
   });
 
   describe('acceptsDirectReferenceQuery', () => {
-    test('should name exactly the five sigils that open a family of their own', () => {
+    test('should name exactly the seven sigils that open a family of their own', () => {
       // Assert — `@`, `%` and `/` are composer triggers, not token prefixes.
-      should([...DIRECT_REFERENCE_SIGILS]).deepEqual([':', '&', '^', '$', '+']);
+      should([...DIRECT_REFERENCE_SIGILS]).deepEqual([':', '&', '^', '$', '+', '#', '~']);
     });
 
     test('should accept every prefix of a complete token, and the bare sigil', () => {
@@ -1046,6 +1052,8 @@ describe('the composer-facing half of the grammar', () => {
         ['^', 'A31'],
         ['$', 'summary'],
         ['+', 'my-project'],
+        ['#', 'T12'],
+        ['~', 'L4'],
       ];
 
       for (const [sigil, body] of complete)

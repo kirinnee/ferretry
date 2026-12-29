@@ -313,6 +313,17 @@ describe('the owner approves', () => {
     expect(world.closed).toEqual([{ version: 1, reason: 'approved' }]);
     expect(world.told).toMatchObject([{ verb: 'approve', version: 1 }]);
   });
+  test('what they wrote with the yes stands on the task once, and its ferret hears it with the yes', async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD);
+    const said = { version: 1, note: 'Make sure it is embedded.' };
+    await world.service.approve(F1, said, OWNER, 'a1');
+    await world.service.approve(F1, said, OWNER, 'a1');
+    expect(world.task(F1).clarifications).toMatchObject([
+      { text: 'Make sure it is embedded.', source: 'written with the yes to design version 1', by: { kind: 'owner' } },
+    ]);
+    expect(world.told[0]).toMatchObject({ verb: 'approve', note: 'Make sure it is embedded.' });
+  });
   test('only the owner, whoever leads the task', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
@@ -541,6 +552,36 @@ describe('"Not now"', () => {
     expect(world.task(F1).work.stage).toBe('parked');
     expect((await world.view(F1, OWNER)).state).toBe('waits');
     expect(world.closed).toEqual([{ version: 1, reason: 'not-now' }]);
+  });
+});
+
+describe('a task that was dropped', () => {
+  const dropped = async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD);
+    await world.board.act(F1, { action: 'drop', reason: 'no garden' }, OWNER);
+    return world;
+  };
+  test('no answer to its design brings it back, not even "Not now"', async () => {
+    const world = await dropped();
+    expect(await world.service.waitingFor(F1, 1)).toBe(false);
+    expect((await refusal(world.service.park(F1, 1, OWNER, 'a1'))).code).toBe('version-conflict');
+    expect((await refusal(world.service.approve(F1, { version: 1 }, OWNER))).message).toContain('was dropped');
+    expect(world.task(F1).work.stage).toBe('dropped');
+    expect(await world.service.waitingFor('F9' as TaskId, 1)).toBe(false);
+  });
+  test('back: a version that still waits is asked about, one that was decided is not', async () => {
+    const world = await dropped();
+    world.items.length = 0;
+    expect(await world.service.back(F1, OWNER)).toBeUndefined();
+    expect(world.items.map(each => each.version)).toEqual([1]);
+
+    const decided = designWorld([inDiscovery()]);
+    await decided.hand(F1, PAGES, LEAD);
+    await decided.service.approve(F1, { version: 1 }, OWNER);
+    decided.items.length = 0;
+    expect(await decided.service.back(F1, OWNER)).toBeUndefined();
+    expect(decided.items).toEqual([]);
   });
 });
 

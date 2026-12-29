@@ -469,6 +469,15 @@ describe('several kinds of request cards', () => {
     expect(view.total()).toBe('2|reading|');
   });
 
+  it('says that some cannot be shown where their part of the app is closed, and offers no try that cannot help', async () => {
+    const closed: RequestKind = { closed: true, list: async () => [] };
+    const view = await draw([listing([]), closed]);
+    expect(view.titles()).toEqual(['Some requests cannot be shown']);
+    // Never the all-clear: something may wait there.
+    expect(view.total()).toBe('1|reading|');
+    expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).not.toContain('Try again');
+  });
+
   it('reads the failed kind again when the person asks, and the line goes when it answers', async () => {
     let answer: 'fail' | 'ok' = 'fail';
     const flaky: RequestKind = {
@@ -588,7 +597,7 @@ describe('what is not final is not an all-clear (round 4)', () => {
     expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Try again']);
   });
 
-  it('says nothing about requests this device may never see; one it must unlock for, or nobody can say, stays "could not check"', async () => {
+  it('says nothing about requests this device may never see; one that nobody can say stays "could not check"', async () => {
     const refusing = (code: string): RequestKind => ({
       list: () => Promise.reject(Object.assign(new Error('refused'), { status: 403, code })),
     });
@@ -596,7 +605,7 @@ describe('what is not final is not an all-clear (round 4)', () => {
     const limited = await draw([refusing('grant_device_not_granted'), refusing('grant_not_granted')]);
     expect(limited.titles()).toEqual([]);
     expect(limited.total()).toBe('0|read|');
-    for (const code of ['grant_step_up_required', 'grant_undetermined', 'forbidden']) {
+    for (const code of ['grant_undetermined', 'forbidden']) {
       await mounted?.unmount();
       const locked = await draw([refusing('grant_device_not_granted'), refusing(code)]);
       expect(locked.titles(), code).toEqual(['Could not check your requests']);

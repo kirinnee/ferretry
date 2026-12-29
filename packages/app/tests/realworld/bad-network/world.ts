@@ -114,7 +114,9 @@ interface RaiseAsInput {
   readonly kind: 'permission' | 'task' | 'choice';
   readonly title: string;
   readonly why: string;
-  readonly options?: readonly { readonly label: string }[];
+  readonly tabs?: readonly { readonly name: string; readonly body: string }[];
+  readonly options?: readonly { readonly label: string; readonly description?: string }[];
+  readonly howToResolve?: string;
   /** Left out: this machine. */
   readonly about?: { readonly kind: 'ferret'; readonly ref: string };
 }

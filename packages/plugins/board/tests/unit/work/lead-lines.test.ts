@@ -236,6 +236,41 @@ describe('a line for a stopped ferret', () => {
     }
   });
 
+  test('a terminal the owner closed before that yes is started by it, one closed after it is asked about', async () => {
+    const approved = { via: 'owner', by: 'owner', at: '2026-10-30T10:00:00.000Z' };
+    for (const [endedAt, told, asked] of [
+      ['2026-10-30T09:59:00.000Z', ['lead-1 spec-answer-a1: go on with it.'], []],
+      ['2026-10-30T10:02:00.000Z', [], ['closed']],
+    ] as const) {
+      const p = played();
+      p.set.task = at(1, { spec: { version: 1, bytes: 1, approved } });
+      p.set.lead = { ended: 'closed', causes: { kind: 'absent' }, endedAt };
+      p.set.waits = true;
+      await p.say({ onceFree: 'go on with it.' });
+      p.set.waits = false;
+      for (let look = 0; look < 3; look += 1) await p.lines.look();
+      expect(p.seen.told).toEqual([...told]);
+      expect(p.seen.asked).toEqual([...asked]);
+    }
+  });
+
+  test('a stop in the second between the answer and its line starts nobody: the words wait, and there is one question', async () => {
+    for (const verb of ['approve', 'change'] as const) {
+      const p = played();
+      p.set.lead = BY_OWNER;
+      const late = { verb, answeredAt: '2026-10-30T10:00:59.000Z' };
+      expect(await p.say(late)).toBeUndefined();
+      for (let look = 0; look < 3; look += 1) await p.lines.look();
+      expect([p.seen.told, p.seen.asked]).toEqual([[], ['your-stop']]);
+      p.set.lead = 'running';
+      await p.lines.look();
+      expect(p.seen.told).toEqual(['lead-1 spec-answer-a1: go on with it.']);
+      const before = played();
+      before.set.lead = BY_OWNER;
+      expect(await before.say({ verb, answeredAt: '2026-10-30T10:01:01.000Z' })).toBe('lead-1');
+    }
+  });
+
   test('one that runs is told at once that the task still waits', async () => {
     const p = played();
     p.set.lead = 'running';

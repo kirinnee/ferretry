@@ -49,6 +49,14 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   caption shown, the word marked, the cut). **A stop needs no answer from the machine:** the page silences its player in that call, a
   connection that is silent just then included, and never plays what still arrives. **When the stream drops,** what lay ready and was not heard is asked for again from
   the word after the last one heard: nothing twice, nothing left out. A line that failed never overtakes the sound before it.
+- **One line of counts at the end of a call** (`voice.stream.counts` in the daemon's log): how many holes inside a line and pauses between
+  lines, the longest hole, the first sound, the engine, seconds of work for a second of speech, the fastest pace asked (1 is normal), the way the call arrived (direct,
+  WebRTC, tunnel, relay) and the processors. Numbers and fixed words only: no word of the talk, no name, no id of a person or a chat (a row speaks a known sentence and
+  looks for any of it in the line). **A hole is what the person HEARS, so the page counts it** (`play-counts.ts`), by the time of playing on its own audio clock, as it
+  schedules each piece: the machine sends sound up to two seconds ahead and so cannot see a hole. The page sends its totals in a fixed-size `played` text frame (numbers
+  only, `contract/stream-lines.ts`) when a reply is cut, when the stream is closed on purpose and when it is switched to another link; a later frame replaces an earlier one.
+  **What it cannot see it says: `not known`, never 0.** That is a call the page never reported on (an older page, a phone that slept or lost the link before it could say, a
+  page closed in the call, a connection that broke for good) and a call in which the page's output was not running when some sound was scheduled (a sleeping phone). Sound that goes down after the last report makes the holes not known again until a later report fills them, so an old report never passes as the end. A pause between two lines begins at the later of the last sound's end and the moment the page sent the next line, so the person's own talk and the wait for text not yet written are no pause (and a line heard only after the voice's own making time IS a pause: it is a wait the person hears, also counted in the first sound). Never tried with a real phone and a real relay.
 - **How a line is made.** `splitForSpeech` cuts it into sentences, and a sentence of more than 12 words into clauses at its
   commas. **The first piece of a line is cut short** (2026-12-25, owner: "the voice is VERY laggy"): a first piece of more than
   7 words ends at a comma, or just before a conjunction or a phrase ("in", "with", "and", "because"…), between 4 and 7 words and

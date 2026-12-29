@@ -25,6 +25,8 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   sub-ferret of its own. A ferret at the deepest level is never told about a door it cannot open. A
   learning miner or a warden is never told; an adopted conversation (`fy new --continue`, Import) is a
   top-level ferret and is.
+- `GET /v1/ferrets/:ferretId/pack/switch` (`operator`) says how one ferret's own switch stands: `{enabled}`, on where nobody
+  switched it.
 - `PATCH /v1/ferrets/:ferretId/pack {enabled}` (`operator`) switches one ferret. Like Hypermedia, a running
   ferret is not re-instructed — the change is in its system prompt from its next launch, and the answer's
   `note` says so — but switching it **off** makes `fy new` refuse it `pack_off` at once.

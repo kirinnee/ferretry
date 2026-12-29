@@ -166,19 +166,38 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     expect(pageSays('refused')).toEqual(['A ferret’s Agenda mode was not switched: operator access is closed']);
   });
 
-  it('leaves the switch off and unread when the ferret’s mode cannot be read', async () => {
+  it('leaves the switch off and says so when the ferret’s mode cannot be read, and looks again when asked', async () => {
     const calls: string[] = [];
+    let down = true;
+    let held: Promise<void> | undefined;
     const client = callFromFetch(async (input, init) => {
       calls.push(`${init.method ?? 'GET'} ${new URL(input).pathname}`);
-      return Response.json({ error: 'down' }, { status: 503 });
+      await held;
+      return down
+        ? Response.json({ error: 'down' }, { status: 503 })
+        : Response.json({ enabled: true, restartRequired: false, note: 'Agenda mode is on.' });
     });
     mounted = await mount(<Page client={client} canControl />);
     const root = mounted.container;
-    await waitFor(() => calls.length === 1, 'the read');
-    await new Promise(resolve => setTimeout(resolve, 0));
+    const again = () => root.querySelector<HTMLButtonElement>('button');
+    await waitFor(() => again() !== null, 'the way to look again');
+    expect(calls).toHaveLength(1);
     expect(toggleOf(root).hasAttribute('disabled')).toBe(true);
+    expect(textOf(root)).toContain('Could not read it');
     expect(textOf(root)).not.toContain('On');
     expect(pageSays()).toEqual([]);
+    // While it reads the button stays and says that it works; a look that fails again frees it.
+    const late = Promise.withResolvers<void>();
+    held = late.promise;
+    await click(must(again(), 'Try again'));
+    expect(again()?.getAttribute('aria-busy')).toBe('true');
+    late.resolve();
+    await waitFor(() => again()?.getAttribute('aria-busy') !== 'true', 'the button to be free again');
+    expect([calls.length, toggleOf(root).hasAttribute('disabled')]).toEqual([2, true]);
+    down = false;
+    await click(must(again(), 'Try again'));
+    await waitFor(() => toggleOf(root).getAttribute('aria-checked') === 'true', 'the switch to read on');
+    expect(again()).toBeNull();
   });
 
   it('says HTTP when a refusal carries no words', async () => {

@@ -2,9 +2,10 @@ import { provideToShell, type ShellProvides } from '@ferretry/app';
 import type { AppComponent, PanelProps, RendererProps, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { FERRETS_FILE_OPEN_HOOK, FERRETS_FILE_READER_HOOK } from '../contract/app-hooks.ts';
+import { FERRETS_FILE_OPEN_HOOK, FERRETS_FILE_READER_HOOK, FERRETS_TEXT_READER_HOOK } from '../contract/app-hooks.ts';
 import { createFileOpen } from './features/files/file-open-hook.ts';
 import { createFileReader } from './features/files/project-file-reader.tsx';
+import { createTextReader } from './features/references/text-reader.tsx';
 import { ferretsCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
 import { askOwnersList } from './lib/ask-owners.ts';
@@ -109,7 +110,9 @@ export default provideToShell(
       // Conversation's and Agenda's `@file` links ask Files to show a path (a request only; Files reads through the daemon).
       [FERRETS_FILE_OPEN_HOOK]: ({ client }) => createFileOpen(client),
       // Projects draws one file of a project's folder with Ferrets' own viewer (read only; Projects owns the route).
-      [FERRETS_FILE_READER_HOOK]: ({ client }) => createFileReader(client),
+      [FERRETS_FILE_READER_HOOK]: ({ client, daemon }) => createFileReader(client, createTextReader(client, daemon)),
+      // Pages with no readers of their own (a loop's runs, Warden's report, a project's file) borrow the ones every sign is proved with.
+      [FERRETS_TEXT_READER_HOOK]: ({ client, daemon }) => createTextReader(client, daemon),
     },
     deviceSettings: { 'needs-you': deviceSetting('needs-you') },
     // The words typed on New ferret for a machine this browser is no longer paired with go with it.

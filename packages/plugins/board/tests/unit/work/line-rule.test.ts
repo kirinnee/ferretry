@@ -60,17 +60,25 @@ describe('may the board tell a ferret what the owner decided', () => {
     expect(lineRule(facts({ waits: true, nothingToDo: true }))).toEqual({ do: 'note' });
   });
 
-  test('a stop that came after a yes that had to wait is the newer word; one before it is taken back', () => {
+  test('a stop that came after the answer is the newer word, also a terminal closed by hand; one before it is taken back', () => {
     const BEFORE = '2026-12-20T09:00:00.000Z';
     const AFTER = '2026-12-20T11:00:00.000Z';
-    expect(lineRule(facts({ lead: OWN, yesAt: AFTER }))).toEqual({ do: 'tell' });
-    expect(lineRule(facts({ lead: OWN, yesAt: BEFORE }))).toMatchObject({
+    const SHUT = { ...CLOSED, endedAt: AT };
+    for (const verb of ['approve', 'change'] as const)
+      for (const [lead, code] of [
+        [OWN, 'your-stop'],
+        [SHUT, 'closed'],
+      ] as const) {
+        for (const answeredAt of [AFTER, AT])
+          expect(lineRule(facts({ verb, lead, answeredAt }))).toEqual({ do: 'tell' });
+        expect(lineRule(facts({ verb, lead, answeredAt: BEFORE }))).toMatchObject({ do: 'hold', stop: { code } });
+      }
+    // A closed terminal without a time cannot be compared, and one that ended by itself was stopped by nobody.
+    expect(lineRule(facts({ lead: CLOSED, answeredAt: AFTER }))).toMatchObject({
       do: 'hold',
-      stop: { code: 'your-stop', at: AT },
+      stop: { code: 'closed' },
     });
-    // When a terminal was closed is not known, and one that ended by itself was stopped by nobody.
-    expect(lineRule(facts({ lead: CLOSED, yesAt: AFTER }))).toMatchObject({ do: 'hold', stop: { code: 'closed' } });
-    expect(lineRule(facts({ yesAt: BEFORE }))).toEqual({ do: 'tell' });
+    expect(lineRule(facts({ answeredAt: BEFORE }))).toEqual({ do: 'tell' });
   });
 
   test('an answer that is no more the newest word starts none that the owner stopped, only one that ended by itself', () => {

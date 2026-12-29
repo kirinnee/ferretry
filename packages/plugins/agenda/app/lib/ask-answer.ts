@@ -18,7 +18,7 @@
  */
 
 import { formWords } from '@ferretry/core-asks/contract';
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
+import { ferretsOfAsk, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import type { AskFull, AskRow } from '../../contract/index.ts';
 import type { FormField, FormReply } from './form-values.ts';
 
@@ -72,14 +72,16 @@ export const isMachineAsk = (source: Pick<AskRow, 'from' | 'about'>): boolean =>
   source.from === undefined && source.about.kind === 'machine';
 
 /**
- * WHICH FERRET an ask is from: the one it names in `from`, else the one it is ABOUT; `undefined` for the machine's own. A part of the daemon
- * that raises an ask for a ferret (Vault, for every password and secret) often says only whom it is about.
+ * WHICH FERRET an ask is from: the one it names in `from`, else the one it is ABOUT, else the one in whose chat it stands (what a watch or a loop asks about
+ * a task); `undefined` for the machine's own. A part of the daemon that raises an ask for a ferret (Vault, for every password and secret) often says only
+ * whom it is about.
  */
-export const ferretOf = (source: Pick<AskRow, 'from' | 'about'>): string | undefined =>
-  source.from ?? (source.about.kind === 'ferret' ? source.about.ref : undefined);
+export const ferretOf = (source: Pick<AskRow, 'from' | 'about' | 'chat'>): string | undefined =>
+  ferretsOfAsk(source)[0];
 
 /** The board an ask's answer is sent to: its ferret's ({@link ferretOf}), or the machine's own reserved id. */
-export const boardOf = (source: Pick<AskRow, 'from' | 'about'>): string => ferretOf(source) ?? MACHINE_AGENDA_ID;
+export const boardOf = (source: Pick<AskRow, 'from' | 'about' | 'chat'>): string =>
+  ferretOf(source) ?? MACHINE_AGENDA_ID;
 
 const resolveWith =
   (source: AnswerSource, response: AnswerResponse | undefined) =>

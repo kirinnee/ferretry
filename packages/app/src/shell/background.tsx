@@ -2,6 +2,7 @@ import { Suspense, useMemo } from 'react';
 import type { RegisteredBackgroundView } from '../connect/provides.ts';
 import { DescribeHosts } from '../loading/panels.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
+import { BehindBar, ClosedRequests } from './behind-bar.tsx';
 import { CrowdedBar } from './crowded-bar.tsx';
 import { PasskeyBar } from './passkey-bar.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
@@ -52,6 +53,12 @@ export function BackgroundViews() {
       {/* A background read the machine on screen refused for a passkey nobody asked for: one press for it (A555 r7). */}
       <PasskeyBar />
       <CrowdedBar />
+      {daemons.map(paired =>
+        runtime.partsClosed(paired.daemon).length > 0 ? (
+          <ClosedRequests key={paired.daemon} daemon={paired.daemon} />
+        ) : null,
+      )}
+      <BehindBar />
     </>
   );
 }

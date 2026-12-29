@@ -168,10 +168,10 @@ const both = (): readonly [Page, Page] => {
   return [phone, desk];
 };
 
-/** Puts the window off where it stands. The page under it takes no tap for half a second then, so the next press comes as a person's does: a moment later. */
+/** Waits for the window, which comes by itself for a Request with no card in front, and puts it off as a person does. The page under it takes no tap for half a second then, so the next press comes as a person's does: a moment later. */
 const putOff = async (page: Page): Promise<void> => {
   const later = page.locator('[data-requests-later]');
-  if (!(await later.isVisible())) return;
+  await later.waitFor({ timeout: 30_000 });
   await later.click();
   await sleep(800);
 };
@@ -231,7 +231,7 @@ test('one Request: its card under the words, its own buttons at the bottom; a pr
   for (const page of [phone, desk]) {
     await page.locator(`[data-item-request="${asked}"][data-item-request-state="ended"]`).waitFor({ timeout: 60_000 });
     expect(await page.locator(`[data-item-request="${asked}"]`).innerText()).toMatch(
-      /^Allowed · you · \d+:\d\d [AP]M$/u,
+      /^Allowed · you · \d+:\d\d [AP]M \S+$/u,
     );
     expect(await page.locator('[data-dock-request] button').count()).toBe(0);
     await shot(page, '2-answered');
@@ -256,8 +256,7 @@ test('two Requests: each in its own tab, a list that ticks itself, and nothing t
     await page.goto(itemUrl(item));
     const todo = page.locator('[data-item-tab]').filter({ hasText: 'To do' });
     await todo.waitFor({ timeout: 90_000 });
-    // No card is in front of the person here, so the window may come up; it is put off as a person does it.
-    await sleep(2_500);
+    // No card is in front of the person here.
     await putOff(page);
     expect(await page.locator('[data-dock-request]').count()).toBe(0);
     await todo.click();
@@ -306,7 +305,6 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   const [phone] = both();
   await phone.goto(itemUrl(item));
   await phone.locator(`[data-item-request="${asked}"]`).waitFor({ timeout: 90_000 });
-  await sleep(2_500);
   await putOff(phone);
   const look = phone.locator('[data-dock-request] [data-request-look]');
   await look.waitFor({ timeout: 30_000 }).catch(async () => {
@@ -337,7 +335,8 @@ test('a long command under long words, on a phone: the bottom leads to the card 
     box.scrollTop = box.scrollHeight;
   });
   await yes.and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
-  await sleep(700);
+  // For five seconds a page that nobody touched may still push a text away that was read; after them it stays read, also in a lower window.
+  await sleep(5_700);
   for (const height of [660, 560])
     expect([height, await bottomAt(phone, height)]).toEqual([height, ['Allow this command: whole', 'No: whole']]);
   await phone.setViewportSize({ width: 390, height: 844 });

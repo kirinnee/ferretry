@@ -2048,7 +2048,7 @@ actions** name the route they call; the app hides an action the Gate would refus
 The app reads `GET /v1/plugins` from each daemon and shows a plugin's views only where it is on **and** its contract
 effective contract hash matches the app's (§9.6). The check is in the generated per-daemon client, so it also
 blocks calls, subscriptions and sockets, not just views; a blocked plugin and the plugins that consume it show one
-line, "Update this daemon to use <plugin>" or "Reload the app to use <plugin>", and every other plugin keeps working.
+line, "<plugin> is closed until this computer is updated" or "Reload the app to use <plugin>", and every other plugin keeps working.
 
 **Two kinds of settings, stated plainly.** Daemon settings are one tab per plugin per daemon: with two daemons you
 see a Board tab under each, and each edits that daemon's files. This-device settings (theme, layout, carrier choice)
@@ -3171,12 +3171,15 @@ the daemon plugin by plugin?). **Yes, per plugin, by one hash, and nothing finer
   boot test pins the whole answer strictly (R-0097), so a new key in it fails.
 - **Every package has an effective contract hash** (review r13 finding 1). At build, the generator hashes each
   package's **own** published surface (routes, sockets, agent tools, events, ask sources, renderer keys, with the JSON
-  schema of every body either side parses) and then folds in the effective hashes of **every contract its client
-  halves consume**, transitively: what it `needs`, `uses` and `takes`, and every dynamic contract it touches by key (an
-  Asks source payload it renders, a reference prefix it renders, an `input.targets` kind it drives). So a change to
-  Board's card payload changes Board's hash **and** the hash of every package that renders or calls it. Declarations
-  are enforced: a client half that imports a contract, calls a route or registers a renderer for a key it did not
-  declare fails `contract-consumes` (§7.9).
+  schema of every body either side parses, written out whole however deep) and then folds in the own hash of **every
+  contract it consumes**: what it `needs`, `uses` and `takes`, every contract its files import, and every dynamic
+  contract it touches by key (an Asks source payload it renders, a reference prefix it renders, an `input.targets` kind
+  it drives), and of every contract **those contract files import**, however far. So a change to Board's card payload
+  changes Board's hash **and** the hash of every package that renders or calls it, or that reads it through another
+  contract, but not of a package that uses one which only draws a card on its own page. A **core piece folds in core
+  pieces only**: a plugin it meets through a hook speaks the hook's own shape, and a core hash that moves closes the
+  whole app, so a plugin's change never does. Declarations are enforced: a client half that imports a contract, calls a
+  route or registers a renderer for a key it did not declare fails `contract-consumes` (§7.9).
 - **`GET /v1/plugins` is the Kernel's, with a Gate descriptor** (review r13 finding 3): `minimum: 'authenticated'`,
   no capability, `unlockExempt: true` (the app needs it to draw the unlock screen), audit skipped, `noStore`. It
   answers `{ protocol, plugins: [{ id, on, contract }] }`, projected by Gate per standing:

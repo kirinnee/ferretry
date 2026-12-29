@@ -168,6 +168,43 @@ describe('a Request that has just come to a chat', () => {
   });
 });
 
+describe('a chat that lies under an open item', () => {
+  it('announces nothing while the item is in front, and the request once when the item goes', async () => {
+    const client = { call: async () => ({ requests: [] }) };
+    const card = {
+      key: 'k1',
+      ask: 'A9',
+      from: 'f1',
+      anywhere: true,
+      pending: true,
+      rank: 1,
+      raisedAt: '2026-12-28T10:00:00.000Z',
+      title: 'x',
+      render: () => null,
+    } as RequestCard;
+    publishRequestFeed('m', { cards: [card], reading: 0, failed: 0, read: () => undefined });
+    function Probe({ draws }: { readonly draws: boolean }) {
+      useChatRequests(client as never, 'm', 'f1', draws);
+      return null;
+    }
+    const view = await mount(<Probe draws={false} />);
+    try {
+      await interact(async () => {
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+      expect(isRequestOnScreen('m', 'A9')).toBe(false);
+      await view.render(<Probe draws />);
+      await interact(async () => {
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+      expect(isRequestOnScreen('m', 'A9')).toBe(true);
+    } finally {
+      await view.unmount();
+      publishRequestFeed('m', undefined);
+    }
+  });
+});
+
 describe('how a Request that is over is told in a chat', () => {
   const clock = (at: string): string => `at ${at}`;
   it('names who only for an answer, as you or another ferret, never the machine’s own name; nobody for one that ended by itself', () => {

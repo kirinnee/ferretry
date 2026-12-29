@@ -138,6 +138,12 @@
 .fy-message-user > p {
   margin-top: 0;
 }
+/* A sign in the person's own words is the same link as in every other message, so it is not told by its colour alone. */
+.fy-message-user > p a[data-fy-reference] {
+  color: var(--accent-strong, var(--accent));
+  text-decoration: var(--md-link-decoration);
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
 /* A send still on its way carries its controls (`LedgerControls`) inside this same bubble. They were
    drawn for an unpadded shell and inset themselves; here the bubble's own padding is the inset. */
 .fy-message-user > .mx-panel {
@@ -1221,7 +1227,23 @@ button.fy-receipt {
   opacity: 0.45;
 }
 .fy-composer-spacer {
-  flex: 1 1 auto;
+  /* Takes only what is left (basis 0), so the words of "also typing" never ask for room: the row keeps its height and the readouts keep their width. */
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* "also typing" in the empty middle of the status row: one line, cut with dots, no room of its own. */
+.fy-composer-presence--inline {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-composer-presence--inline .fy-composer-presence__dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 /* The Vim mode indicator: the word is the state, and NORMAL also takes the accent. */
 .fy-composer-vim {
@@ -1274,9 +1296,7 @@ button.fy-receipt {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fy-ac-count,
-.fy-ac-ladder {
-  /* Four tiers no longer fit beside the title on a phone: the ladder wraps to its own line, flush right. */
+.fy-ac-count {
   margin-left: auto;
   color: var(--faint, var(--fy-muted));
   font-family: var(--font-mono, ui-monospace, monospace);
@@ -1331,9 +1351,47 @@ button.fy-receipt {
   background: var(--fy-accent);
   left: 14px;
 }
-.fy-ac-tier[data-active] {
+/* THE @ LADDER'S ROW OF ICONS, at the foot of the menu: seven buttons, each the kind's icon over the number of @ that reaches it; the present step has the soft ground. */
+.fy-ac-ladder {
+  border: 0;
+  border-top: var(--divider-width) solid var(--divider-color);
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  min-width: 0;
+  padding: 4px 6px;
+}
+.fy-ac-step {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control, 8px);
+  color: var(--faint, var(--fy-muted));
+  cursor: pointer;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  font: inherit;
+  font-size: 10px;
+  gap: 1px;
+  justify-content: center;
+  min-height: 40px;
+  min-width: 0;
+  /* Air between the marked step's ring and its icon: two pixels at the top and bottom. */
+  padding: 4px 0;
+}
+.fy-ac-step:hover,
+.fy-ac-step:focus-visible {
   color: var(--fy-fg);
-  font-weight: 700;
+}
+.fy-ac-step[data-active] {
+  background: var(--accent-soft, var(--fy-surface-2));
+  /* A ring as well as the soft ground: in a dark theme the ground alone is hardly different from the panel. */
+  box-shadow: inset 0 0 0 1px var(--accent, var(--fy-accent, currentColor));
+  color: var(--fy-fg);
+}
+.fy-ac-step-icon {
+  flex: 0 0 auto;
 }
 .fy-ac-list {
   max-height: calc(6 * 32px + 8px);
@@ -1399,18 +1457,20 @@ button.fy-receipt {
   background: var(--warn, var(--fy-accent));
 }
 .fy-ac-name {
-  flex: 0 0 auto;
+  /* The name takes the room that is free: only when the row is full does the hint behind it give way first (it shrinks 100 times as fast),
+     and then the name is cut. A fixed half of the row left a title cut with the other half empty. */
+  flex: 0 1 auto;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-weight: 600;
-  max-width: 50%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .fy-ac-detail {
   color: var(--fy-muted);
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 100 auto;
+  min-width: 6ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1457,6 +1517,11 @@ button.fy-receipt {
   }
   .fy-ac-row {
     min-height: 44px;
+  }
+  /* The ladder's icons keep the 44px touch floor: seven of them fit the card's width. */
+  .fy-ac-step {
+    min-height: 44px;
+    min-width: 44px;
   }
   .fy-ac-list {
     max-height: min(calc(6 * 44px + 8px), max(96px, calc(var(--app-h, 100dvh) * 0.3)));

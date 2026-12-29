@@ -11,14 +11,21 @@ const LONGEST_REAL_MS = 50;
  */
 export const parkWaits = (): (() => void) => {
   const real = globalThis.setTimeout;
+  const realEvery = globalThis.setInterval;
   // A parked wait is still a handle that can be cleared.
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) =>
     Number(ms) > LONGEST_REAL_MS
       ? real(() => undefined, 0)
       : real(run, ms, ...(rest as []))) as unknown as typeof setTimeout;
+  // A look that comes again and again (`shell/use-stood-still.ts`, every 100 ms) comes due in a row that a busy machine makes long.
+  globalThis.setInterval = ((run: () => void, ms?: number, ...rest: unknown[]) =>
+    Number(ms) > LONGEST_REAL_MS
+      ? real(() => undefined, 0)
+      : realEvery(run, ms, ...(rest as []))) as unknown as typeof setInterval;
   return () => {
     flushKept();
     globalThis.setTimeout = real;
+    globalThis.setInterval = realEvery;
   };
 };
 

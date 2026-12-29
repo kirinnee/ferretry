@@ -479,7 +479,12 @@ describe('the ACP route', () => {
     expect(started.run.screenReader).toBeUndefined();
     expect(started.run.execChain).toBeUndefined();
     // OpenCode reads its model, instructions and MCP servers from the opencode.json prepareHome wrote, as in the pane.
-    expect(started.run.acp).toEqual({ mcpServers: [], resume: 'session/resume', permissions: 'allow-once' });
+    expect(started.run.acp).toEqual({
+      mcpServers: [],
+      resume: 'session/resume',
+      permissions: 'allow-once',
+      runsOn: true,
+    });
     expect(started.answer.value.harnessConversation).toBe(SESSION);
     expect(f.host.rootText('agent-homes', 'f1/opencode.json')).toContain('deepseek/deepseek-flash');
     await f.host.stop();

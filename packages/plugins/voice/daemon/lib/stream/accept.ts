@@ -26,6 +26,8 @@ export interface VoiceStreamDeps {
   /** The machine's keyword spotter, per stream (`undefined`: the setting is off, or this machine has none). */
   readonly spotter?: StreamParts['spotter'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
+  /** The machine's processors, for the line of counts at the end of a call (`end-log.ts`). Absent: it says 0. */
+  readonly cpus?: () => number;
   /** Read at each stream, so Conversation loading or unloading later is seen. `undefined` = Conversation is off. */
   readonly send: () => StreamParts['send'];
   readonly log: StreamParts['log'];
@@ -108,6 +110,16 @@ export function auditActorOf(call: {
     : { kind: 'host' };
 }
 
+/** How a call reached the machine, in one fixed word: `local`, the carrier's own name (`direct`, `relay`, `tunnel`, `webrtc`), `door` or `delegated`. */
+export function wayOf(call: {
+  readonly request?: { readonly arrival?: { readonly kind: string; readonly carrier?: unknown } };
+}): string {
+  const arrival = call.request?.arrival;
+  if (arrival === undefined) return 'unknown';
+  if (arrival.kind === 'carried' && typeof arrival.carrier === 'string') return arrival.carrier;
+  return arrival.kind;
+}
+
 /**
  * The socket's accept step: everything that can be said as an HTTP status BEFORE the protocol switches (§14), so a
  * refused stream is a status and not a stream that opened and then said no.
@@ -144,6 +156,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         tail: deps.tail,
         speaker: deps.speaker,
         prints: registry.prints.forDevice(device, () => deps.clock.nowMs()),
+        where: { way: wayOf(call), cpus: deps.cpus?.() ?? 0 },
         spotter: deps.spotter,
         terms: deps.terms,
         shortWords: deps.shortWords,

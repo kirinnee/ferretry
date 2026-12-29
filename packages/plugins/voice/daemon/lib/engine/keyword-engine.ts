@@ -1,16 +1,25 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { type Duration, minutes, seconds } from '@ferretry/std';
+import { VoiceEngineError, type VoiceStopWords } from '../../../contract/index.ts';
 import type { KeywordHit, KeywordPort } from '../stream/keyword-spotter.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { reasonOf } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { KWS_FILES, type EngineFile } from './catalog.ts';
 import { IDLE_UNLOAD } from './stay.ts';
-import { installFiles } from './installer.ts';
+import { installFiles, SourceMovedError } from './installer.ts';
 import type { EnginePathsPort, HttpPort, KeywordThread, LetGo } from './ports.ts';
 
 /** How long a model that would not download is left alone before the next use tries again. */
 const FETCH_RETRY = minutes(10);
+
+/** What the page says of a download that did not end. */
+const whyOf = (error: unknown): VoiceStopWords['state'] =>
+  error instanceof SourceMovedError
+    ? 'moved'
+    : error instanceof VoiceEngineError && error.code === 'no_disk'
+      ? 'no_disk'
+      : 'failed';
 
 /** How long the thread is given to let go of its native handles before it is ended regardless. */
 const RELEASE_WAIT = seconds(8);
@@ -57,8 +66,8 @@ interface Loaded {
  * THE MACHINE'S KEYWORD SPOTTER (`../stream/keyword-spotter.ts`): the k2-fsa keyword zipformer on the native sherpa-onnx library, in a
  * speech thread of the voice host of its own, so the spotting runs BESIDE Parakeet and never on the daemon's event loop. It is
  * the speaker embedder's shape: its model files sit in a folder of their own and are fetched in the background after a speech
- * Install (and at the first use otherwise), it proves them against their pins at every load, loads on the first use, ends after the
- * speech engine's ten idle minutes and lets go of its native handles first.
+ * Install (and at the first use otherwise), it proves them against their pins at every load, loads on the first use, ends when the
+ * speech engine does and lets go of its native handles first.
  *
  * It NEVER throws at a stream: with no native library, a file missing or refused, or a thread that will not start, {@link open}
  * answers `undefined` and the stream runs on today's path alone.
@@ -69,6 +78,9 @@ export class KeywordEngine {
   private fetching: Promise<void> | undefined;
   /** Set after a failed download, cleared by the clock: no retry storm. */
   private fetchHold = false;
+  private cancelHold: (() => void) | undefined;
+  /** Why the last download did not end (forgotten when the next one begins). */
+  private fetchFailed: VoiceStopWords['state'] | undefined;
   private cancelIdle: (() => void) | undefined;
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
@@ -91,6 +103,42 @@ export class KeywordEngine {
   /** Starts fetching the model in the background when the native engine is here and the model is not (never waits, never throws). */
   prefetch(): void {
     if (this.parts.enabled()) void this.fetchModel();
+  }
+
+  /**
+   * How the model stands when it is NOT here although this machine would use it: what Settings says, so that a machine without its stop
+   * words is never silent about it. `undefined`: it is here, the person switched it off, or there is no native engine to run it.
+   */
+  async lacking(): Promise<VoiceStopWords | undefined> {
+    if (!this.parts.enabled() || !(await this.nativeInstalled()) || (await this.present())) return undefined;
+    return {
+      state: this.fetching !== undefined ? 'downloading' : (this.fetchFailed ?? 'missing'),
+      sizeBytes: this.files.reduce((sum, file) => sum + file.bytes, 0),
+    };
+  }
+
+  /** The person's Try again: a download now, whatever the last one did (never waits, never throws). */
+  fetchAgain(): void {
+    this.endHold();
+    this.prefetch();
+  }
+
+  /** One line at the daemon's start: whether the stop words are here, and if not why. Never throws and never fetches. */
+  async report(): Promise<void> {
+    try {
+      const lacking = await this.lacking();
+      const state =
+        lacking?.state ?? (!this.parts.enabled() ? 'off' : (await this.present()) ? 'here' : 'no_native_engine');
+      this.parts.log.info('voice.keywords.status', { state });
+    } catch {
+      this.parts.log.info('voice.keywords.status', { state: 'unreadable' });
+    }
+  }
+
+  private endHold(): void {
+    this.cancelHold?.();
+    this.cancelHold = undefined;
+    this.fetchHold = false;
   }
 
   /** Resolves when the running download has ended (a test waits on it). */
@@ -144,13 +192,13 @@ export class KeywordEngine {
     try {
       // Every await is inside the try: a state-port I/O error must be a fetch that failed, never a rejection nobody awaits.
       if (!(await this.nativeInstalled()) || (await this.present())) return;
+      this.fetchFailed = undefined;
       this.parts.log.info('voice.keywords.fetch', { bytes: this.files.reduce((sum, file) => sum + file.bytes, 0) });
       await installFiles(this.parts.http, this.parts.files, () => undefined, this.files);
     } catch (error) {
+      this.fetchFailed = whyOf(error);
       this.fetchHold = true;
-      this.parts.clock.after(FETCH_RETRY, () => {
-        this.fetchHold = false;
-      });
+      this.cancelHold = this.parts.clock.after(FETCH_RETRY, () => this.endHold());
       this.parts.log.warn('voice.keywords.fetch_failed', { reason: reasonOf(error) });
     }
   }

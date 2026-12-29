@@ -135,7 +135,12 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     const parts = writtenProgressParts(state.task.progress);
     if (parts.length === 0) return <p role="status">{formatTaskRef({ id })} has no progress yet.</p>;
     return (
-      <TaskReferences connection={THIS_MACHINE} onNavigate={navigateTo} store={runtime.store}>
+      <TaskReferences
+        connection={THIS_MACHINE}
+        ferret={state.task.assignee ?? state.task.owner ?? undefined}
+        onNavigate={navigateTo}
+        store={runtime.store}
+      >
         <section
           aria-label={`Progress of ${formatTaskRef({ id })}`}
           className="fy-card__status"

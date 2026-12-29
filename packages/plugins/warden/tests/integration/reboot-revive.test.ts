@@ -190,6 +190,25 @@ describe('reboot revival through the Warden subsystem', () => {
       const open = await w.asks.find({ in: 'ferret:dead', state: ['open'] });
       expect(open.rows.some(row => row.type === (kind === 'question' ? 'yesno' : 'permission'))).toBe(true);
     });
+
+  test('starts one again whose watch waits for a yes: that question is about the task, and only stands in its chat', async () => {
+    const w = world();
+    const id = await w.asks.raise(
+      {
+        kind: 'reply',
+        title: 'May the watch start?',
+        why: 'It looks at the pond each morning.',
+        about: { kind: 'task', ref: 'F1' },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'watch-waits' },
+    );
+    Object.assign(w.store.asks.get(id as never)?.full ?? {}, { chat: 'dead' });
+    await w.seed;
+    expect((await w.asks.find({ in: 'ferret:dead', state: ['open'] })).rows.map(row => row.id)).toEqual([id as never]);
+    await w.mount().run(false);
+    expect(w.ferrets.resumes.map(resumed => String(resumed.ferret))).toEqual(['dead']);
+  });
 });
 
 const call = (id: string, command: string, tool = 'Bash'): TranscriptEvent => ({

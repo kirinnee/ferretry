@@ -14,6 +14,7 @@ import type {
   FerretsFileReader,
   FerretsFileReaderProps,
   FerretsFileReaderSelection,
+  FerretsTextReader,
 } from '../../../contract/index.ts';
 import { callFailure, type FerretsClient } from '../../lib/client.ts';
 import { FsFileSchema, type FsFile } from './wire.ts';
@@ -101,12 +102,13 @@ const useProjectFile = (client: FerretsClient, projectId: string, path: string) 
 
 function ProjectFileReaderView({
   client,
+  signs,
   projectId,
   path,
   selection,
   lead,
   renderAsk,
-}: FerretsFileReaderProps & { readonly client: FerretsClient }) {
+}: FerretsFileReaderProps & { readonly client: FerretsClient; readonly signs: FerretsTextReader | undefined }) {
   const { read, retry } = useProjectFile(client, projectId, path);
   const [copied, setCopied] = useState(false);
   const file = read.state === 'ready' ? read.file : undefined;
@@ -149,6 +151,10 @@ function ProjectFileReaderView({
     return () => clearTimeout(timer);
   }, [copied]);
 
+  const body =
+    file === undefined ? null : (
+      <FileBody file={file} path={path} {...(selection === undefined ? {} : { selection })} />
+    );
   const ask = useMemo(() => (renderAsk === undefined ? null : (renderAsk(about) as ReactNode)), [renderAsk, about]);
 
   return (
@@ -188,7 +194,7 @@ function ProjectFileReaderView({
       {file !== undefined && (
         <div ref={bodyRef} className="min-w-0 max-w-full overflow-x-auto" data-file-reader-body="">
           <FileQuote path={path}>
-            <FileBody file={file} path={path} {...(selection === undefined ? {} : { selection })} />
+            {signs === undefined ? body : (signs.render({ children: body }) as ReactNode)}
           </FileQuote>
         </div>
       )}
@@ -196,7 +202,7 @@ function ProjectFileReaderView({
   );
 }
 
-/** The hook's value for one daemon's client. */
-export const createFileReader = (client: FerretsClient): FerretsFileReader => ({
-  render: props => <ProjectFileReaderView client={client} {...props} />,
+/** The hook's value for one daemon's client. `signs` proves the signs in a drawn document; a project's file is no ferret's, so only what belongs to the machine. */
+export const createFileReader = (client: FerretsClient, signs?: FerretsTextReader): FerretsFileReader => ({
+  render: props => <ProjectFileReaderView client={client} signs={signs} {...props} />,
 });

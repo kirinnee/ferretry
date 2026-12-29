@@ -290,6 +290,7 @@ describe('dsh launches', () => {
       mcpServers: [],
       resume: 'session/resume',
       permissions: 'allow-once',
+      runsOn: true,
       config: { reasoning_effort: 'high' },
     });
     expect(result.harnessConversation).toBe(SESSION);

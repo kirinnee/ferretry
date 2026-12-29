@@ -51,8 +51,12 @@ describe('the Agenda instructions', () => {
       'Only "thanks" or "ok" gets none',
       'Before you end the turn',
       'Build nothing before.',
-      'overview: [{label: "You wanted", text: "How the bus goes to the museum"}]',
-      '(only what THEY wrote, never a ferret, the Warden or a job; your own idea: "My idea")',
+      'overview: [{label: "Context", text: "Your trip on Sunday."}]',
+      // The owner, 28 Dec 2026: cards on top with whole sentences; a raw quote of theirs had stood there, cut in the middle.
+      '"Context", "Where we are", "Decided before", "Still open", "Risk"',
+      "1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.",
+      'the LAST paragraph says what they do now, in one sentence (its own box).',
+      '`detail`: what it does',
       // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
       'for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now.',
       // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.

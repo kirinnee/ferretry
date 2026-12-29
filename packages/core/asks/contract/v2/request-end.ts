@@ -20,6 +20,16 @@ export const SAID_WORDS: Readonly<Record<RequestSaid, string>> = {
   other: 'It does not wait any more',
 };
 
+/**
+ * A Request's stored title names no ferret ("A ferret needs a password"): the same words are read on a locked phone, where no name may stand.
+ * Where the page knows whose it is, the card says the name ("Khyree needs a password"); the list and the chat's line say the same (an item's tab already calls a waiting Request by its card's own title).
+ * Only a title that starts "A ferret" and a verb is changed; any other title, and a missing name, leave it as it is.
+ */
+export const nameTheFerret = (title: string, name: string | undefined): string => {
+  const who = name?.trim() ?? '';
+  return who === '' ? title : title.replace(/^A ferret (?=(?:needs|wants|signs|waits|asks)\b)/u, () => `${who} `);
+};
+
 /** A Request as an item shows it: its number and how it stands. Its words are read where the reader may read the Request itself. */
 export const ShownRequestSchema = z.strictObject({
   id: AskIdSchema,
@@ -35,6 +45,15 @@ interface Given {
   readonly text?: string | undefined;
 }
 
+/** The Vault's ask for a value (its `inputRaiseKey`): it is closed with `approved` once the value was given, which allows nothing. */
+const asksForValue = ({
+  raiser,
+  raiseKey,
+}: {
+  readonly raiser: string;
+  readonly raiseKey: string | null | undefined;
+}) => raiser === 'vault' && raiseKey?.startsWith('vault.input:') === true;
+
 /** A choice that gives nothing, where the Request itself names neither its yes nor its no. */
 const PLAIN_NO: ReadonlySet<string> = new Set(['no', 'deny', 'reject', 'not-now', 'keep']);
 
@@ -47,7 +66,7 @@ export function requestSaid(ended: {
   readonly answer: Given | undefined;
 }): RequestSaid {
   const { answer, yes = [] } = ended;
-  if (ended.closeReason === 'approved') return 'yes';
+  if (ended.closeReason === 'approved') return asksForValue(ended) ? 'answered' : 'yes';
   if (ended.closeReason === 'refused') return 'no';
   if (ended.closeReason === 'expired') return 'late';
   if (answer === undefined || answer.effect === 'dismiss') return 'other';

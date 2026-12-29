@@ -1173,6 +1173,15 @@ export default definePlugin({
           { flag: '--reason <why>', help: 'why it is dropped; the history keeps this' },
         ],
       }),
+      verb('task bring-back', {
+        summary: 'bring a dropped task back where it was (yours alone, no ferret can)',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--reason <why>', help: 'why it is back; the history keeps this' },
+        ],
+      }),
       verb('task clarify', {
         summary: 'add a clarification to a task',
         args: [

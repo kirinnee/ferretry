@@ -6,7 +6,7 @@
  * Ferretry folder, puts the new programs in and starts the daemon again, and its last line says what is true. Here is only which
  * script, the question before it, and the report the app reads after it.
  */
-import { instantFromEpochMs, nixLine } from '@ferretry/std';
+import { instantFromEpochMs, nixLine, RESTART_AND_FERRETS } from '@ferretry/std';
 import { EXIT } from '../errors.ts';
 import {
   type InstallFacts,
@@ -156,7 +156,7 @@ export async function updatePreview(
       return await end(false, 'Nothing was changed: nobody confirmed it.');
     }
     const answer = await deps.ask(
-      'Update to the newest preview? Ferretry stops for about a minute, and your ferrets go on running. [y/N]',
+      `Update to the newest preview? Ferretry stops for about a minute. ${RESTART_AND_FERRETS} [y/N]`,
     );
     if (!isYes(answer)) {
       deps.out('Nothing was changed.');

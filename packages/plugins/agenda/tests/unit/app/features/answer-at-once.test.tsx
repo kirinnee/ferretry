@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type Mounted } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { peekKept, putKept } from '../../../../app/hooks/use-kept.ts';
+import { forgetOpenedByItself, markOpenedByItself } from '../../../../app/lib/first-item.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { AskStore } from '../../../../app/lib/ask-store.ts';
@@ -138,6 +139,25 @@ describe('a press while the machine has not answered', () => {
       expect(shown(root)).toBe('A2');
       expect(slow.sent).toHaveLength(1);
     } finally {
+      clock.restore();
+    }
+  });
+
+  it('an item that opened by itself takes no touch for half a second; one that a person opened takes it at once', async () => {
+    const clock = installManualClock();
+    const inert = (root: ParentNode) => root.querySelector('[data-ask-page]')?.hasAttribute('inert');
+    try {
+      markOpenedByItself('A1');
+      const root = await open(slowWorld([choice(1)]), item(1));
+      expect(shown(root)).toBe('A1');
+      expect(inert(root)).toBe(true);
+      await interact(() => clock.advance(550));
+      expect(inert(root)).toBe(false);
+      await mounted?.unmount();
+      forgetOpenedByItself('A1');
+      expect(inert(await open(slowWorld([choice(1)]), item(1)))).toBe(false);
+    } finally {
+      forgetOpenedByItself('A1');
       clock.restore();
     }
   });

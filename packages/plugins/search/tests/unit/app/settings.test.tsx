@@ -3,7 +3,8 @@
  * once and is then in no DOM, no storage and no console line), reordering and removing send the WHOLE ordered list of
  * names, Test is the person's own press on one provider, and a change held for the owner says it is waiting.
  */
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { publishHeldFiles } from '@ferretry/app';
+import { interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { SearchSettings } from '../../../app/settings.tsx';
 import type { SearchView } from '../../../contract/index.ts';
@@ -193,5 +194,221 @@ describe('Settings › Web search', () => {
     expect(mounted.container.querySelector('[data-search-held]')?.textContent).toContain(
       'Waiting for your approval: the provider list gains Tavily.',
     );
+  });
+});
+
+it('a machine that asks for the passkey first: it says so with the way to it, and the press shows the keys', async () => {
+  const quiets: unknown[] = [];
+  const client = {
+    call: async (_route: string, init?: { quiet?: boolean }) => {
+      quiets.push(init?.quiet);
+      if (init?.quiet !== false)
+        throw Object.assign(new Error('needs a passkey confirmation'), { status: 403, code: 'grant_step_up_required' });
+      return view(['serper']);
+    },
+  };
+  mounted = await mount(<SearchSettings client={client as never} />);
+  await settle();
+  const root = mounted.container;
+  expect(root.textContent).toBe(
+    'This machine wants your passkey before it shows which search keys it holds.Confirm it’s you to see this',
+  );
+  await interact(() => must(root.querySelector<HTMLButtonElement>('[data-confirm-to-see] button'), 'the way').click());
+  await settle();
+  expect(root.querySelector('[data-search-provider="serper"]')).not.toBeNull();
+  expect(quiets).toEqual([true, false]);
+});
+
+it('a list that stands stays when the read after a save asks for the passkey, and says that it may be old', async () => {
+  let reads = 0;
+  const client = {
+    call: async (route: string, init?: { quiet?: boolean }) => {
+      if (route !== 'GET /v1/web-search') return TESTED;
+      reads += 1;
+      if (reads > 1 && init?.quiet !== false)
+        throw Object.assign(new Error('needs a passkey confirmation'), { status: 403, code: 'grant_step_up_required' });
+      return view(['serper']);
+    },
+  };
+  mounted = await mount(<SearchSettings client={client as never} />);
+  await settle();
+  const root = mounted.container;
+  const test = [...root.querySelectorAll('button')].find(button => button.textContent?.includes('Test'));
+  await interact(() => must(test, 'Test').click());
+  await settle();
+  expect(reads).toBe(2);
+  expect(root.querySelector('[data-search-provider="serper"]')).not.toBeNull();
+  expect(root.querySelector('[data-confirm-to-see] p')?.textContent).toBe(
+    'What you see here may be old. This machine wants your passkey before it looks again.',
+  );
+  await interact(() => must(root.querySelector<HTMLButtonElement>('[data-confirm-to-see] button'), 'the way').click());
+  await settle();
+  expect(root.querySelector('[data-confirm-to-see]')).toBeNull();
+});
+
+it('a machine that gave no answer: it says so with a way to try again, and a list that stands stays with the key half typed in it', async () => {
+  const answers: (() => Promise<SearchView>)[] = [];
+  const fail = () => Promise.reject(new Error('no answer'));
+  const client = {
+    call: async (route: string) =>
+      route === 'GET /v1/web-search' ? await must(answers.shift(), 'an answer')() : TESTED,
+  };
+  answers.push(fail, async () => view(['serper', 'tavily']));
+  mounted = await mount(<SearchSettings client={client as never} />);
+  await settle();
+  const root = mounted.container;
+  const unread = () => root.querySelector('[data-search-unread]');
+  const again = () => unread()?.querySelector('button') ?? null;
+  expect(unread()?.textContent).toBe(
+    'This browser could not read this machine’s web search settings: no answerTry again',
+  );
+  await press(again());
+  expect([unread(), order()]).toEqual([null, ['serper', 'tavily']]);
+
+  // A key half typed in one row, and the look after a Test of the other one fails.
+  await press(byLabel('Replace the Tavily key'));
+  const field = () => root.querySelector<HTMLInputElement>('#search-key-tavily');
+  await typeInto(field(), 'half-typed');
+  answers.push(fail);
+  await press(byLabel('Test Serper'));
+  expect([order(), field()?.value]).toEqual([['serper', 'tavily'], 'half-typed']);
+  expect(unread()?.textContent).toBe(
+    'What you see here may be old. This browser could not read this machine’s web search settings: no answerTry again',
+  );
+
+  // While it reads the button stays and shows that it works; then the line goes, and the key is still there.
+  const late = Promise.withResolvers<SearchView>();
+  answers.push(() => late.promise);
+  await press(again());
+  expect(again()?.getAttribute('aria-busy')).toBe('true');
+  await interact(() => late.resolve(view(['serper', 'tavily'])));
+  await settle();
+  expect([unread(), field()?.value]).toEqual([null, 'half-typed']);
+});
+
+describe('a list that may be old is never sent', () => {
+  const refusal = () =>
+    Object.assign(new Error('needs a passkey confirmation'), { status: 403, code: 'grant_step_up_required' });
+  /** A machine that keeps what it is sent; `lost` says which answer does not come back. */
+  const machine = () => {
+    const state = {
+      list: ['serper', 'tavily'],
+      sent: [] as unknown[],
+      look: undefined as undefined | (() => Error),
+      lostSave: false,
+    };
+    const client = {
+      call: async (route: string, init?: { body?: { providers?: string[]; dailyCap?: number }; quiet?: boolean }) => {
+        if (route === 'GET /v1/web-search') {
+          if (state.look !== undefined && init?.quiet !== false) throw state.look();
+          return view(state.list);
+        }
+        if (route !== 'PUT /v1/web-search/setup') return TESTED;
+        state.sent.push(init?.body);
+        state.list = init?.body?.providers ?? state.list;
+        if (state.lostSave) throw new Error('the save got no answer');
+        return { outcome: 'applied', held: [] };
+      },
+    };
+    return { state, client: client as never };
+  };
+  const LIST_WORDS = ['Move Tavily up', 'Move Serper down', 'Remove Serper', 'Remove Tavily'];
+  const waits = () => LIST_WORDS.map(label => (byLabel(label) as HTMLButtonElement | null)?.disabled);
+  const free = () =>
+    ['Test Serper', 'Replace the Serper key'].map(label => (byLabel(label) as HTMLButtonElement | null)?.disabled);
+
+  for (const [name, fail] of [
+    ['gives no answer', () => new Error('no answer')],
+    ['asks for the passkey', refusal],
+  ] as const)
+    it(`the look after a save ${name}: what sends the list waits, the rest stays free, and a good look frees it`, async () => {
+      const { state, client } = machine();
+      mounted = await mount(<SearchSettings client={client} />);
+      await settle();
+      expect(waits()).toEqual([false, false, false, false]);
+      const root = mounted.container;
+      await press(root.querySelector('[role="combobox"][aria-label="Search provider"]'));
+      await press(
+        [...document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Exa')) ?? null,
+      );
+      const add = () =>
+        must(root.querySelector<HTMLFormElement>('form[aria-label="Add Exa"]'), 'the form of a new one');
+      const addWaits = () => add().querySelector<HTMLButtonElement>('button[type=submit]')?.disabled;
+      expect(addWaits()).toBe(false);
+      state.look = fail;
+      await press(byLabel('Move Tavily up'));
+      expect([state.sent, order()]).toEqual([[{ providers: ['tavily', 'serper'] }], ['serper', 'tavily']]);
+      expect([waits(), free()]).toEqual([
+        [true, true, true, true],
+        [false, false],
+      ]);
+      expect(addWaits()).toBe(true);
+      await press(byLabel('Remove Serper'));
+      await interact(() => add().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      await settle();
+      expect(state.sent).toHaveLength(1);
+      state.look = undefined;
+      await press(
+        must(mounted.container.querySelector('[data-search-unread] button, [data-confirm-to-see] button'), 'the way'),
+      );
+      expect(order()).toEqual(['tavily', 'serper']);
+      expect([waits(), addWaits()]).toEqual([[true, true, false, false], false]);
+      await press(add().querySelector('button[type=submit]'));
+      expect(state.sent.at(-1)).toEqual({ providers: ['tavily', 'serper', 'exa'] });
+    });
+
+  it('a save whose own answer got lost: the page looks again, so the next change is made on what the machine holds', async () => {
+    const { state, client } = machine();
+    mounted = await mount(<SearchSettings client={client} />);
+    await settle();
+    state.lostSave = true;
+    await press(byLabel('Remove Serper'));
+    expect([mounted.container.querySelector('[role="alert"]')?.textContent, order()]).toEqual([
+      'the save got no answer',
+      ['tavily'],
+    ]);
+  });
+
+  it('a waiting change was allowed: until the page has looked again, the old list waits', async () => {
+    const late = Promise.withResolvers<SearchView>();
+    const answers = [async () => view(['serper', 'tavily']), () => late.promise];
+    const client = {
+      call: async (route: string) =>
+        route === 'GET /v1/web-search' ? await must(answers.shift(), 'an answer')() : TESTED,
+    };
+    noteClientDaemon(client, 'daemon-search');
+    mounted = await mount(<SearchSettings client={client as never} />);
+    await settle();
+    await interact(() => publishHeldFiles('daemon-search', new Map([['search.yaml', 'A1']])));
+    expect(waits()).toEqual([false, false, false, false]);
+    await interact(() => publishHeldFiles('daemon-search', new Map()));
+    expect(waits()).toEqual([true, true, true, true]);
+    late.resolve(view(['serper', 'tavily', 'exa']));
+    await settle();
+    expect([order(), waits()]).toEqual([
+      ['serper', 'tavily', 'exa'],
+      [false, false, false, false],
+    ]);
+  });
+
+  it('while the passkey is being asked, the old list still waits', async () => {
+    const answers: (() => Promise<SearchView>)[] = [
+      async () => view(['serper', 'tavily']),
+      () => Promise.reject(refusal()),
+    ];
+    const late = Promise.withResolvers<SearchView>();
+    answers.push(() => late.promise);
+    const client = {
+      call: async (route: string) =>
+        route === 'GET /v1/web-search' ? await must(answers.shift(), 'an answer')() : TESTED,
+    };
+    mounted = await mount(<SearchSettings client={client as never} />);
+    await settle();
+    await press(byLabel('Test Serper'));
+    await press(mounted.container.querySelector('[data-confirm-to-see] button'));
+    expect(waits()).toEqual([true, true, true, true]);
+    late.resolve(view(['serper', 'tavily']));
+    await settle();
+    expect(waits()).toEqual([false, false, false, false]);
   });
 });

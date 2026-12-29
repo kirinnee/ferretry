@@ -23,9 +23,15 @@ export interface FerretReach {
 /** What a ferret caller may read of one ask. */
 export type Cover = 'plain' | 'project' | 'omit';
 
-/** Whether the ask is on `ferret`'s board: its own, or about it. The ONLY asks a per-ferret route touches. */
-export const onBoard = (row: Pick<AskDb, 'from_ferret' | 'about_kind' | 'about_ref'>, ferret: string): boolean =>
-  row.from_ferret === ferret || (row.about_kind === 'ferret' && row.about_ref === ferret);
+/**
+ * Whether the ask is on `ferret`'s board: its own, about it, or about a task and in its chat. The ONLY asks a per-ferret route touches. It is for SEEING it
+ * there; who may answer goes by who it is from.
+ */
+export const onBoard = (
+  row: Pick<AskDb, 'from_ferret' | 'about_kind' | 'about_ref' | 'chat'>,
+  ferret: string,
+): boolean =>
+  row.from_ferret === ferret || (row.about_kind === 'ferret' && row.about_ref === ferret) || row.chat === ferret;
 
 /** The Warden's by raiser, or an investigator's by who started the raiser. A reach that cannot answer counts as the Warden's. */
 export async function isWardenAsk(

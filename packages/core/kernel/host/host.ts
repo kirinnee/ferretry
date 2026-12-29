@@ -287,6 +287,8 @@ export interface HostAdapters {
     etagKey?: Uint8Array,
     /** The plugins that are off without a line of their own (`Manifest.startsOff`). */
     startsOff?: ReadonlySet<string>,
+    /** The name a person reads for each plugin (`Manifest.title`). */
+    titles?: ReadonlyMap<string, string>,
   ) => HostConfig;
   /** Starts the hosted processes (the Tail host) at boot; absent, none starts. */
   readonly hosted?: HostedAdapters;
@@ -680,6 +682,7 @@ async function bootLocked(
     configWriteJudge(() => judgeAdmission.current),
     await configEtagKey(identity),
     startsOff,
+    new Map(manifests.map(manifest => [manifest.id, manifest.title])),
   );
   // A start that just made this home wrote its `config/plugins.yaml` itself (Agenda, Board and Topics on): that exact text is the
   // daemon's own, so it is in effect and nothing waits for a yes on the first screen. Any other text, or the same text edited

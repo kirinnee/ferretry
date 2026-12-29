@@ -558,6 +558,8 @@ export interface AgendaRead {
   readonly closedAs?: AgendaClosedAs;
   /** How many entries its talk has (`GET /v1/agendas/:id/talk`): the number on "History". Absent: nothing was said before. */
   readonly talk?: number;
+  /** The answers of the current round that take the owner's typed words along, said by the part of the program that asks. Absent: it says of none. */
+  readonly wordsWith?: readonly string[];
   /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */
   readonly answeredInChat?: boolean;
 }

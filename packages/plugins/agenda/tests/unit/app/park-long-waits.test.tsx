@@ -46,3 +46,21 @@ it('a parked saving is written when the parking ends, and the next saving comes 
     clock.restore();
   }
 });
+
+it('a look that comes every 100 ms is parked too, a shorter one comes, and the timers are the same as before afterwards', () => {
+  const clock = installManualClock();
+  const before = globalThis.setInterval;
+  const release = parkWaits();
+  let looks = 0;
+  let shorter = 0;
+  const every = [setInterval(() => (looks += 1), 100), setInterval(() => (shorter += 1), 20)];
+  try {
+    clock.advance(500);
+    expect([looks, shorter > 0]).toEqual([0, true]);
+  } finally {
+    for (const each of every) clearInterval(each);
+    release();
+    expect(globalThis.setInterval).toBe(before);
+    clock.restore();
+  }
+});

@@ -7,7 +7,6 @@ import {
   type ItemFact,
   type ItemPage,
   MAX_NOW,
-  aboutLine,
   MAX_PART,
   NOT_NEEDED,
   itemOfRead,
@@ -31,9 +30,9 @@ const ownText = (item: Omit<ItemDocument, 'urgency' | 'newTopic'>) =>
   item.tabs === NOT_NEEDED ? [] : item.tabs.flatMap(tab => ('body' in tab ? [{ name: tab.id, body: tab.body }] : []));
 
 /** A line that says whose wish it is or what the thing is stays true through every rewrite: only the others are asked about ("still true?"). */
-const LASTING = /\b(?:wanted|asked|idea|about|what it is)\b/iu;
+const LASTING = /\b(?:wanted|asked|idea|about|context|premise|decided|what it is)\b/iu;
 const overviewOfNow = (item: Pick<ItemDocument, 'overview'>): string | undefined =>
-  item.overview.flatMap(({ label, text }) => (LASTING.test(label) ? [] : [`${label}: ${text}`])).join('\n') ||
+  (item.overview ?? []).flatMap(({ label, text }) => (LASTING.test(label) ? [] : [`${label}: ${text}`])).join('\n') ||
   undefined;
 
 /** What is compared of an item written as a file: a part left out is never compared and never named. */
@@ -101,7 +100,7 @@ const asItem = (read: AgendaRead): Written => {
   const fits = now.length <= MAX_NOW;
   return {
     ...{ topic: read.topic, title, type: 'got-it', after: 'Nothing more.', links },
-    overview: overview.length === 0 ? [aboutLine(title)] : [...overview],
+    ...(overview.length === 0 ? {} : { overview: [...overview] }),
     now: fits ? now : clipAtWord(now, MAX_PART, '…'),
     tabs: fits ? NOT_NEEDED : [{ id: 'more', title: 'More', body: now }],
   };

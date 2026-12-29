@@ -4,12 +4,13 @@ import { engineAnswer } from '../lib/engine/old-page.ts';
 
 /** The speech engine's install state, its install and its removal. Every answer is the view, in the shape the caller asked for (`engineAnswer`). `pressed`: Install is a person's press, so voice that was kept off for lack of memory may load for its proof (`room-keeper.ts`). */
 export function engineRoutes(
-  engine: Pick<VoiceEngineApi, 'view' | 'install' | 'cancelInstall' | 'remove'>,
+  engine: Pick<VoiceEngineApi, 'view' | 'install' | 'cancelInstall' | 'fetchStopWords' | 'remove'>,
   pressed?: () => void,
 ): {
   readonly 'GET /v1/voice/engine': RouteHandler;
   readonly 'POST /v1/voice/engine/install': RouteHandler;
   readonly 'POST /v1/voice/engine/cancel': RouteHandler;
+  readonly 'POST /v1/voice/engine/stop-words': RouteHandler;
   readonly 'DELETE /v1/voice/engine': RouteHandler;
 } {
   return {
@@ -21,6 +22,9 @@ export function engineRoutes(
     },
     // The person's Cancel: answers once the install has really stopped and what it saved is gone (a working engine is kept).
     'POST /v1/voice/engine/cancel': async call => jsonResponse(engineAnswer(await engine.cancelInstall(), call)),
+    // Try again for the stop words' model: answers at once (202), like Install.
+    'POST /v1/voice/engine/stop-words': async call =>
+      jsonResponse(engineAnswer(await engine.fetchStopWords(), call), 202),
     'DELETE /v1/voice/engine': async call => {
       try {
         return jsonResponse(engineAnswer(await engine.remove(), call));

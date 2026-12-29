@@ -9,7 +9,7 @@ import {
   formatTaskRef,
   type InconclusiveOption,
   type InquiryKind,
-  specSection,
+  specSectionScan,
   type TaskView,
 } from '../../contract/index.ts';
 
@@ -51,7 +51,11 @@ const childLines = (children: readonly ChildOf[]): string =>
 
 /** The parts a spec splits the work into, and the tasks that were made from them; none for work that is done in one piece. */
 export const plansText = (task: Pick<TaskView, 'work'>, children: readonly ChildOf[]): string | null => {
-  const parts = specSection(task.work?.spec?.markdown ?? '', 'Plans')?.trim() ?? '';
+  // A block keeps its marks: without them a diagram, and any code, would run on as words.
+  const parts = (specSectionScan(task.work?.spec?.markdown ?? '', 'Plans') ?? [])
+    .map(line => (line.fenced || line.delimiter ? line.source : line.text))
+    .join('\n')
+    .trim();
   if (parts === '') return null;
   return [
     section('The parts', parts),

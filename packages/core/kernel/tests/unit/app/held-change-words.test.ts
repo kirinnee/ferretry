@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { askedBy, questionOf, titleSaysIt } from '../../../app/config-files/held-change-words.ts';
+import { allowWords, askedBy, questionOf, titleSaysIt } from '../../../app/config-files/held-change-words.ts';
+
+describe('the yes of a held change says how many changes it lets through', () => {
+  it('says this change for one and these N changes for several, as the title counts them', () => {
+    expect(allowWords({ changes: ['a'] })).toBe('Allow this change');
+    expect(allowWords({ changes: ['a', 'b'] })).toBe('Allow these 2 changes');
+    expect(allowWords({ changes: ['a', 'b', 'c'] })).toBe('Allow these 3 changes');
+  });
+});
 
 describe('the title of a held change is the question a person answers', () => {
   it('turns the common sentences into Kirin’s own terms, with no file name', () => {

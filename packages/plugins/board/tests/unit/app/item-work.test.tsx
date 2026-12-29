@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
+import { COMING_DRAWING_ATTRIBUTE, PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
@@ -171,10 +171,16 @@ const withSight = () => {
   };
   jest.useFakeTimers();
   return {
-    end: async (inSight: boolean) =>
+    end: async (inSight: boolean, ms: number = END_SEEN_MS) =>
       await interact(async () => {
         for (const tell of [...watching]) tell(inSight);
-        jest.advanceTimersByTime(END_SEEN_MS);
+        jest.advanceTimersByTime(ms);
+        await flush();
+      }),
+    /** Time goes by, and nothing comes into sight or leaves it. */
+    pass: async (ms: number) =>
+      await interact(async () => {
+        jest.advanceTimersByTime(ms);
         await flush();
       }),
     restore: () => {
@@ -362,6 +368,93 @@ describe('the spec tab', () => {
     }
   });
 
+  describe('a drawing in the text', () => {
+    const FENCE = '```';
+    const DRAWN = `# Kettle\n\n${FENCE}mermaid\nflowchart TD\n  a --> b\n  %% and no lid\n${FENCE}\n\n## Lid\n\n${FENCE}tierlist title="Lids"\nS: Round\n${FENCE}\n\nA round lid.\n\n## Plans\n\n${FENCE}fy-render\ntype: chart\nalt: Water\n---\n{kind: bar}\n${FENCE}\n`;
+    const sources = (root: HTMLElement) =>
+      [...root.querySelectorAll<HTMLElement>('[data-source]')].map(each => each.dataset.source);
+    const holds = (root: HTMLElement, wanted: string) =>
+      settleUntil(
+        () => sources(root).join(' ') === wanted,
+        () => sources(root).join(' '),
+        interact,
+      );
+
+    it('stands above its source, which is open while the version waits: the yes waits for every one of them', async () => {
+      const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
+      await holds(root, 'open open open');
+      expect(root.querySelectorAll('[data-page-drawing] > :first-child[data-work-illustrations]')).toHaveLength(3);
+      for (const each of ['mermaid', '%% and no lid', 'tierlist title="Lids"', 'S: Round', 'alt: Water'])
+        expect([...root.querySelectorAll('[data-source]')].map(source => source.textContent).join('')).toContain(each);
+      await settleUntil(
+        () => approve(root)?.disabled === false,
+        () => 'the yes is held',
+        interact,
+      );
+      // One source that is being read again takes the yes back.
+      const last = [...root.querySelectorAll('[data-source] [data-shown-whole]')].at(-1)?.firstElementChild;
+      await interact(() => last?.setAttribute('data-fy-hm-pending', ''));
+      await interact(() => flush());
+      expect(approve(root)?.disabled).toBe(true);
+      await interact(() => last?.removeAttribute('data-fy-hm-pending'));
+      await interact(() => flush());
+      expect(approve(root)?.disabled).toBe(false);
+    });
+
+    it('that is still being made holds the end of the text back', async () => {
+      const { end, pass, restore } = withSight();
+      try {
+        const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
+        await holds(root, 'open open open');
+        const says = () => approve(root)?.textContent?.trim();
+        const drawing = root.querySelector('[data-page-drawing]');
+        drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+        await end(true);
+        await end(true);
+        expect(says()).toBe('Read to the end first');
+        drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+        // It pushed the end out of sight.
+        await end(false);
+        expect(says()).toBe('Read to the end first');
+        // Another one is there just before the time is over: the end stays for a whole new moment.
+        drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+        await end(true, END_SEEN_MS - 50);
+        drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+        await pass(50);
+        expect(says()).toBe('Read to the end first');
+        // And so it does when the end was moved, whatever moved it.
+        await pass(END_SEEN_MS / 2);
+        const mark = root.querySelector('.fy-work-doc__end');
+        if (mark === null) throw new Error('no end');
+        mark.getBoundingClientRect = () => ({ top: 40, bottom: 41 }) as DOMRect;
+        await pass(END_SEEN_MS / 2);
+        expect(says()).toBe('Read to the end first');
+        await pass(END_SEEN_MS);
+        expect(says()).toBe('Approve version 2');
+      } finally {
+        restore();
+      }
+    });
+
+    it('has its source a press away once nobody is asked, and a newer version opens nothing under the reader', async () => {
+      const w = world([withSpec(2, DRAWN)]);
+      w.state.current = specState({ state: 'approved', canApprove: false });
+      const root = await show(w, { task: 'F1', kind: 'spec' });
+      await holds(root, 'folded folded folded');
+      w.tasks.set('F1', withSpec(3, V3));
+      w.state.current = specState({ version: 3 });
+      await changed(w, 'F1');
+      expect(root.querySelector('[data-newer="3"]')).not.toBeNull();
+      expect(sources(root).join(' ')).toBe('folded folded folded');
+    });
+
+    it('is drawn in the plans of the task too, where no source folds', async () => {
+      const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'plans' });
+      await holds(root, 'open');
+      expect(root.querySelector('[data-page-drawing]')).not.toBeNull();
+    });
+  });
+
   it('announces a newer version after a MISSED event, once the beat passes', async () => {
     const w = world([withSpec(2, V2)]);
     const root = await show(w, { task: 'F1', kind: 'spec' });
@@ -533,65 +626,50 @@ describe('the spec tab', () => {
     expect(seen).toEqual([]);
   });
 
-  it('says over the host’s own buttons that the yes starts a ferret, and with what, and nothing where it starts nobody', async () => {
-    const onActions = (): void => undefined;
+  it('says at the foot of the text that the host’s yes starts a ferret, and with what, and nothing where it starts nobody', async () => {
     const w = world([withSpec(2, V2)]);
     w.start.current = { state: 'yes', starts: 'Garden Claude' };
-    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
     const line = root.querySelector('[data-yes-starts]');
     expect(line?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
-    expect(line?.nextElementSibling?.classList.contains('fy-work-doc__host')).toBe(true);
     await view?.unmount();
     // Its lead only stopped: the yes starts that one again.
     const wakes = world([withSpec(2, V2)]);
     wakes.start.current = { state: 'yes', wakes: 'Mara' };
-    const again = await show(wakes, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    const again = await show(wakes, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
     expect(again.querySelector('[data-yes-starts]')?.textContent).toBe('Your yes starts Mara again.');
     await view?.unmount();
     // Another live ferret has the task and gets the yes: nobody is started.
     const held = world([withSpec(2, V2)]);
     held.start.current = { state: 'held', ferret: 'f-nova' as never, name: 'Nova' };
-    const theirs = await show(held, { task: 'F1', kind: 'spec', approve: 'host', onActions });
-    expect(theirs.querySelector('.fy-work-doc__host')).not.toBeNull();
+    const theirs = await show(held, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
+    expect(theirs.querySelector('.fy-work-doc')).not.toBeNull();
     expect(theirs.querySelector('[data-yes-starts]')).toBeNull();
     await view?.unmount();
     // A lead hears the yes: it starts nobody, and the item says nothing of it.
-    const led = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host', onActions });
-    expect(led.querySelector('.fy-work-doc__host')).not.toBeNull();
+    const led = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host', answers: true });
+    expect(led.querySelector('.fy-work-doc')).not.toBeNull();
     expect(led.querySelector('[data-yes-starts]')).toBeNull();
   });
 
-  it('offers its host a place at the foot of the text while the version waits, and takes it back when a newer one comes', async () => {
-    const places: (HTMLElement | null)[] = [];
-    const onActions = (place: HTMLElement | null): void => void places.push(place);
+  it('keeps no foot over the text for a host: its buttons stand under the view, and a document that is only read says nothing of a yes', async () => {
     const w = world([withSpec(2, V2)]);
-    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onActions });
-    expect(places).toHaveLength(1);
-    expect(places[0]?.childNodes).toHaveLength(0);
-    expect(root.querySelector<HTMLElement>('.fy-work-doc')?.dataset.foot).toBe('always');
+    w.start.current = { state: 'yes', starts: 'Garden Claude' };
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', answers: true });
+    expect(root.querySelector<HTMLElement>('.fy-work-doc')?.dataset.foot).toBeUndefined();
+    expect(root.querySelector('[data-yes-starts]')).not.toBeNull();
+    // A newer version came: the yes to this one starts nobody any more.
     w.tasks.set('F1', withSpec(3, V3));
     w.state.current = specState({ version: 3 });
     await changed(w, 'F1');
-    // One line stays at the foot: the one that says a newer version came.
-    expect(places.slice(1)).toEqual([null]);
     expect(root.querySelector('[data-newer]')).not.toBeNull();
+    expect(root.querySelector('[data-yes-starts]')).toBeNull();
     await view?.unmount();
-    places.length = 0;
-    await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', onActions });
-    expect(places).toEqual([]);
-  });
-
-  it('tells who was given the place that it goes, also when that host takes its offer back in the same moment', async () => {
-    const places: (HTMLElement | null)[] = [];
-    const w = world([withSpec(2, V2)]);
-    const props = { task: 'F1', kind: 'spec', approve: 'host' };
-    await show(w, { ...props, onActions: (place: HTMLElement | null) => void places.push(place) });
-    await interact(async () => {
-      await view?.render(element(w, props));
-      await flush();
-    });
-    expect(places).toHaveLength(2);
-    expect(places.at(-1)).toBeNull();
+    const reads = world([withSpec(2, V2)]);
+    reads.start.current = { state: 'yes', starts: 'Garden Claude' };
+    const other = await show(reads, { task: 'F1', kind: 'spec', approve: 'host' });
+    expect(other.querySelector('.fy-work-doc')).not.toBeNull();
+    expect(other.querySelector('[data-yes-starts]')).toBeNull();
   });
 
   it('says a task with no spec has none, in one sentence', async () => {

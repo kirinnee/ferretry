@@ -50,8 +50,10 @@ export const watchItemTitle = (taskTitle: string | undefined): string => {
 };
 
 /** The first line: what is asked. */
-export const watchItemWhy = (): string =>
-  'A ferret asks to run a check on this machine. Nothing runs until you approve it.';
+export const watchItemWhy = (github = false): string =>
+  github
+    ? 'A ferret asks to read a pull request on GitHub through your account. Nothing is read until you approve it.'
+    : 'A ferret asks to run a check on this machine. Nothing runs until you approve it.';
 
 /** The most of a ferret's own words that stand on the item. */
 const PURPOSE_LENGTH = 240;
@@ -101,9 +103,15 @@ export const aloneItemTitle = (taskTitle: string | undefined): string => {
 };
 export const aloneItemWhy = (): string =>
   'Its ferret may run this on its own, so nobody was asked. Stop ends it with one press.';
-export const aloneItemContext = (facts: { readonly everySec: number; readonly until: string | undefined }): string =>
+export const aloneItemContext = (facts: {
+  readonly everySec: number;
+  readonly until: string | undefined;
+  readonly github?: boolean;
+}): string =>
   [
-    'Its check runs on this machine. What it runs is shown below.',
+    facts.github === true
+      ? 'Its check reads a pull request on GitHub through your account. What it reads is shown below.'
+      : 'Its check runs on this machine. What it runs is shown below.',
     `How often: every ${String(facts.everySec)} seconds.`,
     facts.until === undefined
       ? 'Until: stopped.'

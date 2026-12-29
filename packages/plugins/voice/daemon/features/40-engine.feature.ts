@@ -82,6 +82,7 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
+    void keywords.report();
     kernel.lifecycle.onStop(() => void Promise.all([engine.unload('stopping'), keywords.unload('stopping')]));
     stay.add(engine, { hears: true });
     stay.add(keywords);

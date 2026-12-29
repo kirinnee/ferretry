@@ -4,7 +4,7 @@ import { PUSH_SEEN_MAX_TAGS, type SeenFile } from '../../../contract/index.ts';
 import { InstantSchema } from '@ferretry/std';
 import { emptySeen, markSeen, markSeenOnce, type SeenStore, tagsToClear } from '../../../daemon/lib/seen.ts';
 
-const FERRETS = { id: 'A1' as AskId, type: 'agenda', raisedBy: 'agent' } as const;
+const FERRETS = { id: 'A1' as AskId, type: 'agenda', raisedBy: 'agent', about: { kind: 'ferret', ref: 'f1' } } as const;
 
 describe('tagsToClear', () => {
   it('clears the ask’s own buzz, and the ferret’s stop line once nothing else keeps it true', () => {

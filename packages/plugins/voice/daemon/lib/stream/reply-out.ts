@@ -20,6 +20,7 @@ import {
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
+import { CallTally, type CallCounts } from './call-counts.ts';
 import { EchoMemory, type OverReplyDrop, overReplyDrop } from './echo-memory.ts';
 import { createSaid, type Said } from './said.ts';
 import { SECOND } from './samples.ts';
@@ -220,6 +221,8 @@ export class ReplyOut {
   private sent: { readonly id: number; readonly from: number; readonly to: number }[] = [];
   /** How many lines were made whole and queued: the stream's end log says it. */
   private made = 0;
+  /** What the reply sounded like, in numbers: the line of counts at the end of the call. */
+  private readonly tally = new CallTally();
 
   constructor(private readonly host: ReplyOutHost) {
     this.echo = new EchoMemory(() => host.clock.nowMs());
@@ -273,11 +276,14 @@ export class ReplyOut {
   private played(parts: readonly ReplyAudioPart[], room: Room): void {
     const now = this.host.clock.nowMs();
     const ran = this.runs.at(-1);
-    this.extendRun(parts.reduce((sum, part) => sum + part.samples, 0));
+    const samples = parts.reduce((sum, part) => sum + part.samples, 0);
+    const ends = parts.at(-1);
+    if (ends !== undefined && ends.id < OWN_LINE_ID_BASE) this.tally.sound(now, samples);
+    this.extendRun(samples);
     const run = this.runs.at(-1);
     if (run === undefined) return;
     const { end } = run;
-    let from = ran === run ? end - parts.reduce((sum, part) => sum + (part.samples / SECOND) * 1_000, 0) : run.start;
+    let from = ran === run ? end - (samples / SECOND) * 1_000 : run.start;
     const starts = from;
     this.sent = this.sent.filter(each => each.to > now);
     for (const part of parts) {
@@ -408,6 +414,11 @@ export class ReplyOut {
 
   /** What a line that finds the voice absent is told. */
   private absentWhy: typeof LINE_ABSENT | typeof LINE_NO_ROOM = LINE_ABSENT;
+
+  /** The numbers of the reply so far (`call-counts.ts`), for the end of the call. */
+  counts(): CallCounts {
+    return this.tally.counts();
+  }
 
   /** Lines the machine finished making, for the stream's end log. */
   get linesSpoken(): number {
@@ -564,6 +575,11 @@ export class ReplyOut {
       this.drop(frame.id);
       return;
     }
+    if (frame.t === 'played') {
+      // What the person heard of the holes, in numbers: it only goes into the line of counts at the end of the call.
+      this.tally.played(frame);
+      return;
+    }
     this.wake();
     const refusal = this.refusalFor();
     if (refusal !== undefined) {
@@ -582,7 +598,10 @@ export class ReplyOut {
   }
 
   private enqueue(id: number, text: string, counted: boolean): void {
-    if (counted) this.said.line(id, text);
+    if (counted) {
+      this.said.line(id, text);
+      this.tally.asked(this.host.clock.nowMs());
+    }
     const line = { id, text };
     this.spokenQueue.push(line);
     if (this.replyState === 'loading')
@@ -793,6 +812,7 @@ export class ReplyOut {
       if (this.host.ended() || hushes !== this.hushes) return;
       if (this.dropped.has(id)) return;
       const samples = toInt16(made.samples);
+      this.tally.piece(made.speakMs, (samples.length / SECOND) * 1000, made.engine, made.pace);
       // Milliseconds and counts only: what was said never reaches a log.
       this.host.log.info('voice.stream.spoke', {
         stream: this.host.streamId,
@@ -864,7 +884,10 @@ export class ReplyOut {
         if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
         this.queueSound({ id, packets: rest, samples: whole - head, at: 0, last });
       }
-      if (last) this.made += 1;
+      if (last) {
+        this.made += 1;
+        this.tally.lineMade();
+      }
     }
   }
 

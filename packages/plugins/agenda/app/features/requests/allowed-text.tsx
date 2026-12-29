@@ -2,7 +2,7 @@
  * WHAT A YES LETS THROUGH IS SEEN FIRST, to its last line: the question's own words and every tab that holds what is allowed. One part for the card of a
  * request and for the question's own page, so both hold the same yes for the same reason.
  */
-import { Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
+import { boxHasRoom, leadOn, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
 import { ReadToEnd } from '@ferretry/app/ui';
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
@@ -10,6 +10,8 @@ import type { AskTabText } from '../../lib/ask-view.ts';
 
 /** What stands by the buttons that allow while the whole text is not in hand. */
 export const READ_FIRST_WORDS = 'Read to the end first';
+const TOO_SOON_WORDS = 'Too soon, not sent. Press again.';
+const TOO_SOON_MS = 4_000;
 export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 
 /** The labels that give nothing: they never wait, and are drawn calm, never as the first choice. */
@@ -41,6 +43,7 @@ function Words({
   text,
   tabs,
   onRead,
+  onStays,
   onShown,
   page = false,
   box,
@@ -49,15 +52,29 @@ function Words({
   readonly text: string;
   readonly tabs: readonly AskTabText[];
   readonly onRead: (isRead: boolean) => void;
+  readonly onStays: (stays: boolean) => void;
   readonly onShown: (whole: boolean) => void;
   /** On a page of its own the text stands at its whole height and the page scrolls; everywhere else its box does. */
   readonly page?: boolean;
   readonly box: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div className="flex min-w-0 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
+    <div
+      // On a page the way to it leaves room for the head and under the last line; a box of its own is shown whole.
+      className={`flex min-w-0 flex-col gap-2 ${page ? '[&>[data-read-to-end]]:scroll-mt-32 [&>[data-read-to-end]]:scroll-mb-6' : '[&>[data-read-to-end]]:scroll-my-2'}`}
+      data-right-question-text=""
+      ref={box}
+    >
       {/* One box per text: a new text is a new box, so it is read again. */}
-      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} page={page} text={text}>
+      <ReadToEnd
+        key={text}
+        label="What you are asked to allow"
+        onRead={onRead}
+        onStays={onStays}
+        page={page}
+        staysMs={STOOD_STILL.ms}
+        text={text}
+      >
         {/* The question's words are Markdown, drawn as the page draws them; only a command and its files stand in plain letters. */}
         <div className={`flex min-w-0 flex-col gap-2 whitespace-normal font-sans ${page ? '' : 'text-ui'}`}>
           {/* Words that are not the daemon's (a title, a reason, a description) can hide an address behind a name: the page looks at what stands there, and a yes waits for its word. */}
@@ -86,9 +103,25 @@ function Words({
   );
 }
 
+/** On a device that may not answer: what the others can choose there, as words and never as buttons. One name alone (Got it) says nothing. */
+export function OfferedNames({ names }: { readonly names: readonly string[] }) {
+  return names.length < 2 ? null : (
+    <div className="min-w-0 text-ui text-muted" data-offered-names="">
+      <p className="m-0">The answers there:</p>
+      <ul className="m-0 min-w-0 list-disc break-words pl-5">
+        {[...new Set(names)].map(name => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export interface AllowedText {
   /** The end of this very text stood on the screen. */
   readonly seen: boolean;
+  /** Its end is in sight and only has to stay there a moment: there is nothing to scroll to. */
+  readonly stays: boolean;
   /** A yes may be pressed: the text was read whole AND seen to its end. */
   readonly allowed: boolean;
   readonly words: ReactNode;
@@ -97,26 +130,39 @@ export interface AllowedText {
 }
 
 /** On the question's own page, at its foot: what the yes waits for, and the way there. It keeps its room, so nothing moves under a finger. */
-export const ReadFirstLine = ({
+export function ReadFirstLine({
   done,
   lead,
   again,
+  soon = 0,
 }: {
   readonly done: boolean;
   readonly lead: () => void;
   /** The whole text could not be read: a press reads it again. */
   readonly again?: (() => void) | undefined;
-}) => (
-  <button
-    className="fy-ask-need__below fy-ask-note-line"
-    data-note-line={done ? 'in-sight' : ''}
-    data-read-first=""
-    onClick={again ?? lead}
-    type="button"
-  >
-    {again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
-  </button>
-);
+  /** How many presses came too soon (the button had just come, or moved): the last one is said for a while. */
+  readonly soon?: number;
+}) {
+  const [told, setTold] = useState(0);
+  useEffect(() => {
+    if (soon === 0) return undefined;
+    const timer = setTimeout(() => setTold(soon), TOO_SOON_MS);
+    return () => clearTimeout(timer);
+  }, [soon]);
+  const isSoon = done && soon !== told;
+  return (
+    <button
+      aria-live="polite"
+      className="fy-ask-need__below fy-ask-note-line"
+      data-note-line={done && !isSoon ? 'in-sight' : ''}
+      data-read-first=""
+      onClick={again ?? lead}
+      type="button"
+    >
+      {isSoon ? TOO_SOON_WORDS : again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
+    </button>
+  );
+}
 
 /** The text of one question and whether a yes to it may be pressed. A different text is not read, whatever was seen before it. */
 export function useAllowedText(
@@ -125,35 +171,47 @@ export function useAllowedText(
   tabsRead: boolean,
   page = false,
 ): AllowedText {
-  const text = ask === undefined ? '' : allowedText(ask, tabs);
+  const words = ask === undefined ? '' : allowedText(ask, tabs);
+  // The same words asked anew (another version: a yes may reach further now) are another question: what was seen of the one before does not count.
+  const text = `${String(ask?.version)}\n${words}`;
   const [readText, setReadText] = useState<string | null>(null);
   /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
   const [whole, setWhole] = useState(false);
   const seen = readText === text;
   const ready = ask !== undefined && tabsRead && seen && whole;
-  /** On its own page nothing else guards the press: the end stood there for a moment first, as on the card. */
-  const [stoodFor, setStoodFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (!page || !ready) return undefined;
-    const timer = setTimeout(() => setStoodFor(text), STOOD_STILL.ms);
-    return () => clearTimeout(timer);
-  }, [page, ready, text]);
+  const [stays, setStays] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const lead = useCallback((): void => box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), []);
+  const lead = useCallback((): void => {
+    const read = box.current?.querySelector<HTMLElement>('[data-read-to-end]') ?? null;
+    if (read === null) return;
+    // In a box of its own the keyboard goes with it: the line that was pressed goes away.
+    if (!page) read.focus({ preventScroll: true });
+    // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
+    // In one step there: a chat takes the slow last pixels of a smooth way near its end for a reader who came back, and goes to its end again.
+    leadOn(read, (side, isTry) => {
+      read.scrollIntoView?.({
+        block: !page && boxHasRoom(read) ? 'nearest' : side,
+        behavior: page && !isTry ? 'smooth' : 'instant',
+      });
+    });
+  }, [page]);
   return {
     seen,
+    stays,
     lead,
-    allowed: ready && (!page || stoodFor === text),
+    allowed: ready,
     words:
       ask === undefined ? null : (
         <Words
           ask={ask}
           box={box}
+          key={String(ask.version)}
           onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
+          onStays={setStays}
           onShown={setWhole}
           page={page}
           tabs={tabs}
-          text={text}
+          text={words}
         />
       ),
   };

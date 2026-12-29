@@ -40,7 +40,7 @@ import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, discardHeld, readConfigStatus, tryConfirmHeld } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
-import { askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
+import { allowWords, askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
 import { type AskSetPasskey, heldSetCard, type Mark } from './held-set-request.tsx';
 
 /** What the card did last. */
@@ -232,7 +232,6 @@ export function HeldChangeCard({
           )}
         </div>
       </details>
-      {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
       <RequestButtons
         says={
           doing.status === 'failed' ? (
@@ -247,10 +246,7 @@ export function HeldChangeCard({
         }
       >
         {look => (
-          <span
-            className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
-            data-held-change-actions=""
-          >
+          <span className="flex min-w-0 flex-wrap items-center gap-2" data-held-change-actions="">
             {noAllow && !(look && !noAtOnce)
               ? null
               : (look ?? (
@@ -262,7 +258,7 @@ export function HeldChangeCard({
                     disabled={busy || !mayDecide}
                     onClick={() => decide('allow')}
                   >
-                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow this change'}
+                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : allowWords(pending)}
                   </Button>
                 ))}
             {look && !noAtOnce ? null : (
@@ -536,7 +532,7 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
     () => heldChangeKind(client, daemon, askPasskey, askSetPasskey),
     [client, daemon, askPasskey, askSetPasskey],
   );
-  useRegisterRequestKind(daemon, 'config-held', kind);
+  useRegisterRequestKind(daemon, 'config-held', kind, 'POST /v1/config/confirm');
   useEffect(() => () => publishHeldFiles(daemon, undefined), [daemon]);
   return null;
 }

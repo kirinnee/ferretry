@@ -39,7 +39,7 @@ import { dictationDone, isDictation } from './dictate.ts';
 import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
 import { LoneTurns } from './lone-turns.ts';
-import { logStreamEnd } from './end-log.ts';
+import { logCallCounts, logStreamEnd } from './end-log.ts';
 import { CLOSE_FOR, codeOf, ownWords, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SHORT_HOLD } from '../speaker/held-short.ts';
@@ -946,6 +946,7 @@ export class VoiceStream implements SocketHandler {
     this.ended = true;
     const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
     logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
+    logCallCounts(this.parts, this.replyOut.counts(), this.parts.where);
     this.speaker.end();
     this.dropStream();
     this.keywords?.close();

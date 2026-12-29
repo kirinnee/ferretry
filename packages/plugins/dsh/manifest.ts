@@ -27,6 +27,8 @@ export default definePlugin({
   permissions: {
     roots: ['agent-homes', 'downloads'],
     spawn: ['node', 'env', 'which', 'tar', 'uname'],
+    // Whether a dsh still runs in one of this plugin's own homes, asked before an old install folder is removed: pids only, no signal.
+    processes: { environment: ['DSH_HOME'] },
     secrets: [],
     network: [DSH_NODE_HOST],
   },
