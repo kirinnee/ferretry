@@ -79,11 +79,11 @@ describe('the rest of the words', () => {
   });
 
   it('should number the step that is asked, and say "Signing in" while the machine types', () => {
-    expect(stepWords({ phase: 'ask', steps: [row('username', 'done'), row('password', 'now')] })).toBe(
+    expect(stepWords({ mode: 'steps', phase: 'ask', steps: [row('username', 'done'), row('password', 'now')] })).toBe(
       'Step 2: password',
     );
-    expect(stepWords({ phase: 'typing', steps: [row('password', 'now')] })).toBe('Signing in');
-    expect(stepWords({ phase: 'save', steps: [row('login', 'done')] })).toBe('Signed in');
+    expect(stepWords({ mode: 'steps', phase: 'typing', steps: [row('password', 'now')] })).toBe('Signing in');
+    expect(stepWords({ mode: 'steps', phase: 'save', steps: [row('login', 'done')] })).toBe('Signed in');
   });
 
   it('should say a password and a code are not seen, and say nothing for a username', () => {
