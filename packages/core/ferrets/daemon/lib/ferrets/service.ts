@@ -135,6 +135,7 @@ import type { CompactAt } from '../../../contract/view/compact-at.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
+import { CalledOffByStop, StopFirst } from './stop-first.ts';
 import { StopListeners } from './stop-listeners.ts';
 
 export { RENAME_HTTP, type RenameRefusal };
@@ -707,6 +708,7 @@ const mayHaveTyped = (error: unknown): boolean => {
 
 const AFTER_FIRST_NOT_HANDED =
   'the ferret started and has its first task, but this message was not handed to it; send it again';
+const STOPPED_BEFORE_TYPED = 'it was stopped before this message was typed, so nothing was typed; send it again';
 const AFTER_FIRST_TYPED =
   'the ferret started and has its first task, but this message may be waiting in its input box; look at its input box';
 
@@ -830,6 +832,7 @@ export class FerretsService
   private readonly launchEpoch = new Map<FerretId, number>();
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
+  private readonly stopFirst = new StopFirst();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
   }
@@ -1729,7 +1732,9 @@ export class FerretsService
     cause: FerretEndCause = { kind: 'stopped' },
     by: CauseActor = DAEMON_ACTOR,
   ): Promise<void> {
-    return await this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by));
+    return await this.stopFirst.stop(ferret, () =>
+      this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by)),
+    );
   }
 
   /**
@@ -2548,6 +2553,7 @@ export class FerretsService
     return await openHarness(
       {
         ...this.core,
+        stopFirst: this.stopFirst,
         keyGuard: {
           exclusive: (id, work) => this.exclusive(id, work),
           withinDeadline: (answer, late) => this.withinDeadline(answer, late, 2_000),
@@ -3268,7 +3274,7 @@ export class FerretsService
     carried: ResumeOptions['onCarried'],
   ): Promise<Result<FerretId, StartFailure>> {
     const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
-    if (handle === undefined) return failed('failed', AFTER_FIRST_NOT_HANDED);
+    if (handle === undefined || this.stopFirst.stopping(ferret)) return failed('failed', AFTER_FIRST_NOT_HANDED);
     const told = () => tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
     // The line may lie in the box: whoever carries the message watches for exactly it, and nobody is to send it again blindly.
     const left = () => {
@@ -3288,7 +3294,7 @@ export class FerretsService
     }
     try {
       await typePointer(
-        runner,
+        this.stopFirst.over(runner, ferret),
         handle,
         { text: turn.instruction },
         () => this.registry.get(ferret)?.handle === handle,
@@ -3319,7 +3325,7 @@ export class FerretsService
     try {
       if (handle === undefined) throw new Error('no pane');
       await typePointer(
-        runner,
+        this.stopFirst.over(runner, ferret),
         handle,
         // The pane was opened for this very turn and may still be drawing its first screen, as at a first start.
         { text: turn.instruction, starting: true },
@@ -3333,6 +3339,7 @@ export class FerretsService
       // Perhaps typed, and still in the box with no Enter: whoever carries the message watches for exactly this line.
       if (handle !== undefined && mayHaveTyped(error))
         tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+      if (error instanceof CalledOffByStop) return failed('failed', STOPPED_BEFORE_TYPED);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',
@@ -3437,6 +3444,7 @@ export class FerretsService
     if (handle === undefined) return notTyped;
     let admission: SessionEffectAdmission | undefined;
     try {
+      // Not through `stopFirst`: a stop still waits for the first task. Called off, its words would stand nowhere on the page.
       await runner.deliver(
         handle,
         {
