@@ -157,7 +157,7 @@ describe('the reply voice install keeps its progress honest too', () => {
     const fake = machine({ reply: [installing] });
     await open(fake);
     await press('[data-voice-reply-cancel]');
-    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel?detail=1']);
+    expect(fake.posts).toEqual(['/v1/voice/reply-voice/cancel?detail=1&pace=1']);
     expect(q('[data-voice-reply-failure="cancelled"]')?.textContent).toContain(CANCELLED);
     expect(q('[data-voice-reply-state="failed"]')?.textContent).toBe('Cancelled');
     expect(q('[data-voice-reply-progress]')).toBeNull();

@@ -10,6 +10,7 @@ import {
   voiceNote,
   voiceWhere,
 } from '../../../app/lib/voice-chat/voice-choice.ts';
+import { createSilentVoice } from '../../../app/lib/voice-chat/silent-voice.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
 
 const speakerOver = (synth: FakeSynth | null) =>
@@ -475,5 +476,108 @@ describe('createSpeechSynthesisSpeaker', () => {
       if (before.synth === undefined) delete g.speechSynthesis;
       if (before.utterance === undefined) delete g.SpeechSynthesisUtterance;
     }
+  });
+});
+
+describe('a reading this device did not begin waits for a tap (iOS), and never silently', () => {
+  /** A speaker with its clock, and a page that offers the button (or does not). */
+  const held = (watched = true) => {
+    const synth = new FakeSynth();
+    const silent = createSilentVoice();
+    const shown: boolean[] = [];
+    if (watched) silent.subscribe(() => void shown.push(silent.get() !== null));
+    const ticks = new Set<() => void>();
+    const speaker = () =>
+      createSpeechSynthesisSpeaker({
+        synth,
+        createUtterance: text => new FakeUtterance(text),
+        silent,
+        every: tick => {
+          ticks.add(tick);
+          return () => void ticks.delete(tick);
+        },
+      });
+    return { synth, silent, shown, speaker, pass: () => [...ticks].map(tick => tick()) };
+  };
+  const words = { segments: ['One.'], rate: 1 };
+
+  test('nothing heard after a moment: the button is offered, its press says the same words, and it goes as they begin', () => {
+    const r = held();
+    const { events, onEvent } = record();
+    r.speaker().speak(words, onEvent);
+    expect(r.silent.get()).toBeNull();
+    r.pass();
+    expect(r.shown).toEqual([true]);
+    const before = r.synth.spoken.length;
+    const first = r.synth.spoken.at(-1);
+    r.silent.get()?.();
+    expect(r.synth.spoken).toHaveLength(before + 1);
+    expect(r.synth.spoken.at(-1)?.text).toBe('One.');
+    // The first try hears it was taken back: that is not the end of the reading.
+    first?.onerror?.({ error: 'interrupted' });
+    expect(events).toEqual([]);
+    r.synth.spoken.at(-1)?.onstart?.();
+    expect(r.silent.get()).toBeNull();
+    r.synth.spoken.at(-1)?.onend?.();
+    expect(events).toEqual([{ type: 'segment', index: 0 }, { type: 'end' }]);
+  });
+
+  test('the press says the words also where taking the first try back throws', () => {
+    const r = held();
+    r.speaker().speak(words, () => {});
+    r.pass();
+    const before = r.synth.spoken.length;
+    r.synth.cancel = () => {
+      throw new Error('nothing is going');
+    };
+    r.silent.get()?.();
+    expect(r.synth.spoken).toHaveLength(before + 1);
+  });
+
+  test('a browser that says "not allowed" is the same, at once', () => {
+    const r = held();
+    const { events, onEvent } = record();
+    r.speaker().speak(words, onEvent);
+    r.synth.spoken.at(-1)?.onerror?.({ error: 'not-allowed' });
+    expect(r.silent.get()).not.toBeNull();
+    expect(events).toEqual([]);
+  });
+
+  test('with nobody to offer the button it fails as it always did, and nothing waits', () => {
+    const r = held(false);
+    const { events, onEvent } = record();
+    r.speaker().speak(words, onEvent);
+    r.pass();
+    expect(r.silent.get()).toBeNull();
+    r.synth.spoken.at(-1)?.onerror?.({ error: 'not-allowed' });
+    expect(events).toEqual([{ type: 'error', reason: 'failed' }]);
+  });
+
+  test('a reading that begins in time offers nothing; a stop takes the button away', () => {
+    const quick = held();
+    quick.speaker().speak(words, record().onEvent);
+    quick.synth.spoken.at(-1)?.onstart?.();
+    quick.pass();
+    expect(quick.shown).toEqual([]);
+
+    const stopped = held();
+    const speaker = stopped.speaker();
+    speaker.speak(words, record().onEvent);
+    stopped.pass();
+    speaker.stop('person');
+    expect(stopped.silent.get()).toBeNull();
+  });
+
+  test('behind another reading of this page it waits its turn, not for a tap', () => {
+    const r = held();
+    r.speaker().speak(words, record().onEvent);
+    const first = r.synth.spoken.at(-1);
+    first?.onstart?.();
+    r.speaker().speak({ segments: ['Two.'], rate: 1 }, record().onEvent);
+    r.pass();
+    expect(r.silent.get()).toBeNull();
+    first?.onend?.();
+    r.pass();
+    expect(r.silent.get()).not.toBeNull();
   });
 });
