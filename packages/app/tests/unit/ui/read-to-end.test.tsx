@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import { ReadToEnd } from '../../../src/ui/read-to-end.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
@@ -63,10 +64,10 @@ describe('a text that is allowed only after its end was in sight', () => {
     const stands = (element: HTMLElement, top: number, bottom: number): void => {
       element.getBoundingClientRect = () => new DOMRect(0, top, 300, bottom - top);
     };
-    const finds = document.elementFromPoint;
+    const putFindBack = rememberOwn(document, 'elementFromPoint');
     document.elementFromPoint = () => end;
     // Its one line stands right over the end.
-    const rects = Range.prototype.getClientRects;
+    const putRectsBack = rememberOwn(Range.prototype, 'getClientRects');
     Range.prototype.getClientRects = () =>
       [new DOMRect(8, end.getBoundingClientRect().top - 20, 200, 16)] as unknown as DOMRectList;
     measure(box, { client: 120, scroll: 120, top: 0 });
@@ -91,8 +92,8 @@ describe('a text that is allowed only after its end was in sight', () => {
     stands(end, 900, 901);
     await scrolled();
     expect(heard.at(-1)).toBe(true);
-    document.elementFromPoint = finds;
-    Range.prototype.getClientRects = rects;
+    putFindBack();
+    putRectsBack();
     await view.unmount();
   });
 
@@ -124,7 +125,7 @@ describe('a text that is allowed only after its end was in sight', () => {
       const end = find('[data-read-end]');
       /** What stands over the end of the text, by what the browser finds there. */
       const over = { hit: end as Element | null };
-      const finds = document.elementFromPoint;
+      const putFindBack = rememberOwn(document, 'elementFromPoint');
       document.elementFromPoint = () => over.hit;
       const stands = async (top: number, width = 300): Promise<void> => {
         end.getBoundingClientRect = () => new DOMRect(0, top, width, 1);
@@ -136,7 +137,7 @@ describe('a text that is allowed only after its end was in sight', () => {
       };
       measure(box, { client: 120, scroll: 120, top: 0 });
       const close = async (): Promise<void> => {
-        document.elementFromPoint = finds;
+        putFindBack();
         await view.unmount();
       };
       return { heard, waiting, box, end, over, stands, slides, find, close };
@@ -276,7 +277,7 @@ describe('a text that is allowed only after its end was in sight', () => {
     /** Gives the words of the text a row on the screen, the text itself a room of a hundred pixels. */
     const drawn = (box: HTMLElement) => {
       const line = { top: 100 };
-      const had = Range.prototype.getClientRects;
+      const putRectsBack = rememberOwn(Range.prototype, 'getClientRects');
       const sized = document.createElement('p');
       sized.textContent = 'one';
       const low = document.createElement('p');
@@ -291,7 +292,7 @@ describe('a text that is allowed only after its end was in sight', () => {
       return {
         line,
         done: (): void => {
-          Range.prototype.getClientRects = had;
+          putRectsBack();
         },
       };
     };
