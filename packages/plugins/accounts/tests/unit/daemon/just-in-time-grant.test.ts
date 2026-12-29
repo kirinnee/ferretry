@@ -211,7 +211,7 @@ describe('the just-in-time grant card', () => {
     const { grants, ledger, state, closed } = world();
     const first = asked(await grants.need('f1', chain('work', GOOGLE)));
     should((await grants.answer(who(GOOGLE), seen(), false, false)).kind).equal('declined');
-    should(closed).eql([{ id: first.ask, reason: 'dismissed' }]);
+    should(closed).eql([{ id: first.ask, reason: 'refused' }]);
     should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
     should(asked(await grants.need('f1', chain('work', GOOGLE))).ask).not.equal(first.ask);
     should((await grants.answer(who(VERCEL), seen(), true, false)).kind).equal('no-card');
