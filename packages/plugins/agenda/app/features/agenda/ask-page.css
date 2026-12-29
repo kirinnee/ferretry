@@ -80,23 +80,20 @@
   margin: 0;
   font: inherit;
 }
-/* On a phone the head's line is dear, so the number stands in the small line under the head there when that line says something else too (whose item it is).
-   A line for the number alone would cost more than the title gives up, so then it stands beside the title, as on a wide page. */
+/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so it stands in the small line under the head there. */
 .fy-ask-state > .fy-ask-state__number {
   display: none;
 }
 @media (max-width: 559.98px) {
+  /* Not over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
+  .fy-ask-sheet:not([data-lasting]) > .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+    display: flex;
+  }
   .fy-ask-state > .fy-ask-state__number {
     display: inline-block;
   }
-  /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
-  .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > .fy-ask-page__meta))
-    .fy-ask-page__title
-    > :not(.fy-ask-head__heading) {
+  .fy-ask-page__title > :not(.fy-ask-head__heading) {
     display: none;
-  }
-  .fy-ask-page__title {
-    padding-inline-end: var(--gap-xs);
   }
 }
 .fy-ask-head__title {
