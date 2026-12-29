@@ -81,15 +81,20 @@ export function itemTop({
       });
       return { overview, told: now };
     })();
+  // One name stands once: with a Context of the ferret's own, or a second one renamed, the other is the Background.
+  const renamed = words.overview.filter(
+    ({ label }) => /^about$/iu.test(label) || (notWanted && label === 'You wanted'),
+  );
+  const free = !words.overview.some(({ label }) => label.toLowerCase() === CONTEXT_CARD.toLowerCase());
   const named = words.overview.map(card =>
-    /^about$/iu.test(card.label) || (notWanted && card.label === 'You wanted')
-      ? { ...card, label: CONTEXT_CARD }
-      : card,
+    renamed.includes(card) ? { ...card, label: free && card === renamed[0] ? CONTEXT_CARD : 'Background' } : card,
   );
   // "My idea" always stands: nothing else says that nobody asked for it.
   const always = (card: OverviewLine): boolean => card.label === 'My idea' || card.more !== undefined;
   const cards = named.filter(
-    (card, at) => always(card) || !repeats(card.text, [title, ...named.slice(0, at).map(over => over.text)]),
+    (card, at) =>
+      always(card) ||
+      !repeats(card.text, [title, ...(boxed ? [agenda.premise] : []), ...named.slice(0, at).map(over => over.text)]),
   );
   const told = paragraphs(words.told).filter(part => !cards.some(card => card.text === part.trim()));
   // An answer begins with the person's own words as a quote: they stand under the card's "More", and the first plain paragraph is the card.
