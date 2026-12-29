@@ -349,6 +349,32 @@ describe('Transcript follow', () => {
     expect(element.scrollTop).toBe(900);
   });
 
+  test('a click alone on something in the chat (a screen reader, a voice) lets it go when it leads up; one beside the chat never does', async () => {
+    const first = rows(4);
+    const { view, element } = await open(first);
+    const later = async (entries: TranscriptEntry[], height: number): Promise<void> => {
+      metrics.scrollHeight = height;
+      await view.render(<Transcript daemonId="d" entries={entries} sessionId="s" />);
+    };
+    // Beside the chat: whatever moves it then was not the reader.
+    await interact(() => document.body.click());
+    await scrollTo(element, 900);
+    expect(pill(view)).toBeNull();
+    await later([...first, ...rows(1, 'later')], 2_300);
+    expect(element.scrollTop).toBe(2_300);
+    // In it, and it leads nowhere: the chat goes on following.
+    const row = must(element.querySelector('p'), 'a row');
+    await interact(() => row.click());
+    await later([...first, ...rows(2, 'later')], 2_600);
+    expect(element.scrollTop).toBe(2_600);
+    // In it, and it leads up.
+    await interact(() => row.click());
+    await scrollTo(element, 900);
+    expect(pill(view)).not.toBeNull();
+    await later([...first, ...rows(3, 'later')], 2_900);
+    expect(element.scrollTop).toBe(900);
+  });
+
   test('a resize re-pins a following reader and only re-measures a detached one', async () => {
     const original = globalThis.ResizeObserver;
     const callbacks: (() => void)[] = [];
