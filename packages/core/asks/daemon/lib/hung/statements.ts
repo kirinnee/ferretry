@@ -302,3 +302,25 @@ export const planSpentOffers: Plan = {
   sql: `SELECT f.ask_id AS id FROM raise_keys f JOIN asks q ON q.id = f.ask_id WHERE f.raiser = '${OFFERED}' AND q.state <> 'open' LIMIT 100`,
   params: [],
 };
+
+/** Whose a Request is: the ferret that raised it, else the ferret it is about (the one rule `requireShownRequests` holds an item to). */
+const BELONGS_TO = `COALESCE(from_ferret, CASE WHEN about_kind = 'ferret' THEN about_ref END)`;
+
+/** One Request of a ferret, as the store holds it: what an item shows of one, and the words the list adds (its title and when it was raised). */
+export interface FerretRequestDb extends ShownDb {
+  readonly title: string;
+  readonly raised_at: string;
+  readonly from_ferret: string | null;
+}
+
+/**
+ * The Requests a ferret raised (`ferret` given), or the newest ones any ferret raised (none given: the candidates for a lead's read of its helpers, to be sorted by
+ * lineage by the caller), newest first. The machine's own mark decides what a Request is.
+ */
+export const planFerretRequests = (ferret: string | undefined, limit: number): Plan => ({
+  sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json, q.title, q.raised_at, q.belongs AS from_ferret,
+          coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
+        FROM (SELECT *, ${BELONGS_TO} AS belongs FROM asks WHERE ${REQUEST_ROW_SQL} AND ${BELONGS_TO} IS NOT NULL AND ${BELONGS_TO} ${ferret === undefined ? '<>' : '='} ?1 ORDER BY id DESC LIMIT ?2) q
+        LEFT JOIN ask_requests r ON r.ask_id = q.id ORDER BY q.id DESC`,
+  params: [ferret ?? '', limit],
+});

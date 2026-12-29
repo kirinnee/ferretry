@@ -130,7 +130,13 @@ export {
   WORDS_FIRST,
 } from './hung.ts';
 export {
+  FerretRequestSchema,
+  type FerretRequest,
+  FerretRequestsSchema,
+  type FerretRequests,
+  MOST_FERRET_REQUESTS,
   notYourRequest,
+  notYourRequests,
   REQUEST_SAID,
   type RequestSaid,
   requestSaid,

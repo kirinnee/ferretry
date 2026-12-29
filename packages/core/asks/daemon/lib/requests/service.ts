@@ -12,6 +12,8 @@ import {
   type AskRef,
   type EndReason,
   EndReasonSchema,
+  type FerretRequests,
+  MOST_FERRET_REQUESTS,
   MAX_WAITING,
   daemonMayJoin,
   type Promote,
@@ -48,6 +50,8 @@ import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idNumber, idText } from '../store/rows.ts';
 import { insertAct, insertMessage, moveAsk } from '../store/statements.ts';
 import { pendingRefusal } from '../agenda-answers.ts';
+import { ferretRequestsRead } from '../hung/reads.ts';
+import { type FerretRequestDb, planFerretRequests } from '../hung/statements.ts';
 import { type TopicsService, whoOf } from '../topics/service.ts';
 import { NAME_THE_AGENDAS_TOPIC, requireNoneAllowed, topicOf } from '../topics/no-topic.ts';
 import { type ObjectDb, planObject } from '../topics/statements.ts';
@@ -85,6 +89,8 @@ const SWEEP_CHUNK = 200;
 const STUCK_CHUNK = 10;
 /** The most Requests one list reads. */
 const LISTED = 200;
+/** How many of the newest Requests (of every ferret) a lead's read of its helpers looks through. */
+const HELPER_CANDIDATES = 200;
 /** The caller the daemon's own acts are recorded under (never the owner's). */
 const SELF = 'asks';
 
@@ -452,6 +458,30 @@ export class RequestsService {
   }
 
   // ─── the stack and the sweep ────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The Requests of ONE ferret, newest first, each as its chat shows it (the number, its title, when, and how it ended from the one function that says
+   * so): its own and those of a ferret it started (a lead's read of its helpers; the lineage is asked once for each helper). Nothing masked, nothing of what was
+   * asked. A helper's are read among the newest 200 Requests of every ferret: an older one of a helper may not be in the list (declared in docs/agenda.md).
+   */
+  async ferretRequests(ferret: string): Promise<FerretRequests> {
+    const own = await this.deps.store.rows<FerretRequestDb>(planFerretRequests(ferret, MOST_FERRET_REQUESTS + 1));
+    const others = await this.deps.store.rows<FerretRequestDb>(planFerretRequests(undefined, HELPER_CANDIDATES));
+    const helpers = new Map<string, boolean>();
+    const mine: FerretRequestDb[] = [...own];
+    for (const row of others) {
+      const from = row.from_ferret as string;
+      let helper = helpers.get(from);
+      if (helper === undefined) {
+        helper = await this.deps.lineage.isLeadOf(ferret, from).catch(() => false);
+        helpers.set(from, helper);
+      }
+      if (helper) mine.push(row);
+    }
+    mine.sort((a, b) => b.id - a.id);
+    const read = ferretRequestsRead(mine.slice(0, MOST_FERRET_REQUESTS));
+    return { requests: [...read], ...(mine.length > MOST_FERRET_REQUESTS ? { more: true as const } : {}) };
+  }
 
   /** The Requests waiting for the owner, soonest expiry first. */
   async list(): Promise<readonly RequestSummary[]> {

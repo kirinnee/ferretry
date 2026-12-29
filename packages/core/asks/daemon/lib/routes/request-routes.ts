@@ -1,3 +1,4 @@
+import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
   type CallContext,
@@ -20,7 +21,9 @@ import {
   type Page,
   PromoteSchema,
   isOwner,
+  notYourRequests,
 } from '../../../contract/v2/index.ts';
+import type { FerretReach } from './visibility.ts';
 import { z } from 'zod';
 import type { RequestsService } from '../requests/service.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
@@ -65,7 +68,7 @@ const pathId = (call: Call): string => {
  * and the end of a Request whose cause ended. `service` acts as the `asks` transport; the rules (who may promote, who may close) are the
  * service's and the store's own.
  */
-export function requestRoutes(service: RequestsService, reads?: RequestRows) {
+export function requestRoutes(service: RequestsService, reads?: RequestRows, reach?: FerretReach) {
   const guarded =
     (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
     async call => {
@@ -105,6 +108,18 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows) {
         ended: closed.rows.slice(0, ENDED_REQUESTS_LISTED),
         ...(open.next === null ? {} : { moreOpen: true }),
       });
+    }),
+    // A ferret's own Requests, for its chat: the owner and a device read any ferret's; a ferret reads its own and those of a ferret it started, and every other id gets the
+    // same one sentence (it says nothing of whether that ferret exists). A reach that cannot answer counts as no.
+    'GET /v1/ferrets/:ferretId/requests': guarded(async call => {
+      const target = decodeParameter(call.params.get('ferretId') ?? '');
+      if (target === undefined || target === '')
+        throw new NoEffectError(400, 'the ferret id in the path is not usable', 'invalid_session_id');
+      const caller = ferretOf(call);
+      if (caller === undefined) actorId(call);
+      else if (reach === undefined || !(await reach.mayTouch(caller, target).catch(() => false)))
+        throw new NoEffectError(404, notYourRequests(target), 'not-found');
+      return jsonResponse(await service.ferretRequests(target));
     }),
     'POST /v1/agendas/:id/promote': guarded(async call => {
       const body = await parseBody(call.request, PromoteSchema);
