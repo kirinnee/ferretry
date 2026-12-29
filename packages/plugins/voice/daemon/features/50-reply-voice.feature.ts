@@ -33,6 +33,7 @@ export default {
       machine: () => kernel.identity.daemonName,
       // Read at each line: a change in Settings is heard from the next sentence, and the file's absence or the key's is 1.0.
       speed: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).replyVoice.speed ?? 1,
+      room: async model => await built(f.late.room, 'room keeper').take(model),
       native: { ...native, threads: () => replyNativeThreads(kernel.hostFacts.cpus, process.arch) },
       start: () => host.channel('reply', 'reply voice') as ReplyThread,
       log: {
@@ -60,6 +61,6 @@ export default {
       kokoro: reply,
       elevenlabs,
     });
-    return { routes: replyVoiceRoutes(reply, elevenlabs) };
+    return { routes: replyVoiceRoutes(reply, elevenlabs, () => built(f.late.room, 'room keeper').pressed()) };
   },
 } satisfies VoiceFeature;

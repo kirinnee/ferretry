@@ -254,8 +254,9 @@ export interface VoiceLimits {
 }
 
 /**
- * Clearly above every ordinary call: it is there for a voice that runs away. One with the voice lock took up to 2620 MiB on 8 GiB with ARM, 80 % of this
- * edge; one with Google's larger hearing held 3.5 GB without the lock (docs/ferret-limits.md § Voice).
+ * Clearly above every ordinary call: it is there for a voice that runs away. The most is the highest charge seen, 3560 MiB for Google's larger hearing with
+ * speaking and the voice lock on ARM, divided by 0.85 and rounded up to the next half GiB; on 8 GiB that hearing with speaking took 80 % of the share
+ * (docs/ferret-limits.md § Voice).
  */
 const VOICE_MEMORY_SHARE = 0.4;
 const VOICE_MEMORY_MOST_BYTES = 4.5 * GIBIBYTE;

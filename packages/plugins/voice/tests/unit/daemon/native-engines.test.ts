@@ -18,7 +18,7 @@ import {
 import { REPLY_FILES, REPLY_NATIVE_MODEL, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
-import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { ChildStopped, startedOr } from '../../../daemon/lib/native/stopped.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 /**
@@ -213,6 +213,8 @@ function replyEngine(
     free?: number;
     files?: Files;
     limits?: (() => void)[];
+    /** Room in memory for the voice, as the room keeper answers it. */
+    room?: (model: string) => Promise<() => void>;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -226,6 +228,7 @@ function replyEngine(
     machine: () => 'Studio Mac',
     clock: clockOf(options.limits),
     start: () => new ReplyThreadFake(requests, options.script ?? {}),
+    ...(options.room === undefined ? {} : { room: options.room }),
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: REPLY_CATALOG,
     nativeModel: REPLY_FP32,
@@ -272,6 +275,73 @@ describe('the native catalog', () => {
     expect(REPLY_NATIVE_MODEL.url).toMatch(/\/resolve\/[0-9a-f]{40}\/model\.onnx$/u);
     expect(REPLY_NATIVE_MODEL.sha256).toBe('b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11');
   });
+});
+
+describe('room in memory for the reply voice', () => {
+  test('is asked before the load, given back after it, and a refusal loads nothing and tries nothing slower', async () => {
+    let full = false;
+    const said: string[] = [];
+    const { engine, requests, logged } = replyEngine({
+      room: async model => {
+        if (full) throw new VoiceEngineError('no_memory', 'Voice needs about 0.8 GB.');
+        said.push(model);
+        return () => void said.push('over');
+      },
+    });
+    await engine.install();
+    await engine.settled();
+    expect(said).toEqual(['reply-native', 'over']);
+    requests.length = 0;
+    full = true;
+    await expect(engine.speak('hello')).rejects.toMatchObject({ code: 'no_memory' });
+    // Still an installed voice: a call opened now is the machine's, never the device's (`One voice, always`).
+    expect((await engine.view()).state).toBe('ready');
+    expect(requests).toEqual([]);
+    expect(logged).not.toContain('voice.reply.native_failed');
+    full = false;
+    await engine.speak('hello');
+    expect(said).toEqual(['reply-native', 'over', 'reply-native', 'over']);
+  });
+
+  test('is given back when the voice was unloaded while it was asked', async () => {
+    let over = 0;
+    let asking: PromiseWithResolvers<void> | undefined;
+    const { engine, requests } = replyEngine({
+      target: undefined,
+      room: async () => {
+        await asking?.promise;
+        return () => {
+          over += 1;
+        };
+      },
+    });
+    await engine.install();
+    await engine.settled();
+    requests.length = 0;
+    asking = Promise.withResolvers<void>();
+    const waiting = engine.speak('hello').catch((error: unknown) => error);
+    await Bun.sleep(5);
+    void engine.unload();
+    asking.resolve();
+    expect(await waiting).toMatchObject({ code: 'not_ready' });
+    expect(over).toBe(2);
+    expect(requests).toEqual([]);
+  });
+});
+
+test('a thread whose start throws gives back the room it was given, and one that starts keeps it', () => {
+  let back = 0;
+  const giveBack = (): void => {
+    back += 1;
+  };
+  expect(startedOr(giveBack, () => 'a thread')).toBe('a thread');
+  expect(back).toBe(0);
+  const fails = (): never => {
+    throw new Error('no thread');
+  };
+  expect(() => startedOr(giveBack, fails)).toThrow('no thread');
+  expect(back).toBe(1);
+  expect(() => startedOr(undefined, fails)).toThrow('no thread');
 });
 
 describe('the reply voice, native first', () => {
