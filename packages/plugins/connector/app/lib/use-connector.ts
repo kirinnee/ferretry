@@ -16,12 +16,15 @@ import {
   revokeGrant,
   switchConnector,
 } from './client.ts';
+import { isStepUpRefusal } from '@ferretry/app/ui';
 import { actFailureSentence, CONNECTOR_POLL_MS, isOutdatedMachine } from './words.ts';
 
 type ConnectorRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly status: ConnectorStatus }
   | { readonly kind: 'outdated' }
+  /** The machine wants the passkey before it says anything here. */
+  | { readonly kind: 'confirm' }
   | { readonly kind: 'failed' };
 
 export interface Connector {
@@ -30,6 +33,8 @@ export interface Connector {
   readonly busy: string | null;
   readonly switching: boolean;
   readonly failure: string | null;
+  /** "Confirm it’s you to see this": reads again, as the person's own read. */
+  readonly confirm: () => Promise<void>;
   readonly switchTo: (enabled: boolean) => Promise<void>;
   readonly approve: (id: string) => Promise<void>;
   readonly deny: (id: string) => Promise<void>;
@@ -43,16 +48,19 @@ export function useConnector(client: ConnectorClient, pollMs: number = CONNECTOR
   const [failure, setFailure] = useState<string | null>(null);
   const live = useRef(true);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    try {
-      const status = await readConnector(client);
-      if (live.current) setRead({ kind: 'ready', status });
-    } catch (error) {
-      if (!live.current) return;
-      if (isOutdatedMachine(error)) setRead({ kind: 'outdated' });
-      else setRead(held => (held.kind === 'ready' ? held : { kind: 'failed' }));
-    }
-  }, [client]);
+  const refresh = useCallback(
+    async (press?: { readonly quiet: false }): Promise<void> => {
+      try {
+        const status = await readConnector(client, press);
+        if (live.current) setRead({ kind: 'ready', status });
+      } catch (error) {
+        if (!live.current) return;
+        if (isOutdatedMachine(error)) setRead({ kind: 'outdated' });
+        else setRead(held => (held.kind === 'ready' ? held : { kind: isStepUpRefusal(error) ? 'confirm' : 'failed' }));
+      }
+    },
+    [client],
+  );
 
   useEffect(() => {
     live.current = true;
@@ -114,6 +122,7 @@ export function useConnector(client: ConnectorClient, pollMs: number = CONNECTOR
     busy,
     switching,
     failure,
+    confirm: async () => await refresh({ quiet: false }),
     switchTo,
     approve: async id => void (await act(id, () => approveSignIn(client, id))),
     deny: async id => void (await act(id, () => denySignIn(client, id))),

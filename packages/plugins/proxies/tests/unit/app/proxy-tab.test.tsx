@@ -37,6 +37,35 @@ interface Script {
   readonly browserText?: string;
 }
 
+it('a machine that asks for the passkey first: it says so with the way to it, and the press shows the proxies', async () => {
+  const reads: unknown[] = [];
+  const client = {
+    call: async (route: string, init?: { quiet?: boolean }) => {
+      if (route === 'GET /v1/proxies' || route === 'GET /v1/config/file') {
+        reads.push(init?.quiet);
+        if (init?.quiet !== false)
+          throw Object.assign(new Error('needs a passkey confirmation'), {
+            status: 403,
+            code: 'grant_step_up_required',
+          });
+      }
+      if (route === 'GET /v1/proxies') return { machine: { via: 'off', onDown: 'stop', scope: ['ferrets'] }, pool: [] };
+      if (route === 'GET /v1/config/file')
+        return { path: 'proxies.yaml', exists: true, text: YAML, etag: 'e1', state: 'ok' };
+      throw new Error('not in this row');
+    },
+  } as never;
+  const view = await mount(<ProxyTab client={client} />);
+  await settle();
+  expect(view.container.textContent).toBe(
+    'This machine wants your passkey before it shows its proxies.Confirm it’s you to see this',
+  );
+  expect(reads).toEqual([undefined, undefined]);
+  await click(view.container.querySelector('[data-confirm-to-see] button'), 'the way to it');
+  expect(view.container.querySelector('[data-proxy-tab]')).not.toBeNull();
+  await view.unmount();
+});
+
 const tab = async (script: Script = {}, confirmPollMs?: number) => {
   let state: 'ok' | 'pending' = 'ok';
   /** The owner confirmed the held add: the proxy is in the pool now. */

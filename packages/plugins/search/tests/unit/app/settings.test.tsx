@@ -195,3 +195,25 @@ describe('Settings › Web search', () => {
     );
   });
 });
+
+it('a machine that asks for the passkey first: it says so with the way to it, and the press shows the keys', async () => {
+  const quiets: unknown[] = [];
+  const client = {
+    call: async (_route: string, init?: { quiet?: boolean }) => {
+      quiets.push(init?.quiet);
+      if (init?.quiet !== false)
+        throw Object.assign(new Error('needs a passkey confirmation'), { status: 403, code: 'grant_step_up_required' });
+      return view(['serper']);
+    },
+  };
+  mounted = await mount(<SearchSettings client={client as never} />);
+  await settle();
+  const root = mounted.container;
+  expect(root.textContent).toBe(
+    'This machine wants your passkey before it shows which search keys it holds.Confirm it’s you to see this',
+  );
+  await interact(() => must(root.querySelector<HTMLButtonElement>('[data-confirm-to-see] button'), 'the way').click());
+  await settle();
+  expect(root.querySelector('[data-search-provider="serper"]')).not.toBeNull();
+  expect(quiets).toEqual([true, false]);
+});

@@ -90,6 +90,47 @@ describe('list states', () => {
     await view.unmount();
   });
 
+  test('a machine that asks for the passkey first: it says so with the way to it, and a list that stands stays', async () => {
+    const { client } = fake({ devices: [registered('a', 'Mac mini')] });
+    const ticks: (() => void)[] = [];
+    const realSetInterval = globalThis.setInterval;
+    globalThis.setInterval = ((run: () => void) => {
+      ticks.push(run);
+      return 0;
+    }) as never;
+    try {
+      const guarded = {
+        call: async <A,>(route: string, init?: { quiet?: boolean }): Promise<A> => {
+          if (init?.quiet !== false)
+            throw Object.assign(new Error('needs a passkey confirmation'), {
+              status: 403,
+              code: 'grant_step_up_required',
+            });
+          return await client.call<A>(route);
+        },
+      };
+      const view = await mount(<MachinesTab client={guarded} now={() => NOW_MS} />);
+      await settle();
+      expect(document.body.querySelector('[data-machines-failure]')).toBeNull();
+      expect(document.body.querySelector('[data-confirm-to-see]')?.textContent).toBe(
+        'This machine wants your passkey before it shows its remote machines.Confirm it’s you to see this',
+      );
+      await press('Confirm it’s you to see this');
+      await settle();
+      expect(text()).toContain('Mac mini');
+      // The minute is over and the list reads again by itself: what stands stays, and nothing calls it a failure.
+      await interact(async () => {
+        for (const run of ticks) run();
+      });
+      await settle();
+      expect(text()).toContain('Mac mini');
+      expect(document.body.querySelector('[data-machines-failure]')).toBeNull();
+      await view.unmount();
+    } finally {
+      globalThis.setInterval = realSetInterval;
+    }
+  });
+
   test('a failed read is a stated reason, never "no machines"', async () => {
     const view = await mount(<MachinesTab client={fake({ failList: true }).client} now={() => NOW_MS} />);
     await settle();
