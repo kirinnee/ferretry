@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { REPLY_SPEAKER_ID, ReplyVoiceViewSchema, VoiceEngineError } from '../../../contract/index.ts';
-import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { ChildStopped, INSTALL_MADE_ROOM, MadeRoom } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_FILES, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { AFTER_CALL_UNLOAD, IDLE_UNLOAD } from '../../../daemon/lib/engine/stay.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
@@ -225,6 +225,16 @@ describe('the reply voice: install', () => {
       code: 'write_failed',
       sentence: 'The reply voice could not be saved, because the voice process on this machine stopped. Try again.',
     });
+  });
+
+  test('memory ran short for the ferrets during the download: the failure says that, and that Install goes on from there', async () => {
+    const { engine, files } = build();
+    files.put = async () => {
+      throw new VoiceEngineError('write_failed', 'not saved', { cause: new MadeRoom() });
+    };
+    await engine.install();
+    await engine.settled();
+    expect((await engine.view()).failure).toMatchObject({ code: 'write_failed', sentence: INSTALL_MADE_ROOM });
   });
 
   test('too little free disk fails with no_disk and the installer’s own sentence, and downloads nothing', async () => {

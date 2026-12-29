@@ -37,7 +37,7 @@ export function speechMemory(view: VoiceEngineView): SpeechMemory {
         words:
           'its transcriber measured about 440 MiB of memory (voice detection runs beside it and is not in that figure)',
       }
-    : { of: 'default', words: 'uses up to about 1.8 GB of memory' };
+    : { of: 'default', words: 'uses about 3 GB of memory' };
 }
 
 /** The reply voice: what its last test measured, else the estimate the voice was sized by. */

@@ -1,0 +1,291 @@
+import { describe, expect, test } from 'bun:test';
+import { minutes, seconds } from '@ferretry/std';
+import type { VoiceRoom } from '@ferretry/plugin-terminals/contract';
+import { fixedClock } from '@ferretry/kernel/testing';
+import {
+  AT_THE_EDGE,
+  doesNotFit,
+  MADE_ROOM,
+  TOO_MUCH,
+  MODEL_NEEDS,
+  RoomKeeper,
+  STAYS_OFF,
+  STILL_DOWNLOADING,
+  type VoiceModel,
+} from '../../../daemon/lib/room/room-keeper.ts';
+
+const GB = 1e9;
+const HOST = 0.1 * GB;
+
+function world(first: Partial<VoiceRoom> | undefined) {
+  const clock = fixedClock();
+  const state = {
+    room: first,
+    pid: undefined as number | undefined,
+    asked: [] as (number | undefined)[],
+    ended: [] as string[],
+    fails: false,
+    leaving: undefined as Promise<void> | undefined,
+    downloading: false,
+  };
+  const keeper = new RoomKeeper({
+    clock,
+    hostPid: () => state.pid,
+    settled: async () => {
+      await state.leaving;
+      return { downloading: state.downloading };
+    },
+    room: async pid => {
+      state.asked.push(pid);
+      if (state.fails) throw new Error('unreadable');
+      return state.room === undefined ? undefined : { bytes: 0, cores: 1, hard: true, ...state.room };
+    },
+    end: sentence => {
+      state.ended.push(sentence);
+      state.pid = undefined;
+    },
+    log: { info: () => undefined },
+  });
+  const refusal = async (model: VoiceModel): Promise<string> =>
+    await keeper.take(model).then(
+      () => 'let in',
+      (error: Error & { code?: string }) => `${error.code}: ${error.message}`,
+    );
+  /** One look a second. */
+  const look = async (times: number) => {
+    for (let one = 0; one < times; one += 1) {
+      await clock.advance(seconds(1));
+      await Bun.sleep(0);
+    }
+  };
+  return { clock, state, keeper, refusal, look };
+}
+
+describe('before a model is loaded', () => {
+  test('it fits with the first program it needs, to the byte, and one byte less is refused in one sentence', async () => {
+    const needs = MODEL_NEEDS.google + HOST;
+    const w = world({ bytes: needs });
+    expect(await w.refusal('google')).toBe('let in');
+    const tight = world({ bytes: needs - 1 });
+    expect(await tight.refusal('google')).toBe(`no_memory: ${doesNotFit('google', needs, needs - 1)}`);
+    expect(doesNotFit('google', 3.1 * GB, 0.7 * GB)).toBe(
+      'The Google listening needs about 3.1 GB and 0.7 GB is free for it. Nothing was started. Stop a ferret you do not need and try again, or choose the smaller listening (“Google, small”, English only) in Settings, Voice, Voice mode. It also stays on this computer.',
+    );
+    // The fast one is the better way for the ear, so it is named first: only when it fits, and only when an Install would take it.
+    expect(doesNotFit('google', 3.1 * GB, 1.3 * GB, true)).toBe(
+      'The Google listening needs about 3.1 GB and 1.3 GB is free for it. Nothing was started. In Settings, Voice, press Remove, then Install: that brings the fast listening, about 1.3 GB. It runs on this computer too.',
+    );
+    expect(doesNotFit('google', 3.1 * GB, 1.2 * GB, true)).toContain('Google, small');
+    expect(doesNotFit('google', 3.1 * GB, 1.3 * GB)).toContain('Google, small');
+    // The smaller one would not fit either: it is not named.
+    expect(doesNotFit('google', 3.1 * GB, 0.6 * GB)).toEndWith(
+      'Stop a ferret you do not need and try again. Dictation can still listen on your own device.',
+    );
+    // Nothing smaller to choose: only what helps is said.
+    expect(doesNotFit('google-small', 0.7 * GB, 0.2 * GB)).toEndWith(
+      'Stop a ferret you do not need and try again. Dictation can still listen on your own device.',
+    );
+  });
+
+  test('two asked at once are never both given the same room, whether the first is loaded already or not', async () => {
+    const w = world({ bytes: 1.5 * GB });
+    const [hearing, speaking] = await Promise.all([w.refusal('native'), w.refusal('reply-native')]);
+    expect(hearing).toBe('let in');
+    expect(speaking).toStartWith('no_memory: Voice needs about 0.8 GB and 0.2 GB is free');
+    expect(speaking).toEndWith('try again.');
+
+    // Room for both: what the first has already taken of its share is not counted a second time.
+    const wide = world({ bytes: 2.2 * GB });
+    await wide.keeper.take('native');
+    wide.state.pid = 7;
+    wide.state.room = { bytes: 1.2 * GB };
+    expect(await wide.refusal('reply-native')).toBe('let in');
+  });
+
+  test('a load that is over gives its promise back, and then only the reading counts', async () => {
+    const w = world({ bytes: 1.5 * GB });
+    const over = await w.keeper.take('native');
+    w.state.pid = 7;
+    over();
+    w.state.room = { bytes: 0.8 * GB };
+    expect(await w.refusal('reply-native')).toBe('let in');
+  });
+
+  test('at the soft edge nothing starts, however much is left below it, and the sentence names the edge, not a number', async () => {
+    const full = world({ bytes: 9 * GB, over: 'ferrets' });
+    expect(await full.refusal('google')).toBe(`no_memory: ${AT_THE_EDGE}`);
+  });
+
+  test('a program that is still ending is waited for: the memory it gives back is not missing for the call right behind it', async () => {
+    const w = world({ bytes: 0.2 * GB });
+    const gone = Promise.withResolvers<void>();
+    w.state.leaving = gone.promise;
+    const answer = w.refusal('native');
+    await Bun.sleep(0);
+    expect(w.state.asked).toEqual([]);
+    w.state.room = { bytes: 2.4 * GB };
+    gone.resolve();
+    expect(await answer).toBe('let in');
+  });
+
+  test('a download that outlasts the wait is the reason said, but only when it does not fit, and the ferrets come first', async () => {
+    const w = world({ bytes: 0.2 * GB });
+    w.state.downloading = true;
+    expect(await w.refusal('native')).toBe(`no_memory: ${STILL_DOWNLOADING}`);
+    w.state.room = { bytes: 9 * GB, over: 'ferrets' };
+    expect(await w.refusal('native')).toBe(`no_memory: ${AT_THE_EDGE}`);
+    w.state.room = { bytes: 9 * GB };
+    expect(await w.refusal('native')).toBe('let in');
+  });
+
+  test('the voice lock comes last: it never takes what hearing and speaking of the call still need, whichever asks first', async () => {
+    const all = MODEL_NEEDS.native + MODEL_NEEDS['reply-native'] + MODEL_NEEDS.speaker + HOST;
+    // A little less than all of it: the lock asks first and is refused, and the call hears and speaks.
+    const tight = world({ bytes: all - 1 });
+    expect(await tight.refusal('speaker')).toStartWith('no_memory: ');
+    expect(await tight.refusal('native')).toBe('let in');
+    expect(await tight.refusal('reply-native')).toBe('let in');
+    // Room for all of it, the lock first.
+    const wide = world({ bytes: all });
+    for (const model of ['speaker', 'native', 'reply-native'] as const)
+      expect(await wide.refusal(model)).toBe('let in');
+    // In the middle of a call that hears and speaks already, only its own part counts.
+    const late = world({ bytes: all });
+    (await late.keeper.take('native'))();
+    late.state.pid = 7;
+    (await late.keeper.take('reply-native'))();
+    late.state.room = { bytes: MODEL_NEEDS.speaker };
+    expect(await late.refusal('speaker')).toBe('let in');
+    // A new program has loaded nothing yet.
+    const next = world({ bytes: all });
+    for (const model of ['native', 'reply-native'] as const) (await next.keeper.take(model))();
+    next.state.room = { bytes: MODEL_NEEDS.speaker + HOST };
+    expect(await next.refusal('speaker')).toStartWith('no_memory: ');
+  });
+
+  test.each([
+    [8, ['speaker', 'native', 'reply-native'], []],
+    [6, ['native', 'reply-native'], ['speaker']],
+    [4, ['native'], ['speaker', 'reply-native']],
+  ] as const)(
+    'on a computer with %d GiB the lock stays out first, then speaking, and hearing last (35 %% of it is what voice may use)',
+    async (gib, fits, out) => {
+      for (const order of [
+        ['speaker', 'native', 'reply-native'],
+        ['native', 'reply-native', 'speaker'],
+      ] as const) {
+        const w = world({ bytes: Math.floor(gib * 1024 ** 3 * 0.35) });
+        const answers = new Map<string, string>();
+        for (const model of order) answers.set(model, await w.refusal(model));
+        for (const model of fits) expect([model, answers.get(model)]).toEqual([model, 'let in']);
+        for (const model of out) expect(answers.get(model)).toStartWith('no_memory: ');
+      }
+    },
+  );
+
+  test('the larger Google fits from 10 GiB on, with speaking and the lock from 12; on 8 it is refused and the smaller listening is named', async () => {
+    const answers = async (gib: number) => {
+      const w = world({ bytes: Math.floor(Math.min(4.5, gib * 0.35) * 1024 ** 3) });
+      return [await w.refusal('google'), await w.refusal('reply-native'), await w.refusal('speaker')].map(
+        answer => answer === 'let in',
+      );
+    };
+    // The lock leaves room for speaking, which was asked for and did not fit.
+    expect(await answers(10)).toEqual([true, false, false]);
+    expect(await answers(12)).toEqual([true, true, true]);
+    const small = world({ bytes: Math.floor(8 * 0.35 * 1024 ** 3) });
+    expect(await small.refusal('google')).toContain('or choose the smaller listening (“Google, small”, English only)');
+    const told = await small.keeper.take('google', true).catch((error: Error) => error.message);
+    expect(told).toContain('press Remove, then Install');
+    expect(await small.refusal('google-small')).toBe('let in');
+  });
+
+  test('without Terminals nothing is held back', async () => {
+    expect(await world(undefined).refusal('google')).toBe('let in');
+  });
+
+  test('a reading that fails holds nothing back: no engine is blamed for it', async () => {
+    const w = world({ bytes: 0 });
+    w.state.fails = true;
+    expect(await w.refusal('google')).toBe('let in');
+    w.state.fails = false;
+    expect(await w.refusal('google')).toStartWith('no_memory: ');
+  });
+});
+
+describe('while a model is loaded', () => {
+  const running = async () => {
+    const w = world({ bytes: 9 * GB });
+    const over = await w.keeper.take('google');
+    w.state.pid = 7;
+    over();
+    return w;
+  };
+
+  test('voice ends in order once two looks in a row stand at the edge, and one high reading ends nothing', async () => {
+    const w = await running();
+    w.state.room = { over: 'ferrets' };
+    await w.look(1);
+    w.state.room = {};
+    await w.look(1);
+    w.state.room = { over: 'ferrets' };
+    await w.look(1);
+    expect(w.state.ended).toEqual([]);
+    await w.look(1);
+    expect(w.state.ended).toEqual([MADE_ROOM]);
+    expect(w.state.asked.slice(1)).toEqual([7, 7, 7, 7]);
+  });
+
+  test('a reading that fails neither ends voice nor ends the looking', async () => {
+    const w = await running();
+    w.state.fails = true;
+    await w.look(3);
+    w.state.fails = false;
+    // Over its own limit, without a fence: no ferret to stop would help.
+    w.state.room = { over: 'voice' };
+    await w.look(2);
+    expect(w.state.ended).toEqual([TOO_MUCH]);
+  });
+
+  test('nobody looks when no voice host runs, and the next load looks again', async () => {
+    const w = await running();
+    w.state.pid = undefined;
+    await w.look(1);
+    expect(w.clock.pending()).toBe(0);
+    await w.keeper.take('google');
+    expect(w.clock.pending()).toBe(1);
+    w.keeper.stop();
+    expect(w.clock.pending()).toBe(0);
+  });
+
+  test('a load that is still on its way is looked after too', async () => {
+    const w = world({ bytes: 9 * GB });
+    await w.keeper.take('google');
+    await w.look(2);
+    expect(w.clock.pending()).toBe(1);
+  });
+});
+
+describe('after two endings within ten minutes', () => {
+  test('voice stays off and says so, until somebody presses it', async () => {
+    const w = world({ bytes: 9 * GB });
+    w.keeper.endedForMemory();
+    expect(await w.refusal('google')).toBe('let in');
+    await w.clock.advance(minutes(9));
+    w.keeper.endedForMemory();
+    expect(await w.refusal('google')).toBe(`no_memory: ${STAYS_OFF}`);
+    w.keeper.pressed();
+    expect(await w.refusal('google')).toBe('let in');
+    // The press forgot the two: one more ending does not turn it off again.
+    w.keeper.endedForMemory();
+    expect(await w.refusal('reply-native')).toBe('let in');
+  });
+
+  test('two that lie further apart do not', async () => {
+    const w = world({ bytes: 9 * GB });
+    w.keeper.endedForMemory();
+    await w.clock.advance(minutes(10));
+    w.keeper.endedForMemory();
+    expect(await w.refusal('google')).toBe('let in');
+  });
+});
