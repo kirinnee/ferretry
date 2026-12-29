@@ -6,10 +6,11 @@
  * `fetch` (`raw`) or the daemon's own `installFiles` (`install`) whose file store takes `SINK_MBPS` megabytes a second (0: as fast as it can).
  * The process's PRIVATE memory (`RssAnon` of /proc/self/status: files mapped into it are not counted) is read every 500 ms.
  *
- *   bun measure.ts <raw|letgo|parts|install|host> [MIB=600] [NET_MBPS=0] [SINK_MBPS=0]
+ *   bun measure.ts <raw|letgo|parts|install|host|wheel> [MIB=600] [NET_MBPS=0] [SINK_MBPS=0]
  *
  * `letgo` is `raw` that gives each chunk's memory back by hand when it has been read. `host` is `install` through the REAL voice host: a child
- * process that writes the file into a folder of the rig's own, as Ferretry does it. `parts` asks for `PIECE_MIB` (4) at a time and reads each to its end before it asks for the next. `URL_REAL` reads that address instead of
+ * process that writes the file into a folder of the rig's own, as Ferretry does it. `wheel` installs Google's REAL library that way (about 40 MB
+ * from the network, for this machine's target). `parts` asks for `PIECE_MIB` (4) at a time and reads each to its end before it asks for the next. `URL_REAL` reads that address instead of
  * the local server (`raw` and `parts` only; nothing is checked). After the last byte the memory is read again 1, 5 and 20 seconds later:
  * growth that is given back and growth that stays are two different faults.
  *
@@ -24,6 +25,8 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { VoiceHost, voiceHostCommand } from '../../../daemon/adapters/voice-host-client.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { installFiles } from '../../../daemon/lib/engine/installer.ts';
+import { googleTargetFor } from '../../../daemon/lib/google/catalog.ts';
+import { installLibrary } from '../../../daemon/lib/google/install.ts';
 import type { EngineFilesPort, HttpPort } from '../../../daemon/lib/engine/ports.ts';
 import { processSpawn } from '../../support/daemon/process-spawn.ts';
 import { BLOCK_BYTES, block } from './serve.ts';
@@ -125,18 +128,21 @@ async function main(): Promise<void> {
     } else {
       const file: EngineFile = { role: 'rig', label: 'the rig file', url, bytes, sha256: sha };
       const http: HttpPort = { request: async (target, init) => await fetch(target, { ...init, redirect: 'manual' }) };
-      const root = mode === 'host' ? mkdtempSync(join(tmpdir(), 'download-memory-')) : '';
-      if (mode === 'host') mkdirSync(join(root, 'speech'));
-      const host =
-        mode === 'host'
-          ? new VoiceHost({ spawn: processSpawn(), clock: fixedClock(), command: voiceHostCommand() })
-          : undefined;
+      const real = mode === 'host' || mode === 'wheel';
+      const root = real ? mkdtempSync(join(tmpdir(), 'download-memory-')) : '';
+      if (real) mkdirSync(join(root, 'speech'));
+      const host = real
+        ? new VoiceHost({ spawn: processSpawn(), clock: fixedClock(), command: voiceHostCommand() })
+        : undefined;
       const files: EngineFilesPort = {
         size: async () => undefined,
         verify: async () => [],
-        put: async (_file, chunks) => {
+        put: async (wanted, chunks) => {
           if (host !== undefined) {
-            await host.bulk.put({ dir: root, name: 'speech/model', bytes, sha256: sha }, chunks);
+            await host.bulk.put(
+              { dir: root, name: 'speech/model', bytes: wanted.bytes, sha256: wanted.sha256 },
+              chunks,
+            );
             return;
           }
           const hash = createHash('sha256');
@@ -149,18 +155,17 @@ async function main(): Promise<void> {
           }
           if (hash.digest('hex') !== sha) throw new Error('the rig file was not the pattern');
         },
-        write: async () => undefined,
         remove: async () => undefined,
         freeBytes: async () => undefined,
       };
-      await installFiles(
-        http,
-        files,
-        size => {
-          received += size;
-        },
-        [file],
-      );
+      const count = (size: number): void => {
+        received += size;
+      };
+      if (mode === 'wheel') {
+        const library = googleTargetFor(process.platform, process.arch)?.library;
+        if (library === undefined) throw new Error('Google has no library for this machine');
+        await installLibrary(http, files, count, library);
+      } else await installFiles(http, files, count, [file]);
       await host?.terminate();
       if (root !== '') rmSync(root, { recursive: true, force: true });
     }
@@ -169,7 +174,10 @@ async function main(): Promise<void> {
     server.stop();
   }
   const seconds = Math.round((performance.now() - begun) / 100) / 10;
-  const later: string[] = [`0s ${String(anonMiB())}`];
+  // The last look counts too: work that blocks this thread is not seen by the watcher.
+  const last = anonMiB();
+  highest = Math.max(highest, last);
+  const later: string[] = [`0s ${String(last)}`];
   let waited = 0;
   for (const at of [1, 5, 20]) {
     await Bun.sleep((at - waited) * 1000);

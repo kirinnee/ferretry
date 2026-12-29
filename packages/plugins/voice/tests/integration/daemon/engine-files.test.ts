@@ -222,13 +222,12 @@ describe('the engine files adapter proves, writes and removes', () => {
     expect(m.hashed).toEqual([`${ENGINE_DIR}/encoder`]);
   });
 
-  test('write replaces a file whole and forgets what was believed of it; remove deletes it', async () => {
+  test('a file somebody else replaced is hashed again, whatever was believed of it; remove deletes it', async () => {
     const m = await machine();
     await m.files.put(ENCODER, chunksOf(BODY));
     await settle();
     await m.files.verify([ENCODER]);
-    await m.files.write(ENCODER, text('replaced by a write that was not proved'));
-    expect(await readFile(m.files.pathOf(ENCODER), 'utf8')).toBe('replaced by a write that was not proved');
+    await writeFile(m.files.pathOf(ENCODER), text('replaced by a write that was not proved'));
     await settle();
     expect(await m.files.verify([ENCODER])).toEqual([ENCODER]);
     await m.files.remove(ENCODER);

@@ -95,6 +95,21 @@ describe('the bulk lane of the real host', () => {
     await host.terminate();
   }, 60_000);
 
+  test('a chunk may be a Buffer, whole or a part of one, as zlib hands them out: the file is the pin', async () => {
+    const host = realHost();
+    const whole = new Uint8Array(3 * BULK_CHUNK_BYTES + 5).map((_, at) => (at * 11) % 249);
+    const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+    const pin = { bytes: whole.byteLength, sha256: digest(whole) };
+    const buffers = (async function* () {
+      yield Buffer.from(whole.slice(0, 2 * BULK_CHUNK_BYTES).buffer);
+      yield Buffer.from(whole.buffer, 2 * BULK_CHUNK_BYTES);
+    })();
+    await host.bulk.put({ dir: root, name: 'speech/buffers', ...pin }, buffers);
+    expect(digest(await readFile(join(root, 'speech/buffers')))).toBe(pin.sha256);
+    expect(digest(whole)).toBe(pin.sha256);
+    await host.terminate();
+  }, 60_000);
+
   test('chunks that share one buffer are left alone, and so is one the runtime cannot let go: the file is the pin all the same', async () => {
     const host = realHost();
     const whole = new Uint8Array(6 * BULK_CHUNK_BYTES).map((_, at) => (at * 7) % 253);
@@ -294,6 +309,26 @@ describe('an open download keeps the host alive (M3)', () => {
 });
 
 describe('a download is sent with a bounded window (backpressure)', () => {
+  test('a chunk the host has not answered yet still has its bytes, and once it has it has none', async () => {
+    const slowHost = fileURLToPath(new URL('../../support/daemon/slow-bulk-host.ts', import.meta.url));
+    const host = new VoiceHost({
+      spawn: spawns,
+      clock: fixedClock(),
+      command: { program: process.execPath, args: [slowHost, '1000', join(root, 'most-unanswered')] },
+    });
+    const first = new Uint8Array(BULK_CHUNK_BYTES);
+    let unanswered = 0;
+    const chunks = (async function* () {
+      yield first;
+      await Bun.sleep(50);
+      unanswered = first.byteLength;
+      yield new Uint8Array(BULK_CHUNK_BYTES);
+    })();
+    await host.bulk.put({ dir: root, name: 'speech/model', bytes: 2 * BULK_CHUNK_BYTES, sha256: 'x' }, chunks);
+    expect([unanswered, first.byteLength]).toEqual([BULK_CHUNK_BYTES, 0]);
+    await host.terminate();
+  }, 60_000);
+
   test('a slow host is never given more than PUT_WINDOW_CHUNKS unanswered chunks, and the sender waits for its answers', async () => {
     const report = join(root, 'most-unanswered');
     const slowHost = fileURLToPath(new URL('../../support/daemon/slow-bulk-host.ts', import.meta.url));

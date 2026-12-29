@@ -552,7 +552,12 @@ export class VoiceHost {
       for await (const chunk of chunks) {
         const parts: Promise<unknown>[] = [];
         for (let at = 0; at < chunk.byteLength; at += BULK_CHUNK_BYTES) {
-          const data = chunk.subarray(at, Math.min(chunk.byteLength, at + BULK_CHUNK_BYTES));
+          // A plain view, never `subarray`: a `Buffer` (what zlib gives) stays one there, and writes itself into a frame as text.
+          const data = new Uint8Array(
+            chunk.buffer,
+            chunk.byteOffset + at,
+            Math.min(BULK_CHUNK_BYTES, chunk.byteLength - at),
+          );
           const sent = this.bulkCall({ kind: 'bulk.put.chunk', put: begun.put, data });
           // An unanswered chunk that fails is seen at the next wait, never as an unhandled rejection.
           sent.catch(() => undefined);
