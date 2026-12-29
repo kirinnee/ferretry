@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329,SC1091 # its functions are called by the .envrc it reads
 # A stand-in for direnv with the behaviour the rows need (status, export bash, watch-print, allow, deny): the yes is a file named by the
 # hash of path and content, a list of trusted folders allows with no such file, a kept load says nothing while no watched file changed.
 set -u
@@ -49,7 +50,6 @@ export)
   (
     cd "$rc" || exit 1
     watched="$rc/.envrc"
-    # shellcheck disable=SC2329 # called by the .envrc it reads
     PATH_add() { PATH=$PWD/$1:$PATH; }
     watch_file() { watched="$watched"$'\n'"$PWD/$1"; }
     set -e
