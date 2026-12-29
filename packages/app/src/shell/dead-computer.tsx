@@ -8,6 +8,7 @@ import { PAIR_SCREEN } from './first-run.ts';
 import { Link } from './link.tsx';
 import { sinceWords } from './quiet.ts';
 import type { ShellRuntime } from './runtime.ts';
+import { useIsAwayForUpdate } from './update-away.ts';
 import './dead-computer.css';
 
 /**
@@ -200,7 +201,8 @@ export function DeadComputerBar({ daemon }: { readonly daemon: string }) {
   useRuntimeVersion(runtime);
   const paired = runtime.daemons.get(daemon);
   const state = paired === undefined ? undefined : computerStateOf(runtime, daemon);
-  if (paired === undefined || state === undefined || state.kind !== 'silent') return null;
+  const isUpdating = useIsAwayForUpdate(daemon);
+  if (isUpdating || paired === undefined || state === undefined || state.kind !== 'silent') return null;
   const machine = distinctDaemonName(paired, runtime.daemons.snapshot().daemons);
   return (
     <div className="fy-dead__bar" role="status" data-dead-bar="">
