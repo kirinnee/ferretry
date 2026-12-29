@@ -15,6 +15,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     registry,
     ready,
     agentPins,
+    ferretTags,
     pinClock,
     pathFerret,
     reviveArchived,
@@ -40,6 +41,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
     },
     agentPins,
+    async () => await ferretTags.marks(),
   );
   // A pin is a keep the owner wrote: pinning an archived ferret brings it back into the live set (the store's own
   // idempotent revival, ancestors included). A revival that fails answers the failure; pinning again retries it, since

@@ -125,6 +125,7 @@ ferrets:restarts.json	json	1	0	23f81d56a7744a755b0a349e0042a0eada51cb5903ec28b8b
 ferrets:scratch.json	json	1	0	9de8999ff8a67d42ebe6536d7c4ab5b199ecf2b073cdde80f8d0d602f0f539ec	initial
 ferrets:self-restart.json	json	1	0	ae3e30a595897c4170c2ed976c3ae1f9089fbe5aa68693fdb1242b60e78f4778	initial
 ferrets:system-callsigns.json	json	1	0	dc6a2a636f27a555d59f2e0704c80850b3021f974cad3a176b44b6a6db1e3e17	initial
+ferrets:tags.json	json	1	0	b32b29d90c7882acf1ba30c6c119d45ab5bd81584641aed57945679640caac6b	initial
 ferrets:tokens.json	json	1	0	30526844d7b991d57acd9c9e83c973c988e1aa4afdc67e6e14375b18c183b963	initial
 ferrets:worktrees.json	json	1	0	053a2c8ffac0832364468f7000d316817080c2c655de82811f3360fd677bfd1a	initial
 gate:audit-kept.1.jsonl	jsonl	1	0	4184f7383d9034f540680a3da094753a6badfbdda34e06fdd056f777df3ca72e	initial

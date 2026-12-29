@@ -26,7 +26,15 @@ import { StatusMark } from '../../lib/status-mark.tsx';
 import { RouteLink } from '../../ui.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
-import { ferretDirectory, folderSuffix, isPinned, isStopped, linkLine, QUOTA_CHIP_FROM_PERCENT } from './list-model.ts';
+import {
+  ferretDirectory,
+  folderSuffix,
+  isPinned,
+  isStopped,
+  linkLine,
+  QUOTA_CHIP_FROM_PERCENT,
+  rowTags,
+} from './list-model.ts';
 import { useRowContextGesture } from './row-context-gesture.ts';
 import { useDirCut } from './use-dir-cut.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
@@ -37,6 +45,8 @@ export interface FerretRowProps {
   readonly active: boolean;
   /** The folder of the group this row sits under: the row names its own folder only when it differs (`folderSuffix`). */
   readonly groupPath?: string;
+  /** The tag the list is held to: the row draws it first. */
+  readonly onlyTag?: string | null;
   /** The title of the ferret this row is nested under: the row says it is that one's helper, in words (the indent alone is easy to miss). */
   readonly helperOf?: string;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
@@ -105,6 +115,7 @@ function FerretRowView({
   daemon,
   active,
   groupPath,
+  onlyTag = null,
   helperOf,
   needsYou,
   asking,
@@ -149,6 +160,7 @@ function FerretRowView({
   const suffix = folderSuffix(ferret, groupPath);
   useDirCut(titleLine, suffix !== null);
   const unreachable = linkLine(ferret, Date.now());
+  const tags = rowTags(ferret.tags ?? [], onlyTag);
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
       <div className="fy-sbar__line" ref={lineBox}>
@@ -164,7 +176,7 @@ function FerretRowView({
           data-sbar-stopped={isStopped(ferret) ? '' : undefined}
           {...gesture}
           ref={link}
-          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
+          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}${ferret.tags === undefined ? '' : `\nTags: ${ferret.tags.join(', ')}`}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
           to={ferretChatHref(daemon, ferret.id)}
           {...(onNavigate === undefined ? {} : { onNavigate })}
         >
@@ -204,6 +216,25 @@ function FerretRowView({
               </span>
             </span>
             <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
+            {tags.shown.length === 0 ? null : (
+              <span className="fy-sbar__tags">
+                {tags.shown.map(tag => (
+                  <span className="fy-sbar__tag" data-sbar-tag={tag} key={tag}>
+                    {tag}
+                  </span>
+                ))}
+                {tags.more === 0 ? null : (
+                  <span
+                    aria-label={`and ${tags.more} more`}
+                    className="fy-sbar__more-tags"
+                    data-sbar-more-tags=""
+                    role="img"
+                  >
+                    +{tags.more}
+                  </span>
+                )}
+              </span>
+            )}
             {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
                 `minPercent` (a tiny chip when a window runs high); below it the number lives in the info pane. */}
             {ferret.runtime === undefined ? null : (
@@ -351,6 +382,7 @@ export function sameRow(before: FerretRowProps, after: FerretRowProps): boolean 
     before.daemon === after.daemon &&
     before.active === after.active &&
     before.groupPath === after.groupPath &&
+    before.onlyTag === after.onlyTag &&
     before.helperOf === after.helperOf &&
     before.needsYou === after.needsYou &&
     before.asking === after.asking &&

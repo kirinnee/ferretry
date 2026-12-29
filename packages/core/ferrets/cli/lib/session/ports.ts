@@ -102,6 +102,20 @@ export interface FerretPromptRead {
   readonly turnStateAt?: string | undefined;
 }
 
+/** Tags to add and to remove, as they were typed. */
+export interface TagChange {
+  readonly add?: readonly string[];
+  readonly remove?: readonly string[];
+}
+
+/** What `fy tag` asks of the daemon. */
+export interface ITagApi {
+  list(): Promise<readonly FerretSummary[]>;
+  get(reference: string): Promise<FerretSummary>;
+  /** Puts tags on one ferret and takes them off, answering it as it is then. */
+  tag(reference: string, change: TagChange): Promise<FerretSummary>;
+}
+
 export interface ISessionApi {
   list(): Promise<readonly FerretSummary[]>;
   /** One ferret, by id or name; the daemon resolves the name. */
