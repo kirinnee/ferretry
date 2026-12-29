@@ -42,7 +42,13 @@ export const LayoutsChanged = defineEvent('layouts.changed', z.strictObject({ la
 
 /** `config/layout.yaml`: the selection and its overrides. */
 export const LAYOUTS_SELECTION = configDef(
-  defineConfig({ file: 'layout.yaml', schema: LayoutSelectionSchema, axis: 'configure', loosens: neverLoosens }),
+  defineConfig({
+    file: 'layout.yaml',
+    schema: LayoutSelectionSchema,
+    axis: 'configure',
+    loosens: neverLoosens,
+    names: { layout: 'The layout in use', theme: 'The theme in use' },
+  }),
 );
 
 const ITEM_NAME = /^[a-z][a-z0-9-]*$/;

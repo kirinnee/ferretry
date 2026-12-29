@@ -155,4 +155,13 @@ export const RetentionConfigFile = defineConfig({
   schema: RetentionYamlSchema,
   axis: 'configure',
   loosens: retentionLoosens,
+  names: { 'kinds.*.archiveAfter': 'Time from the end of a * until it is archived' },
+  inForce: written => ({
+    kinds: Object.fromEntries(
+      [...Object.keys(RETENTION_DEFAULTS), ...Object.keys(written?.kinds ?? {})].map(kind => [
+        kind,
+        ruleOf(written, kind),
+      ]),
+    ),
+  }),
 });
