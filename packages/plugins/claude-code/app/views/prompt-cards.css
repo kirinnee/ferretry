@@ -86,6 +86,15 @@
   padding: 0 12px;
   text-align: start;
 }
+/* Two lines in one answer: what it does, and where. */
+.fy-prompt-card button:has(small) {
+  padding-block: 8px;
+}
+@media (max-width: 640px) {
+  .fy-prompt-card__options:has([data-kind='allow-always']) > button {
+    width: 100%;
+  }
+}
 .fy-prompt-card button small {
   color: var(--muted);
   display: block;

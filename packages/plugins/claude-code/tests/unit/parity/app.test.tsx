@@ -22,8 +22,12 @@ describe('app parity', () => {
 
   test('G31 G32 the two answer cards draw above the composer, in this order', () => {
     const above = (ids: readonly string[] | undefined) => ids?.filter(id => !id.startsWith('onboarding-'));
-    expect(above(manifest.ui?.panels?.map(panel => panel.id))).toEqual(['permission-request', 'harness-dialog']);
-    expect(above(Object.keys(half?.panels ?? {}))).toEqual(['permission-request', 'harness-dialog']);
+    expect(above(manifest.ui?.panels?.map(panel => panel.id))).toEqual([
+      'permission-request',
+      'harness-dialog',
+      'chat-yeses',
+    ]);
+    expect(above(Object.keys(half?.panels ?? {}))).toEqual(['permission-request', 'chat-yeses', 'harness-dialog']);
   });
 
   test('G31 G32 both cards are contributed to the slot Conversation offers above its composer', () => {
@@ -33,6 +37,8 @@ describe('app parity', () => {
     expect(slots).toEqual([
       ['permission-request', CONVERSATION_ABOVE_COMPOSER_SLOT],
       ['harness-dialog', CONVERSATION_ABOVE_COMPOSER_SLOT],
+      // What a longer yes still allows stands in the ferret’s Info.
+      ['chat-yeses', 'ferrets.info-row'],
     ]);
   });
 

@@ -10,7 +10,7 @@ import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
 import { isGoneWith, isThere, landsAt, Made, newPiece } from './adapters/made.ts';
 import { Outside } from './adapters/outside.ts';
 import { linksIn, names, rootsOf } from './adapters/patterns.ts';
-import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
+import { innerWorktree, plainPush, projectOf, siblingHolding } from './adapters/repository.ts';
 import { type Call, judgeCall } from './lib/call.ts';
 import type { Relied, Verdict } from './lib/judge.ts';
 import { DEEP, front, isPattern, isPiece, touches } from './lib/pattern.ts';
@@ -20,6 +20,7 @@ import {
   holdsFolder,
   holdsKey,
   isBuilt,
+  inOpen,
   isPrecious,
   type Place,
   removing,
@@ -128,6 +129,23 @@ export function createAuto(options: AutoOptions): AutoLook {
     return root !== undefined && !(await loses(at, 'all', root, new Set()));
   };
 
+  /**
+   * What a yes for one other project covers: new things in it, and writing over what git has there. No thing that was only linked, moved or removed, no
+   * key and no database, nothing of the repository itself but what git writes, and no project that lies inside it.
+   */
+  const isOpen = async (at: string, act: Relied['act'], root: string, git: boolean): Promise<boolean> => {
+    if (act !== 'write') return false;
+    const found = isPattern(at) ? await names(at) : [at];
+    if (found === undefined) return false;
+    for (const each of found) {
+      if ((await projectOf(each)) !== root) return false;
+      if (git) continue;
+      if (isPrecious(each) || within(each, `${root}/.git`)) return false;
+      if ((await isThere(each)) && (await loses(each, 'all', root, new Set()))) return false;
+    }
+    return true;
+  };
+
   /** One look with what is known of other worktrees so far; `at` is the path that made it ask. */
   const look = async (call: Call, place: Place, inside: Set<string>): Promise<Verdict> => {
     const verdict = judgeCall(call, place);
@@ -214,6 +232,7 @@ export function createAuto(options: AutoOptions): AutoLook {
         continue;
       }
       if (act === 'changed' || act === 'new') {
+        if (place.open !== undefined) return stops('lose-work');
         const at = (await really(path)) ?? path;
         // What git does not know in there may be anybody's.
         if (act === 'new' && outside.holds(at)) return stops('lose-work');
@@ -242,6 +261,10 @@ export function createAuto(options: AutoOptions): AutoLook {
       // Nothing stands where the ferret's folder was: a link by its name would make another folder the ferret's own.
       if (act === 'link' && at !== undefined && holdsFolder(at, place) && !(await isThere(at)))
         return stops('delete-many');
+      if (at !== undefined && place.open !== undefined && inOpen(at, place)) {
+        if (!(await isOpen(at, act, place.open, git === true))) return stops('write-outside');
+        continue;
+      }
       const shared = at === undefined ? undefined : sharedFolder(at, place);
       const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
@@ -271,6 +294,8 @@ export function createAuto(options: AutoOptions): AutoLook {
     // Last, for a command may make a thing and remove it.
     for (const at of takes) if (!(await made.holds(at, makes))) return stops('delete-outside');
     for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
+    // This look only asks what a yes would cover: nothing is made by it.
+    if (place.open !== undefined) return verdict;
     // In the order of the command: what is removed and then made again is the ferret's.
     const kept = new Set<string>();
     const taken = new Set<string>();
@@ -289,6 +314,22 @@ export function createAuto(options: AutoOptions): AutoLook {
     made.add(kept, strays);
     await outside.hopes(named);
     return { ...verdict, relies: [...verdict.relies, ...finds] };
+  };
+
+  /** The one other project it writes in, when a yes for that alone would let it go. */
+  const onlyIn = async (
+    call: Call,
+    { rule }: Verdict,
+    at: string | undefined,
+    place: Place,
+  ): Promise<{ readonly only?: string }> => {
+    if (rule !== 'write-outside' || call.kind !== 'execute' || at === undefined) return {};
+    const open = await projectOf(at);
+    // Never one that holds the home or the ferret's own folder.
+    if (open === undefined || [place.folder, place.home].some(each => within(each, open))) return {};
+    const { rule: other, pushes, relies } = await look(call, { ...place, open }, new Set());
+    const isMoved = relies.some(({ act, from }) => act === 'move' || (act === 'write' && from !== undefined));
+    return other === undefined && pushes.length === 0 && !isMoved ? { only: open } : {};
   };
 
   const answers = async (call: Call): Promise<AutoMeta['auto']> => {
@@ -310,7 +351,7 @@ export function createAuto(options: AutoOptions): AutoLook {
       const outside = verdict.at === undefined ? undefined : await really(verdict.at);
       const sibling = outside === undefined ? undefined : await siblingHolding(outside, place.folder);
       if (sibling === undefined || more.includes(sibling) || more.length >= MAX_AUTO_FOLDERS)
-        return { asks: verdict.rule };
+        return { asks: verdict.rule, ...(await onlyIn(call, verdict, outside, place)) };
       more.push(sibling);
     }
   };

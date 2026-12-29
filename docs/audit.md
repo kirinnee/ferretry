@@ -229,6 +229,12 @@ its way, the daemon writes one general-store record `agent.went-on-without-yes`:
 sentence "The agent went on without a yes from Ferretry." and the question closes. An agent that goes on AFTER an answer of ours
 (this daemon's life or the one before) is not recorded.
 
+## A yes for one project
+
+A person may let a running ferret of Ferretry's own agent write in ONE other project for its chat ([ferretry-harness](ferretry-harness.md)). Giving it and
+taking it back are one record each, `agent.chat-yes-given` and `agent.chat-yes-taken-back`: subject the ferret, detail only the id of that yes. The
+folder is not in it. The press itself is the ordinary record of an answered prompt, with the device.
+
 ## GAPs — declared
 
 - A request the authorization boundary refuses **before** its handler runs (missing credential,

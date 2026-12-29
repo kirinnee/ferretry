@@ -2,8 +2,14 @@ import type { RunnerRequestAnswer, RunnerRequestOutcome } from '@ferretry/core-f
 import type { Log } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 import { EXTENSION_ASK_PREFIX } from './extension.ts';
-import { type AskMode, type AutoSays, PermissionParamsSchema, type PermissionParams } from '../../contract/index.ts';
-import type { SavedAsk } from '../../contract/run.ts';
+import {
+  type AskMode,
+  type AutoSays,
+  type ChatYes,
+  PermissionParamsSchema,
+  type PermissionParams,
+} from '../../contract/index.ts';
+import { MAX_CHAT_YESES, type SavedAsk, type SavedYes } from '../../contract/run.ts';
 import { type AskLine, askLine, fitsRun } from './ask-line.ts';
 import { allowOnce, answerTo, choiceOf, type HeldRequest, refusal, rejectOnce } from './permission.ts';
 import type { SessionEvent } from './session.ts';
@@ -36,7 +42,12 @@ export interface AskDeskPorts {
   readonly respond: (rpcId: string | number, result: JsonValue) => boolean;
   readonly respondError: (rpcId: string | number, code: number, message: string) => boolean;
   /** The held request as the card shows it, masked: the runner's `holdRequest` inside its masker. */
-  readonly hold: (rpcId: string | number, params: PermissionParams, because?: string) => Promise<HeldRequest>;
+  readonly hold: (
+    rpcId: string | number,
+    params: PermissionParams,
+    because?: string,
+    offered?: ChatYes,
+  ) => Promise<HeldRequest>;
   /** Under `auto`: whether this call goes, or the sentence that says why it asks or is sent back. At once when it can be. */
   readonly auto: (toolCall: PermissionParams['toolCall']) => AutoSays | Promise<AutoSays>;
   /** What the runner knows of this agent now. */
@@ -51,6 +62,9 @@ export interface AskDeskPorts {
   };
   /** A yes nobody gave: one line in the security log (names and ids only). */
   readonly audit: (detail: { readonly requestId: string }) => void;
+  /** A longer yes was given or taken back: one line in the security log (its id only, never the folder). */
+  readonly auditYes: (what: 'given' | 'taken-back', id: string) => void;
+  readonly newId: () => string;
   readonly log: Log;
 }
 
@@ -79,8 +93,13 @@ const MAX_TOOLS_SEEN = 256;
 
 const CANCELLED: JsonValue = { outcome: { outcome: 'cancelled' } };
 
+const firstLine = (label: string): string => label.split('\n')[0] ?? label;
+const isSame = (a: ChatYes, b: ChatYes): boolean => a.folder === b.folder && a.mark === b.mark;
+
 export class AskDesk {
   #line: AskLine;
+  /** The projects a person let this agent write in. They end with the agent. */
+  #yeses: readonly SavedYes[];
   #tail: Promise<void> = Promise.resolve();
   /** Steps handed to the port and not yet finished. */
   #inFlight = 0;
@@ -99,8 +118,10 @@ export class AskDesk {
   constructor(
     private readonly ports: AskDeskPorts,
     saved: readonly SavedAsk[] = [],
+    yeses: readonly SavedYes[] = [],
   ) {
     this.#line = askLine(saved);
+    this.#yeses = yeses;
   }
 
   /** The question the person sees now, or none. */
@@ -111,6 +132,30 @@ export class AskDesk {
   /** The open questions in order (the run file). */
   all(): readonly SavedAsk[] {
     return this.#line.all();
+  }
+
+  /** The longer yeses that count now (the run file, and the place where they are taken back). None while the setting is not Auto. */
+  get yeses(): readonly SavedYes[] {
+    return this.#yeses;
+  }
+
+  /** The person takes one back: what waits is still asked, what already runs goes on, and the next command asks again. */
+  async takeBack(id: string): Promise<boolean> {
+    const left = this.#yeses.filter(each => each.id !== id);
+    if (left.length === this.#yeses.length) return false;
+    // At once, before it is saved: a command that comes meanwhile asks.
+    this.#yeses = left;
+    this.ports.auditYes('taken-back', id);
+    await this.#commit(undefined, this.#line);
+    return true;
+  }
+
+  /** The setting is not Auto any more: a longer yes was one to Auto, and does not come back with it. */
+  dropYeses(): void {
+    if (this.#yeses.length === 0) return;
+    for (const { id } of this.#yeses) this.ports.auditYes('taken-back', id);
+    this.#yeses = [];
+    this.#later(undefined, this.#line);
   }
 
   /**
@@ -203,9 +248,13 @@ export class AskDesk {
     // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id: the person said
     // yes to a sheet, not the ferret, so Auto has no word in it.
     const forExtension = params.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
+    if (permissions !== 'auto') this.dropYeses();
     const looked = permissions === 'auto' && !forExtension ? this.#look(params) : undefined;
     const says = looked instanceof Promise ? await looked : looked;
-    const goes = permissions === 'allow-once' || (says !== undefined && 'goes' in says);
+    const chat = says !== undefined && 'asks' in says ? says.chat : undefined;
+    // Compared with what the daemon itself saw there just now; read after the look, so one taken back meanwhile counts no more.
+    const isLet = chat !== undefined && this.#yeses.some(each => isSame(each, chat));
+    const goes = permissions === 'allow-once' || isLet || (says !== undefined && 'goes' in says);
     const why = says !== undefined && 'refuses' in says ? says.refuses : undefined;
     const no = why === undefined ? undefined : rejectOnce(params);
     if (looked instanceof Promise && (goes || no !== undefined) && (await this.#over(id, epoch))) return;
@@ -235,7 +284,12 @@ export class AskDesk {
       );
       return;
     }
-    const held = await this.ports.hold(id, params, says !== undefined && 'asks' in says ? says.asks : why);
+    const held = await this.ports.hold(
+      id,
+      params,
+      says !== undefined && 'asks' in says ? says.asks : why,
+      this.#yeses.length < MAX_CHAT_YESES ? chat : undefined,
+    );
     const now = this.ports.now();
     if (now.exited) return;
     if (this.#epoch !== epoch || (forExtension && now.extensionsInFlight === 0)) {
@@ -275,7 +329,7 @@ export class AskDesk {
     }
     this.#line = next;
     await this.#commit(
-      { t: 'asked', at: now.at, tool: held.toolTitle, labels: held.choices.map(choice => choice.label) },
+      { t: 'asked', at: now.at, tool: held.toolTitle, labels: held.choices.map(choice => firstLine(choice.label)) },
       next,
       true,
     );
@@ -335,11 +389,42 @@ export class AskDesk {
     this.#unsure.delete(head.toolKey);
     const after = this.#line.settle(requestId);
     this.#line = after;
+    if (choice.kind === 'option' && choice.chat === true && head.chat !== undefined) this.#give(head.chat);
     await this.#commit(
-      { t: 'chose', at: this.ports.now().at, tool: head.toolTitle, label: choice.label, auto: false },
+      // One line in the chat: a longer yes is written there without the folder under it.
+      {
+        t: 'chose',
+        at: this.ports.now().at,
+        tool: head.toolTitle,
+        label: firstLine(choice.label),
+        auto: false,
+      },
       after,
     );
+    if (choice.kind === 'option' && choice.chat === true && head.chat !== undefined) await this.#answerSame(head.chat);
     return 'answered';
+  }
+
+  #give(chat: ChatYes): void {
+    if (this.#yeses.length >= MAX_CHAT_YESES || this.#yeses.some(each => isSame(each, chat))) return;
+    const id = this.ports.newId();
+    this.#yeses = [...this.#yeses, { ...chat, id }];
+    this.ports.auditYes('given', id);
+  }
+
+  /** What waits for this very yes is answered by it too, so its card goes on every device. */
+  async #answerSame(chat: ChatYes): Promise<void> {
+    for (const { request, answering } of this.#line.all()) {
+      if (answering || request.chat === undefined || !isSame(request.chat, chat)) continue;
+      if (!this.#yeses.some(each => isSame(each, chat))) return;
+      const once = request.choices.find(choice => choice.kind === 'option' && choice.mapped === 'allow');
+      if (once === undefined || !this.ports.respond(request.rpcId, answerTo(request, once))) continue;
+      this.#line = this.#line.settle(request.requestId);
+      await this.#commit(
+        { t: 'chose', at: this.ports.now().at, tool: request.toolTitle, label: once.label, auto: true },
+        this.#line,
+      );
+    }
   }
 
   /** Stop and interrupt: every open question is answered cancelled, in order, and the line is empty. The answers go out now. */

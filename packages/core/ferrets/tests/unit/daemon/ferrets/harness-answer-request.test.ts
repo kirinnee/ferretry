@@ -32,3 +32,27 @@ test("a runner that holds them is asked with the ferret's own handle and id, and
   expect(await f.seam.answerRequest?.('fedcba9876543210', { kind: 'deny' })).toEqual({ ok: true, value: 'gone' });
   expect(asked[0]).toEqual([f.handle, ID, answer, f.id]);
 });
+
+test('what a person allowed for the chat is read and taken back at the ferret’s own runner; a runner without it has none', async () => {
+  const f = await running();
+  expect(await f.seam.chatYeses?.()).toEqual({ ok: true, value: [] });
+  expect(await f.seam.takeBackYes?.('a')).toEqual({ ok: true, value: false });
+  const asked: unknown[][] = [];
+  const yeses = [{ id: 'a', folder: '/work/garden' }];
+  Object.assign(f.runner, {
+    chatYeses: async (...args: unknown[]) => {
+      asked.push(args);
+      return yeses;
+    },
+    takeBackYes: async (...args: unknown[]) => {
+      asked.push(args);
+      return true;
+    },
+  });
+  expect(await f.seam.chatYeses?.()).toEqual({ ok: true, value: yeses });
+  expect(await f.seam.takeBackYes?.('a')).toEqual({ ok: true, value: true });
+  expect(asked).toEqual([
+    [f.handle, f.id],
+    [f.handle, 'a', f.id],
+  ]);
+});

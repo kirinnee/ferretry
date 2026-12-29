@@ -14,6 +14,7 @@ import type {
   RunnerDelivery,
   RunnerHeldAt,
   RunnerPaneObservation,
+  RunnerChatYes,
   RunnerRequestAnswer,
   RunnerRequestOutcome,
   BoundTranscriptReader,
@@ -274,6 +275,10 @@ export interface FerretHarness {
     requestId: string,
     answer: RunnerRequestAnswer,
   ): Promise<Result<RunnerRequestOutcome | 'unsupported', HarnessRefusal>>;
+  /** Additive (ACP): the projects a person let the ferret write in while its agent runs; empty when its runner keeps none. */
+  chatYeses?(): Promise<Result<readonly RunnerChatYes[], HarnessRefusal>>;
+  /** Additive (ACP): takes one of them back. `false`: it was not there any more. */
+  takeBackYes?(id: string): Promise<Result<boolean, HarnessRefusal>>;
   readonly transcript: BoundTranscriptReader;
   /**
    * Additive (G162): the seam's own ferret's transcript as raw bytes ({@link HarnessTranscriptBytes}), UNMASKED, for

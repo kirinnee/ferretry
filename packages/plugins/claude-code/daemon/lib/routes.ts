@@ -6,7 +6,7 @@ import {
   parseBody,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
-import { claimOwnerOnly, ferretOf } from '@ferretry/core-gate/contract';
+import { claimOwnerOnly, ferretOf, parseActor } from '@ferretry/core-gate/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { z } from 'zod';
 import {
@@ -59,7 +59,7 @@ export function permissionRoute(permission: PermissionAnswerService): RouteHandl
     const id = ferretId(call);
     const request = await parseBody(call.request, PermissionAnswerRequestSchema);
     try {
-      return jsonResponse(await permission.answer(id, request));
+      return jsonResponse(await permission.answer(id, request, parseActor(call.actor ?? '').kind === 'device'));
     } catch (error) {
       if (error instanceof PermissionAnswerError)
         throw error.refusal === 'gone'
@@ -69,6 +69,24 @@ export function permissionRoute(permission: PermissionAnswerService): RouteHandl
             : new ApiError(400, error.message, 'invalid_permission_choice');
       return paneRefusal(error);
     }
+  };
+}
+
+/** The projects a person let this ferret write in for its chat; none for a ferret that is not running. */
+export function chatYesesRoute(ferrets: Pick<FerretsApi, 'harness'>): RouteHandler {
+  return async call => {
+    const harness = await ferrets.harness?.(ferretId(call) as FerretId);
+    const yeses = await harness?.chatYeses?.();
+    return jsonResponse({ yeses: yeses?.ok === true ? yeses.value : [] });
+  };
+}
+
+export function takeBackRoute(ferrets: Pick<FerretsApi, 'harness'>): RouteHandler {
+  return async call => {
+    const harness = await ferrets.harness?.(ferretId(call) as FerretId);
+    const taken = await harness?.takeBackYes?.(decodeParameter(call.params.get('yesId') ?? '') ?? '');
+    // Not there any more (the agent ended, another device was first) is what the person wanted.
+    return jsonResponse({ taken: taken?.ok === true && taken.value });
   };
 }
 

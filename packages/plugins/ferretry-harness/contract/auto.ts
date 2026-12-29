@@ -44,7 +44,8 @@ export const MAX_AUTO_FOLDERS = 16;
 /** Beside a question (`_meta`): why Auto asks, or that it would go. */
 export const AutoMetaSchema = z.strictObject({
   auto: z.union([
-    z.strictObject({ asks: RuleSchema }),
+    /** `only`: the root of the one other project it writes in, when it does nothing else a person is asked about. The daemon looks at it by itself. */
+    z.strictObject({ asks: RuleSchema, only: z.string().min(1).max(4096).optional() }),
     /** `folders`: other worktrees of the same repository it changes; the daemon knows whether another ferret works there. */
     z.strictObject({ goes: z.literal(true), folders: z.array(z.string().min(1).max(4096)).max(MAX_AUTO_FOLDERS) }),
   ]),

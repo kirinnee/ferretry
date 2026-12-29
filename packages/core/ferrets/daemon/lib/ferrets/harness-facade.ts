@@ -31,6 +31,7 @@ import {
   type RunnerPaneObservation,
   type RunnerReplyPane,
   type SendNowChord,
+  type RunnerChatYes,
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type TranscriptReader,
@@ -532,6 +533,18 @@ export async function openHarness(
       const { handle, runner } = found.value;
       if (runner.answerRequest === undefined) return ok('unsupported');
       return ok(await runner.answerRequest(handle, requestId, answer, ferret));
+    },
+    chatYeses: async (): Promise<Result<readonly RunnerChatYes[], HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      return ok((await runner.chatYeses?.(handle, ferret)) ?? []);
+    },
+    takeBackYes: async (id: string): Promise<Result<boolean, HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      return ok((await runner.takeBackYes?.(handle, id, ferret)) ?? false);
     },
     form: {
       ...(keyGuard === undefined

@@ -302,4 +302,5 @@ export const CLAUDE_CODE_HOOKS = configDef(
 export const CLAUDE_CODE_AUDIT = {
   permission: 'terminal.input:permission',
   dialog: 'terminal.input:dialog',
+  takeBack: 'agent.chat-yes-taken-back',
 } as const;

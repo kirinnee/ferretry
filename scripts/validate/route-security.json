@@ -359,6 +359,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/ferrets/:ferretId/chat-yeses/:yesId",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId",
       "minimum": "operator",
       "caller": "any",
@@ -2490,6 +2506,22 @@
       "guard": "none",
       "demand": {
         "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/chat-yeses",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "terminal",
         "axis": "use"
       }
     },

@@ -70,12 +70,15 @@ export class FerretFormPane implements FerretPane {
   async answerRequest(
     ferretId: string,
     answer: PermissionAnswerRequest,
+    fromDevice = false,
   ): Promise<RunnerRequestOutcome | 'unsupported'> {
     if (this.ferrets.harness === undefined) return 'unsupported';
     const harness = await this.ferrets.harness(ferretId as FerretId);
     const sent = await harness?.answerRequest?.(
       answer.requestId,
-      answer.kind === 'choice' ? { kind: 'choice', number: answer.number } : { kind: 'deny' },
+      answer.kind === 'choice'
+        ? { kind: 'choice', number: answer.number, ...(fromDevice ? { fromDevice: true as const } : {}) }
+        : { kind: 'deny' },
     );
     return sent?.ok === true ? sent.value : 'unsupported';
   }

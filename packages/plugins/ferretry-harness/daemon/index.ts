@@ -13,6 +13,7 @@ import {
 } from '../contract/index.ts';
 import { ferretryHarness, type PlanAnswer } from './harness.ts';
 import { appRoutes } from './routes.ts';
+import { projectAt } from './adapters/project.ts';
 import { ferretryStartRefusal } from './lib/start.ts';
 import { type AutoAnswerPorts, autoAnswer } from './lib/auto-answer.ts';
 import { loginModelIds } from './lib/models.ts';
@@ -78,6 +79,7 @@ export default implementDaemon(manifest, {
         );
       },
       realFolder,
+      project: projectAt,
       beginsRepository: async folder => {
         const checked = await kernel.paths.checkDirectory(`${folder}/.git`);
         return checked.ok || checked.error.present === true;

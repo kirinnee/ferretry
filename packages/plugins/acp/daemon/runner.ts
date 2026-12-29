@@ -11,6 +11,7 @@ import {
   type RunnerLook,
   type RunnerPaneIdentity,
   type RunnerPaneObservation,
+  type RunnerChatYes,
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type RunnerStop,
@@ -139,6 +140,12 @@ export interface AcpDeps {
   readonly held?: HeldDeps;
   /** A yes nobody gave (the agent went on with a question Ferretry did not answer): one line in the security log, names and ids only. */
   readonly audit?: (event: { readonly ferret: FerretId; readonly requestId: string }) => void;
+  /** A longer yes was given or taken back (its id only). */
+  readonly auditYes?: (event: {
+    readonly ferret: FerretId;
+    readonly what: 'given' | 'taken-back';
+    readonly id: string;
+  }) => void;
 }
 
 /** One running agent. The map below holds it from a successful start until its stop. */
@@ -837,13 +844,18 @@ export class AcpRunner implements Runner, AcpApi {
         // The place goes with the commit by what the line in hand is (see `placeForDesk`), never behind a question with no card yet, and it
         // never goes back (a tap chained behind a question's own commit runs before the reader has moved on).
         const place = placeForDesk(now, own === true);
-        now.steps.change(run => ({ ...run, asks: line.all(), place: placeNotBack(run.place, place) }));
+        now.steps.change(({ yeses: _before, ...run }) => ({
+          ...run,
+          asks: line.all(),
+          ...(now.desk.yeses.length === 0 ? {} : { yeses: now.desk.yeses }),
+          place: placeNotBack(run.place, place),
+        }));
         await now.steps.commit();
       },
       respond: (rpcId, result) => live().child?.respond(rpcId, result) ?? false,
       respondError: (rpcId, code, message) => live().child?.respondError(rpcId, code, message) ?? false,
       auto: toolCall => this.#modes.get(live().harness)?.auto?.(live().ferret, toolCall) ?? { asks: AUTO_CANNOT_SAY },
-      hold: async (rpcId, params, because) =>
+      hold: async (rpcId, params, because, offered) =>
         await this.deps.redaction.read(scope =>
           holdRequest(
             rpcId,
@@ -853,6 +865,7 @@ export class AcpRunner implements Runner, AcpApi {
             text => scope.text(live().scrub.text(text)),
             live().correlateTool(params.toolCall.toolCallId),
             because,
+            offered,
           ),
         ),
       now: () => ({
@@ -864,6 +877,8 @@ export class AcpRunner implements Runner, AcpApi {
         extensionsInFlight: live().extensionsInFlight,
       }),
       audit: ({ requestId }) => this.deps.audit?.({ ferret: live().ferret, requestId }),
+      auditYes: (what, id) => this.deps.auditYes?.({ ferret: live().ferret, what, id }),
+      newId: () => randomBytes(8).toString('hex'),
       log,
     };
   }
@@ -1327,6 +1342,19 @@ export class AcpRunner implements Runner, AcpApi {
     await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
     return live === undefined ? 'gone' : await live.desk.answer(requestId, answer);
+  }
+
+  async chatYeses(handle: RunnerHandle, ferret?: FerretId): Promise<readonly RunnerChatYes[]> {
+    await this.#held.ready(handle);
+    const live = this.#liveOf(handle, ferret);
+    if (live === undefined) return [];
+    if (this.#modeOf(live) !== 'auto') live.desk.dropYeses();
+    return live.desk.yeses.map(({ id, folder }) => ({ id, folder }));
+  }
+
+  async takeBackYes(handle: RunnerHandle, id: string, ferret?: FerretId): Promise<boolean> {
+    await this.#held.ready(handle);
+    return (await this.#liveOf(handle, ferret)?.desk.takeBack(id)) ?? false;
   }
 
   async signal(handle: RunnerHandle, signal: 'interrupt' | 'terminate', ferret?: FerretId): Promise<void> {

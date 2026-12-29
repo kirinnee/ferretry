@@ -38,7 +38,11 @@ export interface FerretPane {
    * The ferret's runner holds its own permission requests (ACP, no pane): answers the one held, with no key. `unsupported`
    * when its prompts are pane prompts, which are answered through `capture` and `key` as ever.
    */
-  answerRequest?(ferretId: string, answer: PermissionAnswerRequest): Promise<RunnerRequestOutcome | 'unsupported'>;
+  answerRequest?(
+    ferretId: string,
+    answer: PermissionAnswerRequest,
+    fromDevice?: boolean,
+  ): Promise<RunnerRequestOutcome | 'unsupported'>;
 }
 
 /** Why an answer was refused before any key was sent. */
@@ -79,10 +83,13 @@ export class PermissionAnswerService {
     private readonly timing: PermissionAnswerTiming = DEFAULT_TIMING,
   ) {}
 
-  /** Answers the prompt `answer.requestId` names, if — and only if — the pane still shows it. */
-  async answer(ferretId: string, answer: PermissionAnswerRequest): Promise<PermissionAnswerResult> {
+  /**
+   * Answers the prompt `answer.requestId` names, if — and only if — the pane still shows it. `fromDevice`: pressed on a paired device, which a
+   * runner asks for a choice that lasts longer than the one request.
+   */
+  async answer(ferretId: string, answer: PermissionAnswerRequest, fromDevice = false): Promise<PermissionAnswerResult> {
     const before = this.queue.get(ferretId) ?? Promise.resolve();
-    const run = before.catch(() => undefined).then(async () => await this.answerNow(ferretId, answer));
+    const run = before.catch(() => undefined).then(async () => await this.answerNow(ferretId, answer, fromDevice));
     const settled = run.catch(() => undefined);
     this.queue.set(ferretId, settled);
     try {
@@ -92,9 +99,13 @@ export class PermissionAnswerService {
     }
   }
 
-  private async answerNow(ferretId: string, answer: PermissionAnswerRequest): Promise<PermissionAnswerResult> {
+  private async answerNow(
+    ferretId: string,
+    answer: PermissionAnswerRequest,
+    fromDevice: boolean,
+  ): Promise<PermissionAnswerResult> {
     // A runner that holds its own requests answers the one it holds; only a pane's prompts are re-read and keyed below.
-    const held = await this.pane.answerRequest?.(ferretId, answer);
+    const held = await this.pane.answerRequest?.(ferretId, answer, fromDevice);
     if (held === 'answered') return { requestId: answer.requestId, cleared: true };
     if (held === 'gone')
       throw new PermissionAnswerError('gone', 'this request is gone: the agent no longer asks it, so nothing was sent');

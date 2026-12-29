@@ -3,9 +3,10 @@
  * (`AutoMetaSchema`); here that word becomes a yes or the sentence a person reads. The daemon adds the one thing the agent cannot know: whether
  * another ferret works in a folder the call changes. What is missing, malformed or cannot be looked up asks.
  */
+import type { AutoSays, ChatYes } from '@ferretry/plugin-acp/contract';
 import { AUTO_NOT_LOOKED, AUTO_RULES, AUTO_SENDS_BACK, AutoMetaSchema, readMeta } from '../../contract/index.ts';
 
-export type AutoAnswer = { readonly goes: true } | { readonly asks: string } | { readonly refuses: string };
+export type AutoAnswer = AutoSays;
 
 /** Another ferret that is running now, and the folder it works in. */
 interface Neighbour {
@@ -19,6 +20,8 @@ export interface AutoAnswerPorts {
   readonly realFolder: (path: string) => Promise<string | undefined>;
   /** Whether a worktree or a repository begins in this folder. */
   readonly beginsRepository: (folder: string) => Promise<boolean>;
+  /** Which project it is that begins in this folder, by the daemon's own look; `undefined` when it cannot be told. */
+  readonly project: (folder: string) => Promise<ChatYes | undefined>;
 }
 
 const parentOf = (folder: string): string => folder.slice(0, Math.max(1, folder.lastIndexOf('/')));
@@ -44,6 +47,12 @@ async function besideOthers(ferret: string, worktrees: readonly string[], ports:
   }
 }
 
+/** The agent only names the folder; whether a longer yes can be given for it, and for which project, is the daemon's own look. */
+async function asksIn(asks: string, folder: string, ports: AutoAnswerPorts): Promise<AutoAnswer> {
+  const chat = await ports.project(folder).catch(() => undefined);
+  return chat === undefined ? { asks } : { asks, chat };
+}
+
 /** At once when the agent's word is enough (the usual case), so nothing can come between a question and its answer. */
 export function autoAnswer(
   ferret: string,
@@ -53,6 +62,9 @@ export function autoAnswer(
   const said = readMeta(toolCall._meta, AutoMetaSchema)?.auto;
   if (said === undefined) return { asks: AUTO_NOT_LOOKED };
   if ('asks' in said && said.asks === AUTO_SENDS_BACK) return { refuses: AUTO_RULES[said.asks] };
-  if ('asks' in said) return { asks: AUTO_RULES[said.asks] };
+  if ('asks' in said)
+    return said.only === undefined || said.asks !== 'write-outside'
+      ? { asks: AUTO_RULES[said.asks] }
+      : asksIn(AUTO_RULES[said.asks], said.only, ports);
   return said.folders.length === 0 ? { goes: true } : besideOthers(ferret, said.folders, ports);
 }

@@ -42,6 +42,52 @@ describe('what the settings file means for each of the two', () => {
   });
 });
 
+describe('the longer yes', () => {
+  const chat = { folder: '/w/garden', mark: '1 2 3' };
+  const ports = (project: AutoAnswerPorts['project']): AutoAnswerPorts => ({
+    neighbours: async () => [],
+    realFolder: async path => path,
+    beginsRepository: async () => true,
+    project,
+  });
+  const call = (auto: object) => ({ _meta: metaOf({ auto } as never) });
+  it('is offered for the project the daemon itself finds there, and only beside writing elsewhere', async () => {
+    const seen: string[] = [];
+    const found = ports(async folder => {
+      seen.push(folder);
+      return chat;
+    });
+    const writes = AUTO_RULES['write-outside'];
+    should(await autoAnswer('f', call({ asks: 'write-outside', only: '/w/garden' }), found)).eql({
+      asks: writes,
+      chat,
+    });
+    should(await autoAnswer('f', call({ asks: 'write-outside' }), found)).eql({ asks: writes });
+    should(await autoAnswer('f', call({ asks: 'publish', only: '/w/garden' }), found)).eql({
+      asks: AUTO_RULES.publish,
+    });
+    should(seen).eql(['/w/garden']);
+  });
+  it('is not offered when the daemon finds no project there, or cannot look', async () => {
+    const asks = { asks: AUTO_RULES['write-outside'] };
+    const said = call({ asks: 'write-outside', only: '/w/garden' });
+    should(
+      await autoAnswer(
+        'f',
+        said,
+        ports(async () => undefined),
+      ),
+    ).eql(asks);
+    should(
+      await autoAnswer(
+        'f',
+        said,
+        ports(() => Promise.reject(new Error('disk'))),
+      ),
+    ).eql(asks);
+  });
+});
+
 describe('an edit that asks less is held for the owner', () => {
   const held = (before: Permissions | undefined, after: Permissions | undefined): readonly string[] => {
     const file = (permissions: Permissions | undefined) =>
@@ -75,6 +121,7 @@ describe('what Auto answers to one question', () => {
     neighbours: async () => [],
     realFolder: async path => path,
     beginsRepository: async () => false,
+    project: async () => undefined,
     ...over,
   });
   const asked = (auto: Parameters<typeof metaOf>[0]): Record<string, unknown> => ({

@@ -143,6 +143,7 @@ export class HeldJoins {
       new AskDesk(
         this.host.askPorts(() => live),
         run.asks,
+        run.yeses,
       ),
     );
     const keeper = new HeldAgentChild(pipe, this.host.events(live), clock, life, run.place);

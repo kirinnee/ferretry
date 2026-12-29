@@ -2,16 +2,19 @@
 
 import { GitBranch, Pencil } from 'lucide-react';
 import { ferretDirectory } from '../list/list-model.ts';
-import type { FerretSummary } from '../../../contract/index.ts';
+import { type FerretSummary, INFO_ROW_SLOT } from '../../../contract/index.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
 import type { ClipboardWriter } from '../../ui.ts';
 import { InfoAbout, type InfoAboutProps } from './info-about.tsx';
 import { endCauseWord, INFO_HINT, lineage, projectFact, relativeTime, STATE_WORD, worktreeFact } from './info-model.ts';
 import { InfoChip, InfoRow, InfoSection } from './info-parts.tsx';
+import { PanelSlot } from '@ferretry/app';
 import { useProjectName } from './use-project-name.ts';
 import type { ManagedWorktree } from './info-wire.ts';
 
 export interface InfoOverviewProps {
+  /** The machine it is on: what other plugins say of this ferret is read there. */
+  readonly daemon?: string;
   readonly ferret: FerretSummary;
   readonly name: string;
   /** The machine's managed worktrees; null until read (or when they cannot be). */
@@ -33,6 +36,7 @@ export interface InfoOverviewProps {
 const ferretName = (ferret: FerretSummary): string => displayCallsign(ferret.name) || ferret.title || ferret.id;
 
 export function InfoOverview({
+  daemon,
   ferret,
   name,
   worktrees,
@@ -136,6 +140,9 @@ export function InfoOverview({
           <InfoRow hint={INFO_HINT.worktree} label="Worktree">
             {tree.kind === 'main' ? 'Main checkout' : <span className="fy-info-muted">Unknown</span>}
           </InfoRow>
+        )}
+        {daemon === undefined ? null : (
+          <PanelSlot daemon={daemon} props={{ subject: ferret.id }} slot={INFO_ROW_SLOT} />
         )}
         <InfoRow hint={INFO_HINT.parent} label="Started by">
           {family.parent === null ? (

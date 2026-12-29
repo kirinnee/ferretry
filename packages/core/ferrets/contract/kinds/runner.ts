@@ -104,8 +104,19 @@ export interface AcpLaunch {
   };
 }
 
-/** A person's answer to a held permission request: one of the choices its card showed, or a refusal. */
-export type RunnerRequestAnswer = { readonly kind: 'choice'; readonly number: number } | { readonly kind: 'deny' };
+/**
+ * A person's answer to a held permission request: one of the choices its card showed, or a refusal. `fromDevice`: it was pressed on a paired
+ * device; a choice that lasts longer than this one request is taken from nowhere else.
+ */
+export type RunnerRequestAnswer =
+  | { readonly kind: 'choice'; readonly number: number; readonly fromDevice?: true }
+  | { readonly kind: 'deny' };
+
+/** A project a person let a running ferret write in, for as long as its agent runs. */
+export interface RunnerChatYes {
+  readonly id: string;
+  readonly folder: string;
+}
 
 /** What answering a held request did: it went to the agent, the request is no longer the one held, or the choice is not one offered. */
 export type RunnerRequestOutcome = 'answered' | 'gone' | 'invalid_choice';
@@ -546,6 +557,10 @@ export interface Runner {
     answer: RunnerRequestAnswer,
     ferret?: FerretId,
   ): Promise<RunnerRequestOutcome>;
+  /** Additive (ACP): the longer yeses `ferret`'s running agent has. Absent: the runner keeps none. */
+  chatYeses?(handle: RunnerHandle, ferret?: FerretId): Promise<readonly RunnerChatYes[]>;
+  /** Additive (ACP): one of them is taken back: the next command that needs it asks again. `false`: it was not there. */
+  takeBackYes?(handle: RunnerHandle, id: string, ferret?: FerretId): Promise<boolean>;
   /**
    * Additive (ACP, a restart's cut-off turn): a plain sentence when the runner PROVES this ferret's agent was cut off
    * mid-turn because the daemon restarted (a runner whose agent cannot outlive the daemon), or `undefined`. It is

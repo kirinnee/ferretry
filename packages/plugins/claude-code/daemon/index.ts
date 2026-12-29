@@ -32,7 +32,15 @@ import { claudeKitWithInstaller } from './lib/runtimes-kit/installer.ts';
 import { claudeHooksSource, claudeSettingsSource } from './lib/profile-components.ts';
 import { ClaudeProjectApprovals } from './lib/project-approvals.ts';
 import { ClaudeProjectSettings } from './lib/project-settings.ts';
-import { dialogRoute, permissionRoute, promptRoute, updateStartRoute, updateViewRoute } from './lib/routes.ts';
+import {
+  chatYesesRoute,
+  dialogRoute,
+  permissionRoute,
+  promptRoute,
+  takeBackRoute,
+  updateStartRoute,
+  updateViewRoute,
+} from './lib/routes.ts';
 import { HarnessUpdateService } from './lib/update/service.ts';
 
 /** The product name the registry request names itself with. */
@@ -151,6 +159,8 @@ export default implementDaemon(manifest, {
         'POST /v1/claude-code/update': updateStartRoute(update),
         'GET /v1/ferrets/:ferretId/prompt': promptRoute(needs.ferrets),
         'POST /v1/ferrets/:ferretId/permission': permissionRoute(permission),
+        'GET /v1/ferrets/:ferretId/chat-yeses': chatYesesRoute(needs.ferrets),
+        'DELETE /v1/ferrets/:ferretId/chat-yeses/:yesId': takeBackRoute(needs.ferrets),
         'POST /v1/ferrets/:ferretId/dialog': dialogRoute(dialog),
       },
       // Which `claude` this host runs and by which rule (today's `claude` row), by the same location every start uses.

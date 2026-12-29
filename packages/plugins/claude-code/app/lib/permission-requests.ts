@@ -248,7 +248,8 @@ const ALWAYS_THIS_TOOL = 'Always allow this tool, whatever it is given';
 
 /** One answer button: what it does in the app's words, and what the harness said, which is never hidden. */
 export interface PermissionOptionWords {
-  readonly label: 'Allow once' | 'Always allow' | typeof ALWAYS_THIS_TOOL | 'Allow and switch to auto mode' | 'Deny';
+  /** One of our own words, or what the runner says of a yes that lasts longer (`Allow in garden for this chat`). */
+  readonly label: string;
   /** The harness's own words for an always-allow, because they say WHAT will be allowed from now on. */
   readonly secondary?: string;
   /** The harness's exact label, for `title` and the accessible name. */
@@ -273,6 +274,11 @@ export const permissionOptionWords = (option: PermissionOption): PermissionOptio
 
 /** The words of one button of THIS request: for a tool call, "don't ask again" is said to cover the tool, whatever it is given. */
 export const requestOptionWords = (request: PermissionRequest, option: PermissionOption): PermissionOptionWords => {
+  // The daemon's own longer yes: what it does, and under it the one folder.
+  if (request.harness.startsWith('acp:') || request.harness.startsWith('ferretry-')) {
+    const [label = '', secondary] = option.label.split('\n');
+    if (option.kind === 'allow-always' && secondary !== undefined) return { label, secondary, harness: option.label };
+  }
   const words = permissionOptionWords(option);
   // Only Claude Code's own "don't ask again" remembers the tool: another program's row says its own words.
   return request.harness === 'claude-code' && request.action === 'use' && words.label === 'Always allow'

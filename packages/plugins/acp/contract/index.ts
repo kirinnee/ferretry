@@ -163,10 +163,22 @@ export type AcpConfig = z.infer<typeof AcpConfigSchema>;
 /** How a ferret's questions are met: each held for a person, only what looks risky (the harness says which), or none. */
 export type AskMode = 'ask' | 'auto' | 'allow-once';
 /**
+ * The longer yes a person may give beside the one-time one: writing in this ONE project, for as long as this agent runs. `folder` is its real
+ * place; `mark` tells it from any other that stands there later. The agent never learns of it: it is told "allow once" each time.
+ */
+export interface ChatYes {
+  readonly folder: string;
+  readonly mark: string;
+}
+/**
  * What a harness says of one call under `auto`: it goes, a person is asked and reads this sentence, or nobody needs to be asked: the ferret gets a
  * no with this sentence and does it in another way by itself.
  */
-export type AutoSays = { readonly goes: true } | { readonly asks: string } | { readonly refuses: string };
+export type AutoSays =
+  | { readonly goes: true }
+  /** `chat`: the call does nothing else a person is asked about, so a yes for that project lets it go. */
+  | { readonly asks: string; readonly chat?: ChatYes }
+  | { readonly refuses: string };
 export type AutoLook = (ferret: string, toolCall: Readonly<Record<string, unknown>>) => AutoSays | Promise<AutoSays>;
 
 export const AcpLaunchSchema = z.strictObject({

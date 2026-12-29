@@ -17,6 +17,7 @@ class Pane implements FerretPane {
   captures = 0;
   readonly keys: string[] = [];
   readonly asked: PermissionAnswerRequest[] = [];
+  readonly fromDevice: (boolean | undefined)[] = [];
   constructor(private readonly outcome: RunnerRequestOutcome | 'unsupported') {}
   async capture(): Promise<string> {
     this.captures += 1;
@@ -25,8 +26,9 @@ class Pane implements FerretPane {
   async key(_ferret: string, key: string): Promise<void> {
     this.keys.push(key);
   }
-  async answerRequest(_ferret: string, answer: PermissionAnswerRequest) {
+  async answerRequest(_ferret: string, answer: PermissionAnswerRequest, fromDevice?: boolean) {
     this.asked.push(answer);
+    this.fromDevice.push(fromDevice);
     return this.outcome;
   }
 }
@@ -41,6 +43,13 @@ describe('answering a request the runner holds', () => {
     expect(pane.asked).toEqual([choice]);
     expect(pane.captures).toBe(0);
     expect(pane.keys).toEqual([]);
+  });
+
+  test('the runner is told whether a paired device pressed it, and no by default', async () => {
+    const pane = new Pane('answered');
+    await service(pane).answer('f-1', choice, true);
+    await service(pane).answer('f-1', choice);
+    expect(pane.fromDevice).toEqual([true, false]);
   });
 
   test('a deny reaches the runner as a deny', async () => {

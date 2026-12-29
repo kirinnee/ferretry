@@ -1,6 +1,6 @@
 /** What git knows of a folder: the branch that stands there, its remotes, and the other worktrees of the same repository. Read only. */
 import { execFile } from 'node:child_process';
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { Push } from '../lib/judge.ts';
 import { UNKNOWN } from '../lib/places.ts';
@@ -66,6 +66,14 @@ async function repositoryOf(folder: string): Promise<string | undefined> {
   const common = await line(join(at, 'commondir'));
   if (common === undefined) return undefined;
   return await realpath(isAbsolute(common) ? common : join(at, common)).catch(() => undefined);
+}
+
+/** The project that holds this real path: the nearest folder above it, or itself, in which a repository or a worktree begins. */
+export async function projectOf(path: string): Promise<string | undefined> {
+  for (let at = path; ; at = dirname(at)) {
+    if ((await lstat(join(at, '.git')).catch(() => undefined)) !== undefined) return at;
+    if (dirname(at) === at) return undefined;
+  }
 }
 
 /**

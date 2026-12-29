@@ -6,6 +6,7 @@ import {
   FERRET_SLOTS,
   FERRET_MENU_SLOT,
   FILES_SEARCH_SLOT,
+  INFO_ROW_SLOT,
   isActionsRowSlotProps,
   isFerretListRowMarkSlotProps,
   isFilesSearchSlotProps,
@@ -28,12 +29,14 @@ describe('the ferret page’s slots', () => {
     expect(isNewFerretContinueSlotProps({ picked: 1, onPick: () => undefined })).toBe(false);
     expect(isNewFerretContinueSlotProps({ picked: null })).toBe(false);
     expect(FERRET_LIST_ROW_MARK_SLOT).toBe('ferrets.list-row-mark');
+    expect(INFO_ROW_SLOT).toBe('ferrets.info-row');
     expect(FERRET_MENU_SLOT).toBe('ferrets.menu');
     expect(MESSAGE_BOX_SLOT).toBe('ferrets.message-box');
     expect([...FERRET_SLOTS]).toEqual([
       ...FERRET_ACCOUNT_SLOTS,
       ACTIONS_ROW_SLOT,
       FILES_SEARCH_SLOT,
+      INFO_ROW_SLOT,
       FERRET_MENU_SLOT,
       MESSAGE_BOX_SLOT,
       NEW_FERRET_CONTINUE_SLOT,

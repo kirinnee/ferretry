@@ -24,7 +24,7 @@ import {
   ClaudeCodeUpdateFinished,
 } from './contract/index.ts';
 import { audit, cap } from '@ferretry/core-gate/contract';
-import { FerretsPort, Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
+import { FerretsPort, Harnesses, INFO_ROW_SLOT, StartDecide } from '@ferretry/core-ferrets/contract';
 import {
   PROFILE_COMPONENTS_KEY,
   ProfileClaudeHooksSource,
@@ -98,6 +98,23 @@ export default definePlugin({
         guard: {
           none: 'the answer carries a request id and whether the prompt cleared, never pane text or the choice',
         },
+      }),
+      // The projects a person let this ferret write in for its chat: read in its details, and taken back there. Both narrow or read; a ferret does neither.
+      route('GET /v1/ferrets/:ferretId/chat-yeses', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('terminal', 'use'),
+        noStore: true,
+        audit: { skip: 'a read of what a person allowed; giving and taking back are recorded' },
+        guard: 'secrets',
+      }),
+      route('DELETE /v1/ferrets/:ferretId/chat-yeses/:yesId', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('terminal', 'use'),
+        noStore: true,
+        audit: audit(CLAUDE_CODE_AUDIT.takeBack),
+        guard: { none: 'the answer says only whether it was there' },
       }),
       route('POST /v1/ferrets/:ferretId/dialog', {
         minimum: 'operator',
@@ -232,6 +249,7 @@ export default definePlugin({
     panels: [
       panel('conversation.above-composer', { id: 'permission-request', order: 20 }),
       panel('conversation.above-composer', { id: 'harness-dialog', order: 30 }),
+      panel(INFO_ROW_SLOT, { id: 'chat-yeses', order: 10 }),
       // The Claude segment's first-run pages; each draws only for its own step. What Claude Code keeps on this computer is brought
       // over on Runtimes' "Bring your setup over?" page.
       panel('onboarding.step', { id: 'onboarding-installed', order: 20 }),

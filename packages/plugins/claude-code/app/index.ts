@@ -4,7 +4,7 @@ import manifest from '../manifest.ts';
 import { lazyComponent } from './lazy.ts';
 import { onboardingPanels } from './onboarding-panels.ts';
 
-type ViewName = 'claude-code-settings' | 'permission-panel' | 'dialog-panel' | 'onboarding-pages';
+type ViewName = 'claude-code-settings' | 'permission-panel' | 'dialog-panel' | 'chat-yeses-row' | 'onboarding-pages';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`), which
@@ -29,6 +29,10 @@ export default implementApp(manifest, {
       ...onboardingPanels(() => loadView('onboarding-pages'), client),
       'permission-request': lazyComponent<PanelProps>(async () => {
         const view = await loadView('permission-panel');
+        return (view.createPanel as (client: unknown) => AppComponent<PanelProps>)(client);
+      }),
+      'chat-yeses': lazyComponent<PanelProps>(async () => {
+        const view = await loadView('chat-yeses-row');
         return (view.createPanel as (client: unknown) => AppComponent<PanelProps>)(client);
       }),
       'harness-dialog': lazyComponent<PanelProps>(async () => {

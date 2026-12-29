@@ -80,6 +80,18 @@ export default implementDaemon(manifest, {
           })
           .catch(() => undefined);
       },
+      auditYes: ({ ferret, what, id }) => {
+        void uses.gate
+          .current()
+          ?.audit({
+            event: auditKind(what === 'given' ? 'agent.chat-yes-given' : 'agent.chat-yes-taken-back'),
+            actor: { kind: 'host' },
+            subject: ferret,
+            outcome: 'succeeded',
+            detail: { id },
+          })
+          .catch(() => undefined);
+      },
       harnesses: () => directory,
       spawn: kernel.spawn,
       clock: kernel.clock,

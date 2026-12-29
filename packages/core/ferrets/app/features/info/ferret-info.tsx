@@ -155,6 +155,7 @@ export function InfoOverviewTab({
     <Shell label="info" root={root}>
       <InfoOverview
         about={{ onRestart: restart, overlayKey: client }}
+        daemon={daemonOfClient(client)}
         ferret={record}
         name={name}
         now={now()}

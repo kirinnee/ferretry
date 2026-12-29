@@ -278,6 +278,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
   expect(Object.keys(f.seam).sort()).toEqual([
     'answerRequest',
     'askedQuestion',
+    'chatYeses',
     'clearComposer',
     'deliver',
     'form',
@@ -291,6 +292,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'sendsNow',
     'stopActive',
     'submitComposer',
+    'takeBackYes',
     'transcript',
     'transcriptBytes',
   ]);

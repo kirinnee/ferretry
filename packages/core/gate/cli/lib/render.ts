@@ -107,6 +107,8 @@ const PLUGIN_EVENT_WORDS: Readonly<Record<string, string>> = {
   'connector.refresh-reused': 'A used refresh token of the MCP server was presented again, so its access was ended',
   'connector.tool': 'A tool of the MCP server was called',
   'update.started': 'An update was started',
+  'agent.chat-yes-given': 'A ferret was allowed to write in another project for its chat',
+  'agent.chat-yes-taken-back': 'A ferret may no longer write in another project unasked',
 };
 
 const eventWords = (event: string): string =>

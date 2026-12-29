@@ -2,7 +2,7 @@ import { defineState, type FerretId } from '@ferretry/kernel/contract';
 import { defineSealedDocument } from '@ferretry/core-vault/contract';
 import { JsonValueSchema, type JsonValue } from '@ferretry/std';
 import { z } from 'zod';
-import type { AcpRecord } from './index.ts';
+import type { AcpRecord, ChatYes } from './index.ts';
 
 /**
  * THE RUN OF A HELD AGENT, as the next daemon finds it (agents outlive a restart, piece 2b).
@@ -20,6 +20,8 @@ export class RunTornError extends Error {
   }
 }
 
+/** The longer yeses kept per run: beyond them only the one-time one is offered. */
+export const MAX_CHAT_YESES = 16;
 /** Open questions kept per run: more are refused, as today. */
 export const MAX_SAVED_ASKS = 16;
 /** Prompts that wait for their turn, per run (the runner's own bound: `MAX_QUEUED_PROMPTS`). */
@@ -44,9 +46,12 @@ const ChoiceSchema = z.discriminatedUnion('kind', [
     optionId: z.string().min(1).max(200),
     label: z.string().max(300),
     mapped: z.enum(['allow', 'deny']),
+    chat: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal('cancel'), label: z.string().max(400), mapped: z.literal('deny') }),
 ]);
+
+const ChatYesSchema = z.strictObject({ folder: z.string().min(1).max(4096), mark: z.string().min(1).max(500) });
 
 /** A question the agent put to its client, as the card shows it (masked): the same shape as the runner's `HeldRequest`. */
 export const SavedRequestSchema = z.strictObject({
@@ -58,6 +63,7 @@ export const SavedRequestSchema = z.strictObject({
   choices: z.array(ChoiceSchema).max(18),
   view: JsonValueSchema,
   denyOnly: z.boolean(),
+  chat: ChatYesSchema.optional(),
 });
 
 /**
@@ -76,11 +82,15 @@ export interface SavedAsk {
           readonly optionId: string;
           readonly label: string;
           readonly mapped: 'allow' | 'deny';
+          /** This row is the longer yes for {@link SavedAsk.request}'s `chat`. */
+          readonly chat?: true;
         }
       | { readonly kind: 'cancel'; readonly label: string; readonly mapped: 'deny' }
     )[];
     readonly view: JsonValue;
     readonly denyOnly: boolean;
+    /** The project a longer yes would be for. */
+    readonly chat?: ChatYes;
   };
   readonly forExtension: boolean;
   readonly answering: boolean;
@@ -129,6 +139,14 @@ export const AcpRunSchema = z.strictObject({
     })
     .optional(),
   asks: z.array(SavedAskSchema).max(MAX_SAVED_ASKS),
+  /**
+   * The projects a person let this agent write in for as long as it runs (`id`: what Take back names). Only there once one was given: a release
+   * that does not know it cannot read the file and ends that agent safely.
+   */
+  yeses: z
+    .array(ChatYesSchema.extend({ id: z.string().min(1).max(200) }))
+    .max(MAX_CHAT_YESES)
+    .optional(),
   queue: z
     .array(z.string().max(1024 * 1024))
     .max(MAX_SAVED_QUEUE)
@@ -136,6 +154,11 @@ export const AcpRunSchema = z.strictObject({
       queue => queue.reduce((sum, text) => sum + new TextEncoder().encode(text).byteLength, 0) <= MAX_SAVED_QUEUE_BYTES,
     ),
 });
+
+/** A longer yes as the run keeps it. */
+export interface SavedYes extends ChatYes {
+  readonly id: string;
+}
 
 export interface AcpRun {
   readonly v: 1;
@@ -158,6 +181,7 @@ export interface AcpRun {
     readonly heard?: boolean;
   };
   readonly asks: readonly SavedAsk[];
+  readonly yeses?: readonly SavedYes[];
   readonly queue: readonly string[];
 }
 

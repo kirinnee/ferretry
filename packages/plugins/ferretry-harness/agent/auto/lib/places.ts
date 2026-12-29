@@ -19,6 +19,8 @@ export interface Place {
   readonly scratch: readonly string[];
   /** What this ferret made elsewhere after a person said yes (`adapters/outside.ts`). */
   readonly made?: readonly string[] | undefined;
+  /** Another project that this one look takes as open for writing, and for nothing else. */
+  readonly open?: string | undefined;
   /** Files this ferret loaded from the web earlier: starting one is starting a stranger. */
   readonly loaded?: readonly string[] | undefined;
   /** The one file in Ferretry's home a ferret is told to edit (free mode's transcript), when it has one. */
@@ -56,6 +58,10 @@ export const folderOf = (path: string, place: Place): string | undefined =>
 /** In the ferret's folder, in a folder for things thrown away, or in something it made elsewhere. */
 export const own = (path: string, place: Place): boolean =>
   folderOf(path, place) !== undefined || [...place.scratch, ...(place.made ?? [])].some(folder => within(path, folder));
+
+/** In the project that is open for writing. */
+export const inOpen = (path: string, place: Place): boolean =>
+  place.open !== undefined && within(path, place.open) && !own(path, place);
 
 /** The folder itself, or one that holds it: what it is called by stays where it is. */
 export const holdsFolder = (path: string, place: Place): boolean =>
@@ -155,7 +161,7 @@ export function writing(path: string, place: Place): Rule | undefined {
     const rest = path.slice(place.home.length + 1);
     if (START_FILES.test(rest) || HOME_KEYS.test(rest)) return 'runs-later';
   }
-  return own(path, place) ? undefined : 'write-outside';
+  return own(path, place) || inOpen(path, place) ? undefined : 'write-outside';
 }
 
 /** Folders a build makes and a person never wrote in: removing one whole is ordinary. */

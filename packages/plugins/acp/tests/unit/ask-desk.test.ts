@@ -118,6 +118,8 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     },
     now: () => ({ at: '2026-12-26T00:00:00.000Z', ...state }),
     audit: detail => void audits.push(detail.requestId),
+    auditYes: () => undefined,
+    newId: () => 'yes',
     log: sink,
   };
   return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, auto, calls, written, gate };

@@ -97,7 +97,12 @@ outside this computer:
 - deleting or writing outside the project: the home, another ferret's folder, the system. In `/tmp`, which every ferret shares, it deletes
   only what it was seen to make itself. In what it made elsewhere after a yes (a new folder, a clone) it goes on making new things
   without the same question, until its agent restarts. Writing over a thing there, or deleting it, goes only for what its own commands named and
-  made and nobody has changed since; a folder with anything else in it asks;
+  made and nobody has changed since; a folder with anything else in it asks.
+  When a command writes in one other project and does nothing else a person is asked about, the question has a second button, "Allow in ‹project› for
+  this chat". It covers new files in that project and writing over what its git has; everything else there keeps asking. Only a paired device can give
+  it. The daemon keeps it with the running agent and the agent never learns of it. It ends when the agent stops or restarts, when "Ask every time" is
+  chosen, or by "Take back" in the ferret's details, and it does not hold for a copy, a helper or a project inside that one. A release from before this
+  button cannot read the run of an agent that has such a yes: it ends that agent safely and goes on with the chat;
 - the project whole, or work git has not kept, one file like many. Git is asked first: `git reset --hard`, `rm` or `find -delete` goes while
   nothing would be lost, and so does what the ferret was seen to make itself, but not what it only moved. What a build makes again counts for nothing; an ignored key or database counts. No answer in five seconds asks;
 - a push to a main or release branch or by force, a release, a deploy;

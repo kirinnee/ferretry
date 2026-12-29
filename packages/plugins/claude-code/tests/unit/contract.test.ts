@@ -22,12 +22,14 @@ describe('claude-code contract', () => {
     expect(result.ok).toBe(true);
   });
 
-  test('the manifest declares its five routes, the harness take and the start.decide take', () => {
+  test('the manifest declares its seven routes, the harness take and the start.decide take', () => {
     expect(manifest.actions.routes.map(route => route.key)).toEqual([
       'GET /v1/claude-code/update',
       'POST /v1/claude-code/update',
       'GET /v1/ferrets/:ferretId/prompt',
       'POST /v1/ferrets/:ferretId/permission',
+      'GET /v1/ferrets/:ferretId/chat-yeses',
+      'DELETE /v1/ferrets/:ferretId/chat-yeses/:yesId',
       'POST /v1/ferrets/:ferretId/dialog',
     ]);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([

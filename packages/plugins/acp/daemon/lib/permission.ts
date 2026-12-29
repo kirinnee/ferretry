@@ -1,13 +1,14 @@
 import type { JsonValue } from '@ferretry/std';
 import { hasHidden, REQUEST_SHOWN_LIMIT, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
 import { refusedMeta } from './meta.ts';
-import type { PermissionParams } from '../../contract/index.ts';
+import type { ChatYes, PermissionParams } from '../../contract/index.ts';
 
 /**
  * AN AGENT'S `session/request_permission`, AS THE CARD A PERSON ANSWERS.
  *
  * The agent offers options by kind. Only the one-time ones are ever put to a person: an `allow_always` or `reject_always`
- * would persist in the agent's own home, so it is neither offered nor ever chosen. A person's "deny" is the agent's
+ * would persist in the agent's own home, so it is neither offered nor ever chosen. The one longer yes there is (`chat`: writing in one project
+ * while this agent runs) is the daemon's own: the agent is told its one-time allow, and only the run file knows more. A person's "deny" is the agent's
  * `reject_once`, or — when it offered none — a cancel of the request. Nothing here answers for a person.
  *
  * WHOLE OR ONLY DENY. A person may allow only what the card shows whole, exactly as it will run: the card's `what` is the whole input
@@ -19,7 +20,13 @@ import type { PermissionParams } from '../../contract/index.ts';
  */
 
 export type Choice =
-  | { readonly kind: 'option'; readonly optionId: string; readonly label: string; readonly mapped: 'allow' | 'deny' }
+  | {
+      readonly kind: 'option';
+      readonly optionId: string;
+      readonly label: string;
+      readonly mapped: 'allow' | 'deny';
+      readonly chat?: true;
+    }
   | { readonly kind: 'cancel'; readonly label: string; readonly mapped: 'deny' };
 
 /** A request the runner holds until a person (or the agent's end) settles it. */
@@ -37,6 +44,8 @@ export interface HeldRequest {
   readonly view: JsonValue;
   /** The request could not be shown whole: it has no allow row, and an allow is refused here too. */
   readonly denyOnly: boolean;
+  /** The project the longer yes on this card is for; absent when there is none on it. */
+  readonly chat?: ChatYes;
 }
 
 const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'>> = {
@@ -329,6 +338,12 @@ function withReason(because: string | undefined, detail: string, run: boolean): 
   return both.length <= DETAIL_MAX ? both : detail;
 }
 
+/** The longer yes as its button says it: what it does, and under it the one folder, whole. `undefined` when that cannot be shown as it is. */
+function chatLabel({ folder }: ChatYes, mask: (text: string) => string): string | undefined {
+  const label = `Allow in ${folder.slice(folder.lastIndexOf('/') + 1)} for this chat\nWriting in ${folder} only`;
+  return label.length > 300 || hasHidden(folder) || folder.includes('\n') || mask(label) !== label ? undefined : label;
+}
+
 export function holdRequest(
   rpcId: string | number,
   /** A value never used before by any request: the caller's own (16 random hex digits, the card id's format). The id a person's answer must carry. */
@@ -340,9 +355,11 @@ export function holdRequest(
   toolKey: string,
   /** Why Auto asks for this one: a fixed sentence of the harness, said first beside the request. */
   because?: string,
+  /** The project a person may let it write in for longer. */
+  offered?: ChatYes,
 ): HeldRequest {
   const { toolCall, options } = params;
-  const offered = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
+  const oneTime = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
   const rawTitle = (toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call';
   const title = bounded(rawTitle, TITLE_MAX);
   const maskedTitle = mask(rawTitle);
@@ -363,7 +380,7 @@ export function holdRequest(
       );
   // The title and the words of the rows come from the program too: a character nobody sees there, or a title that was cut, is no
   // better than one in the input.
-  const labelHidden = offered.some(option => hasHidden(mask(option.name)));
+  const labelHidden = oneTime.some(option => hasHidden(mask(option.name)));
   const why: Why | undefined =
     shown.why === 'hidden' || hasHidden(maskedTitle) || labelHidden
       ? 'hidden'
@@ -372,7 +389,7 @@ export function holdRequest(
         ? 'long'
         : shown.why;
   const denyOnly = why !== undefined;
-  const choices: Choice[] = offered
+  const choices: Choice[] = oneTime
     .filter(option => !denyOnly || option.kind === 'reject_once')
     .map(option => ({
       kind: 'option',
@@ -380,6 +397,13 @@ export function holdRequest(
       label: bounded(option.name, 300),
       mapped: option.kind === 'allow_once' ? 'allow' : 'deny',
     }));
+  const longer = offered === undefined || denyOnly ? undefined : chatLabel(offered, mask);
+  const once = choices.findIndex(choice => choice.mapped === 'allow');
+  const first = choices[once];
+  // Beside the one-time yes, never in its place.
+  const chat = longer === undefined || first?.kind !== 'option' ? undefined : offered;
+  if (chat !== undefined && longer !== undefined && first?.kind === 'option')
+    choices.splice(once + 1, 0, { ...first, label: longer, chat: true });
   // A person must be able to refuse, and a card has at least two rows: a cancel stands in for a refusal the agent did not offer.
   if (!choices.some(choice => choice.mapped === 'deny'))
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
@@ -400,15 +424,29 @@ export function holdRequest(
     question: why === undefined ? bounded(`Allow ${flatTitle}?`, 300) : WHY[why],
     options: choices.map((choice, index) => ({
       number: index + 1,
-      label: bounded(
-        escapedBreaks(denyOnly ? escaped(mask(choice.label) || choice.label) : mask(choice.label) || choice.label),
-        300,
-      ),
-      kind: choice.mapped,
+      label:
+        choice.kind === 'option' && choice.chat === true
+          ? choice.label
+          : bounded(
+              escapedBreaks(
+                denyOnly ? escaped(mask(choice.label) || choice.label) : mask(choice.label) || choice.label,
+              ),
+              300,
+            ),
+      kind: choice.kind === 'option' && choice.chat === true ? 'allow-always' : choice.mapped,
     })),
     selected: 1,
   };
-  return { rpcId, requestId, toolTitle: title, toolKey, choices, view, denyOnly };
+  return {
+    rpcId,
+    requestId,
+    toolTitle: title,
+    toolKey,
+    choices,
+    view,
+    denyOnly,
+    ...(chat === undefined ? {} : { chat }),
+  };
 }
 
 /** The choice a person's answer names, or `invalid_choice` when it names no row the card showed. */
@@ -417,6 +455,8 @@ export function choiceOf(held: HeldRequest, answer: RunnerRequestAnswer): Choice
   const chosen = held.choices[answer.number - 1];
   // A request that could not be shown whole has no allow row: an allow sent by hand for it is refused here, not only left off the card.
   if (chosen === undefined || (held.denyOnly && chosen.mapped === 'allow')) return 'invalid_choice';
+  // The longer yes is given on a paired device alone, as every longer yes.
+  if (chosen.kind === 'option' && chosen.chat === true && answer.fromDevice !== true) return 'invalid_choice';
   return chosen;
 }
 
