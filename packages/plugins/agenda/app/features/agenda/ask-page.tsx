@@ -157,7 +157,7 @@ import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret } from '.
 import { itemTop, needPlace } from '../../lib/item-cards.ts';
 import { NowPart } from './item/now-part.tsx';
 import { PlanFirst } from './plan-pages.tsx';
-import { currentRound, doneCount, itemDraftKey, itemPageOf, taskOfItem } from '../../lib/item-page.ts';
+import { currentRound, doneCount, itemDraftKey, itemPageOf, tasksOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, type PlanTabAt, TODO_TAB } from './item/item-parts.tsx';
@@ -1529,7 +1529,7 @@ export function AskPage({
           ...(answerable ? { answersGoTo } : {}),
           ...(open ? {} : { closed: true as const }),
           topic: plainTitle(subject.title),
-          task: taskOfItem(readyRound ?? shown, planOn?.plan.task),
+          tasks: tasksOfItem(readyRound ?? shown, planOn?.plan.task),
           ...(open && planOn !== undefined ? { yes: true as const } : {}),
           onReplied: () => {
             const to = `Sent${who === undefined ? '' : ` to ${who}`}.`;

@@ -1176,13 +1176,9 @@ describe('the words left in the message box, named before the press (read 2, blo
     expect(later.box.props.answersGoTo).toBeUndefined();
   });
 
-  it('names the one task the item is about to the box, and none where it links several or none', async () => {
+  it('names the tasks the item is about to the box, one or several, and none where it links none', async () => {
     const item = { type: 'agenda', about: { kind: 'machine' } } as never;
-    for (const [tasks, task] of [
-      [['F3'], 'F3'],
-      [['F3', 'F4'], undefined],
-      [[], undefined],
-    ] as const) {
+    for (const tasks of [['F3'], ['F3', 'F4'], []]) {
       const { box } = await open(item, undefined, {
         before: table => {
           todo(table);
@@ -1190,7 +1186,7 @@ describe('the words left in the message box, named before the press (read 2, blo
           table.world.daemon.agendas.A1 = { ...round, agenda: { ...round.agenda, links: { tasks } } };
         },
       });
-      expect(box.props.task).toBe(task);
+      expect(box.props.tasks).toEqual(tasks);
       release?.();
       await mounted?.unmount();
       mounted = null;

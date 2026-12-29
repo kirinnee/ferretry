@@ -9,6 +9,7 @@ import {
   itemPageOf,
   partShown,
   taskOfItem,
+  tasksOfItem,
   tickItem,
   tickRefusal,
   todoReply,
@@ -210,6 +211,15 @@ describe('the one task an item is about', () => {
     // An old item without a page says it in its context; with one, that holds the text of its tabs.
     expect(of({ context: 'About &F27.' })).toBe('F27');
     expect(of({ context: 'About &F27.' }, { need: 'Read it.' })).toBeUndefined();
+  });
+
+  it('several are all of them, each once, by the same order of who says it: the yes, the links, the words', () => {
+    const all = (agenda: object, asked?: string) => tasksOfItem(item(agenda), asked);
+    expect(all({ links: { tasks: ['F1', 'F2', 'F1'] }, title: 'The pump of &F27' })).toEqual(['F1', 'F2']);
+    expect(all({ links: { tasks: ['F1', 'F2'] } }, 'F9')).toEqual(['F9']);
+    expect(all({ title: '&F27 and &F28', premise: 'First &F28.' })).toEqual(['F27', 'F28']);
+    expect(all({})).toEqual([]);
+    expect(tasksOfItem(null, undefined)).toEqual([]);
   });
 
   it('is none when it names two, and code, links and other signs name nothing', () => {
