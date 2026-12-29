@@ -428,6 +428,12 @@ describe('one act: the bottom button', () => {
     await look(true);
     expect(await stay()).toBe(1);
     expect(says(), 'the drawing is not there yet').toBe('Read to the end first');
+    // It is there: what it pushes shows only after it, so the end has to stay for a whole new moment.
+    const drawing = page.find(`[${COMING_DRAWING_ATTRIBUTE}]`);
+    drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+    expect(await stay()).toBe(1);
+    expect(says(), 'the first look after it came').toBe('Read to the end first');
+    drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
     // It comes, and pushes the end down.
     await interact(() => page.find(`[${COMING_DRAWING_ATTRIBUTE}]`)?.removeAttribute(COMING_DRAWING_ATTRIBUTE));
     await look(false);

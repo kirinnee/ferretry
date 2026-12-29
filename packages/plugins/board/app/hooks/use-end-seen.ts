@@ -29,14 +29,14 @@ export const useEndSeen = (
     if (!asked || of === undefined || mark === null || !canTellSight()) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inside = false;
+    /** Something was on its way at the last look: what it pushes shows only after it, so the end has to stay for a whole new moment. */
+    let late = false;
     let watch: IntersectionObserver | undefined;
-    /** How much of the window's foot is covered at the place of the end; 0 when the end stands free. */
+    /** How much of the window's foot is covered at the place of the end; 0 when the end stands free. The strip under the foot is no place to read either. */
     const covered = (): number => {
       const lid = over?.current?.getBoundingClientRect();
       const spot = mark.getBoundingClientRect();
-      return lid === undefined || spot.bottom <= lid.top + 1 || spot.top >= lid.bottom
-        ? 0
-        : window.innerHeight - lid.top;
+      return lid === undefined || spot.bottom <= lid.top + 1 ? 0 : window.innerHeight - lid.top;
     };
     const look = (): void => {
       clearTimeout(timer);
@@ -50,7 +50,9 @@ export const useEndSeen = (
         }
         const text = mark.closest('.fy-work-doc');
         if (holdsDrawing(text)) {
-          if (isStillComing(text)) {
+          const wasLate = late;
+          late = isStillComing(text);
+          if (late || wasLate) {
             look();
             return;
           }

@@ -155,11 +155,16 @@ export function ActTextEnd({
     /** The tab: the document and this mark. */
     const tab = node.parentElement;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** Something was on its way at the last look: what it pushes shows only after it, so the end has to stay for a whole new moment. */
+    let late = false;
     const wait = (): void => {
       timer = setTimeout(() => {
-        if (isStillComing(tab)) wait();
-        // Not when it was pushed out in this very moment: the observer says so next.
-        else if (node.getBoundingClientRect().top < window.innerHeight) onEnd(now.current);
+        const wasLate = late;
+        late = isStillComing(tab);
+        if (late || wasLate) wait();
+        // Not when it was pushed out of the sheet in this very moment: the observer says so next.
+        else if (node.getBoundingClientRect().top <= (sheet?.getBoundingClientRect().bottom ?? window.innerHeight))
+          onEnd(now.current);
       }, END_STAYS_MS);
     };
     const sight = new IntersectionObserver(

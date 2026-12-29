@@ -19,6 +19,9 @@ export const holdsDrawing = (around: Element | null): boolean =>
 /**
  * Whether something in `around` is still on its way and will move the end of its text: then that end, in sight now, is only a blink, and a yes that
  * waits for it goes on waiting. A drawing that failed, or whose time was over, says that it is not coming any more, as one does that waits for a press.
+ * One that is made but whose picture is not laid out yet takes no room so far, so it is on its way too.
  */
 export const isStillComing = (around: Element | null): boolean =>
-  around?.querySelector(`[${PENDING_PROSE_ATTRIBUTE}], [${COMING_DRAWING_ATTRIBUTE}]`) != null;
+  around !== null &&
+  (around.querySelector(`[${PENDING_PROSE_ATTRIBUTE}], [${COMING_DRAWING_ATTRIBUTE}]`) !== null ||
+    [...around.querySelectorAll<HTMLImageElement>('img[data-fy-render-diagram]')].some(each => !each.complete));

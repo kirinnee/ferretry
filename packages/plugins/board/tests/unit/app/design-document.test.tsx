@@ -703,6 +703,8 @@ describe('what is new for the reader', () => {
     // It is there, or it said that it cannot be drawn.
     find('[data-page-drawing]').removeAttribute(COMING_DRAWING_ATTRIBUTE);
     await eyes.end(true);
+    expect(w.read).toEqual([]);
+    await eyes.end(true);
     expect(w.read).toEqual([`a:${text}`]);
   });
 
@@ -909,6 +911,10 @@ describe('what is new for the reader', () => {
     await eyes.end(true);
     expect(w.read).toEqual([]);
     expect(eyes.margins().at(-1)).toBe(`0px 0px -${String(window.innerHeight - 700)}px 0px`);
+    // Pushed on, into the strip under the foot: that is no place to read either.
+    at(find('.fy-work-doc__end'), 801, 802);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
     // Scrolled on: it stands above the foot now.
     at(find('.fy-work-doc__end'), 600, 601);
     await eyes.end(true);

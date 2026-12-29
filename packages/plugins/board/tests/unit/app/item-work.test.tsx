@@ -407,6 +407,9 @@ describe('the spec tab', () => {
         await end(true);
         expect(says()).toBe('Read to the end first');
         drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+        // It is there: what it pushes shows only after it, so the end has to stay for a whole new moment.
+        await end(true);
+        expect(says()).toBe('Read to the end first');
         // It pushed the end out of sight.
         await end(false);
         expect(says()).toBe('Read to the end first');
