@@ -1130,7 +1130,9 @@ export function AskPage({
     shown !== undefined &&
     shown.type !== 'notice' &&
     shown.type !== 'topic' &&
-    (forms.planForm === undefined || shown.raiser === 'mcp' || shown.raiser === 'ferrets');
+    (forms.planForm === undefined || ['mcp', 'ferrets', 'loops'].includes(shown.raiser ?? ''));
+  /** The card of a watch has its own Not needed, which stops the watch; the page's would close the question and leave the watch waiting. */
+  const ownNo = forms.planForm !== undefined && shown?.raiser === 'loops';
   /**
    * LATER from the clock or "…": an answer like any other, never held back by the words in the box: the page goes on to the next item, and
    * the line over that one says when this one is back. A frame with no next item (and a device that keeps nothing) keeps the page, which
@@ -1228,7 +1230,9 @@ export function AskPage({
               ? at => deck?.laterAt?.({ id, version: seenVersion }, at)
               : undefined
         }
-        onNotNeeded={putOff && (!agenda || readyRound !== undefined) && sendable ? closeAsNotNeeded : undefined}
+        onNotNeeded={
+          putOff && !ownNo && (!agenda || readyRound !== undefined) && sendable ? closeAsNotNeeded : undefined
+        }
         onOwnTime={() => setOwn(true)}
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
         onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
