@@ -22,6 +22,7 @@ const scripted = () => {
       call: async (key: string) => {
         calls.push(key);
         if (key === 'GET /v1/ferrets/:ferretId/pack') return { rows: [] };
+        if (key === 'GET /v1/ferrets/:ferretId/pack/switch') return { enabled: true };
         return { restartRequired: true, note: 'Pack mode is off. It takes effect when the ferret restarts.' };
       },
     } as never,
@@ -40,6 +41,7 @@ describe('Pack mode in the ferret’s Modes menu', () => {
     view = await mount(<Panel subject="hadi-1" />);
     const input = must(view.container.querySelector<HTMLInputElement>('[data-pack-ferret-switch] input'), 'switch');
     expect(input.getAttribute('role')).toBe('switch');
+    await waitFor(() => !input.disabled, 'the switch to be known');
     await click(input);
     await waitFor(() => api.calls.includes('PATCH /v1/ferrets/:ferretId/pack'), 'the switch to reach the machine');
   });

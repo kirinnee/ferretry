@@ -1681,7 +1681,7 @@ export function Composer({
         {answering === undefined ? 'Message' : `Answer to ${answering}`}
       </label>
       {unkept ?? appNote.element}
-      {typingHint === null ? null : (
+      {typingHint === null || hasStatusRow ? null : (
         <p className="fy-composer-presence" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />
           {typingHint}
@@ -1926,7 +1926,19 @@ export function Composer({
               <ContextRingFallback />
             </ComposerRingsProvider>
           </span>
-          <span className="fy-composer-spacer" />
+          {/* "also typing on …" lives in the empty middle of this row: it takes no height and covers nothing, so nothing above the box moves while another device types. */}
+          <span className="fy-composer-spacer">
+            {typingHint === null ? null : (
+              <span
+                className="fy-composer-presence fy-composer-presence--inline"
+                data-composer-presence=""
+                role="status"
+              >
+                <span aria-hidden="true" className="fy-composer-presence__dot" />
+                {typingHint}
+              </span>
+            )}
+          </span>
           {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
           <span className="fy-composer-agenda" data-dock-place="agenda">
             {draftSlot === undefined ? null : <WaitsInChat daemonId={daemonId} ferretId={ferretId} />}

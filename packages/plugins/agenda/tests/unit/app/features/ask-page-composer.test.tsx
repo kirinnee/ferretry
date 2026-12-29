@@ -6,9 +6,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { registerComposerQuoteTarget, STOOD_STILL, viewerClock } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
+import { MAY_NOT_ANSWER } from '../../../../app/hooks/use-may-answer.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
@@ -60,7 +61,10 @@ const open = async (
     renderers = {},
     before,
     table = tableOf(askWorld()),
+    place = null,
   }: {
+    /** What this device may do on the machine; none: a page of no machine, where nothing is asked. */
+    place?: { readonly authorityOf: (route: string) => unknown } | null;
     /** What the composer says of itself; `null`: it never says anything. */
     usable?: boolean | null;
     renderers?: Record<string, () => ReactNode>;
@@ -136,15 +140,17 @@ const open = async (
   } as never;
   mounted = await mount(
     <ShellContext.Provider value={shell}>
-      <RouterProvider>
-        <AskPage
-          ask="A1"
-          onBack={() => {
-            box.closed += 1;
-          }}
-          runtime={table.runtime}
-        />
-      </RouterProvider>
+      <WithViewPlace place={place as never}>
+        <RouterProvider>
+          <AskPage
+            ask="A1"
+            onBack={() => {
+              box.closed += 1;
+            }}
+            runtime={table.runtime}
+          />
+        </RouterProvider>
+      </WithViewPlace>
     </ShellContext.Provider>,
   );
   await spin();
@@ -958,6 +964,46 @@ describe('the composer under an open ask', () => {
     ]);
   });
 
+  it('a device that may not answer reads nothing of words that go with an answer', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+      ],
+    };
+    for (const [authority, line] of [
+      [{ kind: 'refused', refusal: 'device-not-granted' }, false],
+      [{ kind: 'open' }, true],
+    ] as const) {
+      const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+        place: { authorityOf: () => authority },
+        before: table => {
+          table.world.daemon.agendas.A1 = {
+            id: 'A1',
+            etag: 'etag-1',
+            state: 'open',
+            action,
+            wordsWith: ['approve'],
+            agenda: {
+              premise: 'A spec.',
+              context: '',
+              whereWeAre: '',
+              links: { tasks: [], artifacts: [] },
+              rounds: [{ action }],
+            },
+          };
+        },
+      });
+      await type('make sure it is embedded');
+      expect(root.querySelector('[data-ask-words-go]') !== null).toBe(line);
+      expect(root.querySelector('[data-ask-may-not]') !== null).toBe(!line);
+      expect(posts()).toEqual([]);
+      await mounted?.unmount();
+      release?.();
+    }
+  });
+
   it('words that shall stay are left in the box by a yes that could take them', async () => {
     const action = {
       type: 'choice',
@@ -990,6 +1036,69 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words stay in the message box.');
     await click(root, '[data-answer="approve"]');
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } }]);
+  });
+
+  it('a device that may not answer reads the item, gets one sentence and no answer, and Send sends none', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'a', label: 'Cloud' },
+        { id: 'b', label: 'Home server' },
+      ],
+    };
+    const asked: string[] = [];
+    const placeOf = (authority: unknown) => ({
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return authority;
+      },
+    });
+    const items = [
+      { over: CHOICE },
+      {
+        over: { type: 'agenda' } as never,
+        before: (table: ReturnType<typeof tableOf>) => {
+          table.world.daemon.agendas.A1 = {
+            id: 'A1',
+            etag: 'etag-1',
+            state: 'open',
+            action,
+            agenda: {
+              premise: 'The old disk is full.',
+              context: '',
+              whereWeAre: '',
+              links: { tasks: [], artifacts: [] },
+              rounds: [{ action }],
+            },
+          };
+        },
+      },
+    ];
+    for (const { over, before } of items) {
+      const limited = await open(over, undefined, {
+        ...(before === undefined ? {} : { before }),
+        place: placeOf({ kind: 'refused', refusal: 'device-not-granted' }),
+      });
+      expect(limited.root.textContent).toContain('The old disk is full.');
+      expect(limited.root.querySelector('[data-ask-may-not]')?.textContent).toBe(MAY_NOT_ANSWER);
+      expect(limited.root.querySelector('[data-answer]')).toBeNull();
+      await limited.type('Cloud');
+      // Where Send would answer, it says why it does not. The words beside a plain choice are an ordinary message, not this page's.
+      const { answerForm } = limited.box.props as { readonly answerForm?: () => unknown };
+      if (before !== undefined) expect(() => answerForm?.()).toThrow(MAY_NOT_ANSWER);
+      expect(limited.posts()).toEqual([]);
+      await mounted?.unmount();
+      release?.();
+      const full = await open(over, undefined, {
+        ...(before === undefined ? {} : { before }),
+        place: placeOf({ kind: 'locked' }),
+      });
+      expect(full.root.querySelector('[data-ask-may-not]')).toBeNull();
+      expect(full.root.querySelectorAll('[data-answer]').length).toBeGreaterThan(0);
+      await mounted?.unmount();
+      release?.();
+    }
+    expect(new Set(asked)).toEqual(new Set(['POST /v1/ferrets/:ferretId/agenda']));
   });
 
   it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {

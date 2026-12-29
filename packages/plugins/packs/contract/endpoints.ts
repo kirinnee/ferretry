@@ -12,6 +12,7 @@ import { PackEventsSchema, PackTableSchema } from './table.ts';
 import {
   FerretPackPatchSchema,
   FerretPackPatchResultSchema,
+  FerretPackSwitchSchema,
   PackRecommendationSchema,
   PackRecommendRequestSchema,
   PackViewSchema,
@@ -41,6 +42,7 @@ export const PacksEndpoints = endpoints({
   table: endpoint('GET /v1/ferrets/:ferretId/pack', { response: PackTableSchema }),
   events: endpoint('GET /v1/ferrets/:ferretId/pack/events', { response: PackEventsSchema }),
   messages: endpoint('GET /v1/ferrets/:ferretId/pack/messages', { response: PackMessagesSchema }),
+  readSwitch: endpoint('GET /v1/ferrets/:ferretId/pack/switch', { response: FerretPackSwitchSchema }),
   setSwitch: endpoint('PATCH /v1/ferrets/:ferretId/pack', {
     request: FerretPackPatchSchema,
     maxBytes: MAX_TEXT_BODY_BYTES,

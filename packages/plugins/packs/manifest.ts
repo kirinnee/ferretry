@@ -151,6 +151,14 @@ export default definePlugin({
         audit: { skip: 'a read of who wrote to whom in a lead’s pack' },
         guard: { none: 'ferret names, times and outcome words only; no message text is ever returned' },
       }),
+      route('GET /v1/ferrets/:ferretId/pack/switch', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: packUse,
+        noStore: true,
+        audit: { skip: 'a read of whether one ferret is told it may start others' },
+        guard: { none: 'one yes or no; no ferret text' },
+      }),
       route('PATCH /v1/ferrets/:ferretId/pack', {
         minimum: 'operator',
         caller: 'person',

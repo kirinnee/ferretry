@@ -4,9 +4,16 @@
  * `POST /v1/config/discard` — and says so when the change moved.
  */
 import { describe, expect, it } from 'bun:test';
-import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
+import {
+  NOT_HERE_WORDS,
+  RequestBody,
+  type RequestCard,
+  type RequestKind,
+  requestOpens,
+  useRequestKinds,
+} from '@ferretry/app';
 import { WaitsForYourOk } from '@ferretry/app/ui';
-import { interact, mount, must, ShellContext, unseenFoot } from '@ferretry/app/testing';
+import { interact, mount, must, ShellContext, unseenFoot, WithViewPlace } from '@ferretry/app/testing';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
 import {
@@ -640,6 +647,45 @@ describe('the background source', () => {
     await drawn.unmount();
     await view.unmount();
     expect(seen).toHaveLength(1);
+  });
+
+  it('on a device that may not answer the card says so in the place of what it asks for', async () => {
+    let seen: readonly RequestKind[] = [];
+    function Probe() {
+      seen = useRequestKinds('daemon-1');
+      return null;
+    }
+    const asked: string[] = [];
+    const place = {
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return { kind: 'refused', refusal: 'device-not-granted' };
+      },
+    };
+    const limited = card(route => (route === 'GET /v1/config/status' ? status([pending]) : {}));
+    const view = await mount(
+      <WithViewPlace place={place as never}>
+        <HeldChangeSource client={limited.client} daemon="daemon-1" />
+        <Probe />
+      </WithViewPlace>,
+    );
+    const [held] = (await seen[0]?.list()) ?? [];
+    expect(new Set(asked)).toEqual(new Set(['POST /v1/config/confirm']));
+    expect(held?.notHere).toBe(true);
+    const drawn = await mount(
+      <RequestBody
+        card={held as RequestCard}
+        live
+        onDone={() => undefined}
+        onRefresh={() => undefined}
+        surface="window"
+      />,
+    );
+    expect(drawn.container.textContent).toContain(NOT_HERE_WORDS);
+    expect(drawn.container.textContent).toContain('raises the limit from 5 to 50');
+    expect(drawn.container.querySelector('[data-held-change-allow], [data-held-change-refuse]')).toBeNull();
+    await drawn.unmount();
+    await view.unmount();
   });
 });
 

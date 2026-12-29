@@ -138,6 +138,12 @@
 .fy-message-user > p {
   margin-top: 0;
 }
+/* A sign in the person's own words is the same link as in every other message, so it is not told by its colour alone. */
+.fy-message-user > p a[data-fy-reference] {
+  color: var(--accent-strong, var(--accent));
+  text-decoration: var(--md-link-decoration);
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
 /* A send still on its way carries its controls (`LedgerControls`) inside this same bubble. They were
    drawn for an unpadded shell and inset themselves; here the bubble's own padding is the inset. */
 .fy-message-user > .mx-panel {
@@ -1221,7 +1227,23 @@ button.fy-receipt {
   opacity: 0.45;
 }
 .fy-composer-spacer {
-  flex: 1 1 auto;
+  /* Takes only what is left (basis 0), so the words of "also typing" never ask for room: the row keeps its height and the readouts keep their width. */
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* "also typing" in the empty middle of the status row: one line, cut with dots, no room of its own. */
+.fy-composer-presence--inline {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-composer-presence--inline .fy-composer-presence__dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 /* The Vim mode indicator: the word is the state, and NORMAL also takes the accent. */
 .fy-composer-vim {

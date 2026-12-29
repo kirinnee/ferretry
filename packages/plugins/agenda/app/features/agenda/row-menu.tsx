@@ -18,6 +18,7 @@
 import { Ban, Clock, Ellipsis, Link, Tag } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
+import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import { readAgendaRound } from '../../lib/agenda-round.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -176,12 +177,13 @@ export function useRowMenu({
       return undefined;
     });
 
+  const mayAnswer = useMayAnswer();
   const itemsFor = (row: AskRow): readonly ContextMenuItem[] => signed(menuItemsFor(row));
   const signed = (items: readonly ContextMenuItem[]): readonly ContextMenuItem[] =>
     items.map(item => (item.icon === undefined ? { ...item, icon: blank } : item));
   const menuItemsFor = (row: AskRow): readonly ContextMenuItem[] => {
-    const acts = rowActs(row);
-    const answer = answerOf?.(row);
+    const acts = rowActs(row, mayAnswer);
+    const answer = mayAnswer ? answerOf?.(row) : undefined;
     const topic = topicOf?.(row);
     const link = (): string => new URL(links.ask(daemon, boardOf(row), row.id), window.location.origin).href;
     return [

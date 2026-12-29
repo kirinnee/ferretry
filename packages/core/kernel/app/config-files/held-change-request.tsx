@@ -532,7 +532,7 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
     () => heldChangeKind(client, daemon, askPasskey, askSetPasskey),
     [client, daemon, askPasskey, askSetPasskey],
   );
-  useRegisterRequestKind(daemon, 'config-held', kind);
+  useRegisterRequestKind(daemon, 'config-held', kind, 'POST /v1/config/confirm');
   useEffect(() => () => publishHeldFiles(daemon, undefined), [daemon]);
   return null;
 }
