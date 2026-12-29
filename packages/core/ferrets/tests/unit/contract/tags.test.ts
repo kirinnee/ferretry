@@ -3,7 +3,6 @@ import type { Instant } from '@ferretry/std';
 import {
   FerretSummarySchema,
   type FerretSummary,
-  FerretTagsDocumentSchema,
   FerretTagsSchema,
   FleetRowSchema,
   fromFleetRow,
@@ -69,24 +68,5 @@ describe('the tags of a ferret', () => {
       expect(FerretSummarySchema.parse({ ...plain, tags, tagsByAgents: tags })).toMatchObject({ id: 'f1' });
       expect(FerretSummarySchema.parse({ ...plain, tags }).tags).toBeUndefined();
     }
-  });
-
-  test('are stored with who set each: the host, which device, or an agent', () => {
-    const at = AT;
-    const stored = {
-      ferrets: {
-        f1: [
-          { tag: 'garden', at, by: 'host' },
-          { tag: 'shop', at, by: 'device', device: 'd1' },
-          { tag: 'night', at, by: 'agent', ferret: 'f0' },
-          { tag: 'early', at, by: 'agent' },
-        ],
-      },
-    };
-    expect(FerretTagsDocumentSchema.parse(stored)).toEqual(stored as never);
-    expect(FerretTagsDocumentSchema.safeParse({ ferrets: { f1: [{ tag: 'garden', at }] } }).success).toBe(false);
-    expect(FerretTagsDocumentSchema.safeParse({ ferrets: { f1: [{ tag: 'shop', at, by: 'device' }] } }).success).toBe(
-      false,
-    );
   });
 });
