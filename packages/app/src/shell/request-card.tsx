@@ -168,8 +168,8 @@ export function RequestButtons({
 
 const PRESSED = 'button, a, summary, [role="button"], input, select, textarea';
 const TOO_SOON_MS = 4_000;
-/** One line on a phone, and the words a merge card says for the same thing. */
-const TOO_SOON_WORDS = 'That press came too soon. Press again.';
+/** One line on a phone. */
+const TOO_SOON_WORDS = 'Too soon, nothing was sent. Press again.';
 
 /** The card's own drawing with the guards around it. The window hands in `live` and `stillMs` (its own count); elsewhere they are counted here. */
 export function RequestBody({

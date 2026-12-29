@@ -215,11 +215,27 @@ describe('a press', () => {
     top = 40;
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
-    expect(page.find('[data-request-too-soon]')?.textContent).toBe('That press came too soon. Press again.');
+    expect(page.find('[data-request-too-soon]')?.textContent).toBe('Too soon, nothing was sent. Press again.');
     await wait(90);
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
     expect(page.find('[data-request-too-soon]')).toBeNull();
+  });
+
+  it('sends nothing when another version comes under the finger or the focus, and says so', async () => {
+    list([cardOf()]);
+    const page = await here();
+    await wait(90);
+    page.find('[data-yes]')?.focus();
+    await interact(() => list([cardOf({ version: '2' })]));
+    // Enter on a focused button comes as a click.
+    await interact(() => (document.activeElement as HTMLElement | null)?.click());
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    expect(page.find('[data-request-too-soon]')).not.toBeNull();
+    await wait(90);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 2']);
   });
 
   it('says it in a line that stood there before, right above the buttons: the words push nothing', async () => {
@@ -268,7 +284,7 @@ describe('a press', () => {
     const page = await here();
     expect(page.find('[data-request-note]')?.textContent).toBe('Read to the end first');
     await page.press('[data-yes]');
-    expect(page.find('[data-request-note]')?.textContent).toBe('That press came too soon. Press again.');
+    expect(page.find('[data-request-note]')?.textContent).toBe('Too soon, nothing was sent. Press again.');
   });
 
   it('counts on a button that a press draws smaller: its middle stays where it was', async () => {
