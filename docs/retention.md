@@ -18,11 +18,12 @@ kinds:
 | `archiveAfter` | How long after a thing ended it leaves memory (it stays on disk and readable). `1h`–`365d`, or `off`.                                                               |
 | `deleteAfter`  | How long after it ended an ARCHIVED thing is deleted from disk (counted from when it ended, not from when it was archived). Default `off`: nothing is ever deleted. |
 
-**The first time `deleteAfter` finds ferrets due, it deletes nothing.** The setting never worked for ferrets before, so what is due can have
+**When `deleteAfter` is switched on or shortened, the first pass that finds ferrets due deletes nothing.** The setting never worked for ferrets before, so what is due can have
 piled up for months. The owner gets one agenda item: how many, the first ten by name, title, folder and the day they stopped, all of them with
 their ids in a tab, and a **Keep** press beside each and for all (`fy session pin <id>` works too). Its two buttons are
 **Delete them in 7 days** and **Never delete any** (which sets `deleteAfter: off`). **Nothing goes until they press the first one, and then for
-seven more days** in which the computer runs (one look counts at most a day, so a clock that leaps ahead does not end them), however long that takes; then the setting works as written and never asks again. Closing the item starts nothing, and it asks again a week later; Later only puts it off. Until it has begun: switched off, or
+seven more days** in which the computer runs (one look counts at most a day, so a clock that leaps ahead does not end them), however long that takes; then the setting works as written for that age and any longer one. **Off forgets the yes, and a shorter age is asked
+afresh** with its week: both may find a pile nobody has looked at. Off, or any other age, also ends a pass that is deleting, before its next ferret. Closing the item starts nothing, and it asks again a week later; Later only puts it off. Until it has begun: switched off, or
 nothing due any more, ends the warning; a changed age is asked again with a week of its own, and so is an item that ended without the owner;
 an item that cannot be raised, or a step that cannot be read or written (`state/ferrets/delete-warning.json`), deletes nothing.
 `fy purge` never waits for it. The one yes stands for all that become due later. The brake is `DeleteWarning` in Ferrets, asked through `Archivable.mayDeleteBySetting`.

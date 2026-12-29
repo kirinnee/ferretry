@@ -6,7 +6,7 @@ const AgeMs = z.number().int().positive();
 /**
  * `delete-warning.json`: whether the owner was asked before ferrets are deleted by age, what they said, and how much of the week after it is
  * left. `deleteAfter` never worked for ferrets in the first 5.0 releases, so what is due can have piled up for months: the first time the owner
- * hears it first, and nothing goes before their yes. Once for a home, kept over restarts; a file that cannot be read deletes nothing.
+ * hears it first, and nothing goes before their yes. Kept over restarts, until the setting is off or shorter; a file that cannot be read deletes nothing.
  */
 export const DeleteWarningSchema = z.discriminatedUnion('step', [
   /** Written before the item goes out, so a crash in between asks the owner again and never deletes unasked. */
@@ -20,8 +20,8 @@ export const DeleteWarningSchema = z.discriminatedUnion('step', [
    * counted. It is no end time, because a clock that leaps ahead would reach one at once.
    */
   z.strictObject({ step: z.literal('counting'), afterMs: AgeMs, leftMs: AgeMs, lookedAtMs: z.number().int() }),
-  /** The week is over: from here the setting works as written. */
-  z.strictObject({ step: z.literal('begun') }),
+  /** The week is over: the setting works as written for this age and any longer one. Off forgets it; a shorter age is asked afresh. */
+  z.strictObject({ step: z.literal('begun'), afterMs: AgeMs }),
 ]);
 export type DeleteWarningState = z.infer<typeof DeleteWarningSchema>;
 

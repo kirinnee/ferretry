@@ -99,8 +99,8 @@ export const RETENTION_DEFAULTS: Readonly<Record<string, { archiveAfter: Retenti
 /** What a deleted ferret leaves behind, said wherever a person deletes one: a harness keeps its own record of the talk. */
 export const FERRET_TALK_STAYS = "What was said stays on this computer in the agent's own files.";
 
-/** What the question at the setting adds for ferrets: the first time it runs the owner is told a week ahead, and the talk stays. */
-const FERRET_DELETE_WORDS = `The first time, you are told which ones, and nothing goes until 7 days after you said yes there. ${FERRET_TALK_STAYS}`;
+/** What the question at the setting adds for ferrets: on again or shorter, the owner is told a week ahead, and the talk stays. */
+const FERRET_DELETE_WORDS = `First you are told which ones, and nothing goes until 7 days after you said yes there. ${FERRET_TALK_STAYS}`;
 
 /** A kind nobody listed in {@link RETENTION_DEFAULTS} is never touched until the owner names it. */
 const UNLISTED = { archiveAfter: 'off', deleteAfter: 'off' } as const;

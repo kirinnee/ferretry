@@ -105,7 +105,7 @@ export function whenWords({ deleteAfterMs, begins }: DueFerretsView): string {
   const rule = `Each one is deleted ${age} after it stopped, unless you keep it.`;
   if (begins === undefined) return rule;
   return begins === 'asks'
-    ? `${rule} The first time you are asked on the agenda, and nothing goes until 7 days after your yes.`
+    ? `${rule} First you are asked on the agenda, and nothing goes until 7 days after your yes.`
     : `${rule} Nothing goes before ${day(begins)}.`;
 }
 

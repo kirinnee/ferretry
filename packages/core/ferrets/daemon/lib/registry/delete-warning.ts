@@ -140,7 +140,8 @@ function endOf(ask: AskFull | undefined): 'open' | 'closed' | 'lost' {
  * has looked at deletes nothing, however long; one the owner closed with no yes comes again a week later. Until it has begun, a setting that is
  * switched off, or a home with nothing due any more, ends the warning; a CHANGED age is asked afresh, with a week of its own. An item that
  * cannot be raised or read, one that ended without the owner, and a step that cannot be read or written, delete nothing. Once begun, the
- * setting works as written.
+ * setting works as written for the age it began with and any longer one. Off forgets that too, and a SHORTER age is asked afresh: either may
+ * find a pile nobody has looked at.
  */
 export class DeleteWarning {
   /** The last step read or written, so a pass costs no file: `undefined` until the first look. */
@@ -189,7 +190,7 @@ export class DeleteWarning {
       this.#known ??= { state: await this.deps.read() };
       const { state } = this.#known;
       if (state?.step === 'told') await this.#close(state.ask, 'refused', 'No ferret is deleted by age.');
-      if (state?.step !== 'begun') await this.#forget(state);
+      await this.#forget(state);
       this.deps.log.info('the owner switched deleting ferrets by age off');
     });
   }
@@ -212,13 +213,17 @@ export class DeleteWarning {
     this.#asked = { afterMs: deleteAfter };
     this.#known ??= { state: await this.deps.read() };
     const { state } = this.#known;
-    if (state?.step === 'begun') return deleteAfter !== undefined;
     if (deleteAfter === undefined) return await this.#forget(state);
     const afterMs = deleteAfter as number;
+    if (state?.step === 'begun' && afterMs >= state.afterMs) {
+      // A longer age is the new one to go by: back to the old one is shorter again.
+      if (afterMs > state.afterMs) await this.#write({ step: 'begun', afterMs });
+      return true;
+    }
     const nowMs = this.deps.nowMs();
     const due = await this.#due(nowMs - afterMs);
     if (due.length === 0) return await this.#forget(state);
-    if (state === undefined || state.step === 'telling' || state.afterMs !== afterMs)
+    if (state === undefined || state.step === 'telling' || state.step === 'begun' || state.afterMs !== afterMs)
       return await this.#tell(due, afterMs, nowMs);
     if (state.step === 'told') {
       const end = endOf(await this.deps.asks.show(AskIdSchema.parse(state.ask)));
@@ -230,7 +235,7 @@ export class DeleteWarning {
     if (state.step === 'away')
       return nowMs - state.sinceMs < DELETE_WARNING_MS ? false : await this.#tell(due, afterMs, nowMs);
     if (!(await this.#weekOver(state, nowMs))) return false;
-    await this.#write({ step: 'begun' });
+    await this.#write({ step: 'begun', afterMs });
     this.deps.log.info('deleting ferrets by age begins: the week the owner was given is over', {
       due: due.length,
       afterMs,
