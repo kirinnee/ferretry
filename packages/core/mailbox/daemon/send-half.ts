@@ -59,6 +59,7 @@ import {
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { sendRefusal } from './lib/send-refusals.ts';
 import {
+  carriesNotes,
   keepForNext,
   liveLeadTarget,
   passiveBlock,
@@ -744,11 +745,12 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /** What a ferret reads first after its step was cut by a send: who did it (a ferret by its name, else the owner). */
   const cutWords = (request: TypedSend, name: string | undefined): string => {
     const go = 'Go on with your work after reading this.\n\n';
+    // The owner's own words may say "stop, do the other thing": "go on" would tell the ferret the opposite, so it says only who.
     if (request.senderSessionId !== undefined)
       return `Your step was interrupted by ferret ${name ?? request.senderSessionId}, not by the owner. ${go}`;
     const daemon = request.warden ?? request.agenda ?? request.loops ?? request.board ?? request.notice;
     return daemon === undefined
-      ? `Your step was interrupted by the owner. ${go}`
+      ? 'Your step was interrupted by the owner.\n\n'
       : `Your step was interrupted by Ferretry itself, not by the owner. ${go}`;
   };
   /**
@@ -1091,7 +1093,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
     const cutHere = request.now === true && (await stopForNow(ferret, bound, mayCut));
     // The receiver is told FIRST who cut its step, so a ferret never takes a cut by another ferret for the owner's stop.
-    const text = `${cutHere ? cutWords(request, fromName) : ''}${words.text}${carry.block}`;
+    // NOT before a slash or shell command (`carriesNotes`, as for passive notices): words put in front of `/compact` would make it talk, and
+    // the harness would not run it. A send typed again later from the ledger (the row's message plus its block) goes without the line.
+    const text = `${cutHere && carriesNotes(payloadOf(request.message)) ? cutWords(request, fromName) : ''}${words.text}${carry.block}`;
     // A repeat of a send that already has a live row types nothing and writes no document: no orphan for the owner's words.
     const repeated = resume === undefined ? await keptSend(ferret, request.sendId, request.queued === true) : undefined;
     if (repeated !== undefined) return repeated;
