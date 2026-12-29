@@ -15,7 +15,7 @@ import {
 import { judgeGh } from '../../daemon/features/gh-run/gh-policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
 import { checkGhArgs } from '../../daemon/lib/gh-guard.ts';
-import { ghRulesFrom } from '../../daemon/lib/gh-rules.ts';
+import { ghLookFrom, ghRulesFrom } from '../../daemon/lib/gh-rules.ts';
 import { account, project } from '../support/push-check-world.ts';
 
 const config = (acts: Record<string, string> = {}) => GitAccountsConfigSchema.parse({ acts });
@@ -128,6 +128,17 @@ describe('the rules a run is judged by, from the file and its state', () => {
     state = { state: 'invalid', inEffect: false };
     file = undefined;
     expect(ghRulesFrom(port).damaged).toBe(true);
+  });
+
+  test('the setting for reading is what the file says now: On, Ask me and Off, and the same function says the new word after the file changes', () => {
+    let file: ReturnType<typeof config> | undefined = config({ read: 'on' });
+    const port = { file: () => file, fileState: () => ({ state: 'valid', inEffect: true, sentences: [] }) } as never;
+    const look = ghLookFrom(port);
+    expect(look()).toBe('on');
+    file = config({ read: 'ask' });
+    expect(look()).toBe('ask');
+    file = config({ read: 'off' });
+    expect(look()).toBe('off');
   });
 });
 
