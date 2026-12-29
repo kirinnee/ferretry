@@ -101,8 +101,7 @@ export function createSessionVoice(onBroken: (broken: boolean, reason?: string) 
         // The stream's `absent` came first and knows no reason; the line that failed does.
         if (broken && !installing && event.code === REPLY_NO_ROOM) onBroken(true, REPLY_NO_ROOM);
         else breaks(event.code ?? 'reply_voice_absent');
-      }
-      else if (event.event === 'started' && broken) {
+      } else if (event.event === 'started' && broken) {
         broken = false;
         onBroken(false);
       }

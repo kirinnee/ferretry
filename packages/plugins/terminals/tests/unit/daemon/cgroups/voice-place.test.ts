@@ -101,9 +101,13 @@ describe('the place of the voice host', () => {
       because: 'limits are switched off',
     });
     should(
-      await planner({ state: { kind: 'direct', reason: 'no user manager', ionice: false } as EnforcementState }).subject.voice(),
+      await planner({
+        state: { kind: 'direct', reason: 'no user manager', ionice: false } as EnforcementState,
+      }).subject.voice(),
     ).deepEqual({ kind: 'open', because: 'no user manager' });
-    should(await planner({ state: { kind: 'priority', wrapper: 'nice' } as EnforcementState }).subject.voice()).deepEqual({
+    should(
+      await planner({ state: { kind: 'priority', wrapper: 'nice' } as EnforcementState }).subject.voice(),
+    ).deepEqual({
       kind: 'open',
       because: 'this system has no hard limits',
     });
@@ -116,7 +120,11 @@ describe('the place of the voice host', () => {
     // Arrange
     const { subject } = planner({ config: { enabled: true }, refuse: 'Failed to connect to bus' });
     const placement = new LimitsPlacement(
-      { command: async (_ferret, command) => command, voice: async () => await subject.voice(), voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }) },
+      {
+        command: async (_ferret, command) => command,
+        voice: async () => await subject.voice(),
+        voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
+      },
       { agentBegan: async () => undefined, endWithAgent: async () => undefined },
     );
 
@@ -128,10 +136,18 @@ describe('the place of the voice host', () => {
       ok: false,
       error: 'limits are switched on in limits.yaml but cannot be applied: Failed to connect to bus',
     });
-    should((await new LimitsPlacement(
-      { command: async (_ferret, command) => command, voice: async () => ({ kind: 'open', because: 'x' }), voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }) },
-      { agentBegan: async () => undefined, endWithAgent: async () => undefined },
-    ).voice()).ok).be.true();
+    should(
+      (
+        await new LimitsPlacement(
+          {
+            command: async (_ferret, command) => command,
+            voice: async () => ({ kind: 'open', because: 'x' }),
+            voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
+          },
+          { agentBegan: async () => undefined, endWithAgent: async () => undefined },
+        ).voice()
+      ).ok,
+    ).be.true();
   });
 });
 

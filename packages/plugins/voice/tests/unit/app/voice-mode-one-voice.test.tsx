@@ -225,7 +225,9 @@ describe('a broken machine voice speaks nothing, says so once, and the phone’s
     await r.frame({ reply: 'absent' });
     expect(say(r, 'Looking now.')).toBe(true);
     await r.frame({ reply: 'absent', audio: { id: 0, samples: 0, last: true, failed: 'reply_voice_no_room' } });
-    expect(said(r).sentence).toContain('has too little free memory for its voice. Nothing is spoken; the words stay in the chat');
+    expect(said(r).sentence).toContain(
+      'has too little free memory for its voice. Nothing is spoken; the words stay in the chat',
+    );
     expect(said(r).sentence).not.toContain(STOPPED_SENTENCE);
     await interact(() => r.reader.read('k', REPLY));
     expect(r.deviceSaid).toEqual([]);

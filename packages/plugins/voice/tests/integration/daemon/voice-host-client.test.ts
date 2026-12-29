@@ -981,7 +981,9 @@ describe('the place of a host', () => {
     await Bun.sleep(5);
     expect(answered).toBe(false);
     await clock.advance(1_000);
-    expect((await waiting).message).toBe('The reply voice stopped: this computer did not make its place ready in time.');
+    expect((await waiting).message).toBe(
+      'The reply voice stopped: this computer did not make its place ready in time.',
+    );
     late.resolve('ferretry_fleet-voice.slice');
     await Bun.sleep(5);
     expect(starts).toEqual([]);

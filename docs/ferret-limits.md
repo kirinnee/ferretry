@@ -43,22 +43,22 @@ nothing the pane or a caller's environment holds can point it at a stale bus, an
 Without them `systemd-run` printed "Failed to connect to bus: No medium found" and every limited pane exited 1
 before its harness ran, while the daemon's own scope probe passed.
 
-| Where           | Setting         | Default                          |
-| --------------- | --------------- | -------------------------------- |
-| the fleet slice | `CPUWeight`     | 50 (daemon: its unit)            |
-|                 | `MemoryHigh`    | budget − 4 GiB (slows)           |
-|                 | `MemoryMax`     | budget − 3 GiB (kills inside)    |
-|                 | `MemorySwapMax` | 10 % of the budget               |
-|                 | `TasksMax`      | 16384                            |
-| each ferret     | `MemoryHigh`    | 25 % of the budget               |
-|                 | `MemoryMax`     | 30 % of the budget               |
-|                 | `TasksMax`      | 4096                             |
-|                 | `CPUWeight`     | 100 (200 if a person started it) |
+| Where           | Setting         | Default                                          |
+| --------------- | --------------- | ------------------------------------------------ |
+| the fleet slice | `CPUWeight`     | 50 (daemon: its unit)                            |
+|                 | `MemoryHigh`    | budget − 4 GiB (slows)                           |
+|                 | `MemoryMax`     | budget − 3 GiB (kills inside)                    |
+|                 | `MemorySwapMax` | 10 % of the budget                               |
+|                 | `TasksMax`      | 16384                                            |
+| each ferret     | `MemoryHigh`    | 25 % of the budget                               |
+|                 | `MemoryMax`     | 30 % of the budget                               |
+|                 | `TasksMax`      | 4096                                             |
+|                 | `CPUWeight`     | 100 (200 if a person started it)                 |
 | voice           | `MemoryMax`     | 30 % of the budget (35 % of 4 GiB), 2.5 GiB most |
-|                 | `MemorySwapMax` | 0                                |
-|                 | `CPUQuota`      | all processors but one, 4 most   |
-|                 | `CPUWeight`     | 2000 (among the ferrets)         |
-|                 | `TasksMax`      | 512                              |
+|                 | `MemorySwapMax` | 0                                                |
+|                 | `CPUQuota`      | all processors but one, 4 most                   |
+|                 | `CPUWeight`     | 2000 (among the ferrets)                         |
+|                 | `TasksMax`      | 512                                              |
 
 | Computer | Ferrets and voice, soft / hard | Of that, voice at most | Left at the hard edge |
 | -------- | ------------------------------ | ---------------------- | --------------------- |

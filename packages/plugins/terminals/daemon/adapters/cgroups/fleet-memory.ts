@@ -94,7 +94,8 @@ export class CgroupFleetMemory implements FleetMemoryPort {
     );
     const currentBytes = current === undefined ? undefined : parseCapFile(current);
     const maxBytes = max === undefined ? undefined : parseCapFile(max);
-    if (currentBytes !== undefined && currentBytes !== null && maxBytes !== undefined) return { currentBytes, maxBytes };
+    if (currentBytes !== undefined && currentBytes !== null && maxBytes !== undefined)
+      return { currentBytes, maxBytes };
     // Only the folder above says for sure that there is no slice: a list that cannot be read is no such answer.
     const beside = await this.files.list(dirname(this.directory));
     return beside.length > 0 && !beside.includes(basename(this.directory)) ? undefined : 'unreadable';

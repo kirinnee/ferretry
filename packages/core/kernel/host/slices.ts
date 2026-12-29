@@ -30,17 +30,7 @@ export function sliceRefusal(
 
 /** The words that put a child in `slice`. The scope execs it in place, so the child keeps its pid and its pipes. */
 export function inSlice(slice: string, program: string, args: readonly string[]): readonly [string, ...string[]] {
-  return [
-    'systemd-run',
-    '--user',
-    '--scope',
-    '--quiet',
-    '--collect',
-    `--slice=${slice}`,
-    '--',
-    program,
-    ...args,
-  ];
+  return ['systemd-run', '--user', '--scope', '--quiet', '--collect', `--slice=${slice}`, '--', program, ...args];
 }
 
 const asked = (options: SpawnOptions | undefined): options is SpawnOptions & { readonly slice: string } =>

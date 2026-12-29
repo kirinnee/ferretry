@@ -112,7 +112,10 @@ describe('the accept step (everything said as a status before the protocol switc
     const registry = new StreamRegistry();
     const accept = voiceStreamAccept(deps('ready', registry));
     const closes: string[] = [];
-    const heard = (name: string): SocketDownstream => ({ ...downstream, close: code => void closes.push(`${name} ${code}`) });
+    const heard = (name: string): SocketDownstream => ({
+      ...downstream,
+      close: code => void closes.push(`${name} ${code}`),
+    });
     const first = await (await accept(callOf('phone')))(heard('phone'));
     await (await accept(callOf('laptop')))(heard('laptop'));
     first.close();

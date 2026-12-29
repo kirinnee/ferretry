@@ -72,8 +72,8 @@ export function useSessionVoice(machine: string) {
         ? ' The voice is still installing.'
         : gone === 'no-room'
           ? ` ${machine} has too little free memory for its voice. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
-        : gone === 'stopped'
-          ? ` ${machine}'s voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
-          : '',
+          : gone === 'stopped'
+            ? ` ${machine}'s voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
+            : '',
   };
 }

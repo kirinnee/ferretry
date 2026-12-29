@@ -154,10 +154,7 @@ export class CgroupLaunchPlanner {
     if (!resolved.enabled) return { kind: 'open', because: 'limits are switched off' };
     const open = (because: string): VoicePlace => {
       if (config.enabled === true)
-        throw new CgroupError(
-          'unsupported',
-          `limits are switched on in limits.yaml but cannot be applied: ${because}`,
-        );
+        throw new CgroupError('unsupported', `limits are switched on in limits.yaml but cannot be applied: ${because}`);
       return { kind: 'open', because };
     };
     const state = await this.ports.enforcement.current();

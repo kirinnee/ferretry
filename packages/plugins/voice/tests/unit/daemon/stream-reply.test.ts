@@ -628,17 +628,20 @@ describe('the voice stream: the reply voice', () => {
   test.each([
     ['load_failed', 'reply_voice_absent'],
     [true, 'reply_voice_no_room'],
-  ] as const)('lines sent while the voice is still loading are handed back when it turns out to be absent, with why (%s)', async (warmFails, failed) => {
-    const r = await rig({ fake: { warmFails } });
-    r.speak(0, 'First.');
-    r.speak(1, 'Second.');
-    await r.run(600);
-    expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
-    expect(r.audio().map(unit => unit.snapshot.audio)).toEqual([
-      { id: 0, samples: 0, last: true, failed },
-      { id: 1, samples: 0, last: true, failed },
-    ]);
-  });
+  ] as const)(
+    'lines sent while the voice is still loading are handed back when it turns out to be absent, with why (%s)',
+    async (warmFails, failed) => {
+      const r = await rig({ fake: { warmFails } });
+      r.speak(0, 'First.');
+      r.speak(1, 'Second.');
+      await r.run(600);
+      expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
+      expect(r.audio().map(unit => unit.snapshot.audio)).toEqual([
+        { id: 0, samples: 0, last: true, failed },
+        { id: 1, samples: 0, last: true, failed },
+      ]);
+    },
+  );
 
   test('a machine with no reply voice at all says absent', async () => {
     const r = await rig({ reply: 'none' });

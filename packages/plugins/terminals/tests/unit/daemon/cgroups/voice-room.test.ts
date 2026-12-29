@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { VoiceRoomReader } from '../../../../daemon/adapters/cgroups/index.ts';
-import { availableMemory, type CgroupHostFacts, droppable, held, voiceRoom } from '../../../../daemon/lib/cgroups/index.ts';
+import {
+  availableMemory,
+  type CgroupHostFacts,
+  droppable,
+  held,
+  voiceRoom,
+} from '../../../../daemon/lib/cgroups/index.ts';
 import { GIBIBYTE, voiceLimits } from '../../../../daemon/lib/protocol/limits.ts';
 
 const OWN = '/user.slice/user-1000.slice/user@1000.service/app.slice/ferretry.service';
@@ -49,7 +55,11 @@ function reader(
 describe('the room voice has', () => {
   test("is the smaller of its own edge and the ferrets' soft edge, and what the kernel can drop counts as free", () => {
     const fleet = { ...use(3, 1), softBytes: 4 * GIBIBYTE };
-    expect(voiceRoom(LIMITS, { fleet, voice: use(0.5) }, true)).toEqual({ bytes: Math.floor(1.9 * GIBIBYTE), cores: 3, hard: true });
+    expect(voiceRoom(LIMITS, { fleet, voice: use(0.5) }, true)).toEqual({
+      bytes: Math.floor(1.9 * GIBIBYTE),
+      cores: 3,
+      hard: true,
+    });
     expect(voiceRoom(LIMITS, { fleet: { ...use(3.5), softBytes: 4 * GIBIBYTE } }, true).bytes).toBe(GIBIBYTE / 2);
   });
 
@@ -82,7 +92,11 @@ describe('the room voice has', () => {
     ].map(([name, gb]) => `${name} ${Math.round((gb as number) * G)}`);
     const holds = held({ currentBytes: 160.9 * G, droppableBytes: droppable(stat.join('\n')) });
     expect(holds / G).toBeCloseTo(34.96, 2);
-    const small = { currentBytes: 3.9 * GIBIBYTE, droppableBytes: droppable(`inactive_file ${3 * GIBIBYTE}`), softBytes: 4 * GIBIBYTE };
+    const small = {
+      currentBytes: 3.9 * GIBIBYTE,
+      droppableBytes: droppable(`inactive_file ${3 * GIBIBYTE}`),
+      softBytes: 4 * GIBIBYTE,
+    };
     expect(voiceRoom(LIMITS, { fleet: small }, true)).toEqual({ bytes: LIMITS.memoryMaxBytes, cores: 3, hard: true });
   });
 
@@ -121,7 +135,10 @@ describe('where it is read', () => {
     ['no user manager', { facts: { ownCgroup: '/' } }],
     ['a manager that does not answer', { kind: 'direct' as const }],
   ])("without a fence (%s): the voice host's own memory and what the computer has", async (_why, more) => {
-    const { subject } = reader({ '/meminfo': 'MemAvailable: 1048576 kB\n' }, { ...more, rows: [{ pid: 7, rssBytes: 5 }] });
+    const { subject } = reader(
+      { '/meminfo': 'MemAvailable: 1048576 kB\n' },
+      { ...more, rows: [{ pid: 7, rssBytes: 5 }] },
+    );
     expect(await subject.read(7)).toEqual({ bytes: GIBIBYTE, cores: 3, hard: false });
   });
 

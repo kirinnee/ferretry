@@ -28,7 +28,8 @@ const LOOKS_IN_A_ROW = 2;
 const ENDINGS = 2;
 const SOON = minutes(10);
 
-export const MADE_ROOM = 'Voice stopped so that your ferrets can go on. Start it again when a ferret is done, or stop one you do not need.';
+export const MADE_ROOM =
+  'Voice stopped so that your ferrets can go on. Start it again when a ferret is done, or stop one you do not need.';
 /** The system ended voice, faster than this daemon could: said in every open call. */
 export const RAN_OUT =
   'Voice ran out of memory and was ended. Your ferrets go on. Stop one you do not need, then start voice again.';

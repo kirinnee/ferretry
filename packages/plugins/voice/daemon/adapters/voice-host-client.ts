@@ -529,7 +529,8 @@ export class VoiceHost {
         try {
           await state.ready;
         } catch (error) {
-          if (state.over) throw state.reason === undefined ? new ChildStopped(`The ${words} stopped.`) : stopped(state.reason);
+          if (state.over)
+            throw state.reason === undefined ? new ChildStopped(`The ${words} stopped.`) : stopped(state.reason);
           throw error;
         }
         if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
