@@ -1,0 +1,57 @@
+/**
+ * WHOSE VOICE READS THIS CALL, said once at its start when it is this device's own and not by choice (`session-voice.ts`): why, and, on a
+ * computer that is too slow, the one press that takes its voice anyway. Above it, while this device waits for a tap before it may speak
+ * (`silent-voice.ts`), the button that lets it. The line stays until it is put away.
+ */
+import { Volume2, X } from 'lucide-react';
+import { useState, useSyncExternalStore } from 'react';
+import { silentVoice } from '../lib/voice-chat/silent-voice.ts';
+import { type DeviceCall, deviceCallSentence } from '../lib/voice-mode/session-voice.ts';
+import { Button } from '../shell-voice.ts';
+
+export interface DeviceVoiceNoteProps {
+  readonly machine: string;
+  /** This device's call; `null` when the computer reads, or the person chose this device. */
+  readonly device: DeviceCall | null;
+  /** Takes the computer's voice anyway. Its answer: whether for this call, or (this device has begun) from the next one on. */
+  readonly takeAnyway: () => 'now' | 'next';
+}
+
+export function DeviceVoiceNote({ machine, device, takeAnyway }: DeviceVoiceNoteProps) {
+  const again = useSyncExternalStore(silentVoice.subscribe, silentVoice.get, () => null);
+  const [closed, setClosed] = useState<DeviceCall | null>(null);
+  const [next, setNext] = useState(false);
+  // None installed is an old state with its own offer to install one: said here only when nobody can read at all.
+  const shown = device !== null && closed !== device && (device.why !== 'not_installed' || device.mute);
+  return (
+    <>
+      {again === null ? null : (
+        <p className="fy-voice-mode-notice" data-voice-mode-hear="" role="status">
+          <span>This device waits for your tap before it reads aloud.</span>
+          <Button data-voice-mode-hear-reply="" onClick={again} type="button">
+            <Volume2 aria-hidden="true" size={16} /> Hear the reply
+          </Button>
+        </p>
+      )}
+      {shown ? (
+        <p className="fy-voice-mode-notice" data-voice-mode-device-reads={device.why} role="status">
+          <span>{next ? `${machine}'s voice reads from the next call on.` : deviceCallSentence(machine, device)}</span>
+          {device.why === 'too_slow' && !next ? (
+            <Button
+              data-voice-mode-anyway=""
+              onClick={() => {
+                if (takeAnyway() === 'next') setNext(true);
+              }}
+              type="button"
+            >
+              Use {machine}&apos;s voice anyway
+            </Button>
+          ) : null}
+          <Button aria-label="Dismiss" onClick={() => setClosed(device)} type="button" variant="ghost">
+            <X aria-hidden="true" size={16} />
+          </Button>
+        </p>
+      ) : null}
+    </>
+  );
+}
