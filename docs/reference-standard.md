@@ -240,7 +240,36 @@ This works in prose and inside code. In prose Markdown eats the backslash, exact
 everywhere else; inside code the backslash is part of the code and keeps rendering, because code is
 never rewritten.
 
-## 4. What each click opens
+## 4. What a reference looks like, and what each click opens
+
+**A proved reference has an icon before it**, in every text it is a link in. One table says which
+(`packages/app/src/references/reference-kinds.ts`) and one component draws it for both readers
+(`packages/app/src/references/reference-link.tsx`), so one thing never has two icons.
+
+| Kind                | Icon               | Drawn          | Written                    |
+| ------------------- | ------------------ | -------------- | -------------------------- |
+| A ferret            | a paw              | `:zelda`       | `:zelda`                   |
+| A file              | a sheet            | `@src/a.ts:12` | `@src/a.ts:12`             |
+| A task              | a ticked box       | `&F12`         | `&F12`                     |
+| An agenda item      | an inbox           | `^A3`          | `^A3`                      |
+| A topic             | layers             | `#T12`         | `#T12`                     |
+| A loop              | two turning arrows | `~L4`          | `~L4`                      |
+| A project           | a folder           | `+harbour`     | `+harbour`                 |
+| A skill             | a wand             | `/summary`     | `/summary`                 |
+| A pull request      | GitHub's branches  | `demo#7`       | `%pull:octo/demo#7`        |
+| A terminal          | a prompt           | `dev`          | `%terminal:dev`            |
+| A browser page      | a globe            | `shop`         | `%browser:shop`            |
+| A file sent in chat | a paper clip       | `prices.pdf`   | `%attachment:…/prices.pdf` |
+
+- **The icon says the kind**, so a terminal, a page and a pull request show only their name. The rest of the token stays in the page's text at no
+  size: what is copied, quoted and searched is the token as it was written (a sent file's is its name). A screen reader hears "terminal dev".
+- **One colour**, the link's. The icon is as high as the letters, makes no line higher, and never stands alone at a line's end: a short name stays
+  with it whole, a path at least to its first folder.
+- **In code there is no icon** and nothing is left out: code shows its letters (section 7). A token that is not proved has none either.
+- **In a text that a person approves** (`AddressesStay`) every letter of the token stays in sight; the icon only says its kind.
+- **While it is typed** the message box keeps the token's letters, because what stands there is what is sent; the chips over the box have the icon.
+
+What a press opens:
 
 | Reference    | Click opens                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
@@ -583,7 +612,7 @@ The grammar is meant to be extended in one place, not forked. To add a kind:
    canonical answer back, as `file` and `agent` do.
 3. Add its arm to `formatReference`, `referenceHref`, `parseReferenceHref`, `referenceIdentity`,
    `resolveReference`, `revalidateReference` and `referenceTitle`. TypeScript's exhaustiveness will
-   list them for you.
+   list them for you. Give it its row in `reference-kinds.ts`: an icon no other kind has, and its word.
 4. Add its opener to the per-session surface, which both readers draw from (the chat's is
    `packages/plugins/conversation/app/chat/reference-surface.ts`). A kind with no opener stays prose,
    which is the correct intermediate state to ship. A kind an owner proves adds a `conversation.reference-proof.<kind>` hook (one name, one provider) and one mapping in

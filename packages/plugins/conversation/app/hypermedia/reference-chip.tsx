@@ -3,9 +3,8 @@ import {
   REFERENCE_CLOSED_ATTRIBUTE,
   type ReferenceResolvers,
   type ResolvedReference,
-  referenceIdentity,
   referenceTitle,
-  TopicMark,
+  ReferenceLink,
   remarkReferences,
   resolveReference,
   revalidateReference,
@@ -54,16 +53,14 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
   const said = asWritten ? withoutName(target) : target;
   const stillProved = (t: ResolvedReference): boolean => revalidateReference(t, proof.trusted) !== null;
   return (
-    <a
-      data-fy-reference={referenceIdentity(target)}
+    <ReferenceLink
       {...(target.kind === 'project' && target.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {})}
       href={proof.destination(target)}
       onClick={referenceClick(proof, target, stillProved)}
+      target={target}
+      text={said.kind === 'surface' && said.label !== undefined ? said.label : text}
       title={referenceTitle(said)}
-    >
-      {target.kind === 'topic' ? <TopicMark inText /> : null}
-      {said.kind === 'surface' && said.label !== undefined ? said.label : text}
-    </a>
+    />
   );
 }
 
