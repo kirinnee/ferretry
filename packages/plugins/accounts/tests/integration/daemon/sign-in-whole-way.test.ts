@@ -110,6 +110,35 @@ describe('one press on a saved account, the whole way', () => {
     should(w.windows[0]?.typed).have.length(1);
   });
 
+  it('should ask again at an address of the account itself when the card of the press did not show it', async () => {
+    const w = await wholeWayWorld({
+      site: TWO_PAGES,
+      way: {
+        start: SITE,
+        steps: [
+          { origin: SITE, kind: 'username' },
+          { origin: SITE, kind: 'password' },
+        ],
+      },
+    });
+    await w.sign(SITE);
+    const card = await w.request();
+    should(card.signIn?.steps.map(step => step.origin)).eql([SITE, SITE]);
+    await w.press();
+    await w.until('the page to lead to the other address', () => w.windows[0]?.at === 1);
+    const next = await w.request();
+
+    should(w.windows[0]?.typed).eql([{ origin: SITE, text: NAME }]);
+    should(next.signIn?.steps.find(step => step.state === 'now')?.origin).equal(SECOND);
+    should(next.signIn?.saved?.entry).equal(ACCOUNT);
+    await w.press();
+    await w.until('the graph to know the sign-in', async () => (await w.live()).length > 0);
+    should(w.windows[0]?.typed).eql([
+      { origin: SITE, text: NAME },
+      { origin: SECOND, text: WORD },
+    ]);
+  });
+
   it('should type nothing when the page turns to another address in the moment of the press', async () => {
     const w = await wholeWayWorld({
       site: [
