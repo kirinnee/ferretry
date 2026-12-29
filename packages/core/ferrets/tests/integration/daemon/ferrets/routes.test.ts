@@ -417,6 +417,37 @@ describe('pins', () => {
     expect((await h.request('POST', '/v1/ferrets/nobody/pin')).status).toBe(404);
   });
 
+  test('tags: a ferret tags itself and its helpers and nobody else, and never takes a person’s tag away', async () => {
+    const h = await host([record('lead'), record('helper', 'lead'), record('other')]);
+    const tag = async (id: string, tags: unknown, by?: string) =>
+      await h.request('POST', `/v1/ferrets/${id}/rename`, { ...(by === undefined ? {} : as(by)), body: { tags } });
+    const read = async (id: string) =>
+      (await h.request('GET', `/v1/ferrets/${id}`)).json<{ tags?: string[]; tagsByAgents?: string[] }>();
+    const first = await tag('lead', { add: ['Garden'] });
+    expect(first.status).toBe(200);
+    expect(first.json<{ tags?: string[] }>().tags).toEqual(['garden']);
+    expect((await tag('helper', { add: ['night'] }, 'lead')).status).toBe(200);
+    expect(await read('helper')).toMatchObject({ tags: ['night'], tagsByAgents: ['night'] });
+    expect((await tag('other', { add: ['night'] }, 'lead')).status).toBe(403);
+    expect((await tag('lead', { add: ['night'] }, 'helper')).status).toBe(403);
+    const taken = await tag('lead', { remove: ['garden'] }, 'lead');
+    expect(taken.status).toBe(403);
+    expect(taken.json<{ code: string }>().code).toBe('owner_only');
+    // Tags alone never touch the title, nor who chose it.
+    await h.request('POST', '/v1/ferrets/lead/rename', { body: { title: 'Water the beds' } });
+    const before = await read('lead');
+    await tag('lead', { add: ['shop'] });
+    await tag('lead', { remove: ['shop'] });
+    expect(await read('lead')).toEqual(before);
+    expect(before).toMatchObject({ title: 'Water the beds', titleSource: 'owner' });
+    const fleet = (await h.request('GET', '/v1/ferrets')).json<readonly { id: string; tags?: string[] }[]>();
+    expect(Object.fromEntries(fleet.map(each => [each.id, each.tags]))).toEqual({
+      lead: ['garden'],
+      helper: ['night'],
+      other: undefined,
+    });
+  });
+
   test('a note pinned on a ferret’s board is read back from its own pins.json', async () => {
     const h = await host([record('lead')]);
     const added = await h.request('POST', '/v1/ferrets/lead/pins', {

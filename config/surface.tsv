@@ -1170,6 +1170,7 @@ flag	ps --all
 flag	ps --json
 flag	ps --label
 flag	ps --pack
+flag	ps --tag
 flag	ps -a
 flag	ps -l
 flag	purge --json
@@ -1546,6 +1547,15 @@ flag	stop orphan -r
 flag	stop orphan -y
 flag	stream --after
 flag	stream --json
+flag	tag add --json
+flag	tag add --session
+flag	tag add -s
+flag	tag ls --json
+flag	tag ls --session
+flag	tag ls -s
+flag	tag rm --json
+flag	tag rm --session
+flag	tag rm -s
 flag	task adopt --json
 flag	task adopt --reason
 flag	task adopt --session
@@ -3463,6 +3473,9 @@ verb	stop children
 verb	stop label
 verb	stop orphan
 verb	stream
+verb	tag add
+verb	tag ls
+verb	tag rm
 verb	task adopt
 verb	task answer
 verb	task approve
