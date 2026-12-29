@@ -22,7 +22,7 @@ import {
   UPDATE_DAEMON_COMMAND,
   useViewPlace,
 } from '@ferretry/app';
-import { CONFIRM_TO_LOOK_AGAIN, ConfirmToSee, Loading, SetupNote, useNow } from '@ferretry/app/ui';
+import { ConfirmToLookAgain, ConfirmToSee, Loading, SetupNote, useNow } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import type { ConnectorGrantView, ConnectorStatus } from '../../contract/index.ts';
 import type { ConnectorClient } from '../lib/client.ts';
@@ -202,7 +202,7 @@ export function ConnectorSettings({
         </SetupNote>
       ) : null}
       {connector.read.kind === 'ready' && connector.read.old === true ? (
-        <ConfirmToSee line={CONFIRM_TO_LOOK_AGAIN} onConfirm={() => void connector.confirm()} />
+        <ConfirmToLookAgain onConfirm={() => void connector.confirm()} />
       ) : null}
       {connector.read.kind === 'ready' ? (
         <Body status={connector.read.status} connector={connector} now={clock} focus={focus} />
