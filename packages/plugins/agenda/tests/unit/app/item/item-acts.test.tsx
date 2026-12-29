@@ -531,7 +531,11 @@ describe('a Request on an item', () => {
   /** The page's clock, which a test moves on. */
   let ahead = 0;
   let clock: { mockRestore(): void } | undefined;
+  /** The card's own watch over where its buttons stand, and the slow reads: nothing a row expects hangs on them, and a full server would let them tick. */
+  let watch: { mockRestore(): void } | undefined;
   beforeEach(() => {
+    const later = globalThis.setTimeout;
+    watch = spyOn(globalThis, 'setInterval').mockImplementation((() => later(() => undefined, 0)) as never);
     const real = performance.now.bind(performance);
     ahead = 0;
     clock = spyOn(performance, 'now').mockImplementation(() => real() + ahead);
@@ -544,6 +548,7 @@ describe('a Request on an item', () => {
   afterEach(() => {
     STOOD_STILL.ms = 500;
     clock?.mockRestore();
+    watch?.mockRestore();
     publishRequestFeed(daemon, undefined);
   });
   const card = (ask: string): RequestCard => ({
