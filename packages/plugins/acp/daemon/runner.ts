@@ -190,6 +190,16 @@ export interface Live {
   readonly scrub: Scrubber;
   readonly correlateTool: (id: string) => string;
   readonly queue: string[];
+  /**
+   * The send id of each held message, aligned to the END of `queue` (a queue read from a saved run has the words alone: those have no
+   * id). Only the ids are ever told to the ledger ({@link AcpRunner.neverSent}); the words are never a key.
+   */
+  readonly heldIds: (string | undefined)[];
+  /**
+   * From the first moment of a Stop (`#endAgent`): the agent is being ended, so NOTHING more is begun or taken. A held message that
+   * was never sent must never be sent into a session that is closing (it would be written as read and never arrive).
+   */
+  ending: boolean;
   /** What was refused by the work rule in this prompt: when it ends with the rule still unmet, the ferret is told once, in a prompt of its own. */
   refused: readonly HandOver[] | undefined;
   /** Nothing is told by itself until the next prompt: the one running now is that telling, or a person pressed Stop. */
@@ -228,6 +238,9 @@ export interface Live {
 }
 
 /** A delivery failure the contract names (`runnerDeliveryFailure` reads it): nothing was sent. */
+/** How many of the newest unsent words are remembered for each ferret. */
+const UNSENT_KEPT = 100;
+
 const notReady = (why: 'busy' | 'dialog' | 'exited'): Error =>
   Object.assign(new Error(`the agent is not ready: ${why}`), { deliveryFailure: { kind: 'not_ready', why } });
 
@@ -305,6 +318,14 @@ export class AcpRunner implements Runner, AcpApi {
   #reaped: Promise<void> | undefined;
   /** The harnesses' own answer to "ask or allow once", read at the moment a question comes, for an agent that was joined again. */
   readonly #modes = new Map<string, (ferret: string) => 'ask' | 'allow-once'>();
+
+  /**
+   * The send ids of the messages this runner took into its own queue (`queue()` answered held) and let go UNSENT because the agent ended: a
+   * Stop, or an agent that died. A message without an id is never noted (the words are no key: 'go on' is said twice). The newest
+   * {@link UNSENT_KEPT} per ferret, kept for this process (a late question must not get false); not removed when asked, only when the same id is
+   * taken again. The ledger of the Mailbox asks ({@link AcpRunner.neverSent}) after the handle is gone.
+   */
+  readonly #unsent = new Map<FerretId, string[]>();
 
   readonly #held: HeldJoins;
   /** How far each held agent's output has been given back to the disk. */
@@ -588,6 +609,8 @@ export class AcpRunner implements Runner, AcpApi {
       scrub: scrubber(secretValues(opened.value)),
       correlateTool: toolIds.correlate,
       queue: [],
+      heldIds: [],
+      ending: false,
       refused: undefined,
       told: false,
       sending: undefined,
@@ -855,6 +878,8 @@ export class AcpRunner implements Runner, AcpApi {
         this.deps.log.warn('an ACP agent wrote a bad frame and was ended', { ferret: live.ferret, fault }),
       exit: (status: number | undefined, reason?: 'too-much-unread' | 'nobody-came') => {
         live.exit = status === undefined ? {} : { status };
+        // An agent that dies by itself with words still held: they were never sent either. (A daemon letting go keeps them in the saved run.)
+        if (!this.#closing && !live.ending) this.#noteUnsent(live.ferret, this.#idsOfHeld(live));
         live.desk.closeAll();
         // A holder that ended its agent says so, in plain words: the end is never put down to a restart.
         if (reason !== undefined)
@@ -1104,11 +1129,20 @@ export class AcpRunner implements Runner, AcpApi {
     // Written BEFORE the prompt is sent: a restart that cuts this turn off finds it, however long the transcript has grown.
     if (live.transcript !== undefined)
       await this.deps.pending.mark(live.ferret, live.transcript, this.deps.clock.now());
+    // A Stop may have come while the marker was kept: nothing is written into a session that is being closed (an agent that is already
+    // gone is another case: the send then fails as it always did, and that failure is what ends the turn).
+    const stopped = async (): Promise<boolean> => {
+      if (!live.ending || live.view.phase === 'exited') return false;
+      await this.deps.pending.clear(live.ferret);
+      return true;
+    };
+    if (await stopped()) return;
     // Asked as the prompt goes, a held one too: what was true when it was queued may be settled since. Only the person's words are kept
     // and recorded; the word beside them is for the agent alone, a block of its own that says so (ACP's `annotations.audience`). A command
     // of the agent's own ("/compact") goes alone: a word behind it could be read as its argument.
     const alone = live.told || text.trimStart().startsWith('/');
     const note = alone ? undefined : await this.deps.rule?.note(live.ferret).catch(() => undefined);
+    if (await stopped()) return;
     const params = {
       sessionId: live.sessionId,
       prompt: [{ type: 'text', text }, ...(note === undefined ? [] : [forAgentOnly(note)])],
@@ -1127,6 +1161,8 @@ export class AcpRunner implements Runner, AcpApi {
       )
         return this.#commitFailed(live.ferret);
     }
+    // The last look before the first byte: a Stop that came while the run was saved sends nothing.
+    if (await stopped()) return;
     const answered = await child.call(
       'session/prompt',
       params,
@@ -1181,10 +1217,12 @@ export class AcpRunner implements Runner, AcpApi {
 
   /** After a prompt's end: its pending-turn marker goes, and the next held prompt (if the agent is still there) begins. */
   async #afterPrompt(live: Live, answered: Result<unknown, ChildFailure>): Promise<void> {
-    if (this.#closing) return;
+    // The agent is being ended (a Stop): the turn that just ended begins nothing, and what was held was already given back.
+    if (this.#closing || live.ending) return;
     await this.deps.pending.clear(live.ferret);
     if (!answered.ok) return;
     const next = live.queue.shift();
+    live.heldIds.shift();
     if (next !== undefined && live.view.phase === 'idle') return await this.#prompt(live, next);
     const { refused } = live;
     live.refused = undefined;
@@ -1205,6 +1243,7 @@ export class AcpRunner implements Runner, AcpApi {
     if (this.#closing) throw notReady('busy');
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
+    if (live.ending) throw notReady('exited');
     if (live.view.phase === 'busy' || live.configuring) throw notReady('busy');
     if (live.desk.head !== undefined) throw notReady('dialog');
     if (delivery.text.trimStart().startsWith('/')) throw new Error('an ACP agent takes no slash commands');
@@ -1229,7 +1268,7 @@ export class AcpRunner implements Runner, AcpApi {
     await this.#held.ready(handle);
     if (this.#closing) throw notReady('busy');
     const live = this.#liveOf(handle, ferret);
-    if (live === undefined) throw notReady('exited');
+    if (live === undefined || live.ending) throw notReady('exited');
     const idle = (): boolean => live.view.phase === 'idle' && live.desk.head === undefined && !live.configuring;
     if (
       !idle() &&
@@ -1245,11 +1284,12 @@ export class AcpRunner implements Runner, AcpApi {
         live.delivering = false;
       }
     }
+    if (options?.sendId !== undefined) this.#forgetUnsent(live.ferret, options.sendId);
     if (idle()) {
       this.#startPrompt(live, text);
       return 'left';
     }
-    live.queue.push(text);
+    this.#hold(live, text, options?.sendId);
     await this.#saveQueue(live);
     return 'held';
   }
@@ -1258,14 +1298,14 @@ export class AcpRunner implements Runner, AcpApi {
     await this.#held.ready(ferret);
     if (this.#closing) return 'unavailable';
     const live = this.#byFerret.get(ferret as FerretId);
-    if (live === undefined || live.view.phase === 'exited') return 'unavailable';
+    if (live === undefined || live.view.phase === 'exited' || live.ending) return 'unavailable';
     if (live.view.phase === 'idle' && live.desk.head === undefined && !live.configuring) {
       this.#startPrompt(live, text);
       return 'handed';
     }
     if (live.queue.length >= MAX_QUEUED_PROMPTS || (live.steps !== undefined && !queueHasRoom(live.queue, text)))
       return 'unavailable';
-    live.queue.push(text);
+    this.#hold(live, text, undefined);
     await this.#saveQueue(live);
     return 'handed';
   }
@@ -1355,10 +1395,12 @@ export class AcpRunner implements Runner, AcpApi {
         live.view.phase === 'idle' &&
         live.desk.head === undefined &&
         live.prompting === undefined &&
+        !live.ending &&
         !this.#closing
       ) {
         // The same start as after a prompt: the prompt's own step saves the queue without this message in the same commit as the prompt.
         const next = live.queue.shift();
+        live.heldIds.shift();
         if (next !== undefined) this.#startPrompt(live, next);
       }
     }
@@ -1403,6 +1445,43 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   // ── turns, requests, signals ────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Whether this runner took the message of this send id into its own queue and let it go unsent because the agent ended. True ONLY then:
+   * every doubt (an id it never held, a message with no id, a restarted daemon that no longer knows) is false, and the page then says
+   * "may have arrived".
+   */
+  async neverSent(ferret: FerretId, sendId: string): Promise<boolean> {
+    return this.#unsent.get(ferret)?.includes(sendId) ?? false;
+  }
+
+  /** Held, with its id (if it came with one): the id list always ends where the queue does. */
+  #hold(live: Live, text: string, sendId: string | undefined): void {
+    while (live.heldIds.length < live.queue.length) live.heldIds.unshift(undefined);
+    live.queue.push(text);
+    live.heldIds.push(sendId);
+  }
+
+  /** The ids of what is held now: the messages read from a saved run have the words alone, so none. */
+  #idsOfHeld(live: Live): string[] {
+    const first = live.queue.length - live.heldIds.length;
+    return live.heldIds.flatMap((id, at) => (id === undefined || at + first < 0 ? [] : [id]));
+  }
+
+  /** The same id taken anew (Send again after a Resume): the old note goes, else the message that really waits would be called never sent. */
+  #forgetUnsent(ferret: FerretId, sendId: string): void {
+    const noted = this.#unsent.get(ferret);
+    if (noted?.includes(sendId) === true)
+      this.#unsent.set(
+        ferret,
+        noted.filter(one => one !== sendId),
+      );
+  }
+
+  #noteUnsent(ferret: FerretId, ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    this.#unsent.set(ferret, [...(this.#unsent.get(ferret) ?? []), ...ids].slice(-UNSENT_KEPT));
+  }
 
   async stopTurn(handle: RunnerHandle, stop: RunnerStop, ferret?: FerretId): Promise<RunnerStopOutcome> {
     await this.#held.ready(handle);
@@ -1498,6 +1577,19 @@ export class AcpRunner implements Runner, AcpApi {
   async #endAgent(live: Live, child: AgentPeer, how: 'polite' | 'now'): Promise<void> {
     const { clock } = this.deps;
     const exited = (): boolean => live.view.phase === 'exited';
+    // FIRST, before the agent hears of the close: nothing held goes to it any more. The turn that is running ends (cancelled) and its
+    // end begins nothing; what waited, in memory and in the saved run of a held agent, is emptied and never sent.
+    live.ending = true;
+    live.refused = undefined;
+    live.told = true;
+    // Noted in the same breath: the ledger looks as soon as it sees the stop. A held agent's SAVED queue counts as well.
+    this.#noteUnsent(live.ferret, this.#idsOfHeld(live));
+    live.queue.splice(0);
+    live.heldIds.splice(0);
+    if (live.steps !== undefined) {
+      live.steps.change(run => ({ ...run, queue: [] }));
+      await live.steps.commit().catch(() => this.#commitFailed(live.ferret));
+    }
     if (how === 'polite' && !exited()) {
       // `session/close` lets the agent flush what it keeps; then SIGTERM, then SIGKILL, each after its grace.
       await bounded(

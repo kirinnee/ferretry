@@ -44,6 +44,8 @@ export interface Script {
   readonly models?: { readonly currentModelId?: string; readonly availableModels?: readonly unknown[] };
   readonly setAnswer?: 'echo' | 'empty' | 'other' | 'error';
   readonly setDelayMs?: number;
+  /** The agent closes the way Ferretry's own does: it answers the running prompt cancelled and lives on this many ms (see the fake agent). */
+  readonly closeLiveMs?: number;
 }
 
 /** A real child on the fake agent: a `ChildHandle` over `Bun.spawn`, the way the real kernel's spawn port hands one back. */
