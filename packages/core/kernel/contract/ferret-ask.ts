@@ -8,6 +8,7 @@
  * What a plugin brings (a right, a cost) is said in the program's own words from the same table, never in the ferret's.
  */
 import { z } from 'zod';
+import { FerretUndoViewSchema } from './ferret-undo.ts';
 
 interface PluginAskRule {
   /** Whether a ferret may ask to have it turned on. */
@@ -333,7 +334,10 @@ export const FerretAskViewSchema = z.looseObject({
   id: z.string().min(1),
   /** Names exactly what is shown now: a yes carries it, so a yes never lands on something else. */
   etag: z.string().min(1),
-  /** `open`: waits for a yes or a no. `restart`: allowed, and it takes a restart. `gone`: it left by itself; `says` tells why. */
+  /**
+   * `open`: waits for a yes or a no. `restart`: allowed, and it takes a restart. `gone`: it left, and `says` tells why; with `undo` it was allowed and
+   * done, and can still be taken back.
+   */
   phase: Phase,
   /** Plugins that turn on or off; absent when settings are asked for. */
   to: z.enum(['on', 'off']).optional(),
@@ -392,6 +396,8 @@ export const FerretAskViewSchema = z.looseObject({
   /** The agenda item it was raised as. */
   ask: z.string().optional(),
   says: z.string().optional(),
+  /** Allowed and done, and for a few seconds still to be taken back (`ferret-undo.ts`): on a `restart` or a `gone` card. */
+  undo: FerretUndoViewSchema.optional(),
 });
 export type FerretAskView = z.infer<typeof FerretAskViewSchema>;
 export const FerretAsksViewSchema = z.looseObject({ asks: z.array(FerretAskViewSchema) });
