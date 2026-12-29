@@ -7,6 +7,7 @@ import {
   type ContextWord,
 } from '../lib/context-words/index.ts';
 import type { ProjectWordSource, WordWarn } from '../lib/book.ts';
+import { projectPlaceOf } from '../lib/project-place.ts';
 import type { Word } from '../../contract/index.ts';
 
 interface Kept {
@@ -31,12 +32,16 @@ export class ProjectWordFiles implements ProjectWordSource {
     private readonly say: WordWarn = () => {},
   ) {}
 
-  async read(project: string): Promise<readonly Word[]> {
+  /** `place` is a project's id, or the project's id and one of its repositories (see `projectSpaces`). */
+  async read(place: string): Promise<readonly Word[]> {
+    const { project, repo } = projectPlaceOf(place);
     try {
-      const folder = await this.folderOf(project);
-      if (folder === undefined) return [];
-      const handle = this.roots.root('project-files', { subfolder: folder, within: folder });
-      const layers = await Promise.all(UL_PLACES.map(place => this.fileWords(handle, project, folder, place)));
+      const projectFolder = await this.folderOf(project);
+      if (projectFolder === undefined) return [];
+      // A repository is a folder of the project: the reader is anchored at the project folder, so nothing outside it is ever opened.
+      const folder = repo === undefined ? projectFolder : `${projectFolder}/${repo}`;
+      const handle = this.roots.root('project-files', { subfolder: folder, within: projectFolder });
+      const layers = await Promise.all(UL_PLACES.map(file => this.fileWords(handle, project, folder, file)));
       return mergeWordLayers(layers.map(words => ({ words }))).map(({ term, aliases, meaning }) => ({
         term,
         ...(aliases === undefined ? {} : { aliases: [...aliases] }),
@@ -44,7 +49,7 @@ export class ProjectWordFiles implements ProjectWordSource {
       }));
     } catch (error) {
       this.say('the words of a project could not be read and are left out', {
-        project,
+        project: place,
         error: error instanceof Error ? error.message : String(error),
       });
       return [];

@@ -85,3 +85,53 @@ describe('the words of a project, from the UL.yaml of its repository', () => {
     expect(said.length).toBeGreaterThan(0);
   });
 });
+
+describe('a project of several repositories', () => {
+  /** Each folder of the project holds its own files; every call says what folder it was scoped to. */
+  const tree = (folders: Record<string, Record<string, Held>>) => {
+    const scopes: { subfolder: string; within: string }[] = [];
+    const handleOf = (files: Record<string, Held>) =>
+      ({
+        resolve: (relative: string) => ({ ok: true, value: relative }),
+        openBytes: async (path: string) => {
+          const file = files[path];
+          if (file === undefined) return undefined;
+          const bytes = new TextEncoder().encode(file.text);
+          return {
+            stat: async () => ({ size: bytes.length, mtimeMs: file.mtimeMs }),
+            read: async () => bytes,
+            close: async () => undefined,
+          };
+        },
+      }) as unknown as RootHandle;
+    const reader = new ProjectWordFiles(
+      {
+        root: (_name: string, scope?: { subfolder?: string; within?: string }) => {
+          scopes.push({ subfolder: scope?.subfolder ?? '', within: scope?.within ?? '' });
+          return handleOf(folders[scope?.subfolder ?? ''] ?? {});
+        },
+      },
+      async project => (project === 'garden' ? '/work/garden' : undefined),
+    );
+    return { reader, scopes };
+  };
+
+  test('each repository reads its own list, always anchored at the project folder, and the project folder its own', async () => {
+    const { reader, scopes } = tree({
+      '/work/garden/api': { 'UL.yaml': { text: LIST('bed', 'The api’s bed'), mtimeMs: 1 } },
+      '/work/garden/web': { 'UL.yaml': { text: LIST('bed', 'The web’s bed'), mtimeMs: 1 } },
+      '/work/garden': { 'UL.yaml': { text: LIST('heap', 'Scraps of the project'), mtimeMs: 1 } },
+    });
+    expect((await reader.read('garden|api')).map(word => word.meaning)).toEqual(['The api’s bed']);
+    expect((await reader.read('garden|web')).map(word => word.meaning)).toEqual(['The web’s bed']);
+    expect((await reader.read('garden')).map(word => word.term)).toEqual(['heap']);
+    expect(scopes.every(scope => scope.within === '/work/garden')).toBe(true);
+    expect(scopes.map(scope => scope.subfolder)).toEqual(['/work/garden/api', '/work/garden/web', '/work/garden']);
+  });
+
+  test('a repository nobody lists, or of a project nobody knows, has no words', async () => {
+    const { reader } = tree({});
+    expect(await reader.read('garden|nothing')).toEqual([]);
+    expect(await reader.read('shed|api')).toEqual([]);
+  });
+});
