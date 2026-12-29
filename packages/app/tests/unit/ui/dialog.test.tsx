@@ -51,8 +51,25 @@ describe('Dialog', () => {
   it('says how far up a window over a page in use reaches, and nothing once it is closed or for a modal', async () => {
     const root = document.documentElement;
     const reach = () => [root.hasAttribute('data-window-at-foot'), root.style.getPropertyValue('--window-foot')];
-    let top = window.innerHeight - 300.4;
-    const box = spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top }) as DOMRect);
+    let top = window.innerHeight - 301;
+    // The panel stands in its overlay, and the overlay 10 points under the top of the screen.
+    const names = ['offsetTop', 'offsetParent'] as const;
+    const before = names.map(name => Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+    const isPanel = (each: HTMLElement) => each.getAttribute('role') === 'dialog';
+    Object.defineProperties(HTMLElement.prototype, {
+      offsetTop: {
+        configurable: true,
+        get(this: HTMLElement) {
+          return isPanel(this) ? top - 10 : 10;
+        },
+      },
+      offsetParent: {
+        configurable: true,
+        get(this: HTMLElement) {
+          return isPanel(this) ? this.parentElement : null;
+        },
+      },
+    });
     try {
       const mounted = await mount(dialog());
       expect(reach()).toEqual([false, '']);
@@ -68,7 +85,11 @@ describe('Dialog', () => {
       await mounted.unmount();
       expect(reach()).toEqual([false, '']);
     } finally {
-      box.mockRestore();
+      for (const [at, name] of names.entries()) {
+        Reflect.deleteProperty(HTMLElement.prototype, name);
+        const own = before[at];
+        if (own !== undefined) Object.defineProperty(HTMLElement.prototype, name, own);
+      }
     }
   });
 

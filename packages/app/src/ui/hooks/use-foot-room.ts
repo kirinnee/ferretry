@@ -15,7 +15,10 @@ export function useFootRoom(open: boolean, panel: RefObject<HTMLElement | null>)
     if (!open || element === null) return undefined;
     const root = document.documentElement;
     const measure = (): void => {
-      const reach = Math.max(0, Math.ceil(window.innerHeight - element.getBoundingClientRect().top));
+      // Where the panel is laid out, not where it is drawn: it slides in, and would be measured lower than it comes to stand.
+      const host = element.offsetParent;
+      const top = element.offsetTop + (host instanceof HTMLElement ? host.offsetTop : 0);
+      const reach = Math.max(0, window.innerHeight - top);
       root.style.setProperty(ROOM, `${reach}px`);
     };
     measure();
