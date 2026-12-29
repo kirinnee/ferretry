@@ -53,12 +53,12 @@ import {
   useSlotHasUsablePanels,
   WorkProse,
 } from '../../../shell.ts';
-import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
 import { useMergeCardsHere } from '../merge-cards-here.tsx';
-import { PlanFirst, PlanPages } from '../plan-pages.tsx';
+import { PlanPages } from '../plan-pages.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
+import { AfterPart } from './now-part.tsx';
 import { OpenTask, TaskMark } from './open-task.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
 import './item-parts.css';
@@ -144,8 +144,8 @@ export interface ItemPartsProps {
   readonly todoLeft?: number | undefined;
   /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
-  /** Given the place at the foot of the design's pages where the item's answers may stand (`AgendaItemWorkSlotProps.onActions`). Absent: they stay in the item. */
-  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
+  /** Told the tab of the document the yes waits for while another tab stands open; `undefined` when nothing has to be opened. */
+  readonly onPlanFirst?: ((tab: string | undefined) => void) | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
   /**
@@ -202,12 +202,10 @@ function PlanTab({
   read,
   daemon,
   plan,
-  onActions,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly plan: PlanOnPage;
-  readonly onActions: ItemPartsProps['onActions'];
 }) {
   return (
     <PanelSlot
@@ -221,7 +219,6 @@ function PlanTab({
           stamp: read.etag,
           approve: 'host',
           onSpec: plan.onSeen,
-          ...(onActions === undefined ? {} : { onActions }),
         } satisfies AgendaItemWorkSlotProps
       }
       slot={AGENDA_ITEM_WORK_SLOT}
@@ -400,7 +397,7 @@ export function ItemAsk({
         />
       ) : null}
       {part === 'need' || after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : (
-        <AfterLine small words={after} />
+        <AfterPart words={after} />
       )}
     </div>
   );
@@ -432,7 +429,7 @@ export function ItemParts({
   requestName,
   todoLeft = 0,
   plan,
-  onActions,
+  onPlanFirst,
   illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
@@ -500,8 +497,8 @@ export function ItemParts({
   // What stood open first stays open: a document that is heard of a moment later takes nobody off the page they read.
   const [first, setFirst] = useState<{ readonly item: string; readonly id: string }>();
   const opening =
-    asked[0]?.id ??
     parts[0]?.id ??
+    asked[0]?.id ??
     tabs.find(each => first?.item === read.id && each.id === first.id)?.id ??
     tabs[0]?.id;
   useEffect(() => {
@@ -603,6 +600,8 @@ export function ItemParts({
     planTab !== undefined &&
     selected !== '' &&
     (tab === undefined || (tab !== byPanel && !copies.includes(tab)));
+  const toOpen = planFirst ? planTab.id : undefined;
+  useEffect(() => onPlanFirst?.(toOpen), [toOpen, onPlanFirst]);
   const count = tabs.length + parts.length;
   const asksBoard =
     boardHere && task !== undefined ? (
@@ -656,7 +655,7 @@ export function ItemParts({
         {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
           <>
             <OpenTask daemon={daemon} ferret={ferret} tab={taskTab(plan.plan.kind)} task={plan.plan.task} />
-            <PlanTab daemon={daemon} onActions={onActions} plan={plan} read={read} />
+            <PlanTab daemon={daemon} plan={plan} read={read} />
           </>
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
           // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
@@ -677,8 +676,6 @@ export function ItemParts({
               pages={copies.map(each => each.id)}
               read={new Set(copies.map(each => each.id).filter(id => readPages.has(pageKey(id))))}
             />
-            {/* The answers stand under the copy too, as at the foot of the Board's own view. */}
-            {onActions === undefined ? null : <div className="fy-item__foot" data-copy-foot="" ref={onActions} />}
           </>
         ) : tab.kind === 'own' ? (
           <WorkProse
@@ -702,7 +699,6 @@ export function ItemParts({
             <WorkTab daemon={daemon} read={read} renderAct={renderAct} renderAsked={renderAsked} tab={tab} />
           </Fragment>
         )}
-        {planFirst ? <PlanFirst kind={plan.plan.kind} onOpen={() => pick(planTab.id)} /> : null}
       </div>
     </div>
   );
