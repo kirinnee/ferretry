@@ -350,13 +350,17 @@ export default implementDaemon(manifest, {
           { now },
         ),
         ...objectRoutes.rest,
-        ...requestRoutes(requests, {
-          find: query => v2.find('asks', query),
-          row: ref => v2.row(ref),
-          snooze: (ref, input, meta) => v2.snooze('asks', ref, input, meta),
-          close: (ref, input, meta) => v2.close('asks', ref, input, meta),
-          showButton: (ref, meta) => v2.showButton('asks', ref, meta),
-        }),
+        ...requestRoutes(
+          requests,
+          {
+            find: query => v2.find('asks', query),
+            row: ref => v2.row(ref),
+            snooze: (ref, input, meta) => v2.snooze('asks', ref, input, meta),
+            close: (ref, input, meta) => v2.close('asks', ref, input, meta),
+            showButton: (ref, meta) => v2.showButton('asks', ref, meta),
+          },
+          context.reach,
+        ),
         ...questionRoutes({
           find: (query, raiser = 'asks') => v2.find(raiser, query),
           show: ref => v2.show(ref),

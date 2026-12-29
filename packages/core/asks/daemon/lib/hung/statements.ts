@@ -302,3 +302,36 @@ export const planSpentOffers: Plan = {
   sql: `SELECT f.ask_id AS id FROM raise_keys f JOIN asks q ON q.id = f.ask_id WHERE f.raiser = '${OFFERED}' AND q.state <> 'open' LIMIT 100`,
   params: [],
 };
+
+/**
+ * Whose a Request is: the ferret that raised it, else the ferret it is about (the rule `requireShownRequests` holds an item to), else the first ferret that waits on it
+ * (a Request a program raised for a ferret names no other).
+ */
+const BELONGS_TO = `COALESCE(from_ferret, CASE WHEN about_kind = 'ferret' THEN about_ref END, (SELECT json_extract(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting[0]') FROM ask_requests w WHERE w.ask_id = asks.id))`;
+/** Whether the ferret `?1` waits on the Request at all (a Request may have several waiting). */
+const WAITS_ON_ME = `EXISTS (SELECT 1 FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = asks.id AND j.value = ?1)`;
+
+/** One Request of a ferret, as the store holds it: what an item shows of one, and the words the list adds (its title and when it was raised). */
+export interface FerretRequestDb extends ShownDb {
+  readonly title: string;
+  readonly raised_at: string;
+  readonly from_ferret: string | null;
+}
+
+/** The Requests that belong to `ferret` (raised by it, about it, or waiting on it), newest first. The machine's own mark decides what a Request is. */
+export const planFerretRequests = (ferret: string, limit: number): Plan => ({
+  sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json, q.title, q.raised_at, q.belongs AS from_ferret,
+          coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
+        FROM (SELECT *, ${BELONGS_TO} AS belongs FROM asks WHERE ${REQUEST_ROW_SQL} AND (${BELONGS_TO} = ?1 OR ${WAITS_ON_ME}) ORDER BY id DESC LIMIT ?2) q
+        LEFT JOIN ask_requests r ON r.ask_id = q.id ORDER BY q.id DESC`,
+  params: [ferret, limit],
+});
+
+/** The Requests among the asks `ids` name, as an item shows each (still open, or how it ended), whether or not they are on any list now. A number that is no Request gives no row. */
+export const planRequestEnds = (ids: readonly number[]): Plan => ({
+  sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json,
+          coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
+        FROM (SELECT * FROM asks WHERE ${REQUEST_ROW_SQL} AND id IN (${ids.map((_, at) => `?${at + 1}`).join(', ')})) q
+        LEFT JOIN ask_requests r ON r.ask_id = q.id ORDER BY q.id`,
+  params: [...ids],
+});

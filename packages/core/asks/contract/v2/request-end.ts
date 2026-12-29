@@ -70,3 +70,34 @@ export const whichRequest = (waiting: readonly string[]): string =>
 /** Why an item may not show a number: one sentence, the same for one that does not exist, so it says nothing of another ferret's. */
 export const notYourRequest = (ref: string): string =>
   `${ref} is no Request of yours or of a ferret you started: an item shows only those (\`fy agenda guide\`)`;
+
+/** The most Requests one read of a ferret's own list gives (the newest). */
+export const MOST_FERRET_REQUESTS = 100;
+
+/** One Request of a ferret as its chat shows it: the number, its title, when it was raised and how it stands. Nothing of what was asked is here. */
+export const FerretRequestSchema = z.strictObject({
+  id: AskIdSchema,
+  title: z.string().max(240),
+  at: InstantSchema,
+  state: z.enum(['open', 'ended']),
+  ended: ShownRequestSchema.shape.ended,
+});
+export type FerretRequest = z.infer<typeof FerretRequestSchema>;
+
+/** `more` is true when more Requests exist than were read. */
+export const FerretRequestsSchema = z.strictObject({
+  requests: z.array(FerretRequestSchema).max(MOST_FERRET_REQUESTS),
+  more: z.literal(true).optional(),
+});
+export type FerretRequests = z.infer<typeof FerretRequestsSchema>;
+
+/** Why a ferret reads no list of another ferret's Requests: one sentence, the same for a ferret that does not exist. */
+export const notYourRequests = (ferret: string): string =>
+  `${ferret} is not you or a ferret you started: you read only the Requests of yours and of those you started`;
+
+/** The most Requests one read of their ends names. */
+export const MOST_ENDS_ASKED = 20;
+
+/** The ends of the Requests asked by number (the owner's list, a chat, an item say one word): each as an item shows it. A number that is no Request is left out. */
+export const RequestEndsSchema = z.strictObject({ requests: z.array(ShownRequestSchema).max(MOST_ENDS_ASKED) });
+export type RequestEnds = z.infer<typeof RequestEndsSchema>;
