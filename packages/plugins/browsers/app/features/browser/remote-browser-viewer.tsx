@@ -7,7 +7,11 @@
  * preserving the same session id, and a stale viewer must never remain live.
  */
 
-import type { BrowserInputEvent, BrowserStatus } from '../../../contract/wire/browser.ts';
+import {
+  BROWSER_PAGE_CLOSED_REASON,
+  type BrowserInputEvent,
+  type BrowserStatus,
+} from '../../../contract/wire/browser.ts';
 import type {
   ClipboardEvent as ReactClipboardEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -785,7 +789,13 @@ export function RemoteBrowserViewer({
       confirmationRef.current = false;
       setConfirming(false);
       setDisplayState('disconnected');
-      if (event instanceof CloseEvent && event.code === 1000) return;
+      if (event instanceof CloseEvent && event.code === 1000) {
+        // The page is gone and the browser runs on: a new stream begins on the page that is left, so it is asked for at once. Any other
+        // clean end is the browser's own (it stopped): the status says that, and nothing is asked again.
+        if (event.reason === BROWSER_PAGE_CLOSED_REASON) setRetry(value => value + 1);
+        else setDisplayState('idle');
+        return;
+      }
       // A refusal asking again cannot change: say so, and leave the retry to the person.
       if (event instanceof CloseEvent && event.code === 1008) {
         setConfirmable(streamWantsConfirmation(event.reason));

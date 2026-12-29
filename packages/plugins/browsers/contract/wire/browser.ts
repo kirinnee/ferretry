@@ -554,3 +554,6 @@ export type BrowserErrorCode = z.infer<typeof BrowserErrorCodeSchema>;
  * panel can offer the way to get one. An older app does not know it and shows the message as it always did.
  */
 export const BROWSER_NO_CHROME_CODE = 'no_chrome';
+
+/** Why a live display ends (code 1000) when the page it showed closed: the browser runs on, so a new display shows the page that is left. */
+export const BROWSER_PAGE_CLOSED_REASON = 'the page closed';
