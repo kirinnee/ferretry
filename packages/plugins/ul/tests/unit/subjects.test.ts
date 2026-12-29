@@ -6,9 +6,15 @@ const world = (over: Partial<WordWorld> = {}): WordWorld => ({
   ask: async id =>
     id === 'A1' ? { from: 'f-own', topic: false } : id === 'T1' ? { from: 'f-lead', topic: true } : undefined,
   topicOfItem: async item => (item === 'A1' ? 'T1' : undefined),
-  task: async id => (id === 'K1' ? { topic: 'T1', project: 'garden' } : undefined),
+  task: async id =>
+    id === 'K1'
+      ? { topic: 'T1', project: 'garden', ferret: 'f-own' }
+      : id === 'K2'
+        ? { project: 'shed', ferret: 'f-own' }
+        : undefined,
   mayTouch: (caller, target) => caller === target || (caller === 'f-lead' && target === 'f-own'),
-  projectOfFerret: async ferret => (ferret === 'f-lone' ? undefined : 'garden'),
+  projectOfFerret: async ferret =>
+    ferret === 'f-lone' ? undefined : ferret === 'f-own' ? { project: 'garden', repo: 'api' } : { project: 'garden' },
   projectKnown: async id => id === 'garden',
   ...over,
 });
@@ -22,20 +28,36 @@ describe('the namespaces of a text, nearest first', () => {
     expect(named(await places.of(OWNER, { kind: 'item', id: 'A1' }))).toEqual([
       'item:A1',
       'topic:T1',
+      'project:garden|api',
       'project:garden',
     ]);
   });
 
+  test('a repository of the project comes before the project folder, both from the project; a task takes it from its ferret', async () => {
+    expect(named(await places.of(OWNER, { kind: 'ferret', id: 'f-own' }))).toEqual([
+      'project:garden|api',
+      'project:garden',
+    ]);
+    expect(named(await places.of(OWNER, { kind: 'ferret', id: 'f-lead' }))).toEqual(['project:garden']);
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K1' }))).toEqual([
+      'topic:T1',
+      'project:garden|api',
+      'project:garden',
+    ]);
+    // The ferret is of another project than the task: only the project folder.
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K2' }))).toEqual(['project:shed']);
+  });
+
   test('a topic: itself and the project of its lead; a task: its topic and project; a chat: its project', async () => {
     expect(named(await places.of(OWNER, { kind: 'topic', id: 'T1' }))).toEqual(['topic:T1', 'project:garden']);
-    expect(named(await places.of(OWNER, { kind: 'task', id: 'K1' }))).toEqual(['topic:T1', 'project:garden']);
-    expect(named(await places.of(OWNER, { kind: 'ferret', id: 'f-own' }))).toEqual(['project:garden']);
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K1' }))).toContain('topic:T1');
+    expect(named(await places.of(OWNER, { kind: 'ferret', id: 'f-own' }))).toContain('project:garden');
     expect(named(await places.of(OWNER, { kind: 'project', id: 'garden' }))).toEqual(['project:garden']);
   });
 
   test('a ferret reads an item it raised or a helper of its own raised; another is told it is not there', async () => {
-    expect(await places.of({ ferret: 'f-own' }, { kind: 'item', id: 'A1' })).toHaveLength(3);
-    expect(await places.of({ ferret: 'f-lead' }, { kind: 'item', id: 'A1' })).toHaveLength(3);
+    expect(await places.of({ ferret: 'f-own' }, { kind: 'item', id: 'A1' })).toHaveLength(4);
+    expect(await places.of({ ferret: 'f-lead' }, { kind: 'item', id: 'A1' })).toHaveLength(4);
     await expect(places.of({ ferret: 'f-other' }, { kind: 'item', id: 'A1' })).rejects.toBeInstanceOf(NotThere);
     await expect(places.of({ ferret: 'f-other' }, { kind: 'ferret', id: 'f-own' })).rejects.toBeInstanceOf(NotThere);
   });
@@ -47,6 +69,7 @@ describe('the namespaces of a text, nearest first', () => {
     ]);
     expect(named(await places.of({ ferret: 'f-other' }, { kind: 'task', id: 'K1' }))).toEqual([
       'topic:T1',
+      'project:garden|api',
       'project:garden',
     ]);
   });

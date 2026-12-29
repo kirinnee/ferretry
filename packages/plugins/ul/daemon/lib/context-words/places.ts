@@ -1,5 +1,5 @@
 /** The file a word list lives in. */
-export const UL_FILE_NAME = 'UL.yaml';
+const UL_FILE_NAME = 'UL.yaml';
 
 /**
  * The places of a project's word lists, relative to its folder, nearest first: the root, then its docs. A FIXED list on purpose: the

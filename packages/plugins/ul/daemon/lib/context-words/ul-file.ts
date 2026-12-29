@@ -2,7 +2,7 @@ import { parse } from 'yaml';
 import { CONTEXT_WORD_LIMITS, type ContextWord } from './limits.ts';
 
 /** What reading one `UL.yaml` gave: the words that hold, and one plain line when a whole file was set aside. */
-export type UlFileRead = {
+type UlFileRead = {
   /** The file's own `namespace:` line: only a name to say where the words come from; `undefined` when it holds none. */
   readonly namespace?: string;
   readonly words: readonly ContextWord[];
