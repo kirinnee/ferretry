@@ -56,6 +56,45 @@ describe('one press on a saved account, the whole way', () => {
     should(w.windows).have.length(1);
   });
 
+  it('should cover a name and a password asked one after the other at one address with one press, though no way is kept yet', async () => {
+    const w = await wholeWayWorld({
+      site: [
+        { kind: 'username', origin: SITE },
+        { kind: 'password', origin: SITE },
+        { kind: 'home', origin: SITE },
+      ],
+    });
+    await w.sign(SITE);
+    const card = await w.request();
+    should(card.signIn?.steps.map(step => [step.origin, step.kind])).eql([
+      [SITE, 'username'],
+      [SITE, 'password'],
+    ]);
+
+    await w.press();
+    await w.until('the graph to know the sign-in', async () => (await w.live()).length > 0);
+
+    should(w.windows[0]?.typed).eql([
+      { origin: SITE, text: NAME },
+      { origin: SITE, text: WORD },
+    ]);
+    should(w.cards).have.length(1);
+    should(await w.pending()).eql([]);
+  });
+
+  it('should ask again when no way is kept and the password is asked at another address than the name', async () => {
+    const w = await wholeWayWorld({ site: TWO_PAGES });
+    await w.sign(SITE);
+    await w.press();
+    await w.until('the page to lead to the other address', () => w.windows[0]?.at === 1);
+    const next = await w.request();
+
+    should(w.windows[0]?.typed).eql([{ origin: SITE, text: NAME }]);
+    should(next.signIn?.steps.find(step => step.state === 'now')?.origin).equal(SECOND);
+    await w.stop();
+    should(w.windows[0]?.typed).have.length(1);
+  });
+
   it('should open the one sign-in request for a page whose session ran out, and end signed back in after one press', async () => {
     const w = await wholeWayWorld({
       site: [],
