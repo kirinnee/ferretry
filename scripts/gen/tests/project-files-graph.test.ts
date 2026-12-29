@@ -75,6 +75,10 @@ describe('plugin-graph: project-files', () => {
       '.claude/settings.local.json',
       '.claude/skills/*/**',
       '.agents/skills/*/**',
+      'UL.yaml',
+      'docs/UL.yaml',
+      'docs/standards/UL.yaml',
+      'docs/domain/UL.yaml',
     ]);
   });
 

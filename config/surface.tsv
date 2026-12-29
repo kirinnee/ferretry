@@ -1873,6 +1873,7 @@ flag	transcript --tail
 flag	transcript --through
 flag	tunnel --json
 flag	tunnel status --json
+flag	ul show --json
 flag	update --check
 flag	update --json
 flag	update --major
@@ -2455,6 +2456,7 @@ route	GET /v1/topics
 route	GET /v1/topics/:id
 route	GET /v1/topics/:id/previous
 route	GET /v1/tunnel
+route	GET /v1/ul/words/:kind/:id
 route	GET /v1/update-door
 route	GET /v1/usage
 route	GET /v1/usage/budgets
@@ -2978,6 +2980,7 @@ route	PUT /v1/secrets/:name/every-terminal
 route	PUT /v1/secrets/:name/limits
 route	PUT /v1/topics/:id
 route	PUT /v1/tunnel
+route	PUT /v1/ul/words/:kind/:id
 route	PUT /v1/web-search/setup
 route	PUT /v1/writing
 route	search_work
@@ -3562,6 +3565,9 @@ verb	tunnel
 verb	tunnel off
 verb	tunnel on
 verb	tunnel status
+verb	ul remove
+verb	ul set
+verb	ul show
 verb	update
 verb	update check
 verb	usage
