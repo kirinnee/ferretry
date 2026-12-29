@@ -382,7 +382,8 @@ describe('the service with a key that ends', () => {
     await built.settled();
     expect(heard).toEqual([true]);
     it.answers.push(it.renewedAnswer('ghu_new', 'ghr_new'));
-    await built.api(ID, { method: 'GET', path: '/user/repos' });
+    // An account that is marked already is looked at by the clock (the look after 1, 5, 30 minutes), not by a new 401.
+    built.lookAgain(ID);
     await built.settled();
     expect(heard).toEqual([true, false]);
   });
