@@ -1280,9 +1280,7 @@ button.fy-receipt {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fy-ac-count,
-.fy-ac-ladder {
-  /* Four tiers no longer fit beside the title on a phone: the ladder wraps to its own line, flush right. */
+.fy-ac-count {
   margin-left: auto;
   color: var(--faint, var(--fy-muted));
   font-family: var(--font-mono, ui-monospace, monospace);
@@ -1337,9 +1335,44 @@ button.fy-receipt {
   background: var(--fy-accent);
   left: 14px;
 }
-.fy-ac-tier[data-active] {
+/* THE @ LADDER'S ROW OF ICONS, at the foot of the menu: seven buttons, each the kind's icon over the number of @ that reaches it; the present step has the soft ground. */
+.fy-ac-ladder {
+  border: 0;
+  border-top: var(--divider-width) solid var(--divider-color);
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  min-width: 0;
+  padding: 4px 6px;
+}
+.fy-ac-step {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control, 8px);
+  color: var(--faint, var(--fy-muted));
+  cursor: pointer;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  font: inherit;
+  font-size: 10px;
+  gap: 1px;
+  justify-content: center;
+  min-height: 36px;
+  min-width: 0;
+  padding: 2px 0;
+}
+.fy-ac-step:hover,
+.fy-ac-step:focus-visible {
   color: var(--fy-fg);
-  font-weight: 700;
+}
+.fy-ac-step[data-active] {
+  background: var(--accent-soft, var(--fy-surface-2));
+  color: var(--fy-fg);
+}
+.fy-ac-step-icon {
+  flex: 0 0 auto;
 }
 .fy-ac-list {
   max-height: calc(6 * 32px + 8px);
@@ -1463,6 +1496,11 @@ button.fy-receipt {
   }
   .fy-ac-row {
     min-height: 44px;
+  }
+  /* The ladder's icons keep the 44px touch floor: seven of them fit the card's width. */
+  .fy-ac-step {
+    min-height: 44px;
+    min-width: 44px;
   }
   .fy-ac-list {
     max-height: min(calc(6 * 44px + 8px), max(96px, calc(var(--app-h, 100dvh) * 0.3)));

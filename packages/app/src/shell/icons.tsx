@@ -1,5 +1,6 @@
 import {
   Activity,
+  AppWindow,
   Archive,
   ArrowLeftRight,
   AudioLines,
@@ -123,7 +124,8 @@ export const ICONS: Readonly<Record<string, LucideIcon>> = {
   'wand-sparkles': WandSparkles,
   wifi: Wifi,
   zap: Zap,
-  // the icon before a reference (`references/reference-kinds.ts`), where no destination or tab above has it already
+  // the icon before a reference (`references/reference-kinds.ts`) and on the `@` ladder's row, where no destination or tab above has it already
+  'app-window': AppWindow,
   'file-text': FileText,
   paperclip: Paperclip,
   'paw-print': PawPrint,

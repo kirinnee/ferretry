@@ -557,9 +557,11 @@ describe('the ladder row of icons at the foot of the menu', () => {
   test('the style: a step is a 44px target on a phone, and the old header legend is gone', () => {
     const css = readFileSync(new URL('../../../../app/chat/chat.css', import.meta.url), 'utf8');
     expect(css).toContain('.fy-ac-step');
-    const coarse = css.slice(css.indexOf('@media (pointer: coarse), (max-width: 700px)'));
-    const stepBlock = /\.fy-ac-step\s*\{[^}]*\}/u.exec(coarse)?.[0] ?? '';
-    expect(stepBlock).toContain('min-height: 44px');
+    // The phone's media block (the one that names the step) gives it the 44px floor, both ways.
+    const phoneRule =
+      /@media \(pointer: coarse\), \(max-width: 700px\) \{[^@]*?\.fy-ac-step \{[^}]*\}/u.exec(css)?.[0] ?? '';
+    expect(phoneRule).toContain('min-height: 44px');
+    expect(phoneRule).toContain('min-width: 44px');
     expect(css).not.toContain('.fy-ac-tier');
   });
 });
