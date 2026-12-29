@@ -208,7 +208,8 @@ export function useAllowedText(
     // A quick second press: the first line stands there and does not count yet. The way goes on by itself then, and never back and forth.
     waits.current = onceFirstCounts(read, () => {
       waits.current = undefined;
-      go(read);
+      // The end may have come in sight by itself meanwhile (a keyboard that closed): then nothing is left to lead to.
+      if (!staysNow.current) go(read);
     });
     if (waits.current === undefined) go(read);
   }, [go]);

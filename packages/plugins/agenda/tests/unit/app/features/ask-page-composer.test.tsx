@@ -525,7 +525,20 @@ describe('the composer under an open ask', () => {
         await interact(() => text.setAttribute('data-read-began', ''));
         await waitFor(() => led.length > 0, 'the way goes on');
         expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
+        // The end comes in sight by itself while the first line is waited for: nothing is left to lead to.
+        text.removeAttribute('data-read-began');
+        text.scrollTop = 0;
+        await interact(() => text.dispatchEvent(new Event('scroll')));
+        await click(root, '[data-read-first]');
+        led.length = 0;
+        text.scrollTop = 500;
+        await interact(() => text.dispatchEvent(new Event('scroll')));
+        await interact(() => text.setAttribute('data-read-began', ''));
+        await spin();
+        expect(led).toEqual([]);
         // The page closed in such a moment: nothing moves any more.
+        text.scrollTop = 0;
+        await interact(() => text.dispatchEvent(new Event('scroll')));
         text.removeAttribute('data-read-began');
         await click(root, '[data-read-first]');
         led.length = 0;
