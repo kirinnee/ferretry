@@ -128,7 +128,33 @@ describe('parseSttSettings', () => {
       shortcut: { code: 'KeyD', key: 'd', modifiers: ['Alt'] },
       engine: 'parakeet-tdt-110m',
       afterDictation: 'review',
+      dictateOnComputers: [],
     });
+  });
+
+  it('keeps a yes to dictating for each computer by its id, and none of them after any choice of engine', () => {
+    should(DEFAULT_STT_SETTINGS.dictateOnComputers).deepEqual([]);
+    const storage = new MemoryStorage(null);
+    const store = new SttSettingsStore(storage);
+    const kept = () => new SttSettingsStore(storage).get().dictateOnComputers;
+    store.agreeToComputer('d-studio');
+    store.agreeToComputer('d-attic');
+    store.agreeToComputer('d-studio');
+    store.update({ enhancement: false });
+    should(kept()).deepEqual(['d-studio', 'd-attic']);
+    // Unpairing one takes its yes, and no other's; one that never had a yes changes nothing.
+    store.forgetComputer('d-studio');
+    store.forgetComputer('d-cellar');
+    should(kept()).deepEqual(['d-attic']);
+    store.update({ engine: 'parakeet-tdt-110m' });
+    should(kept()).deepEqual([]);
+  });
+
+  it('reads anything but a list of ids as no yes at all, so the person is asked', () => {
+    for (const bad of [true, 'd-studio', 1, null, {}, ['d-studio', 1], [''], [['d-studio']]])
+      should(parseSttSettings(stored({ dictateOnComputers: bad })).dictateOnComputers).deepEqual([]);
+    const many = Array.from({ length: 60 }, (_, index) => `d-${index}`);
+    should(parseSttSettings(stored({ dictateOnComputers: many })).dictateOnComputers).deepEqual(many.slice(-50));
   });
 
   it('reviews first by default, and offers exactly the two choices with their labels', () => {
