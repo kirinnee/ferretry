@@ -462,7 +462,12 @@ describe('the composer under an open ask', () => {
       const led: unknown[] = [];
       text.scrollIntoView = where => void led.push(where);
       await click(root, '[data-read-first]');
-      expect(led).toEqual([{ block: 'end', behavior: 'smooth' }]);
+      // Nothing moves here, so both sides are tried at once first; then it goes to the end, which is what is missing.
+      expect(led).toEqual([
+        { block: 'end', behavior: 'instant' },
+        { block: 'start', behavior: 'instant' },
+        { block: 'end', behavior: 'smooth' },
+      ]);
       await interact(() => {
         text.scrollTop = 500;
         text.dispatchEvent(new Event('scroll'));
