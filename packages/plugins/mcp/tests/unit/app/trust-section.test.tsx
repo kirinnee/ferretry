@@ -74,7 +74,7 @@ describe('DOM tests — Settings › MCP › Trusted repositories', () => {
     expect(first.querySelector('[data-mcp-trust-state]')).toBeNull();
     const states = [...root.querySelectorAll('[data-mcp-trust-state]')].map(state => state.textContent);
     expect(states).toEqual([
-      'Waiting for your confirm at the machine. Nothing runs on it yet.',
+      'Waiting for your OK. Nothing runs on it yet.',
       'Not on your trusted organizations list, so it covers nothing.',
     ]);
     expect(text(root, '[data-mcp-trusted]')).toContain('A repository asks once');

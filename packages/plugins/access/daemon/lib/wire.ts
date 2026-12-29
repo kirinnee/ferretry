@@ -48,6 +48,7 @@ export {
   type StoredProofStepUpAct,
   UnlockGrantedSchema,
   stepUpKeepsProof,
+  stepUpRidesMinute,
   stepUpRefusalCode,
   stepUpSkippableAtMachine,
 } from '@ferretry/core-gate/contract';

@@ -19,7 +19,7 @@
 
 import { Check } from 'lucide-react';
 import './carrier-preference.css';
-import { ActionButton } from '@ferretry/app/ui';
+import { ActionButton, WaitsForYourOk } from '@ferretry/app/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   CARRIER_PREFERENCE_LABEL,
@@ -32,9 +32,8 @@ import { cn } from '../../lib/class-names.ts';
 import {
   TUNNEL_APPROVE_AT_MACHINE,
   TUNNEL_APPROVE_COMMAND,
-  TUNNEL_APPROVE_IN_APP,
+  TUNNEL_CONFIG_FILE,
   TUNNEL_HELD_DETAIL,
-  TUNNEL_HELD_TITLE,
   TUNNEL_PROGRAM_CHANGED,
   TUNNEL_PROGRAM_MISSING,
   type TunnelStatusView,
@@ -246,14 +245,12 @@ function TunnelHeld({ offer, onBack }: { readonly offer: TunnelSwitchOffer; read
   return (
     <section aria-labelledby={`${id}-question`} data-tunnel-offer="held" className={CARD}>
       <p id={`${id}-question`} role="status" className="m-0 text-ui font-semibold text-fg" data-tunnel-held="">
-        {TUNNEL_HELD_TITLE}
+        The tunnel is not on yet
       </p>
       <p className="m-0 text-meta leading-tight text-muted" data-tunnel-held-detail="">
         {TUNNEL_HELD_DETAIL}
       </p>
-      <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-app="">
-        {TUNNEL_APPROVE_IN_APP}
-      </p>
+      <WaitsForYourOk daemon={offer.daemon} file={TUNNEL_CONFIG_FILE} onAnswered={() => void check()} />
       <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-machine="">
         {TUNNEL_APPROVE_AT_MACHINE}
         <code className="mt-1 block overflow-x-auto whitespace-nowrap font-mono">{TUNNEL_APPROVE_COMMAND}</code>

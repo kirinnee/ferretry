@@ -11,13 +11,14 @@
  *
  * A save carries the etag of the text it was edited from. If the file changed on the machine since, the save is
  * refused and the editor offers to reload — it never silently overwrites somebody else's edit, and never silently
- * drops this one. An edit that loosens what the machine allows is saved and HELD for the owner; Confirm asks the
- * kernel to put it into effect (the shell raises a passkey when the daemon wants one).
+ * drops this one. An edit that loosens what the machine allows is saved and HELD for the owner: the Requests window opens
+ * for it (its Allow is the only yes), and this sheet draws one line, "Waiting for your OK", with Decide to open it again.
  */
 
 import { CircleAlert, FileCode2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Loading, PanelPath } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { Loading, PanelPath, WaitsForYourOk } from '@ferretry/app/ui';
 import { useConfigFileChanges } from '../../../hooks/use-config-file-changes.ts';
 import { useMachineChanges } from '../../../hooks/use-machine-changes.ts';
 import type { LiveRuntimesClient } from '../../../lib/client.ts';
@@ -28,7 +29,6 @@ import {
   type ConfigPending,
   configErrorCode,
   configInvalidBody,
-  confirmHeld,
   nothingThere,
   readConfigFile,
   reasonOf,
@@ -87,14 +87,6 @@ function ConfigIssueList({ issues }: { readonly issues: readonly ConfigIssue[] }
   );
 }
 
-/** What pressing Confirm on one held edit came to. */
-type ConfirmState =
-  | { readonly status: 'idle' }
-  | { readonly status: 'busy' }
-  | { readonly status: 'failed'; readonly sentence: string };
-
-const IDLE: ConfirmState = { status: 'idle' };
-
 type EditorLoad =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly file: ConfigFileView }
@@ -108,6 +100,8 @@ type SaveState =
   | { readonly status: 'pending'; readonly pending: Pick<ConfigPending, 'path' | 'etag' | 'changes'> }
   | { readonly status: 'invalid'; readonly issues: readonly ConfigIssue[]; readonly sentence: string }
   | { readonly status: 'conflict' }
+  /** The answer came while the person had typed on after the save: their words stay, the newer file is the base. */
+  | { readonly status: 'kept' }
   | { readonly status: 'failed'; readonly sentence: string };
 
 /** A save's result as the editor's next state. */
@@ -148,9 +142,15 @@ export function ConfigFileEditor({
   const [draft, setDraft] = useState('');
   const [etag, setEtag] = useState('');
   const [save, setSave] = useState<SaveState>({ status: 'idle' });
-  const [confirm, setConfirm] = useState<ConfirmState>(IDLE);
   const [reads, setReads] = useState(0);
   const written = useRef(false);
+  /** The text the last save sent: what the held edit is, to tell words typed after it from it. */
+  const savedText = useRef<string | undefined>(undefined);
+  /** The text this sheet last took from the machine: what the draft is measured against when an answer comes. */
+  const knownText = useRef('');
+  /** The newest draft, read AFTER a read of the file ends: words typed while the machine was answering are not lost. */
+  const newestDraft = useRef('');
+  newestDraft.current = draft;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` is the Reload trigger
   useEffect(() => {
@@ -165,7 +165,8 @@ export function ConfigFileEditor({
           return;
         }
         setLoad({ status: 'ready', file });
-        setDraft(file.exists ? file.text : (starter ?? file.text));
+        knownText.current = file.exists ? file.text : (starter ?? file.text);
+        setDraft(knownText.current);
         setEtag(file.etag);
         setSave({ status: 'idle' });
       },
@@ -186,7 +187,10 @@ export function ConfigFileEditor({
     if (load.status !== 'ready' || draft !== load.file.text) return;
     readConfigFile(client, path).then(
       file => {
+        // Typed while the machine was answering: the draft stays, and the next save says the file moved.
+        if (newestDraft.current !== knownText.current) return;
         setLoad({ status: 'ready', file });
+        knownText.current = file.text;
         setDraft(file.text);
         setEtag(file.etag);
       },
@@ -198,7 +202,7 @@ export function ConfigFileEditor({
 
   const submit = (): void => {
     setSave({ status: 'saving' });
-    setConfirm(IDLE);
+    savedText.current = draft;
     writeConfigFile(client, path, draft, etag).then(
       result => {
         written.current = true;
@@ -210,17 +214,36 @@ export function ConfigFileEditor({
     );
   };
 
-  const confirmSaved = (pending: Pick<ConfigPending, 'path' | 'etag'>): void => {
-    setConfirm({ status: 'busy' });
-    void confirmHeld(client, pending).then(sentence => {
-      if (sentence !== null) {
-        setConfirm({ status: 'failed', sentence });
-        return;
-      }
-      setConfirm(IDLE);
-      setSave({ status: 'applied' });
-      onChanged('applied');
-    });
+  /** The machine lists the held edit no more (allowed, refused or taken back, here or on another device): read what is in effect. */
+  const answered = (): void => {
+    readConfigFile(client, path).then(
+      file => {
+        // What this sheet saved, or else what it read last: anything typed on top of that is the person's and is never thrown
+        // away by an answer, from this device or another, however long the read took.
+        const baseline = savedText.current ?? knownText.current;
+        const typed = newestDraft.current !== baseline;
+        const before = load.status === 'ready' ? load.file.text : knownText.current;
+        setLoad({ status: 'ready', file });
+        if (typed) {
+          // The newer file is the base only when it is what this sheet knew or saved; a third hand's change keeps the old etag, so
+          // the next Save says the file moved instead of going over it.
+          if (file.text === baseline || file.text === before) setEtag(file.etag);
+          knownText.current = file.text;
+          savedText.current = undefined;
+          setSave({ status: 'kept' });
+          return;
+        }
+        setDraft(file.text);
+        setEtag(file.etag);
+        knownText.current = file.text;
+        // Said only when what is in effect is the text that was saved; after a No it is the older one and nothing was applied.
+        if (file.text === newestDraft.current) {
+          setSave({ status: 'applied' });
+          onChanged('applied');
+        } else setSave({ status: 'idle' });
+      },
+      () => undefined,
+    );
   };
 
   const fileIssues = load.status === 'ready' ? (load.file.issues ?? []) : [];
@@ -308,6 +331,11 @@ export function ConfigFileEditor({
                   </Button>
                 </div>
               ) : null}
+              {save.status === 'kept' ? (
+                <p role="status" className="m-0 text-ui leading-base text-muted" data-config-save="kept">
+                  The file changed; yours is still here.
+                </p>
+              ) : null}
               {save.status === 'failed' ? (
                 <p role="alert" className="m-0 text-ui leading-base text-err" data-config-save="failed">
                   Nothing was saved. {save.sentence}
@@ -319,39 +347,22 @@ export function ConfigFileEditor({
                 </p>
               ) : null}
               {save.status === 'pending' ? (
-                <div
-                  role="status"
-                  className="flex min-w-0 flex-col gap-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2"
-                  data-config-save="pending"
-                >
-                  <span className="text-ui leading-base text-fg">
-                    Saved — waiting for your confirmation: {save.pending.changes.join('; ')}
-                  </span>
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    {save.pending.changes.some(change => change.includes(CANNOT_ALLOW_WORDS)) ? null : (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        className="min-h-[44px]"
-                        data-config-confirm={path}
-                        disabled={confirm.status === 'busy'}
-                        onClick={() => confirmSaved(save.pending)}
-                      >
-                        {confirm.status === 'busy' ? 'Confirming…' : 'Confirm'}
-                      </Button>
-                    )}
-                    {confirm.status === 'failed' ? (
-                      <span
-                        role="alert"
-                        className="min-w-0 break-words text-cell leading-base text-err"
-                        data-config-confirm-failed=""
-                      >
-                        {confirm.sentence}
-                      </span>
-                    ) : null}
-                  </div>
+                <div data-config-save="pending" className="flex min-w-0 flex-col gap-2">
+                  {save.pending.changes.some(change => change.includes(CANNOT_ALLOW_WORDS)) ? (
+                    <span
+                      role="status"
+                      className="rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui leading-base text-fg"
+                    >
+                      Saved — it waits: {save.pending.changes.join('; ')}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
+              {/* Drawn for this file whatever the sheet says: typing a letter or opening the sheet again must not hide a file that still waits. */}
+              {save.status === 'pending' &&
+              save.pending.changes.some(change => change.includes(CANNOT_ALLOW_WORDS)) ? null : (
+                <WaitsForYourOk daemon={daemonOfClient(client)} file={path} onAnswered={answered} />
+              )}
             </>
           ) : null}
           <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">

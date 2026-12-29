@@ -83,10 +83,6 @@ export interface HeldSwitches {
   readonly madeBy?: string;
 }
 
-/** The head of the panel that shows what waits, and what a yes means. */
-export const HELD_HEAD = 'Waiting for your confirmation';
-export const HELD_REST = 'None of this is in effect yet. Confirm puts all of it into effect:';
-
 /**
  * The words for a switch the machine did not make. A passkey that was not given is not a fault: nothing was written, and a
  * device that has none is told the way at the computer.

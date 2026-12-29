@@ -67,6 +67,7 @@ export {
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
+  useRendererDraws,
   type TabMenuGesture,
   useAppHook,
   useLiveRead,
@@ -98,7 +99,12 @@ export {
   useOptionalRouter,
   usePluginOff,
   useNeedsAnswers,
+  RequestHere,
+  STOOD_STILL,
+  useLiveAfter,
+  RequestLine,
   useRequestCardAsks,
+  useRequestFeed,
   useRouter,
   useScreenHref,
   useSwallowLiftClick,
@@ -195,7 +201,8 @@ export const displayCallsign = (raw: string | null | undefined): string => {
 };
 
 /** A machine's own pages (`/d/<id>`): the notification paths' root. */
-export { daemonHomeHref, daemonSettingsHref } from '@ferretry/app';
+export { daemonHomeHref } from '@ferretry/app';
+export { dismissNotCounted, type NotCounted, type NotCountedBy, tellNotCounted } from '@ferretry/app';
 
 /** The one way a browser-storage key is named. */
 export { localKey } from '@ferretry/app';

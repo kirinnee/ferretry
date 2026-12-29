@@ -14,7 +14,7 @@ const read = (config: unknown, state: unknown) =>
   launchFacts({ readConfig: async () => config, readState: async () => state }, ID);
 
 describe('current launch facts', () => {
-  test('keeps newer pane model and effort, using the move keep check helpers', async () => {
+  test('keeps the newer pane model and the picked effort, using the move keep check helpers', async () => {
     expect(
       await read(
         launchConfig({ model: 'old', launchReasoningEffort: 'low' }),
@@ -24,7 +24,7 @@ describe('current launch facts', () => {
           observedModelAt: LATER,
         }),
       ),
-    ).toEqual({ model: 'new', effort: 'high' });
+    ).toEqual({ model: 'new', effort: 'low' });
   });
 
   test('keeps an exact selector when the harness reports its plain model', async () => {

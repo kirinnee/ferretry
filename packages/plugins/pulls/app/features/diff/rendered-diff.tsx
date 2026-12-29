@@ -1,3 +1,4 @@
+import { MarkdownDiffView } from '@ferretry/app';
 import { SPLIT_FROM } from '@ferretry/app/ui';
 import { PullFileText } from './pull-file-text.tsx';
 
@@ -12,11 +13,38 @@ function Side({ label, text, name }: { readonly label: string; readonly text: st
 }
 
 /**
+ * Before beside After, each drawn like a comment of the pull request, marking nothing. It is what stands while Durian's diff viewer loads,
+ * where this machine may not draw it, and for a file over its limit.
+ */
+function BeforeAfter({
+  oldText,
+  newText,
+  split,
+}: {
+  readonly oldText: string | undefined;
+  readonly newText: string | undefined;
+  readonly split: boolean;
+}) {
+  const before = oldText === undefined ? null : <Side label="Before" name="old" text={oldText} />;
+  const after = newText === undefined ? null : <Side label="After" name="new" text={newText} />;
+  const beside = split && before !== null && after !== null;
+  return (
+    <div
+      className={beside ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}
+      data-rendered-diff={beside ? 'split' : 'stacked'}
+    >
+      {before}
+      {after}
+    </div>
+  );
+}
+
+/**
  * THE SEAM FOR A RENDERED DIFF. Its whole input is the old text, the new text and the width it has to draw in; its whole
  * output is the picture. `undefined` is a side that does not exist (an added file has no old text, a deleted one no new).
- * Today each side is rendered on its own, old beside new. When the diff engine ships (`durian-markdown/diff`:
- * `diffDocuments(old, new)` then `renderDiff(model, { mode })`, with `blockForLine` / `linesForBlock` for comments),
- * replacing the body of this ONE function is the whole change: nothing that calls it knows how it draws.
+ * It is Durian's own diff viewer (`MarkdownDiffView`, provided by Conversation and loaded at the press of Rendered), drawn for a
+ * STRANGER's text: no part is drawn but as its words, no address is fetched, a link says where it goes. Until it is there, and
+ * where it may not draw, each side is drawn on its own as before. Nothing that calls this knows how it draws.
  */
 export function RenderedDiff({
   oldText,
@@ -27,17 +55,15 @@ export function RenderedDiff({
   readonly newText: string | undefined;
   readonly width: number;
 }) {
-  const before = oldText === undefined ? null : <Side label="Before" name="old" text={oldText} />;
-  const after = newText === undefined ? null : <Side label="After" name="new" text={newText} />;
   // The same width as every other diff: below it the two sides stack.
-  const split = width >= SPLIT_FROM && before !== null && after !== null;
+  const split = width >= SPLIT_FROM;
   return (
-    <div
-      className={split ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}
-      data-rendered-diff={split ? 'split' : 'stacked'}
-    >
-      {before}
-      {after}
-    </div>
+    <MarkdownDiffView
+      fallback={<BeforeAfter newText={newText} oldText={oldText} split={split} />}
+      mode={split ? 'split' : 'unified'}
+      newText={newText}
+      oldText={oldText}
+      trust="stranger"
+    />
   );
 }

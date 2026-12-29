@@ -7,17 +7,21 @@
  *   #on       `<question>`                     → the item it stands on. Stays when the question is over: history.
  *   #holds    `<item>/<question>/<offer key>`  → the question. The same the other way round, for a read of the item.
  *   #rests    `<question>`                     → itself. The person wrote to the item and its ferret has not answered yet.
+ *   #shows    `<item>/<Request>`              → a Request the item shows and that WAITS. The Request is moved nowhere: it keeps its row, its window and its buzz.
+ *             Only so that a waiting one is counted on the item, and no Got it is taken for it.
  *
  * EVERY COMMIT of the store carries {@link settleHung} for each ask it changes, in its own transaction: so a question is let go in the same write that
  * closes its item, and stands on an item in the same write that shows it, whichever door the write came through.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
+import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
 import type { Plan } from '../store/queries.ts';
 
 const OFFERED = '#offered';
 const ON = '#on';
 const HOLDS = '#holds';
 const RESTS = '#rests';
+const SHOWS = '#shows';
 
 /** What an item shows, as offer keys: only an agenda its ferret wrote itself. `item` is SQL for its id. */
 const shown = (item: string): string =>
@@ -42,9 +46,83 @@ export const onItemSql = (ask: string): string =>
     WHERE hung.raiser = '${ON}' AND hung.raise_key = CAST(${ask} AS TEXT) AND (act.state <> 'open' OR host.state IN ('open', 'answered')))`;
 export const HUNG_ROW_SQL = onItemSql('asks.id');
 
-/** How many acts wait on an item, resting ones too: what a list says beside it. */
+/** The Requests an item shows that wait: `s` is the ledger row. */
+const showing = (item: string): string =>
+  `s.raiser = '${SHOWS}' AND s.raise_key > ${item} || '/' AND s.raise_key < ${item} || '0'`;
+const openShownSql = (item: string): string =>
+  `(SELECT count(*) FROM raise_keys s JOIN asks sq ON sq.id = s.ask_id WHERE ${showing(item)} AND sq.state = 'open')`;
+
+/** How many yeses wait on an item, resting ones and the Requests it shows too: what a list says beside it, and why no Got it stands there. */
 export const openActsSql = (item: string): string =>
-  `(SELECT count(*) FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held(item)} AND q.state = 'open')`;
+  `((SELECT count(*) FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held(item)} AND q.state = 'open') + ${openShownSql(item)})`;
+
+/** How many of them wait on this one item. */
+export const planOpenActs = (item: number): Plan => ({ sql: `SELECT ${openActsSql('?1')} AS n`, params: [item] });
+
+/** The number a tab shows, over `json_each(…) t`. */
+const TAB_REQUEST = `CAST(substr(json_extract(CASE WHEN t.type = 'object' THEN t.value ELSE '{}' END, '$.fromRequest'), 2) AS INTEGER)`;
+const tabsOf = (body: string): string =>
+  `json_each(CASE WHEN json_valid(${body}) THEN ${body} ELSE '{}' END, '$.page.tabs') t`;
+
+/** The items that show a Request while it waits: read before a write, so that they are marked as changed with it. */
+export const planShowingRequest = (request: number): Plan => ({
+  sql: `SELECT CAST(substr(raise_key, 1, instr(raise_key, '/') - 1) AS INTEGER) AS id FROM raise_keys WHERE raiser = '${SHOWS}' AND ask_id = ?1 LIMIT 50`,
+  params: [request],
+});
+
+/** The Requests of a ferret that wait, the newest first. */
+export const planWaitingRequests = (ferret: string): Plan => ({
+  sql: `SELECT id FROM asks WHERE state = 'open' AND (from_ferret = ?1 OR (about_kind = 'ferret' AND about_ref = ?1)) AND ${REQUEST_ROW_SQL} ORDER BY id DESC LIMIT 9`,
+  params: [ferret],
+});
+
+/** One Request an item shows, as the store holds it. */
+export interface ShownDb {
+  readonly id: number;
+  readonly state: string;
+  readonly raiser: string;
+  readonly raise_key: string | null;
+  readonly closed_at: string | null;
+  readonly close_reason: string | null;
+  readonly answered_by: string | null;
+  readonly answer_json: string | null;
+  /** The options the Request names as a yes, as JSON. */
+  readonly yes: string | null;
+}
+
+const REQUEST_JSON = `CASE WHEN json_valid(r.request_json) THEN r.request_json ELSE '{}' END`;
+/** What an item shows, in its own order, over ones too. */
+export const planShown = (item: number): Plan => ({
+  sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json,
+          coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
+        FROM ask_objects so CROSS JOIN ${tabsOf('so.body_json')} CROSS JOIN asks q ON q.id = ${TAB_REQUEST} LEFT JOIN ask_requests r ON r.ask_id = q.id
+        WHERE so.ask_id = ?1 ORDER BY t.key LIMIT 50`,
+  params: [item],
+});
+
+/**
+ * Puts the Requests ask `id` touches where they belong. It is a Request that is over: the items that showed it count it no more, and stay where they are: only
+ * the Request was answered (or ran out, or was taken back), not the words of the item read. It is an item: it counts what it shows now and what of it waits.
+ */
+function settleShown(id: number): Statement[] {
+  return [
+    {
+      sql: `DELETE FROM raise_keys WHERE raiser = '${SHOWS}' AND ask_id = ?1 AND EXISTS (SELECT 1 FROM asks o WHERE o.id = ?1 AND o.state <> 'open')`,
+      params: [id],
+    },
+    { sql: `DELETE FROM raise_keys AS s WHERE ${showing('?1')}`, params: [id] },
+    {
+      sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) SELECT '${SHOWS}', i.id || '/' || printf('%012d', q.id), q.id
+              FROM asks i JOIN ask_objects io ON io.ask_id = i.id CROSS JOIN ${tabsOf('io.body_json')} CROSS JOIN asks q ON q.id = ${TAB_REQUEST}
+              WHERE i.id = ?1 AND i.kind = 'agenda' AND i.raised_by = 'agent' AND i.state IN ('open', 'answered') AND q.state = 'open'
+            ON CONFLICT (raiser, raise_key) DO NOTHING`,
+      params: [id],
+    },
+  ];
+}
+
+/** The row of `asks` is an item that only tells: nothing of its own is left to answer. */
+const GOT_IT_ITEM = `EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks.id AND o.action = 'got-it' AND json_extract(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.page.type') IS NOT 'todo')`;
 
 export const insertOffer = (ferret: string, kind: string, thing: string, question: number): Statement => ({
   sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES ('${OFFERED}', ?, ?) ON CONFLICT (raiser, raise_key) DO UPDATE SET ask_id = excluded.ask_id`,
@@ -92,8 +170,7 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
       sql: `UPDATE asks SET waiting = 'ferret' WHERE id = (SELECT ask_id FROM raise_keys WHERE raiser = '${ON}' AND raise_key = CAST(?1 AS TEXT))
               AND state = 'open' AND kind = 'agenda' AND raised_by = 'agent'
               AND EXISTS (SELECT 1 FROM raise_keys f WHERE f.raiser = '${OFFERED}' AND f.ask_id = ?1) AND EXISTS (SELECT 1 FROM asks q WHERE q.id = ?1 AND q.state <> 'open')
-              AND EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks.id AND o.action = 'got-it' AND json_extract(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.page.type') IS NOT 'todo')
-              AND NOT EXISTS (SELECT 1 FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held('asks.id')} AND q.state = 'open')`,
+              AND ${GOT_IT_ITEM} AND ${openActsSql('asks.id')} = 0`,
       params: [id],
     },
     {
@@ -129,6 +206,7 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
       sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) ${FRESH(`'${HOLDS}', ${heldKey('o.ask_id', 'f.ask_id', 'f.raise_key')}, f.ask_id`)} ON CONFLICT (raiser, raise_key) DO NOTHING`,
       params: [],
     },
+    ...settleShown(id),
   ];
 }
 

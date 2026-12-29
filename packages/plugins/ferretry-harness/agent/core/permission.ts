@@ -3,7 +3,7 @@
  * answers by its own launch mode (`allow-once` picks the one-time allow; `ask` shows the person), so the agent asks for every
  * kind that can change something and leaves reading and searching alone.
  */
-import type { ToolKind } from '../../contract/index.ts';
+import { readMeta, RuleMetaSchema, type ToolKind } from '../../contract/index.ts';
 
 const ASKS: ReadonlySet<ToolKind> = new Set<ToolKind>(['edit', 'delete', 'move', 'execute', 'fetch']);
 
@@ -25,6 +25,10 @@ export function allowed(result: unknown): boolean {
   const outcome = (result as { outcome?: { outcome?: unknown; optionId?: unknown } } | null | undefined)?.outcome;
   return outcome?.outcome === 'selected' && outcome.optionId === ALLOW_ONCE;
 }
+
+/** The sentence of the rule that refused a call; `undefined`: a person did, or nobody said why. */
+export const refusedByRule = (result: unknown): string | undefined =>
+  readMeta((result as { readonly _meta?: unknown } | null | undefined)?._meta, RuleMetaSchema)?.rule;
 
 /** A short line for a tool row: the tool and the most telling thing about its input (a command, a path), bounded. */
 export function titleOf(name: string, input: unknown): string {

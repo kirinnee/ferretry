@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { summarizeWith } from './summarize.ts';
 import { handleAppCall } from './app-call.ts';
-import { openHandoff } from './handoff.ts';
+import { openHandoff, withNote } from './handoff.ts';
 import { Conversation } from './conversation.ts';
 import { JournalWriter, readJournal } from './journal.ts';
 import type { JournalEvent } from './events.ts';
@@ -131,6 +131,19 @@ const ConfigParams = z.looseObject({
   configId: z.string(),
   value: z.unknown(),
 });
+
+type PromptBlock = z.infer<typeof PromptParams>['prompt'][number];
+
+/** A block the runner puts beside a person's words for the model alone (ACP's `annotations.audience`): never part of what they said. */
+const isForAgentOnly = ({ annotations }: PromptBlock): boolean => {
+  const audience = (annotations as { readonly audience?: unknown } | null | undefined)?.audience;
+  return Array.isArray(audience) && audience.length === 1 && audience[0] === 'assistant';
+};
+const textOf = (blocks: readonly PromptBlock[]): string =>
+  blocks
+    .map(block => (block.type === 'text' && typeof block.text === 'string' ? block.text : ''))
+    .filter(part => part !== '')
+    .join('\n\n');
 
 export class AcpAgent implements RpcHandlers {
   readonly #sessions = new Map<string, Live>();
@@ -309,10 +322,8 @@ export class AcpAgent implements RpcHandlers {
   async #prompt(params: z.infer<typeof PromptParams>): Promise<unknown> {
     const live = this.#live(params.sessionId);
     if (live.running !== undefined) throw new RpcError(BUSY, 'a turn is already running in this session');
-    const text = params.prompt
-      .map(block => (block.type === 'text' && typeof block.text === 'string' ? block.text : ''))
-      .filter(part => part !== '')
-      .join('\n\n');
+    const text = textOf(params.prompt.filter(block => !isForAgentOnly(block)));
+    const note = textOf(params.prompt.filter(isForAgentOnly));
     if (text === '') throw new RpcError(INVALID_PARAMS, 'the prompt has no text');
     const abort = new AbortController();
     const done = (async () => {
@@ -337,7 +348,7 @@ export class AcpAgent implements RpcHandlers {
         },
         text,
         abort.signal,
-        openHandoff(text, this.deps.handoffs ?? []),
+        withNote(text, openHandoff(text, this.deps.handoffs ?? []), note),
       );
     })();
     live.running = { abort, done };

@@ -35,7 +35,7 @@ export interface AgendaConversationProps {
   readonly formChanges?: number;
   /** What the item's own fields hold: the arrow sends them with the words. */
   readonly fields?: 'empty' | 'before' | 'filled';
-  /** Told whether the box can take words now (not under a stopped, unread or moved ferret). */
+  /** Told whether the box can take words now (not under an unread or moved ferret). */
   readonly onUsable?: (usable: boolean) => void;
   /** Told the words in the box, at first and on every change. */
   readonly onDraft?: (words: string) => void;

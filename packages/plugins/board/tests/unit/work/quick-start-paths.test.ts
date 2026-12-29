@@ -203,6 +203,23 @@ test('fy new with no task, by a lead anchored on his untriaged ask, is refused b
   });
 });
 
+test('fy new by a lead with no triaged task is held by the same rule as its commit; no answer holds nothing, and a named task is not asked about', async () => {
+  const asked: string[] = [];
+  const rule = { handOver: async (ferret: string) => (asked.push(ferret), 'No open task of yours is triaged') };
+  const tasks = { startOn: async () => ({ delegation: { id: 'F1' } as never, notes: [] }) };
+  const lead = { by: 'ferret', parent: 'lead' as FerretId } as const;
+  expect(await admitNamedTask(tasks, lead, rule)).toEqual({ allow: false, reason: 'No open task of yours is triaged' });
+  expect(await admitNamedTask(tasks, { ...lead, card: 'F1' }, rule)).toEqual({ allow: true });
+  expect(await admitNamedTask(tasks, { by: 'owner' }, rule)).toEqual({ allow: true });
+  expect(asked).toEqual(['lead']);
+  const broken = {
+    handOver: async () => {
+      throw new Error('no board');
+    },
+  };
+  expect(await admitNamedTask(tasks, lead, broken)).toEqual({ allow: true });
+});
+
 test('fy start --task of HIS ask that waits on another task is refused for the dependency first: the hold does not hide it', async () => {
   const rig = workWorld([blocker(), boardTask({ id: 'F2', dependsOn: [buildAfter] })]);
   const tasks = new FerretTasks({

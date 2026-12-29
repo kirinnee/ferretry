@@ -1,6 +1,7 @@
 import { PluginLayoutHost } from '../hooks/layout-host.tsx';
 import { OverlayLayer } from '../hooks/overlay-layer.tsx';
 import { BackgroundViews } from './background.tsx';
+import { NotCountedNotices } from '../notices/not-counted.tsx';
 import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -216,6 +217,8 @@ export function Frame() {
                 {daemon !== undefined && stop === undefined ? <DeadComputerBar daemon={daemon} /> : null}
                 {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
                 <DeviceViews />
+                {/* "Your answer did not count": said here, wherever the person is, until they close it (fixed, so nothing moves). */}
+                <NotCountedNotices />
                 {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
                 <BackgroundViews />
                 {daemon === undefined ? null : (
@@ -235,7 +238,7 @@ export function Frame() {
               </div>
               <div className="fy-columns">
                 <main className="fy-main" data-machine-offline={away ? '' : undefined} data-slot="main" ref={setMainEl}>
-                  {chat ? <ChatMenu /> : null}
+                  {chat ? <ChatMenu covered={over !== undefined} /> : null}
                   <PageScrollRegion entryKey={entryKey} memory={scroll}>
                     {stop === undefined ? (
                       <PluginLayoutHost route={route} daemon={daemon}>

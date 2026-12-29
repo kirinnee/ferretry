@@ -17,13 +17,13 @@ export interface GrantRequest {
 
 export type ReviewProof =
   | { readonly passed: true }
-  /** `loopsOff`: no check of a commit exists on this machine, so the refusal names none. */
-  | { readonly passed: false; readonly why: string; readonly loopsOff?: true };
+  /** `loopsOff`: no check of a commit exists on this machine, so the refusal names none. `nobody`: no task holds this pull request, so none was asked for. */
+  | { readonly passed: false; readonly why: string; readonly loopsOff?: true; readonly nobody?: true };
 
 /** The open tasks that link the pull request, or the sentence saying why that cannot be told. */
 type Linked =
   | { readonly tasks: readonly GrantTask[]; readonly why?: undefined }
-  | { readonly why: string; readonly tasks?: undefined };
+  | { readonly why: string; readonly nobody?: true; readonly tasks?: undefined };
 
 export const UNREAD = 'the board, the topic or the judge could not be read';
 
@@ -37,7 +37,8 @@ const links = (task: GrantTask, request: GrantRequest): boolean =>
 
 export async function linkedTasks(facts: MergeGrantFacts, request: GrantRequest): Promise<Linked> {
   const gate = await facts.gate(prUrlOf(request.repo, request.number));
-  if (gate === undefined) return { why: 'there is no board here to say which task this pull request belongs to' };
+  if (gate === undefined)
+    return { why: 'there is no board here to say which task this pull request belongs to', nobody: true };
   if (gate.unreadable) return { why: 'a task on the board cannot be read, and it may link this pull request' };
   const linking: GrantTask[] = [];
   // Only the OPEN tasks that link the pull request: a closed child of the unit is finished work and never blocks a reviewed PR.
@@ -46,14 +47,15 @@ export async function linkedTasks(facts: MergeGrantFacts, request: GrantRequest)
     if (task === undefined) return { why: `${id} cannot be read` };
     if (links(task, request)) linking.push(task);
   }
-  if (linking.length === 0) return { why: 'no open task on the board links this pull request' };
+  if (linking.length === 0) return { why: 'no open task on the board links this pull request', nobody: true };
   return { tasks: linking };
 }
 
 async function prove(facts: MergeGrantFacts, request: GrantRequest): Promise<ReviewProof> {
   const off = facts.loopsOff?.() === true ? { loopsOff: true as const } : {};
   const linked = await linkedTasks(facts, request);
-  if (linked.tasks === undefined) return { passed: false, why: linked.why, ...off };
+  if (linked.tasks === undefined)
+    return { passed: false, why: linked.why, ...(linked.nobody === true ? { nobody: true as const } : {}), ...off };
   for (const task of linked.tasks)
     if (!(await facts.judgePassed(task.id, request.headSha)))
       return {

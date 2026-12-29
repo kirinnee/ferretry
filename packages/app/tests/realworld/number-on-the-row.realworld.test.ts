@@ -35,8 +35,17 @@ describe('the number on the ferret row', () => {
           await settled(page, { within: 30_000 });
           await run.shot(page, `${cell.width}-${beside ? 'beside' : 'on'}-1-after`);
           const path = new URL(page.url()).pathname;
-          if (beside) expect(path, 'the chat').toMatch(/\/ferrets\/zoe\/chat$/u);
-          else expect(path, 'the item, over the chat').toMatch(/\/agenda\/zoe\/A\d+$/u);
+          if (beside) {
+            // From the PHONE's list the press lands on a bare chat of a ferret with three questions: its first item opens over it (173b).
+            // X shows the chat and it stays the chat. At 1280 the page started at that very chat, so nothing opens a second time.
+            if (cell.width <= 640) {
+              await page.waitForURL(/\/agenda\/zoe\/A\d+$/u, { timeout: 15_000 });
+              await page.keyboard.press('Escape');
+              await page.waitForURL(/\/ferrets\/zoe\/chat$/u, { timeout: 15_000 });
+              await page.waitForTimeout(3_500);
+            }
+            expect(new URL(page.url()).pathname, 'the chat').toMatch(/\/ferrets\/zoe\/chat$/u);
+          } else expect(path, 'the item, over the chat').toMatch(/\/agenda\/zoe\/A\d+$/u);
           expect(run.errors).toEqual([]);
         }));
 

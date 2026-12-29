@@ -1,6 +1,7 @@
 import type {
   DeliveryOutcome,
   FerretHarness,
+  FerretId,
   FerretsApi,
   HarnessDeliveryFailure,
   HarnessRefusal,
@@ -273,6 +274,17 @@ const uncertain = (error: unknown): never => {
       : new SessionSendError('failed', error instanceof Error ? error.message : String(error)),
   );
 };
+
+/**
+ * Whether this ferret is ARCHIVED: stopped, and gone from the live list, though it is still read by its id. Opening its `harness`
+ * counts as a write and brings it back, so a look that writes nothing asks here first: it reads the transcript through `reading`
+ * and has no pane to look at. Without that a message still watched keeps its ferret from ever staying archived, or being deleted.
+ */
+export async function isArchivedFerret(ferrets: Pick<FerretsApi, 'get' | 'list'>, ferret: FerretId): Promise<boolean> {
+  const known = await ferrets.get(ferret);
+  if (known?.state !== 'stopped' || known.machine !== undefined) return false;
+  return !(await ferrets.list({ state: 'stopped' })).some(held => held.id === ferret);
+}
 
 export function terminalSeam(ferrets: Pick<FerretsApi, 'harness'>): TerminalSeam {
   /** The ferret's harness, or the answer for why there is none. */

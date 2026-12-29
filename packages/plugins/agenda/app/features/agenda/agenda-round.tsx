@@ -14,6 +14,7 @@ import { aheadOf } from '../../lib/read-ahead.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
 import type { PageWords } from '../../lib/ask-view.ts';
 import type { FormReply } from '../../lib/form-values.ts';
+import { WorkProse } from '../../shell.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
@@ -171,15 +172,22 @@ export function AgendaRoundRest({
   const background =
     words.background === undefined ? null : (
       <div data-agenda-context="">
-        <AskSection
-          allows={allows}
-          docKey={`agenda:${id}:context`}
-          label={says === undefined ? 'Context' : `What ${displayCallsign(says.name)} says`}
-          ownName={says !== undefined}
-          part="background"
-          whole
-          text={words.background}
-        />
+        {says === undefined ? (
+          // The words of an item without a page begin at once: no card, no heading, and never folded (a press under them may allow something).
+          <div className="fy-now-text" data-ask-part="background">
+            <WorkProse docKey={`agenda:${id}:context`} text={words.background} />
+          </div>
+        ) : (
+          <AskSection
+            allows={allows}
+            docKey={`agenda:${id}:context`}
+            label={`What ${displayCallsign(says.name)} says`}
+            ownName
+            part="background"
+            whole
+            text={words.background}
+          />
+        )}
       </div>
     );
   const where =

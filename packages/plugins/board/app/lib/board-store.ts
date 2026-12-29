@@ -42,6 +42,7 @@ import {
   type TaskId,
   type TaskResponse,
   type TaskStartResponse,
+  type TaskStartState,
   type TaskView,
   type DesignComment,
   type DesignPart,
@@ -1249,6 +1250,11 @@ export class DaemonBoardStore {
     version: number,
   ): Promise<BoardResult<DesignWriteAnswer, BoardWriteError>> {
     return this.#port.approveDesign(machine, id, version);
+  }
+
+  /** Who has the task now, or what a start on it would meet. */
+  startState(machine: DaemonConnection, id: TaskId): Promise<TaskStartState> {
+    return this.#port.startState(machine, id);
   }
 
   /** Starts a new ferret on the task on the machine that holds it; the task itself moves when the feed says so. */
