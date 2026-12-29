@@ -1,4 +1,4 @@
-import type { DiffBlock, DiffModel, Row } from 'durian-diff/diff';
+import type { DiffBlock, DiffModel, Row } from 'durian-markdown/diff';
 
 /** A changed line of the source that the rendered view does not show as a change. */
 export interface UnseenLine {

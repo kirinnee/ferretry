@@ -4,6 +4,7 @@ import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { daemonOptionsExemption } from './daemon-options-exemption.ts';
+import { durianSceneExemption } from './durian-scene-exemption.ts';
 import { heldWholeSaveExemption } from './held-whole-save-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
@@ -456,6 +457,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
   ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
   ({ edge }) => tailBrokenIdExemption(edge), // A broken transcript id through the real Claude translator, runtime and log writer
+  ({ edge }) => durianSceneExemption(edge), // The shell's Durian build proofs read the one pin and the one Bun seam of Conversation
   ({ edge }) => tailFenceExemption(edge), // The Tail host fences its own harness homes with the kernel's pinner
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half

@@ -1,5 +1,5 @@
 import { RendererView, useViewPlace } from '@ferretry/app';
-import type { BlockDef, HostBlock } from 'durian-hypermedia';
+import type { BlockDef, HostBlock } from 'durian-markdown';
 import type { ComponentType } from 'react';
 import { MERGE_CARD_BLOCK, type MergeCardBlockData } from './with-merge-cards.ts';
 

@@ -1,15 +1,15 @@
 import type { MarkdownDiffProps } from '@ferretry/app';
-import { diffDocuments } from 'durian-diff/diff';
-import { renderDiff } from 'durian-diff/diff/view';
-import 'durian-diff/styles.css';
+import { diffDocuments } from 'durian-markdown/diff';
+import { renderDiff } from 'durian-markdown/diff/view';
+import 'durian-markdown/diff-styles.css';
 import { useId, useMemo } from 'react';
 import { diffOptions, namesOf, overCharacters, viewOptions } from './md-diff-options.ts';
 import { unseenLines, unseenSentence } from './md-diff-unseen.ts';
 
 /**
- * DURIAN'S OWN DIFF VIEWER (`durian-diff`, v0.12.0), for the changed Markdown / Durian Markdown file of a pull request and of a
+ * DURIAN'S OWN DIFF VIEWER (`durian-markdown/diff`), for the changed Markdown / Durian Markdown file of a pull request and of a
  * ferret's change. Provided to the shell (`ShellProvides.markdownDiff`) and loaded at the press of Rendered, with its own
- * stylesheet (scoped under `.fy-dh12`, `vite-durian-diff.ts`), so the chat's Durian stays at its own version and its own sheet.
+ * stylesheet (scoped under `.fy-dh12`, `packages/app/scripts/vite-durian-diff.ts`), so it never reaches a chat message.
  *
  * What it draws is a REACT TREE (`renderDiff`), never an HTML string: nothing is set as markup. What it may ask and run is
  * said in `md-diff-options.ts`.
