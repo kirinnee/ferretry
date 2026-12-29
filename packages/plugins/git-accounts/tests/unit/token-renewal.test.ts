@@ -621,3 +621,59 @@ describe('a gh command that ran while its key was renewed', () => {
     expect(built.isMarked(ID)).toBe(false);
   });
 });
+
+describe('what an account row may say about its key’s renewal', () => {
+  test('a renewal key that is held, not refused and not ended: Ferretry renews it by itself', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    expect(await it.renewal.renewsItself(ID)).toBe(true);
+  });
+
+  test('a renewal key whose own end has come says nothing', async () => {
+    const it = rig();
+    await it.seed({ ...ending(it.now.ms, 100 * SECOND), refreshEndsAt: it.now.ms - 1 });
+    expect(await it.renewal.renewsItself(ID)).toBe(false);
+  });
+
+  test('a renewal key GitHub refused says nothing', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 1 * SECOND));
+    it.answers.push({ status: 200, body: { error: 'bad_refresh_token' }, headers: {} });
+    expect(await it.renewal.renew(ID, 'github')).toEqual({ kind: 'refused' });
+    expect(await it.renewal.renewsItself(ID)).toBe(false);
+  });
+
+  test('a bare key (typed by hand, or a sign-in with no renewal key) and an account with no entry say nothing', async () => {
+    const it = rig();
+    await it.seed({ access: 'ghp_typed' });
+    expect(await it.renewal.renewsItself(ID)).toBe(false);
+    expect(await it.renewal.renewsItself('github-999' as GitAccountId)).toBe(false);
+  });
+
+  test('the account list carries it, live: nothing without a renewal, nothing beside a refusal', async () => {
+    const it = rig();
+    await it.seed(ending(it.now.ms, 100 * SECOND));
+    const make = (renewal: TokenRenewal | undefined) =>
+      new GitAccountsService(
+        it.book,
+        { request: async () => ({ status: 200, body: {}, headers: {} }) } as never,
+        {} as never,
+        {} as never,
+        () => undefined,
+        async () => [],
+        async () => ({}) as never,
+        (_id, work) => work(),
+        () => START_RULES,
+        undefined,
+        undefined,
+        renewal,
+      );
+    expect((await make(it.renewal).list())[0]?.renewsItself).toBe(true);
+    expect((await make(undefined).list())[0]?.renewsItself).toBeUndefined();
+    // GitHub refused the key (recorded as signed out): the row says to sign in again, and says nothing about renewal
+    await it.book.markSignedOut(ID, '2026-12-29T00:00:00.000Z');
+    const [row] = await make(it.renewal).list();
+    expect(row?.needsReconnect).toBe(true);
+    expect(row?.renewsItself).toBeUndefined();
+  });
+});
