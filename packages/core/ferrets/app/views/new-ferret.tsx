@@ -36,6 +36,7 @@ export function createNewFerretScreen(client: LiveFerretsClient): AppComponent<S
     const machine = route.kind === 'screen' ? route.daemon : undefined;
     // Words another page handed over for this ferret (never read from the address). Read once, then dropped.
     const [initialPrompt] = useState(() => (machine === undefined ? undefined : newFerretHandoff.peek(machine)));
+    const [initialTask] = useState(() => (machine === undefined ? undefined : newFerretHandoff.peekTask(machine)));
     useEffect(() => newFerretHandoff.clear(), []);
     // A per-daemon screen is always routed with its daemon; a route without one has nothing to start a ferret on.
     if (route.kind !== 'screen' || route.daemon === undefined) return null;
@@ -52,6 +53,7 @@ export function createNewFerretScreen(client: LiveFerretsClient): AppComponent<S
         {...(initialAgent === undefined ? {} : { initialAgent })}
         {...(initialFolder === undefined ? {} : { initialFolder })}
         {...(initialPrompt === undefined ? {} : { initialPrompt })}
+        {...(initialTask === undefined ? {} : { initialTask })}
         {...(initialContinue ? { initialContinue } : {})}
       />
     );
