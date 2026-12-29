@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { durianBuild } from '../../../app/vite-durian.ts';
 import { type BundleSize, measureBundle } from '../../perf/support/bundle-size.ts';
+import { diffPackageLeftOut } from '../../support/vite-scene.ts';
 
 const conversation = resolve(import.meta.dir, '../../..');
 const entry = resolve(conversation, 'app/hypermedia/durian-worker.ts');
@@ -21,7 +22,8 @@ beforeAll(async () => {
   page = await measureBundle({
     root: conversation,
     entry: resolve(conversation, 'app/index.ts'),
-    plugins: [durianBuild.plugin],
+    // Durian's diff viewer is a lazy chunk the shell's own build makes (`packages/app/scripts/vite-durian-diff.ts`); here its package is left out: only the parser's place is measured.
+    plugins: [durianBuild.plugin, diffPackageLeftOut],
     workerPlugins: [durianBuild.plugin, durianBuild.workerPlugin],
   });
 }, 480_000);

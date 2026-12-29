@@ -76,8 +76,9 @@ describe('StepUpRegistry', () => {
 
 describe('StepUpRegistry fresh proof (acts that add access)', () => {
   it('should count a passkey as FRESH for one challenge lifetime, inside a step-up that lasts longer', () => {
-    // Arrange
-    const registry = openRegistry();
+    // Arrange — a window longer than the challenge's life (the default is one minute now, shorter than a challenge)
+    const registry = new StepUpRegistry({ nowMs: () => NOW }, () => 15);
+    for (const subject of [phone, phoneOtherTab, laptop]) registry.open(subject);
     registry.grant(phone, NOW);
     const lifetime = PASSKEY_CHALLENGE_TTL_SECONDS * 1_000;
 

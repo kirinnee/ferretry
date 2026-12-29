@@ -28,6 +28,7 @@ export const AUDIT = {
   passkeyRegistered: auditKind('passkey.registered'),
   pushChanged: auditKind('push.changed'),
   securityChanged: auditKind('security.changed'),
+  stepUpMinute: auditKind('step-up.minute'),
   stepUpSucceeded: auditKind('step-up.succeeded'),
   workerRegistered: auditKind('worker.registered'),
   workerRevoked: auditKind('worker.revoked'),

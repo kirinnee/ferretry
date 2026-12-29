@@ -167,7 +167,7 @@
           "idleExpiryDays": 30,
           "memberUnlockDays": 30,
           "stepUpOnActions": false,
-          "stepUpWindowMinutes": 15,
+          "stepUpWindowMinutes": 1,
           "unlockOnOpen": true,
           "unlockValidityHours": 8
         },
@@ -195,7 +195,7 @@
             "type": "boolean"
           },
           "stepUpWindowMinutes": {
-            "default": 15,
+            "default": 1,
             "maximum": 60,
             "minimum": 0,
             "type": "integer"

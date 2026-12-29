@@ -4,13 +4,11 @@
  * command is named when the plan gets its yes, and again when a done comes while the task still stands at work.
  */
 import type { Task } from '../../../contract/index.ts';
-import { asksMergedGreen } from './github-moves.ts';
+import { asksMergedGreen, finishCommand } from './github-moves.ts';
 import { needsRounds } from './needs-rounds.ts';
 import type { ReviewStanding } from './review-gate.ts';
 
-/** The command that finishes a job. */
-export const finishCommand = (task: Pick<Task, 'id'>): string =>
-  `\`fy task stage ${task.id} built --reason "<what you checked>"\``;
+export { finishCommand };
 
 /** Whether its own ferret finishes the task by that command. A quick task ends with its done, and a plan that says "merged green" with its merge. */
 export const finishedByHand = (task: Pick<Task, 'work'>, withoutRounds: boolean): boolean =>

@@ -37,7 +37,7 @@ export const SET_JOINED_WORDS = 'Added while you were reading.';
 const OUTCOME_WORDS: Readonly<Record<string, string>> = {
   changed: 'changed since this page was drawn, so it still waits. Look at it again.',
   gone: 'is no longer waiting: it was decided elsewhere.',
-  alone: 'is allowed on its own only: open it in Settings › Files.',
+  alone: 'is allowed on its own only: answer its own request.',
   cannot: 'cannot be allowed here: open the file and add it yourself.',
   refused: 'cannot be changed from this device.',
 };
@@ -197,7 +197,7 @@ export function HeldSetCard({
         )}
         {cannot(file) ? (
           <p className="m-0 break-words pb-1 pl-8 text-cell leading-snug text-fg-muted">
-            This one cannot be allowed here: open the file and add it yourself, or refuse it from Settings › Files.
+            This one cannot be allowed here: add it to the file yourself, or refuse it together with the others.
           </p>
         ) : null}
       </li>

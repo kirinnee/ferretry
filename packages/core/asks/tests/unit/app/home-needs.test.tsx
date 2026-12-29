@@ -27,7 +27,7 @@ import { scriptedSync, summaryOf } from './support-sync.ts';
 import { HomeNeeds } from '../../../app/features/home/home-needs-panel.tsx';
 import { listKind, REUSE_MS } from '../../../app/features/requests/kind-reads.ts';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
-import { HOME_REQUEST_CAP, homeRequestLines } from '../../../app/features/home/home-requests.ts';
+import { HOME_REQUEST_CAP, homeRequestLines, unexplainedBy } from '../../../app/features/home/home-requests.ts';
 
 ensureDom();
 
@@ -782,5 +782,21 @@ describe('"1 more thing waits" while another place reads again', () => {
     await interact(async () => poke());
     await settle();
     expect([view.total(), view.titles()]).toEqual(['1|reading|', ['1 more thing waits for you']]);
+  });
+});
+
+describe('a card with no ask of its own', () => {
+  it('takes no waiting ferret away from the machine’s count: only a card the machine counts explains one', () => {
+    const held: RequestCard = {
+      key: 'config-held:usage.yaml@e3',
+      pending: true,
+      rank: 1,
+      raisedAt: '2026-01-01T00:00:00.000Z',
+      title: 'Allow this change?',
+      render: () => null,
+    };
+    expect(unexplainedBy([held], 1)).toBe(1);
+    expect(unexplainedBy([{ ...held, ask: 'A3' }], 1)).toBe(0);
+    expect(homeRequestLines([held])).toEqual([]);
   });
 });

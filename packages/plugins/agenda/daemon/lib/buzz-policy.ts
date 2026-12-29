@@ -59,7 +59,8 @@ export function stopBuzzWords(
   const [first] = waiting;
   const count = waiting.length;
   const tag = agendaStopBuzzTag(ferret);
-  const url = askBuzzPath(ferret, first.id, first.type);
+  // A Request opens on the machine's home, where the window holds its card; anything else opens where it always did.
+  const url = askBuzzPath(ferret, first.id, isRequestAsk(first) ? 'input' : first.type);
   const eventKey = stopBuzzKey(ferret, stoppedAt);
   // A stop that waits on a Request says what every Request says: no ferret, account or Request words reach a lock screen
   // (owner ruling 17 Dec 2026), so the title is the plain one too, never "<ferret> is stopped".

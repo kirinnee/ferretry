@@ -30,6 +30,7 @@ import {
   workLaneName,
   workLaneCategory,
   formatTaskRef,
+  isPlanOwed,
   type PrLink,
   type RepoLine,
   writtenProgressParts,
@@ -89,7 +90,7 @@ export interface StartOnTaskPorts {
    * stacked on with where its PR goes once that one merged. Absent, or an unreadable section, tells the ferret nothing.
    */
   mergeTargetOf?(id: TaskId): Promise<{ readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] }>;
-  /** Why the task stays in Triage once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
+  /** Why the task stays in Triage, or at its spec with no plan, once a ferret holds it (the one sentence of the Work rules), else `undefined`. */
   heldIn?(id: TaskId): Promise<string | undefined>;
   /** The folder the task's project is registered at; `undefined` for a project with none (Unfiled). */
   folderOf(task: TaskView): Promise<string | undefined>;
@@ -105,6 +106,11 @@ export interface StartOnTaskPorts {
   recall(key: string): TaskStartResponse | undefined;
   /** Keeps what a start came to, under the key its click carried. */
   remember(key: string, result: TaskStartResponse): void;
+  /**
+   * One word to the lead that a task with no plan yet was started past it, so that two do not do the same work. Never rejects: the
+   * ferret runs by then.
+   */
+  tellLead?(lead: string, ferret: string, task: TaskView): Promise<void>;
   /** Stops a ferret whose task was taken from it by a close that raced the start. */
   stop(ferret: string, reason: string): Promise<void>;
   /** The shipped command name, so every command the brief prints exists after a rename. */
@@ -139,12 +145,22 @@ function closed(task: TaskView): boolean {
 const section = (heading: string, text: string): readonly string[] =>
   text.trim() === '' ? [] : ['', `${heading}:`, text.trim()];
 
+/** The task stands at Triage or at its spec, and no word of a plan is written. */
+const hasNoPlan = ({ work }: TaskView): boolean =>
+  work.spec === undefined && (work.stage === 'triage' || work.stage === 'spec');
+
+/** …and no ferret was ever put on it. */
+const isNotBegun = (task: TaskView): boolean => task.assignee === null && hasNoPlan(task);
+
 /**
  * The live ferret that holds the task: its assignee; else its owner, unless the task is unclaimed in the backlog
  * (nobody's work yet, so a lead being alive does not hold every task it has not handed out); else any live ferret
- * whose focus it is.
+ * whose focus it is. NOBODY holds a task with no plan that no live ferret is assigned to (one that never launched, or ended
+ * before a word of a plan, is on nothing): every write of a ferret puts the task into its focus, a triage and a note too, so the focus
+ * says there only who looked at it last.
  */
 function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
+  if (hasNoPlan(task) && (task.assignee === null || !live.has(task.assignee))) return undefined;
   if (task.assignee !== null) {
     if (live.has(task.assignee)) return task.assignee;
   } else if (live.has(task.owner)) {
@@ -185,6 +201,19 @@ const focusTaskBrief = (task: TaskView): string => {
   return lines.join('\n');
 };
 
+/** Where the work stands for the one that takes it over: begun by a ferret that is gone, or by nobody, and then who sorted it. */
+const leftBy = (task: TaskView): string => {
+  if (!isNotBegun(task))
+    return 'Its last ferret has finished, so nobody else is working on it. Read what is already done, then carry on from there.';
+  const sorted = task.history.findLast(event => event.type === 'triaged')?.actor;
+  const by = sorted?.kind === 'ferret' ? `; ${sorted.name} only triaged it` : '';
+  return `Nobody has begun it yet${by}. Read what is there, then begin.`;
+};
+
+/** What the lead of a task that was not begun hears when the owner started a ferret on it. */
+export const startedPast = (task: Pick<TaskView, 'id'>, name: string): string =>
+  `The owner started ${name} on ${formatTaskRef(task)}. That ferret has it now: leave its plan and its work to it.`;
+
 /** The first turn of the new ferret: who asked, the task's own words, then the task as a continuing ferret reads it. */
 export function startOnTaskBrief(
   task: TaskView,
@@ -194,7 +223,7 @@ export function startOnTaskBrief(
 ): string {
   const ref = formatTaskRef(task);
   return [
-    `The owner asked you to take over task ${ref}. Its last ferret has finished, so nobody else is working on it. Read what is already done, then carry on from there.`,
+    `The owner asked you to take over task ${ref}. ${leftBy(task)}`,
     ...section('Summary', task.summary),
     ...section(
       'Progress',
@@ -210,7 +239,7 @@ export function startOnTaskBrief(
     ...mergeTargetBrief(target.repos, target.stacked),
     '',
     held !== undefined
-      ? `The daemon assigned ${ref} to you; it stays in Triage and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
+      ? `The daemon assigned ${ref} to you; it ${isPlanOwed(task) ? 'stands at its spec, its plan is not written' : 'stays in Triage'} and nothing moves it yet. ${held} \`${bin} task note\` adds progress.`
       : `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
 }
@@ -231,7 +260,8 @@ export async function startOnTask(
     const { card: task } = await ports.card(id);
     const ref = formatTaskRef(task);
     if (closed(task)) throw new BoardError('invalid', GONE);
-    const holder = heldBy(task, await ports.live());
+    const live = await ports.live();
+    const holder = heldBy(task, live);
     if (holder !== undefined) {
       const held = { card: task.id, ferret: holder, started: false };
       if (kept !== undefined) ports.remember(kept, held);
@@ -289,6 +319,7 @@ export async function startOnTask(
     }
     const result = { card: task.id, ferret, started: true };
     if (kept !== undefined) ports.remember(kept, result);
+    if (hasNoPlan(task) && live.has(task.owner)) await ports.tellLead?.(task.owner, ferret, task);
     return result;
   });
 }

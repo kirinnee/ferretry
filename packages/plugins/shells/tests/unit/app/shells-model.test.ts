@@ -45,7 +45,7 @@ describe('the words after a save that waits for the owner, fed by the REAL held 
   };
 
   for (const [name, held] of Object.entries(cases))
-    it(`${name}: each sentence quoted and separated, Settings › Files named, no sentence running into the next`, () => {
+    it(`${name}: each sentence quoted and separated, no sentence sends to Settings, no sentence running into the next`, () => {
       expect(held.length).toBeGreaterThan(0);
       for (const words of [
         heldAddWords('tools', held),
@@ -53,7 +53,7 @@ describe('the words after a save that waits for the owner, fed by the REAL held 
         heldRelockWords('web', held, true),
       ]) {
         for (const sentence of held) expect(words).toContain(`“${sentence}”`);
-        expect(words).toContain('Settings › Files');
+        expect(words).not.toContain('Settings');
         expect(words).not.toContain('. .');
         expect(words).not.toMatch(/[a-z0-9]\s+It is not/u);
         expect(words).not.toMatch(/Added|Re-locked web/u);

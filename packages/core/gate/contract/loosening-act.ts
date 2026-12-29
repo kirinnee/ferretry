@@ -50,7 +50,7 @@ export function openLooseningAct(
   const claim = call.claimFreshStepUp;
   // The NAMED proof: a passkey proved for another act (or for none) never confirms an import (Access takes a stamped proof
   // only for the act it names; an unstamped claim would take any).
-  if (claim?.(STEP_UP_ACTS.loosenConfig, subject) !== true)
+  if (claim?.(STEP_UP_ACTS.loosenConfig, subject, { minute: true }) !== true)
     return {
       refused: jsonResponse(
         {

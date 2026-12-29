@@ -7,7 +7,8 @@
  * change the daemon holds for the owner (it would loosen something) is shown as the daemon worded it, never as done.
  */
 import { Info } from 'lucide-react';
-import { useAction } from '@ferretry/app';
+import { daemonOfClient, useAction } from '@ferretry/app';
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import type { WatchPatch, WatchProjectView } from '../../../contract/index.ts';
 import { type PullsClient, pullsApi, reasonOf } from '../../lib/client.ts';
 import { EMPTY_WORDS, STOP_WATCHING_TIP } from './model.ts';
@@ -29,7 +30,6 @@ export function WatchControls({ client, view, onChanged }: WatchControlsProps) {
   );
   const busy = save.busy;
   const problem = save.error === undefined ? undefined : reasonOf(save.error);
-  const held = save.answer?.held ?? [];
   // The screen reads the truth again once the daemon took the change.
   const change = (patch: WatchPatch): void => void save.run(patch).then(answer => answer !== undefined && onChanged());
 
@@ -81,11 +81,7 @@ export function WatchControls({ client, view, onChanged }: WatchControlsProps) {
           Could not change this: {problem}
         </p>
       )}
-      {held.length > 0 && (
-        <p className="m-0 text-meta text-warn" role="status">
-          Waiting for you to confirm on the machine: {held.join(' ')}
-        </p>
-      )}
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="pulls.yaml" onAnswered={onChanged} />
     </div>
   );
 }

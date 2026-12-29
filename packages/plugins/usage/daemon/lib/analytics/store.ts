@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ANALYTICS_PRICING_RATE_SLOTS, type AnalyticsRawSession } from '../../../contract/index.ts';
 import type { CommandCostStore } from './command-costs.ts';
-import type { AnalyticsPricingRate, AnalyticsUsagePricingSnapshot } from './pricing.ts';
+import type { AnalyticsPriceGap, AnalyticsPricingRate, AnalyticsUsagePricingSnapshot } from './pricing.ts';
 import type { AnalyticsUsageRefusal } from './turn-fold.ts';
 
 /**
@@ -203,6 +203,8 @@ export interface AnalyticsIngestedMarker {
   readonly finishedAt?: string;
   /** The stored row's dollars (micros): a read that finds the model off the price list does not take them away. */
   readonly dollars?: number | null;
+  /** The model a row with tokens has no price for, and why: an archived row is counted again once the price list has one. */
+  readonly noPrice?: AnalyticsPriceGap;
 }
 
 /** Opening an existing analytics index: keep it, or throw it away and rebuild. */
