@@ -15,7 +15,7 @@
 import { viewerClock } from '@ferretry/app';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { MouseEvent } from 'react';
-import { askReference } from '@ferretry/core-asks/contract/v2';
+import { askReference, nameTheFerret } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
@@ -23,7 +23,7 @@ import { countLabel, type InboxFilter } from '../../lib/places.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { requestEnd } from '../../lib/item-requests.ts';
 import { requestNumberFacts } from '../../lib/number-facts.ts';
-import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
+import { type FerretName, calledBy, ferretLabel } from '../../lib/ferret-names.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { ItemNumber, RequestHere, RequestLine, useRequestFeed } from '../../shell.ts';
 import { menuGesture } from '../agenda/ask-row.tsx';
@@ -38,6 +38,12 @@ const quiet = (who: string | undefined, when: string): string => (who === undefi
 const buttonWord = (row: AskRow): string => (row.type === 'input' ? 'Enter' : 'Open');
 
 const NO_ROWS: readonly AskRow[] = [];
+
+/** The name the list gave the ferret of a row, for a title that names none. */
+const knownNameOf = (names: ReadonlyMap<string, FerretName>, row: AskRow): string | undefined => {
+  const id = ferretOf(row);
+  return id === undefined ? undefined : calledBy(names, id);
+};
 
 export function RequestsPlace({
   runtime,
@@ -93,7 +99,7 @@ export function RequestsPlace({
           {...menuGesture(door)}
         >
           <span className="fy-ask-row__head">
-            <span className="fy-ask-row__title">{row.title}</span>
+            <span className="fy-ask-row__title">{nameTheFerret(row.title, knownNameOf(names, row))}</span>
             <ItemNumber facts={requestNumberFacts(row)} kind="ask" text={askReference(row.id)} within />
           </span>
           <span className="fy-ask-row__meta">
