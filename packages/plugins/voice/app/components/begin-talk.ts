@@ -8,10 +8,12 @@
  *   3. The machine cannot be reached: a notice that says so, with Retry. Nothing on this phone is started instead: no browser
  *      recognition, no on-device engine (the phone keeps only its own REPLY voice).
  *
- * The sound output is made HERE, before anything is awaited: a browser (iOS above all) lets sound start only inside a tap.
+ * The sound output is made HERE, before anything is awaited: a browser (iOS above all) lets sound start only inside a tap. This device's own
+ * voice is let in here for the same reason, and only for a person who chose it to read the replies (`unlockDeviceVoice`).
  */
 import { installVoiceEngine, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
+import { unlockDeviceVoice } from '../lib/voice-chat/speech-synthesis.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { apiClientOver, type VoicePluginClient } from '../shell-voice.ts';
 import { ferretIsStopped, STOPPED_SENTENCE } from '../lib/voice-mode/ferret-stopped.ts';
@@ -38,6 +40,7 @@ export interface BeginVoiceModeOptions {
 export async function beginVoiceMode({ store, ferretId, client, createPlayer }: BeginVoiceModeOptions): Promise<void> {
   // inside the tap: a browser lets sound start only from a gesture; a refused play is logged as a code, never its message
   unlockVoiceOutput(undefined, code => console.warn(`voice: sound output: ${code}`));
+  unlockDeviceVoice();
   const player = tryPlayer(createPlayer);
   // The machine is asked before anything happens: whatever an answer says (ready, installing, stopped, a failure), one
   // that arrives after a newer press or a newer call does nothing, so it never ends or closes what replaced it.
