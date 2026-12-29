@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
 import { aloneAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
@@ -28,7 +29,12 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     const { client } = fakeClient({ [WATCH]: () => watchRow({ approval: 'approved', startedAlone: true }) });
     const root = await draw(client);
     const line = root.querySelector('[data-alone-line]')?.textContent ?? '';
-    for (const part of ['started on its own', './check-oak.sh --quiet', 'every 5 minutes', 'Dec 24, 10:00 AM Pacific'])
+    for (const part of [
+      'started on its own',
+      './check-oak.sh --quiet',
+      'every 5 minutes',
+      viewerMoment('2026-12-24T18:00:00Z'),
+    ])
       expect(line).toContain(part);
     expect([...root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Stop']);
   });

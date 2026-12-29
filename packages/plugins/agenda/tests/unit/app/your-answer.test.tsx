@@ -1,8 +1,9 @@
 /**
- * "YOUR ANSWER", the first card of a closed item: the name and the time (Pacific), the question, a program's facts word for word, then the answer; whether it
+ * "YOUR ANSWER", the first card of a closed item: the name and the time, the question, a program's facts word for word, then the answer; whether it
  * was answered comes from the record, not from the number of words. Made-up words only.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { YourAnswer } from '../../../app/features/agenda/your-answer.tsx';
 import { mountShell } from '../../support/app/agenda-mount.tsx';
@@ -46,7 +47,7 @@ const lines = (card: HTMLElement): string[] =>
   [...card.querySelectorAll('[data-ask-given-line]')].map(each => each.textContent ?? '');
 
 describe('the card "Your answer"', () => {
-  it('holds the question, the program’s facts word for word, the answer by its label, and the time in Pacific', async () => {
+  it('holds the question, the program’s facts word for word, the answer by its label, and the time on the reader’s own clock', async () => {
     const card = await draw({
       facts: 'Merge pull request 41 of kirinnee/garden into main',
       question: 'Merge it?',
@@ -58,7 +59,7 @@ describe('the card "Your answer"', () => {
       'pull request 41 of kirinnee/garden into main',
     );
     expect(lines(card)).toEqual(['Merge it']);
-    expect(card.querySelector('time')?.textContent).toBe('Dec 26, 12:00 PM');
+    expect(card.querySelector('time')?.textContent).toBe(viewerMoment(AT));
   });
 
   it('a pressed Got it with no words is an answer: "You answered: Got it", never "Closed without an answer"', async () => {
