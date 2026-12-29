@@ -9,7 +9,7 @@ import { isBoardNudge } from '../transcript/board-nudge.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
 import { parseInstructionsUpdate } from '../transcript/instructions-update.ts';
 import { handedOverDraft, isFerretryNoticeSend, isOwnSend, ledgerPlacementCopy } from './ledger-placement.ts';
-import { clockOfInstant } from '@ferretry/app';
+import { clockOfInstant, useShownWords } from '@ferretry/app';
 import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
@@ -671,7 +671,18 @@ function speakerOf(entry: TranscriptEntry): string | undefined {
  * can prove a callsign or a path.
  */
 function AssistantProse({ text, arriving }: { readonly text: string; readonly arriving: boolean }) {
-  return <HypermediaProse arriving={arriving} mergeCards plugins="ferret-message" text={text} />;
+  // The words that explain this chat, read once by the page. Not while the message is still arriving: its words are not all there to explain,
+  // and a list that changes the read of every letter is not worth a dot that moves.
+  const words = useShownWords();
+  return (
+    <HypermediaProse
+      arriving={arriving}
+      mergeCards
+      plugins="ferret-message"
+      {...(arriving || words === undefined ? {} : { terms: words })}
+      text={text}
+    />
+  );
 }
 
 /** What a row with no label of its own is headed by. */

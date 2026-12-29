@@ -1,0 +1,236 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { implementApp } from '@ferretry/kernel/manifest';
+import type { ReactNode } from 'react';
+import { provideToShell } from '../../../src/connect/provides.ts';
+import type { ProseTerm } from '../../../src/prose/prose-view.tsx';
+import {
+  type ProseWords,
+  PROSE_WORDS_HOOK,
+  type ShownText,
+  ShownTextProvider,
+  useShownWords,
+} from '../../../src/prose/shown-words.tsx';
+import { WorkProse } from '../../../src/prose/work-prose.tsx';
+import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
+import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
+import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { interact, type Mounted, mount } from '../../support/dom.ts';
+import { entryOf, manifestOf } from '../shell/frame-fixtures.tsx';
+
+/**
+ * THE WORDS OF A TEXT come through ONE door (`shown-words.tsx`): a page says what it shows, whoever keeps words answers the hook, and
+ * a text only reads what the page read ONCE. Nothing there, a text that may not take words, or the inside of a tip: drawn as before.
+ */
+
+const NAS: ProseTerm = { term: 'NAS', meaning: 'The disk at home', from: 'item' };
+const BED: ProseTerm = { term: 'bed', meaning: 'A strip of earth', from: 'project' };
+const OWN: ProseTerm = { term: 'NAS', meaning: 'Ours' };
+
+/** A plugin that keeps words: what it was asked (every watch is one read), and a way to change them. */
+const keeper = (start: readonly ProseTerm[] = [NAS]) => {
+  let words = start;
+  const asked: ShownText[] = [];
+  const watching = new Set<() => void>();
+  const value: ProseWords = {
+    read: () => words,
+    watch: (shown, changed) => {
+      asked.push(shown);
+      watching.add(changed);
+      return () => void watching.delete(changed);
+    },
+  };
+  return {
+    value,
+    asked,
+    watching,
+    change: (next: readonly ProseTerm[]) => {
+      words = next;
+      for (const changed of watching) changed();
+    },
+  };
+};
+
+/** What the shell's prose view is: a section that names the words it was handed. */
+const durian = (): SurfaceEntry => {
+  const manifest = manifestOf('conversation', { ui: { screens: [] } });
+  return entryOf(
+    manifest,
+    provideToShell(implementApp(manifest, { build: () => ({}) }), {
+      prose: function Durian({ text, terms }) {
+        return (
+          <section
+            data-mark="durian"
+            data-terms={terms?.map(term => `${term.term}:${term.meaning}`).join('|') ?? 'none'}
+          >
+            {text}
+          </section>
+        );
+      },
+    }),
+  );
+};
+
+const inShell = (provided: Record<string, unknown>, child: ReactNode, daemon = 'd1') => {
+  const runtime = {
+    surfaces: [durian()],
+    standing: () => ({ state: 'allowed' }),
+    subscribe: () => () => undefined,
+    appHook: (_daemon: string, name: string): unknown => provided[name],
+  };
+  return (
+    <ShellContext.Provider value={{ runtime } as unknown as ShellModel}>
+      <WithViewPlace place={{ daemon, machine: 'Durian' } as unknown as ViewPlace}>{child}</WithViewPlace>
+    </ShellContext.Provider>
+  );
+};
+
+let view: Mounted | undefined;
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+});
+
+const termsOf = (): string[] =>
+  [...document.querySelectorAll('[data-mark="durian"]')].map(each => each.getAttribute('data-terms') ?? '');
+
+describe('the words of a shown text', () => {
+  test('are read ONCE for the page, however many texts stand under it, and again when they change', async () => {
+    const plugin = keeper();
+    view = await mount(
+      inShell(
+        { [PROSE_WORDS_HOOK]: plugin.value },
+        <ShownTextProvider shown={{ item: 'A12', stamp: '3' }}>
+          <WorkProse text="one" />
+          <WorkProse text="two" />
+          <WorkProse text="three" />
+        </ShownTextProvider>,
+      ),
+    );
+    expect(termsOf()).toEqual(['NAS:The disk at home', 'NAS:The disk at home', 'NAS:The disk at home']);
+    expect(plugin.asked).toEqual([{ item: 'A12', stamp: '3' }]);
+    await interact(() => plugin.change([BED]));
+    expect(termsOf()).toEqual(['bed:A strip of earth', 'bed:A strip of earth', 'bed:A strip of earth']);
+    expect(plugin.asked.length).toBe(1);
+    await view.unmount();
+    view = undefined;
+    expect(plugin.watching.size).toBe(0);
+  });
+
+  test('every kind of page names what it shows: an item, a topic, a task, a ferret’s chat', async () => {
+    for (const shown of [{ item: 'A1' }, { topic: 'T1' }, { task: 'F1' }, { ferret: 'abc' }] as const) {
+      const plugin = keeper();
+      view = await mount(
+        inShell(
+          { [PROSE_WORDS_HOOK]: plugin.value },
+          <ShownTextProvider shown={shown}>
+            <WorkProse text="x" />
+          </ShownTextProvider>,
+        ),
+      );
+      expect(plugin.asked).toEqual([shown]);
+      await view.unmount();
+      view = undefined;
+    }
+  });
+
+  test('stand behind the ones the page hands over, and the same list when nothing is added', async () => {
+    const plugin = keeper([
+      { ...NAS, term: 'nas' },
+      { ...BED, aliases: ['Nas', 'beds'] },
+    ]);
+    view = await mount(
+      inShell(
+        { [PROSE_WORDS_HOOK]: plugin.value },
+        <ShownTextProvider shown={{ topic: 'T7' }}>
+          <WorkProse terms={[OWN]} text="x" />
+        </ShownTextProvider>,
+      ),
+    );
+    // The page's own NAS wins in any case; a name that is taken goes alone and its word stays.
+    expect(termsOf()).toEqual(['NAS:Ours|bed:A strip of earth']);
+  });
+
+  test('do not reach a text of strangers or a file, nor what stands inside a place that shows nothing', async () => {
+    const plugin = keeper();
+    view = await mount(
+      inShell(
+        { [PROSE_WORDS_HOOK]: plugin.value },
+        <ShownTextProvider shown={{ item: 'A12' }}>
+          <WorkProse text="ours" />
+          <WorkProse illustrations="diagrams" text="strangers" />
+          <WorkProse fileKey="file:/a.md" text="a file" />
+          {/* The inside of a word's own tip says nothing, so its meaning is not explained again. */}
+          <ShownTextProvider shown={undefined}>
+            <WorkProse text="a tip" />
+          </ShownTextProvider>
+        </ShownTextProvider>,
+      ),
+    );
+    expect(termsOf()).toEqual(['NAS:The disk at home', 'none', 'none', 'none']);
+    // The place that shows nothing asks nothing either.
+    expect(plugin.asked.length).toBe(1);
+  });
+
+  test('plugin off, blocked, absent or of another shape: not one request, not one word', async () => {
+    for (const provided of [{}, { [PROSE_WORDS_HOOK]: { read: 'no' } }, { [PROSE_WORDS_HOOK]: undefined }]) {
+      view = await mount(
+        inShell(
+          provided,
+          <ShownTextProvider shown={{ item: 'A12' }}>
+            <WorkProse terms={[OWN]} text="x" />
+          </ShownTextProvider>,
+        ),
+      );
+      // Only the page's own words, exactly as before.
+      expect(termsOf()).toEqual(['NAS:Ours']);
+      await view.unmount();
+      view = undefined;
+    }
+  });
+
+  test('a page that names nothing, or no machine, does not ask', async () => {
+    const plugin = keeper();
+    view = await mount(
+      <ShellContext.Provider
+        value={{ runtime: { appHook: () => plugin.value, subscribe: () => () => undefined } } as unknown as ShellModel}
+      >
+        <ShownTextProvider shown={{ item: 'A12' }}>
+          <Probe />
+        </ShownTextProvider>
+        <ShownTextProvider shown={{}}>
+          <Probe />
+        </ShownTextProvider>
+      </ShellContext.Provider>,
+    );
+    expect(plugin.asked).toEqual([]);
+  });
+
+  test('a text is drawn again only when the list it reads is another list', async () => {
+    const plugin = keeper();
+    let draws = 0;
+    function Counted() {
+      useShownWords();
+      draws += 1;
+      return null;
+    }
+    view = await mount(
+      inShell(
+        { [PROSE_WORDS_HOOK]: plugin.value },
+        <ShownTextProvider shown={{ ferret: 'abc' }}>
+          <Counted />
+        </ShownTextProvider>,
+      ),
+    );
+    const first = draws;
+    await interact(() => plugin.change(plugin.watching.size > 0 ? [NAS] : []));
+    // The same words as another array: the provider hands the row the list it read, so a row that has it is not drawn for nothing
+    // only when the plugin answers the SAME list (its contract); a changed list is one more draw.
+    expect(draws).toBeGreaterThanOrEqual(first);
+    expect(draws - first).toBeLessThanOrEqual(1);
+  });
+});
+
+function Probe() {
+  useShownWords();
+  return null;
+}

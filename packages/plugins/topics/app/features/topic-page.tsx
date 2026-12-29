@@ -54,6 +54,7 @@ import {
   pagePanelId,
   pageTabId,
   useQuoteSource,
+  ShownTextProvider,
 } from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
@@ -152,18 +153,21 @@ export function TopicPage({ runtime, topic: id, onBack, onList, tab: wanted = nu
       </TopicFrame>
     );
   return (
-    <ReadyTopic
-      chosen={chosen}
-      id={id}
-      key={`${runtime.daemon}:${id}`}
-      now={now}
-      onBack={onBack}
-      onList={onList}
-      pick={pick}
-      reload={reload}
-      runtime={runtime}
-      topic={state.value}
-    />
+    // What this page shows, for the words that explain it (read once; the topic's own page never names who keeps them).
+    <ShownTextProvider shown={{ topic: id, stamp: `${state.value.etag}|${state.value.updatedAt}` }}>
+      <ReadyTopic
+        chosen={chosen}
+        id={id}
+        key={`${runtime.daemon}:${id}`}
+        now={now}
+        onBack={onBack}
+        onList={onList}
+        pick={pick}
+        reload={reload}
+        runtime={runtime}
+        topic={state.value}
+      />
+    </ShownTextProvider>
   );
 }
 

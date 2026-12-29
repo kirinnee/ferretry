@@ -5,7 +5,7 @@
  *
  * READ-ONLY but for the owner's yes on a spec: the board runs itself, and a question is answered in the agenda.
  */
-import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
+import { PanelSlot, ShownTextProvider, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { ChevronRight, Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
@@ -445,66 +445,69 @@ export function TaskPage({
   };
 
   return (
-    <div className="fy-board-detail__content">
-      <TaskHead machine={machine.connection} names={names} onNavigate={onNavigate} store={store} task={task} />
-      <div className="fy-board-detail__top">
-        {asks.open.length === 0 ? null : (
-          <div data-section="asks">
-            <SegmentCard label="Waits for your answer" segment="need">
-              <AsksList asks={{ ...asks, resolved: [] }} names={names} {...openAsk} />
+    // What this page shows, for the words that explain it: the task's topic's and project's (its own terms stand first).
+    <ShownTextProvider shown={{ task: task.id, stamp: String(version) }}>
+      <div className="fy-board-detail__content">
+        <TaskHead machine={machine.connection} names={names} onNavigate={onNavigate} store={store} task={task} />
+        <div className="fy-board-detail__top">
+          {asks.open.length === 0 ? null : (
+            <div data-section="asks">
+              <SegmentCard label="Waits for your answer" segment="need">
+                <AsksList asks={{ ...asks, resolved: [] }} names={names} {...openAsk} />
+              </SegmentCard>
+            </div>
+          )}
+          <div data-section="ask">
+            <SegmentCard
+              label={mine ? 'From your ask' : 'Ask'}
+              note={
+                <AskOrigin
+                  mine={mine}
+                  names={names}
+                  now={now}
+                  onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
+                  task={task}
+                />
+              }
+              short
+              segment="wanted"
+            >
+              <AskSection names={names} renderProse={draw} task={task} />
             </SegmentCard>
           </div>
-        )}
-        <div data-section="ask">
-          <SegmentCard
-            label={mine ? 'From your ask' : 'Ask'}
-            note={
-              <AskOrigin
-                mine={mine}
-                names={names}
-                now={now}
-                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
-                task={task}
-              />
-            }
-            short
-            segment="wanted"
-          >
-            <AskSection names={names} renderProse={draw} task={task} />
-          </SegmentCard>
+          {written(task.premise) ? (
+            <div data-section="premise">
+              <SegmentCard label="Premise" short segment="based">
+                {draw(task.premise)}
+              </SegmentCard>
+            </div>
+          ) : null}
+          {written(task.context) ? (
+            <div data-section="context">
+              <SegmentCard label="Context" short segment="around">
+                {draw(task.context)}
+              </SegmentCard>
+            </div>
+          ) : null}
         </div>
-        {written(task.premise) ? (
-          <div data-section="premise">
-            <SegmentCard label="Premise" short segment="based">
-              {draw(task.premise)}
-            </SegmentCard>
-          </div>
-        ) : null}
-        {written(task.context) ? (
-          <div data-section="context">
-            <SegmentCard label="Context" short segment="around">
-              {draw(task.context)}
-            </SegmentCard>
-          </div>
-        ) : null}
+        <PageTabs
+          base={base}
+          current={current}
+          label="Parts of this task"
+          marker="data-task-tab"
+          onPick={key => pick(key as TaskTabKey)}
+          tabs={tabs}
+        />
+        <div
+          aria-labelledby={pageTabId(base, current)}
+          className="fy-board-detail__reading"
+          data-task-page={current}
+          id={pagePanelId(base)}
+          role="tabpanel"
+        >
+          {bodies[current]()}
+        </div>
       </div>
-      <PageTabs
-        base={base}
-        current={current}
-        label="Parts of this task"
-        marker="data-task-tab"
-        onPick={key => pick(key as TaskTabKey)}
-        tabs={tabs}
-      />
-      <div
-        aria-labelledby={pageTabId(base, current)}
-        className="fy-board-detail__reading"
-        data-task-page={current}
-        id={pagePanelId(base)}
-        role="tabpanel"
-      >
-        {bodies[current]()}
-      </div>
-    </div>
+    </ShownTextProvider>
   );
 }
