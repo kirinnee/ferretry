@@ -9,10 +9,10 @@
  * daemon already masked, and an input request is raised through the Vault, not here.
  */
 
-import { useFullscreen, usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
+import { useFullscreen, usePanelIntent, useWorkspaceInstanceList } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { Button } from '@ferretry/app/ui';
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
@@ -51,8 +51,13 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const pages = useSessionBrowser(scope, daemon);
   const control = useBrowserControl(scope, daemon);
   const fullscreen = useFullscreen<HTMLDivElement>();
-  const owner = useWorkspaceInstances();
-  const [focused, setFocused] = useState<{ readonly request: number; readonly pageId: string }>();
+  /** The page the reader pressed last, here or in the workspace, and the last ask of the host before it: the newer of the two counts. */
+  const [focused, setFocused] = useState<{
+    readonly request: string;
+    readonly pageId: string;
+    readonly after: number;
+  }>();
+  const presses = useRef(0);
   // The ended tab the reader selected: a page that no longer exists is never activated, it is read here (see `endedView`).
   const [endedId, setEndedId] = useState<string>();
   // The agent opened a page and the workspace brought this panel on screen: the surface goes to the real browser and selects
@@ -66,9 +71,16 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
     [intent],
   );
   // Selecting an instance must enter the live browser, including from the preview reader's home.
-  const showPage = focused !== undefined && focused.request > (intentPage?.request ?? -1) ? focused : intentPage;
+  const showPage = focused !== undefined && (intentPage?.request ?? -1) <= focused.after ? focused : intentPage;
+  const focus = (pageId: string): void => {
+    presses.current += 1;
+    setFocused({ request: `pressed-${presses.current}`, pageId, after: intentPage?.request ?? -1 });
+  };
   const status = pages.status;
-  const activeId = showPage?.pageId ?? remoteBrowserPage(status)?.activePageId;
+  // The name, the driver and Take over are those of the page the picture and the keys belong to, never of one that was only asked for:
+  // an ask can be refused, and the page can close or move on after it.
+  const [shownId, setShownId] = useState<string>();
+  const activeId = shownId ?? remoteBrowserPage(status)?.activePageId;
   const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
   const key = page === undefined ? undefined : (page.name ?? page.id);
   const close = useBrowserPageClose(pages, candidate => control.driverFor(candidate.name ?? candidate.id));
@@ -98,7 +110,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         // the live viewer showing another page under its label. It is handled here, read only.
         const gone = pages.ended.some(item => item.id === pageId) && !livePages.some(item => item.id === pageId);
         setEndedId(gone ? pageId : undefined);
-        if (!gone) setFocused({ request: owner?.nextRequest() ?? 0, pageId });
+        if (!gone) focus(pageId);
       },
       // The tab's × is the page list's ✕: one ask, only when a ferret opened or drives the page. A declined ask or a
       // refused close returns false, so the tab and the page both stay.
@@ -170,7 +182,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
                   onClearEnded={candidate => pages.clearEnded(candidate.id)}
                   onClosePage={candidate => void close.requestClose(candidate)}
                   onNewPage={newPage}
-                  onOpenPage={candidate => pages.activatePage(candidate.id)}
+                  onOpenPage={candidate => focus(candidate.id)}
                   status={status}
                   takenOver={candidate => control.takenOver(candidate.name ?? candidate.id)}
                   {...(page === undefined ? {} : { selectedPageId: page.id })}
@@ -179,6 +191,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
           }}
           {...(dependencies === undefined ? {} : { dependencies })}
           {...(showPage === undefined ? {} : { showPage })}
+          onPageShown={setShownId}
           loginStatus={login.status}
           {...(login.open === undefined ? {} : { onOpenLoginWindow: login.open })}
           {...(login.close === undefined ? {} : { onCloseLoginWindow: login.close })}
