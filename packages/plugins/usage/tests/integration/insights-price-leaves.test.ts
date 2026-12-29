@@ -16,6 +16,7 @@ import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testin
 import { instantFromEpochMs } from '@ferretry/std';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import { type AnalyticsResponse, InsightsChanged, LiveCostSchema, UsagePort } from '../../contract/index.ts';
+import { INSIGHTS_STATE } from '../../contract/state.ts';
 
 const { daemonImplementations } = await realDaemonRegistry();
 const real = (id: string) => {
@@ -166,6 +167,14 @@ async function boot(twoModels = false, withFloor = false, prices?: readonly Mode
     ]);
     fake.add({ id: ferretId('floor'), harness: 'claude-code', state: 'stopped', login: 'work', createdAt: stamp(0) });
   }
+  // An archived ferret leaves the live list; its record and its conversation are still read by its id.
+  const archived: FerretId[] = [];
+  const listed = ferrets.list.bind(ferrets);
+  Object.assign(ferrets, {
+    archivedFerrets: () => archived,
+    list: async (...filter: Parameters<typeof listed>) =>
+      (await listed(...filter)).filter(ferret => !archived.includes(ferret.id)),
+  });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(prices ?? (twoModels ? TWO_PRICED(3) : PRICED));
   const clock = fixedClock(stamp(1_000));
@@ -180,6 +189,7 @@ async function boot(twoModels = false, withFloor = false, prices?: readonly Mode
     ferrets,
     logins,
     counters,
+    archive: (id: string) => void archived.push(ferretId(id)),
     grow: (id: string, ...more: object[]) => void transcripts.get(id)?.push(...more),
     /** The conversation file is gone (cleaned up): the ferret reads as an empty file from now on. */
     lose: (id: string) => void transcripts.set(id, []),
@@ -289,6 +299,60 @@ describe('a price the owner writes', () => {
     expect(await today()).toEqual({ micros: 16_860, unpriced: 0 });
     await w.h.stop();
   });
+
+  test('reaches an archived ferret that had none, once and for good, and brings it back to no list', async () => {
+    const w = await boot();
+    w.logins.setModelPrices([]);
+    await w.h.runJob('usage-ingest');
+    w.archive('lead');
+    await w.h.runJob('usage-ingest');
+    expect((await leadOf(w))?.equivalentApiCostUsdMicros).toBeNull();
+
+    expect((await write(w, 3_000_000)).status).toBe(200);
+    await seconds(w, 5);
+    expect((await leadOf(w))?.equivalentApiCostUsdMicros).toBe(16_860);
+    const reads = w.counters.reads;
+    await seconds(w, 16 * 60);
+    await w.h.runJob('usage-ingest');
+    expect(w.counters.reads).toBe(reads);
+    expect((await rowsOf(w)).filter(row => row.id === 'lead')).toHaveLength(1);
+    await w.h.stop();
+  });
+
+  for (const place of ['listed', 'archived'] as const)
+    test(`ends the question about an older count that lost its price, and the count is made anew (${place})`, async () => {
+      const w = await boot();
+      await w.h.runJob('usage-ingest');
+      // As a build before the new rules left it: the same row with the bare signature.
+      w.h
+        .state('usage')
+        .databases.get(INSIGHTS_STATE.path)
+        ?.exec("UPDATE analytics_sessions SET signature = substr(signature, 4) WHERE signature LIKE 'r2:%'");
+      if (place === 'archived') w.archive('lead');
+      w.logins.setModelPrices([]);
+      await w.h.runJob('usage-ingest');
+      const today = async () => await w.h.provided(UsagePort).spentToday({ tz: 'UTC' });
+      expect(await leadOf(w)).toMatchObject({
+        countedOldWay: true,
+        keepsOldPrice: true,
+        keptForPrice: 'claude-sonnet-5-5',
+      });
+      expect(await today()).toEqual({
+        micros: 16_860,
+        unpriced: 1,
+        noPrice: [{ session: 'lead', model: 'claude-sonnet-5-5' }],
+        onlyPricesMissing: true,
+      });
+
+      // Half the price: the new amount stands, not the kept one.
+      expect((await write(w, 1_500_000)).status).toBe(200);
+      await seconds(w, 5);
+      const after = await leadOf(w);
+      expect(after?.equivalentApiCostUsdMicros).toBe(8_430);
+      for (const mark of ['countedOldWay', 'keepsOldPrice', 'keptForPrice']) expect(after).not.toHaveProperty(mark);
+      expect(await today()).toEqual({ micros: 8_430, unpriced: 0 });
+      await w.h.stop();
+    });
 
   test('a refused edit, and one that says what the list says, start no pass', async () => {
     const w = await boot();
