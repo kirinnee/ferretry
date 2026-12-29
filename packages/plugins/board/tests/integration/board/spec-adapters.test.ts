@@ -65,8 +65,10 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.premise).equal('The spec for “Badge colour”: Ship it.');
-    should(agenda.whereWeAre).equal('The spec says this will be done:\n\n- the badge is green');
+    should(agenda.premise).equal('The spec for the task “Badge colour” waits for your yes.\n> Ship it.');
+    should(agenda.whereWeAre).equal(
+      'The spec waits for your yes.\n\nThe spec says this will be done:\n\n- the badge is green',
+    );
     should((raised[0] as Raised).input.tabs.map(tab => tab.id)).eql(['plan']);
     should((raised[0] as Raised).input.tabs[0]?.body).endWith(PLAN);
     should(agenda.rounds).have.length(1);
@@ -147,8 +149,8 @@ describe('AsksSpecAsks', () => {
 
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.title).equal('Approve the spec: Two lines of words');
-    should(agenda.premise).equal('The spec for “Two lines of words” waits for your yes.');
-    should(agenda.whereWeAre).startWith('The spec names no goals');
+    should(agenda.premise).equal('The spec for the task “Two lines of words” waits for your yes.');
+    should(agenda.whereWeAre).startWith('The spec waits for your yes.\n\nThe spec names no goals');
   });
 
   it('should name the yes by the first words of the plan’s goal while the task is still called "New work"', async () => {
@@ -194,7 +196,9 @@ describe('AsksSpecAsks', () => {
     should(agenda.whereWeAre).endWith(
       '**Before you say yes:** It changes stored data. It goes past a limit you agreed to before. It makes a decision you have not made yet.',
     );
-    should(agenda.premise).match(/^The spec for “A plan with a title that goes on[^”]*…”: Ship it\.$/u);
+    should(agenda.premise).equal(
+      'The spec for the task “A plan with a title that goes on and on and on, far past what a title may say” waits for your yes.\n> Ship it.',
+    );
     should(agenda.premise).not.containEql('F1');
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
@@ -216,7 +220,7 @@ describe('AsksSpecAsks', () => {
     should(JSON.stringify(agenda)).not.containEql('F1');
   });
 
-  it('should name its topic in its own words, a long name cut at a word; a topic with no name read is “this topic”', async () => {
+  it('should name its topic in its own words, a name that does not fit left out, never cut; a topic with no name read is “this topic”', async () => {
     const said = async (title: string | undefined): Promise<string> => {
       const { raised, adapter } = view();
       await adapter.autonomy({ topic: TOPIC, title });
@@ -226,12 +230,11 @@ describe('AsksSpecAsks', () => {
     };
 
     should(await said('Apples')).equal(
-      'Work on the topic “Apples” needs one answer, once.\nShould its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+      'Work on the topic “Apples” needs one answer, once. Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
     );
-    should(await said('apples and pears '.repeat(14).trim())).match(
-      /^Work on the topic “[^”]{40,80}…” needs one answer, once\.\n/u,
-    );
-    should(await said(undefined)).startWith('Work on this topic needs one answer, once.\n');
+    should(await said('apples and pears '.repeat(14).trim())).startWith('Work on this topic needs one answer, once. ');
+    should(await said('apples and pears '.repeat(4).trim())).startWith('Work on the topic “apples and pears apples');
+    should(await said(undefined)).startWith('Work on this topic needs one answer, once. ');
   });
 
   it('should recommend asking every time, and say with the topic’s word that each spec needs a yes', async () => {

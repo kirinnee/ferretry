@@ -62,7 +62,7 @@ describe('the words of "Approve the spec"', () => {
     const pull = (number: number) => ({ url: `https://github.com/o/r/pull/${String(number)}`, number });
     const { whereWeAre } = words({ pulls: [pull(2)] });
     should(whereWeAre).startWith(
-      'Work on it has begun already and is not merged: [pull request 2](https://github.com/o/r/pull/2).\n\n',
+      'The spec waits for your yes.\n\nWork on it has begun already and is not merged: [pull request 2](https://github.com/o/r/pull/2).\n\n',
     );
     // The agenda takes the item with the link in it.
     should(taken(words({ pulls: [pull(2)] })).context).containEql('What I need from you');
@@ -73,9 +73,18 @@ describe('the words of "Approve the spec"', () => {
   it('should say the wish, the goals without their ids, and nothing to look at when there is no real reason', () => {
     const item = words();
 
-    should(item.premise).equal('The spec for “Seed list for spring”: The seed list says when to sow.');
+    should(item.premise).equal(
+      'The spec for the task “Seed list for spring” waits for your yes.\n> The seed list says when to sow.',
+    );
     should(item.whereWeAre).equal(
-      ['The spec says this will be done:', '', '- every seed has a month', '- the list prints on one page'].join('\n'),
+      [
+        'The spec waits for your yes.',
+        '',
+        'The spec says this will be done:',
+        '',
+        '- every seed has a month',
+        '- the list prints on one page',
+      ].join('\n'),
     );
     should(item.context).equal('Say whether this is what you want. The whole spec is in the tab Spec.');
     should(item.tabs.map(tab => [tab.id, tab.title])).eql([['plan', 'Spec']]);
@@ -99,7 +108,7 @@ describe('the words of "Approve the spec"', () => {
   it('should say that a plan names no goals, whether the part is missing or empty, and still show the wish and the plan', () => {
     for (const markdown of ['## Goal\n\nSow.', '## Goal\n\nSow.\n\n## Done when\n\n'])
       for (const item of [words({ markdown })]) {
-        should(item.whereWeAre).startWith('The spec names no goals');
+        should(item.whereWeAre).startWith('The spec waits for your yes.\n\nThe spec names no goals');
         should(item.premise).containEql('The seed list says when to sow.');
         should(shown(item.tabs)).equal(markdown.replace(/\r/gu, ''));
       }
@@ -244,17 +253,31 @@ describe('the words of "Approve the spec"', () => {
       loop: 'Loop: no. A mistake here is easy to see and to undo.',
     });
 
-    should(whereWeAre).startWith('It joins “Seed boxes”.\n\nThe spec says this will be done:');
+    should(whereWeAre).startWith(
+      'The spec waits for your yes.\n\nIt joins “Seed boxes”.\n\nThe spec says this will be done:',
+    );
     should(whereWeAre).containEql(
       '- the list prints on one page\n\nLoop: no. A mistake here is easy to see and to undo.',
     );
+  });
+
+  it('should say the first line whole or not at all: a name that does not fit, or a goal that does not, is left out and not cut', () => {
+    const name = 'a long name '.repeat(20);
+    const goal = 'a goal that says a great deal '.repeat(30);
+    for (const premise of [words({ name, goal }).premise, words({ name: 'Seed list', goal }).premise])
+      should(premise).not.containEql('…');
+    should(words({ name, goal }).premise).equal('The spec for a task waits for your yes.');
+    should(words({ name: 'Seed list', goal: 'Sow in March.\n\nWater twice.' }).premise).equal(
+      'The spec for the task “Seed list” waits for your yes.\n> Sow in March.\n> Water twice.',
+    );
+    should(words({ goal: '   ' }).premise).equal('The spec for the task “Seed list for spring” waits for your yes.');
   });
 
   it('should keep the first line short with the longest names, and say something with no goal', () => {
     should(words({ name: 'n '.repeat(200), goal: 'g '.repeat(400) }).premise.length).be.belowOrEqual(
       NOTICE_LINE_LENGTH,
     );
-    should(words({ goal: '' }).premise).equal('The spec for “Seed list for spring” waits for your yes.');
+    should(words({ goal: '' }).premise).equal('The spec for the task “Seed list for spring” waits for your yes.');
     should(shown(words({ markdown: ' \n' }).tabs)).equal('The spec is empty.');
   });
 

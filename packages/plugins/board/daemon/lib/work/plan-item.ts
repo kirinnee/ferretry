@@ -8,6 +8,7 @@
 
 import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
 import { everySignSeen } from '@ferretry/std';
+import { quotedWhole, wholeName } from './whole-words.ts';
 import {
   type ApprovalReason,
   asWritten,
@@ -49,9 +50,9 @@ export interface PlanItemWords {
   readonly tabs: { id: string; title: string; body: string }[];
 }
 
-/** The first line of an item is read in lists and notices too: one short line. */
-const PREMISE_LENGTH = 160;
-const NAME_LENGTH = 48;
+/** The first line of an item is one plain paragraph: the task's name stands in it only whole, and the plan's goal only whole, under it. */
+const NAME_ROOM = 150;
+const GOAL_ROOM = 600;
 /** How many goals the first screen lists, and how long one may be: the rest is in the tab. */
 const GOALS_SHOWN = 5;
 const GOAL_LENGTH = 140;
@@ -234,14 +235,17 @@ const begunLine = (pulls: PlanItemInput['pulls'] = []): readonly string[] => {
 };
 
 export const planItemWords = (input: PlanItemInput): PlanItemWords => {
-  const name = `“${clipAtWord(input.name, NAME_LENGTH)}”`;
-  const lead = `The spec for ${name}: `;
-  const goal = clipAtWord(input.goal, PREMISE_LENGTH - lead.length);
+  const name = wholeName(input.name, NAME_ROOM);
   const tabs = planTabs(input.markdown);
   const where = tabs.length === 1 ? 'the tab Spec' : `the tabs ${tabs.map(tab => tab.title).join(' and ')}`;
   return {
-    premise: goal === '' ? `The spec for ${name} waits for your yes.` : `${lead}${asWritten(goal)}`,
+    // One plain paragraph that says what it is; the plan's own goal, if it fits, whole on lines of its own under it.
+    premise: [
+      `The spec for ${name === undefined ? 'a task' : `the task ${name}`} waits for your yes.`,
+      ...quotedWhole(input.goal, GOAL_ROOM),
+    ].join('\n'),
     whereWeAre: [
+      'The spec waits for your yes.',
       ...(input.design === undefined ? [] : [asWritten(input.design)]),
       ...begunLine(input.pulls),
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),

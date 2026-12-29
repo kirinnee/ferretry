@@ -7,6 +7,7 @@ import { clipAtWord, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
 import { asWritten } from '../../../contract/index.ts';
 import type { DesignItem } from './design-ports.ts';
 import { noteBeforeYes } from './plan-item.ts';
+import { wholeName } from './whole-words.ts';
 
 export interface DesignItemWords {
   readonly premise: string;
@@ -15,7 +16,7 @@ export interface DesignItemWords {
   readonly tabs: { id: string; title: string; body: string }[];
 }
 
-const NAME_LENGTH = 48;
+const NAME_ROOM = 150;
 const DECISIONS_SHOWN = 5;
 const DECISION_LENGTH = 160;
 /** What the list of pages may take of the tab: the rest is for the item's own lines. */
@@ -76,12 +77,12 @@ const beforeYouSayYes = (item: DesignItem): readonly string[] => {
 
 export const designItemWords = (item: DesignItem): DesignItemWords => {
   const { content } = item.body;
-  const name = `“${clipAtWord(item.task.title, NAME_LENGTH)}”`;
+  const name = wholeName(item.task.title, NAME_ROOM);
   const count = pagesWord(content.pages.length);
   const list = listOf(item);
   const head = `Version ${String(item.version)}, ${count}. Your yes is for this version.`;
   return {
-    premise: `The design for ${name} waits for your yes: ${count}.`,
+    premise: `The design for ${name === undefined ? 'a task' : `the task ${name}`} waits for your yes: ${count}.`,
     context: `Say whether this is how it shall be. ${READ_THEM}`,
     whereWeAre: [
       ...(item.inForce === undefined
