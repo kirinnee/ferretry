@@ -260,6 +260,33 @@ describe('BrowserPanel instance tabs', () => {
       await page.unmount();
     });
 
+    test('the page of the marked tab closes under the reader: the tab says so, and the other page comes when it is chosen', async () => {
+      const { store, page, closeElsewhere } = await open();
+      await interact(() => store.select(key('p1')));
+      await settle();
+      await closeElsewhere('p1');
+      expect(store.active()).toBe(key('p1'));
+      expect(ended()?.getAttribute('data-browser-ended')).toBe('p1');
+      expect(live()?.getAttribute('data-browser-live')).toBe('hidden');
+      await interact(() => store.select(key('p2')));
+      await settle();
+      expect(ended()).toBeNull();
+      expect(live()?.getAttribute('data-browser-live')).toBe('');
+      await page.unmount();
+    });
+
+    test('a page that closes behind another tab leaves the one on screen alone, and the last page leaves no such word', async () => {
+      const { store, page, closeElsewhere } = await open();
+      await interact(() => store.select(key('p2')));
+      await settle();
+      await closeElsewhere('p1');
+      expect(ended()).toBeNull();
+      await closeElsewhere('p2');
+      expect(ended()).toBeNull();
+      expect(live()?.getAttribute('data-browser-live')).toBe('');
+      await page.unmount();
+    });
+
     test('Clear (and the tab ×) forgets it with no close and no ask, and the live viewer returns', async () => {
       const { store, page, closed, closeElsewhere } = await open();
       await closeElsewhere('p1');

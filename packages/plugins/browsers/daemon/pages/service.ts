@@ -14,16 +14,17 @@ import {
   type BrowserStateView,
   DEFAULT_BROWSER_IDENTITY,
 } from '../../contract/index.ts';
-import type {
-  BrowserAction,
-  BrowserActionResult,
-  BrowserInputEvent,
-  BrowserPageActionSnapshot,
-  BrowserPageSnapshot,
-  BrowserPageSummary,
-  BrowserScreencastFrame,
-  BrowserStatus,
-  BrowserViewport,
+import {
+  BROWSER_PAGE_CLOSED_REASON,
+  type BrowserAction,
+  type BrowserActionResult,
+  type BrowserInputEvent,
+  type BrowserPageActionSnapshot,
+  type BrowserPageSnapshot,
+  type BrowserPageSummary,
+  type BrowserScreencastFrame,
+  type BrowserStatus,
+  type BrowserViewport,
 } from '../../contract/wire/browser.ts';
 import {
   type BrowserDialogInfo,
@@ -1105,7 +1106,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     for (const viewer of [...run.viewers])
       if (viewer.pageId === pageId) {
         run.viewers.delete(viewer);
-        viewer.terminal({ code: 1000, reason: 'the page closed' });
+        viewer.terminal({ code: 1000, reason: BROWSER_PAGE_CLOSED_REASON });
       }
     if (sessionId === undefined) return;
     // The session's own view moves to the newest page left, or goes. A screen watching it was ended above, with its selection.
