@@ -274,16 +274,11 @@ describe('the folder for things thrown away', () => {
       return 'asks' in said ? said.asks : 'goes';
     };
     // Written to by a pattern is not made.
-    for (const writes of [
-      'sed -i s/x/x/ *.md',
-      'touch *.md',
-      'chmod 644 *.md',
-      'cp a.ts [mn]*.md',
-      'mkdir -p sr[c]/*',
-    ]) {
+    for (const writes of ['sed -i s/x/x/ *.md', 'touch *.md', 'chmod 644 *.md', 'mkdir -p sr[c]/*']) {
       should(await bash(writes)).equal('goes');
       should(await bash('rm *.md')).equal('lose-work');
     }
+    should(await bash('cp a.ts [mn]*.md')).equal('lose-work');
     should(await bash('touch *.md && rm *.md')).equal('lose-work');
     should(await bash('shopt -s extglob\nrm -rf !(a.ts)')).equal('delete-many');
     should(await bash('shopt -s extglob\nrm -rf +(notes).md')).equal('lose-work');
@@ -316,10 +311,10 @@ describe('the folder for things thrown away', () => {
     should(await bash("find . -name '*.none' -delete")).equal('goes');
     should(await bash('mkdir m1 && touch m1/a && rm m1/*')).equal('goes');
     should(await bash("echo x > '[id].tsx'")).equal('goes');
-    // Another session of the ferret writes over it, as over any file; not over a database of such a name.
+    // Another session of the ferret did not make it, and git was never given it.
     writeFileSync(join(place, '[id].db'), 'x');
-    should(await lookIn(place)({ name: 'write', kind: 'edit', input: { filePath: join(place, '[id].tsx') } })).match({
-      goes: true,
+    should(await lookIn(place)({ name: 'write', kind: 'edit', input: { filePath: join(place, '[id].tsx') } })).eql({
+      asks: 'lose-work',
     });
     should(await lookIn(place)({ name: 'write', kind: 'edit', input: { filePath: join(place, '[id].db') } })).eql({
       asks: 'lose-work',
@@ -509,8 +504,9 @@ describe('work that git has not kept', () => {
     write('docs/a.md', 'changed');
     for (const command of ['git reset --hard', 'git checkout .', 'git restore .', 'git checkout -f main'])
       should(await says(command)).equal('lose-work');
-    // One file or one folder by its name is the ferret's own work.
-    should(await says('git checkout -- docs')).equal('goes');
+    // One file or one folder by its name asks for the same reason, and only when a change lies in it.
+    should(await says('git checkout -- docs')).equal('lose-work');
+    should(await says('git checkout -- src')).equal('goes');
     should(await says('rm -rf docs')).equal('lose-work');
     should(await says('rm -rf src lib')).equal('goes');
     git(place, 'checkout', '-q', '--', 'docs');

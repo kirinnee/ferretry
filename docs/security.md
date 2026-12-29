@@ -311,7 +311,7 @@ Said plainly, because "zero trust" sounds like more than it is:
 - **Chatting with agents.** An agent that is allowed to use tools will run commands when asked. Access
   settings don't change what an agent will do.
 - **Auto is a help and no lock.** On Auto, the local work and code of a Ferretry Free or Strict ferret run without a question, also scripts it
-  writes. It asks before deleting files that cannot be brought back, and before publishing, sending or changing something outside this computer; writing over a file and tools of MCP servers run without a question. That is read from the command, in the ferret's own process: a
+  writes. It asks before deleting files that cannot be brought back, and before publishing, sending or changing something outside this computer; changing a file git knows and tools of MCP servers run without a question. That is read from the command, in the ferret's own process: a
   script may do anything ([details](ferretry-harness.md#which-questions-reach-a-person)). Choose "Ask every time" where you want to see each step.
 - **An added plugin you approve.** Approving a plugin trusts its author with your user's rights: Ferretry checks what it can see before it runs, but that check is best-effort, not a jail. A real boundary needs OS limits or a jail, and neither is built yet.
   The same sentence is on the approval screen. A plugin with no red flag means no run-time loading was _detected_, not that none can

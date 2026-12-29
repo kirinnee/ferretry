@@ -143,6 +143,8 @@ function gitVerb(verb: string, run: Run): void {
       if (short(run, 'f') || long(run, '--force')) judge.losesUnsaved();
       if (dashes === -1 && words.length < 2 && first !== '.' && first !== './') {
         if (first !== undefined) judge.changesBranch(first === '-' || long(run, '--track') ? undefined : words[0]);
+        // `git checkout a.ts`: the word may be a file.
+        takesBack(run, words);
         return;
       }
       takesBack(run, words);
@@ -227,9 +229,11 @@ function gitVerb(verb: string, run: Run): void {
   }
 }
 
-/** Files taken back to what git holds: named ones go, the whole folder asks when something in it is not saved. */
+/** Files taken back to what git holds: asked when something in them is not saved. */
 function takesBack(run: Run, words: readonly Arg[]): void {
-  for (const word of words) if (/^(?:\.\/?|:\/|\*)$/u.test(word.text)) run.judge.losesUnsaved();
+  for (const word of words)
+    if (/^(?:\.\/?|:\/|\*)$/u.test(word.text)) run.judge.losesUnsaved();
+    else run.judge.putsBack(word);
 }
 
 /** A branch others live from: the main one, one whose name speaks of going public, a version, or no branch at all. */

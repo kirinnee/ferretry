@@ -1,7 +1,7 @@
 /** What writes, moves, removes and unpacks files: judged by where they lie. */
 import type { Arg } from './judge.ts';
 import { DEEP } from './pattern.ts';
-import { isPrecious, UNKNOWN } from './places.ts';
+import { UNKNOWN } from './places.ts';
 import { leads, long, operands, operandsFrom, short, type Check, type Run, valuesOf } from './run.ts';
 
 export const removes: Check = run => {
@@ -26,16 +26,14 @@ export const copies: Check = run => {
     long(run, '--archive', '--recursive', '--no-dereference', '--preserve');
   for (const to of into.length > 0 ? into : paths.slice(-1)) {
     if (makesLinks) run.judge.links(to);
-    else if (run.name !== 'mv') run.judge.replaces(to);
-    else for (const from of sources) run.judge.replaces(to, from);
+    else if (run.name !== 'mv') run.judge.writes(to);
+    else for (const from of sources) run.judge.writes(to, from);
+    // `-n`: what stands there stays.
+    if (!makesLinks && !short(run, 'n') && !long(run, '--no-clobber'))
+      for (const from of sources) run.judge.lays(to, from);
     // Into a folder it keeps its name there.
     for (const from of sources) {
       run.judge.handsOn(to, from);
-      if (isPrecious(from.text))
-        run.judge.replaces(
-          { ...to, text: `${to.text}/${from.text.slice(from.text.lastIndexOf('/') + 1)}` },
-          run.name === 'mv' ? from : undefined,
-        );
       if (keepsLinks) run.judge.carries(to, from);
     }
   }
@@ -57,7 +55,15 @@ export const links: Check = run => {
   const names = into.length > 0 ? into : paths.length > 1 ? paths.slice(-1) : here;
   if (!short(run, 's') && !long(run, '--symbolic'))
     for (const path of into.length > 0 || paths.length < 2 ? paths : paths.slice(0, -1)) run.judge.shares(path);
-  for (const name of names) run.judge.links(name);
+  const targets = into.length > 0 || paths.length < 2 ? paths : paths.slice(0, -1);
+  for (const name of names) {
+    run.judge.links(name);
+    for (const target of targets) {
+      run.judge.handsOn(name, target);
+      // `-f`: a file of that name gives way.
+      if (short(run, 'f') || long(run, '--force')) run.judge.lays(name, target, true);
+    }
+  }
 };
 
 /** `sed -i`, `yq -i`: the script is no file; everything behind it is. */
@@ -229,7 +235,20 @@ export const tar: Check = run => {
     const at = run.args.findIndex(arg => /^-?[a-zA-Z]*f$|^--file$/u.test(arg.text));
     const out = run.args[at + 1];
     if (at !== -1 && out !== undefined && out.text !== '-') run.judge.writes(out);
+    // Packed, and then taken away.
+    if (long(run, '--remove-files'))
+      for (const path of operands(run.args, ['-f', '--file', '-C', '--directory', '--exclude']).slice(
+        /^-/u.test(first) ? 0 : 1,
+      ))
+        if (path !== out) run.judge.removes(path, true);
   }
+};
+
+/** `zip -m`: packed, and then taken away. */
+export const zip: Check = run => {
+  const [out, ...paths] = operands(run.args, ['-x', '-i', '-b', '-t', '-n']);
+  if (out !== undefined && out.text !== '-') run.judge.writes(out);
+  if (short(run, 'm') || long(run, '--move')) for (const path of paths) run.judge.removes(path, true);
 };
 
 export const unzip: Check = run => {
@@ -272,6 +291,8 @@ export const rsync: Check = run => {
   const to = paths.at(-1);
   for (const from of valuesOf(run.args, '--link-dest')) run.judge.shares(from);
   if (paths.length > 1 && to !== undefined) unpacks(run, to);
+  if (long(run, '--remove-source-files') && !long(run, '--dry-run') && !short(run, 'n'))
+    for (const from of paths.slice(0, -1)) run.judge.removes(from, true);
   // What lies there and not at the source is removed.
   if (to !== undefined && run.args.some(arg => /^--(?:del|delete)(?:-|$)/u.test(arg.text)) && !long(run, '--dry-run'))
     run.judge.removes(to, true);

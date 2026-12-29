@@ -2,11 +2,13 @@
  * AUTO'S LOOK AT ONE CALL: the rules read its text (`lib/`), the disk says where its paths lead and what git knows (`adapters/`), and the rules are
  * asked again of the real paths. The answer goes beside the agent's question; the daemon decides by the setting of now.
  */
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename } from 'node:path';
 import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/index.ts';
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
-import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
+import { Edits } from './adapters/edits.ts';
+import { changesKept, Loss, notHeld, onlyBuilt } from './adapters/kept.ts';
 import { isGoneWith, isThere, landsAt, Made, newPiece } from './adapters/made.ts';
 import { linksIn, names, rootsOf } from './adapters/patterns.ts';
 import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
@@ -24,11 +26,18 @@ import {
   removing,
   SCRATCH,
   sharedFolder,
+  UNKNOWN,
   within,
   writing,
 } from './lib/places.ts';
 
-export type AutoLook = (call: Call) => Promise<AutoMeta['auto']>;
+export interface AutoLook {
+  (call: Call): Promise<AutoMeta['auto']>;
+  /** The question about this very call was answered with yes: what it writes over is the ferret's from now on, and is not asked about again. */
+  readonly allowed?: (call: Call) => void;
+  /** A command has just ended: the files it wrote stand as it left them. */
+  readonly ended?: () => Promise<void>;
+}
 
 export interface AutoOptions {
   /** The ferret's folder. */
@@ -56,6 +65,9 @@ function ruleAt(act: Relied['act'], real: string, place: Place): AutoRule | unde
 
 export function createAuto(options: AutoOptions): AutoLook {
   const made = new Made();
+  const edits = new Edits();
+  /** What each call that asks would write over. */
+  const replaced = new WeakMap<Call, readonly string[]>();
   const loaded = new Set<string>();
   const said: Place = {
     folder: options.cwd,
@@ -97,7 +109,7 @@ export function createAuto(options: AutoOptions): AutoLook {
   const loses = async (at: string, whole: 'all' | 'new', folder: string, inside: Set<string>): Promise<boolean> => {
     if (made.covers(at)) return false;
     if (whole !== 'new' && isBuilt(at, folder)) return !(await onlyBuilt(at, folder));
-    const loss = new Loss(path => made.covers(path, true));
+    const loss = new Loss(path => made.covers(path, true) || edits.has(path));
     if (!(await (whole === 'new' ? loss.none(at, false) : loss.none(at)))) return true;
     for (const each of loss.inside) inside.add(each);
     return false;
@@ -109,14 +121,56 @@ export function createAuto(options: AutoOptions): AutoLook {
     place: Place,
     makes: ReadonlySet<string>,
     strays: ReadonlySet<string>,
+    asked: ReadonlySet<string> = new Set(),
   ): Promise<boolean> => {
     if (touches(at, strays)) return false;
     if (made.covers(at, false, makes)) return true;
     // A pattern is no name: each thing it finds has to be the ferret's, or kept by git (the repository itself never is).
     const found = isPattern(at) ? await names(at) : undefined;
-    for (const each of found ?? []) if (each !== at && !(await isOwn(each, place, makes, strays))) return false;
+    // Two names may each be a pattern that finds the other.
+    const all = new Set([...asked, at]);
+    for (const each of found ?? []) if (!all.has(each) && !(await isOwn(each, place, makes, strays, all))) return false;
     const root = folderOf(at, place);
     return root !== undefined && !(await loses(at, 'all', root, new Set()));
+  };
+
+  /**
+   * What of these would be lost when it is written over: a key file or a database, whoever holds it, and a file of the project that git was never
+   * given. A file git knows is written all day.
+   */
+  const writesOver = async (
+    files: ReadonlySet<string>,
+    place: Place,
+    makes: ReadonlySet<string>,
+  ): Promise<readonly string[]> => {
+    const standing: string[] = [];
+    for (const file of files) {
+      if (made.covers(file, true, makes) || isBuilt(file, place.folder)) continue;
+      const there = await stat(file).catch(() => undefined);
+      if (there?.isFile() === true && there.size > 0) standing.push(file);
+      else if (there === undefined && isPrecious(file) && (await isThere(file))) standing.push(file);
+    }
+    const inProject = standing.filter(file => folderOf(file, place) !== undefined);
+    const left = await notHeld(inProject);
+    return standing.filter(
+      file => isPrecious(file) || (inProject.includes(file) && (left === undefined || left.get(file) === 'new')),
+    );
+  };
+
+  /** The files of the project that are written to and held no change of anybody's, but for the ferret's own. */
+  const cleanOf = async (
+    relies: readonly Relied[],
+    places: ReadonlyMap<string, string>,
+  ): Promise<readonly string[]> => {
+    const files = new Set<string>();
+    for (const { path, act } of relies) {
+      const at = places.get(path) ?? path;
+      if (act !== 'write' || (isPattern(at) && !(await isThere(at)))) continue;
+      if ((await stat(at).catch(() => undefined))?.isFile() === true) files.add(at);
+    }
+    const fresh = [...files].filter(file => !edits.has(file));
+    const left = await notHeld(fresh);
+    return [...files].filter(file => edits.has(file) || (left !== undefined && !left.has(file)));
   };
 
   /** One look with what is known of other worktrees so far; `at` is the path that made it ask. */
@@ -139,6 +193,8 @@ export function createAuto(options: AutoOptions): AutoLook {
     if (once.length > MAX_PATHS) return stops('unread');
     // A pattern is no name: each one that it finds is judged, by its real place.
     const finds: Relied[] = [];
+    /** Files that are replaced, by their real place. */
+    const overs = new Set<string>();
     for (const { path, act } of [...once]) {
       if (!isPattern(path) || !/^(?:read|write|over|move|remove|remove-all)$/u.test(act)) continue;
       // Everything in a folder is each thing in it.
@@ -154,6 +210,8 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (act !== 'move' && sharedFolder(whole, place) !== undefined) return stops('delete-outside');
         if (!whole.includes('**')) return stops('unread');
       }
+      if (known === undefined && act === 'over' && !path.includes(UNKNOWN) && !made.covers(whole))
+        return stops('unread');
       // A program that looks through folders passes links by.
       const found = known ?? (whole.includes(DEEP) ? await rootsOf(whole) : await linksIn(whole));
       if (found === undefined && takes) return stops('unread');
@@ -165,8 +223,7 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (leads === undefined && (act === 'read' || known === undefined)) continue;
         if (leads === undefined) return stops('unread');
         if (act === 'over') {
-          if (isPrecious(leads) && !made.covers(leads, true) && !isBuilt(leads, place.folder))
-            return stops('lose-work');
+          overs.add(leads);
           continue;
         }
         const rule = ruleAt(act, leads, place);
@@ -183,6 +240,8 @@ export function createAuto(options: AutoOptions): AutoLook {
     const places = new Map<string, string>();
     /** What this command moves that is not the ferret's own, where it lands. */
     const strays = new Set<string>();
+    /** What is laid into a folder that stands there, and was not in it: by the path and what it is laid from. */
+    const landed = new Map<string, readonly string[]>();
     for (const { path, act, from } of once) {
       if (act === 'stand') {
         // A folder this very command makes is not there yet.
@@ -206,11 +265,27 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (!isKept) return stops('lose-work');
         continue;
       }
-      if (act === 'over') {
-        // Of a pattern each name was asked about, the very name among them.
-        if (isPattern(path)) continue;
+      if (act === 'over' || act === 'over-name') {
+        const at = isPattern(path) ? undefined : ((await really(path)) ?? path);
+        if (at !== undefined && (act === 'over' || (await reallyNamed(path)) === at)) overs.add(at);
+        // In a folder it keeps its own name.
+        const lies = from === undefined ? undefined : await really(from);
+        const each = lies === undefined ? [] : isPattern(lies) ? ((await names(lies)) ?? []) : [lies];
+        const lands = at === undefined ? [] : each.map(name => `${at}/${basename(name)}`);
+        for (const name of lands) overs.add(name);
+        if (at === undefined || (await stat(at).catch(() => undefined))?.isDirectory() !== true) continue;
+        const isNew = await Promise.all(lands.map(async name => !touches(name, strays) && !(await isThere(name))));
+        const news = lands.filter((_, index) => isNew[index]);
+        for (const name of news) makes.add(name);
+        landed.set(`${path} ${from}`, news);
+        continue;
+      }
+      if (act === 'back') {
         const at = (await really(path)) ?? path;
-        if (!made.covers(at) && !isBuilt(at, place.folder) && (await isThere(at))) return stops('lose-work');
+        const left = await notHeld([at]);
+        const isOwnChange = (file: string, how: string): boolean =>
+          how === 'new' || made.covers(file, true) || edits.has(file);
+        if (left === undefined || [...left].some(([file, how]) => !isOwnChange(file, how))) return stops('lose-work');
         continue;
       }
       // With a slash at its end the name means what it leads to.
@@ -244,18 +319,24 @@ export function createAuto(options: AutoOptions): AutoLook {
       else if (![...makes].some(each => within(front(at), each)))
         if (await loses(at, 'all', root, inside)) return stops('lose-work');
     }
+    const over = await writesOver(overs, place, makes);
+    if (over.length > 0) {
+      replaced.set(call, over);
+      return stops('lose-work');
+    }
     // Last, for a command may make a thing and remove it.
     for (const at of takes) if (!(await made.holds(at, makes))) return stops('delete-outside');
     for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
     // In the order of the command: what is removed and then made again is the ferret's.
     const kept = new Set<string>();
     const taken = new Set<string>();
-    for (const { path, act } of verdict.relies) {
-      const at = places.get(path);
+    for (const { path, act, from } of verdict.relies) {
+      if (act.startsWith('over')) for (const name of landed.get(`${path} ${from}`) ?? []) kept.add(name);
+      const at = act === 'new' ? ((await really(path)) ?? path) : places.get(path);
       if (at === undefined) continue;
       if (act === 'write' || act === 'link') {
         for (const first of [...makes, ...taken]) if (within(at, first)) kept.add(first);
-      } else if (act === 'move' || act.startsWith('remove')) {
+      } else if (act === 'move' || act === 'new' || act.startsWith('remove')) {
         // Whether it runs or not, this one stays the ferret's when it is made again.
         if (made.covers(at) && !isPattern(at)) taken.add(at);
         made.forget(at);
@@ -263,12 +344,14 @@ export function createAuto(options: AutoOptions): AutoLook {
       }
     }
     made.add(kept, strays);
+    edits.add(await cleanOf(verdict.relies.concat(finds), places));
     return { ...verdict, relies: [...verdict.relies, ...finds] };
   };
 
-  return async call => {
+  const answers = async (call: Call): Promise<AutoMeta['auto']> => {
     const more: string[] = [];
     await made.looksAgain();
+    await edits.looksAgain();
     for (;;) {
       const place = await placeNow(more);
       const folders = new Set(more);
@@ -288,4 +371,8 @@ export function createAuto(options: AutoOptions): AutoLook {
       more.push(sibling);
     }
   };
+  return Object.assign(answers, {
+    allowed: (call: Call): void => made.add(replaced.get(call) ?? []),
+    ended: () => edits.looksAgain(),
+  });
 }

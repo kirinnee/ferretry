@@ -74,9 +74,12 @@ async function landsIn(
   );
 }
 
+/** The fewest pieces of a name that it finds: folders of any depth may be none. */
+const shortest = (path: string): number => path.split('/').filter(piece => !piece.includes('**')).length;
+
 /** Whether a name goes when the path does, or may go when that is a pattern. */
 export const isGoneWith = (name: string, path: string): boolean =>
-  within(name, path) || (isPattern(path) && name.split('/').length >= path.split('/').length && touches(path, [name]));
+  within(name, path) || (isPattern(path) && name.split('/').length >= shortest(path) && touches(path, [name]));
 
 /** What it made, and what came to lie among it that is not its own. */
 export class Made {

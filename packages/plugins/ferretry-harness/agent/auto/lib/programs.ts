@@ -38,6 +38,7 @@ import {
   sharesOne,
   tar,
   unzip,
+  zip,
   xargs,
 } from './programs-files.ts';
 import { gh, git } from './programs-git.ts';
@@ -546,6 +547,7 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ...every('7z 7za 7zz', sevenZip),
   ['cpio', cpio],
   ['unzip', unzip],
+  ['zip', zip],
   ['dd', dd],
   ...every('sed gsed yq', editsInPlace),
   ['perl', perl],

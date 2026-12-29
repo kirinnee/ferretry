@@ -9,8 +9,12 @@ import { goesPublic } from '../lib/programs-git.ts';
 /** What git answers there, or `undefined`: no repository, an error, or no answer in five seconds. */
 export const git = (folder: string, args: readonly string[]): Promise<string | undefined> =>
   new Promise(resolve => {
-    execFile('git', ['-C', folder, ...args], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024 }, (error, out) =>
-      resolve(error === null ? out.trimEnd() : undefined),
+    // A look never holds the index: the ferret, or another one, may be at work there.
+    execFile(
+      'git',
+      ['--no-optional-locks', '-C', folder, ...args],
+      { timeout: 5_000, maxBuffer: 4 * 1024 * 1024 },
+      (error, out) => resolve(error === null ? out.trimEnd() : undefined),
     );
   });
 

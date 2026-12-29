@@ -98,6 +98,9 @@ outside this computer:
   only what it was seen to make itself;
 - the project whole, or work git has not kept, one file like many. Git is asked first: `git reset --hard`, `rm` or `find -delete` goes while
   nothing would be lost, and so does what the ferret was seen to make itself, but not what it only moved. What a build makes again counts for nothing; an ignored key or database counts. No answer in five seconds asks;
+- putting back a file (`git restore`, `git checkout -- file`) with a change in it that git has not kept, unless the ferret itself made that change in a
+  file that had none;
+- writing over a file of the project that git was never given (`>`, `cp`, `mv` or a link onto it), once: after a yes it is the ferret's own;
 - a push to a main or release branch or by force, a release, a deploy;
 - showing or sending a key or a sign-in, sending data out;
 - a cloud or a cluster (`kubectl`, `helm`, `argocd`, `aws`, `gcloud`, `az`, `terraform` and their kind): looking goes, a change asks, and so
@@ -108,8 +111,8 @@ outside this computer:
 The question says why in one fixed sentence, never with a piece of the command. After a no the ferret reads the same sentence.
 A command that brings files or makes a link and uses them at once is sent back without a question: the ferret runs it in two steps.
 
-**What it does not ask about:** changing, overwriting or putting back a file (an edit, `>`, `cp` or `mv` onto it, `git restore` of a named file),
-also when git has not kept your last change; a key file or a database asks. Nor a push of the ferret's own branch, or reading from the web.
+**What it does not ask about:** changing a file, or writing over one that git knows, also when git has not kept your last change; a key file or a
+database asks. Nor a push of the ferret's own branch, or reading from the web.
 
 **Tools of MCP servers run without a question** under Auto, whatever they do; under "Ask every time" they ask.
 

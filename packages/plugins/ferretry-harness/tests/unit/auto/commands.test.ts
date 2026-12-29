@@ -749,7 +749,24 @@ describe('what git is asked about', () => {
     ],
     ["find src -type f ! -name '*.ts' -delete", [{ path: '/home/u/proj/src', act: 'remove-all' }]],
     ['rm -r src', [{ path: '/home/u/proj/src', act: 'remove-all' }]],
-    ['git checkout -- a.ts', []],
+    ['git checkout -- a.ts', [{ path: '/home/u/proj/a.ts', act: 'back' }]],
+    ['git checkout a.ts', [{ path: '/home/u/proj/a.ts', act: 'back' }]],
+    [
+      'git restore src b.ts',
+      [
+        { path: '/home/u/proj/src', act: 'back' },
+        { path: '/home/u/proj/b.ts', act: 'back' },
+      ],
+    ],
+    ['echo x > a.ts', [{ path: '/home/u/proj/a.ts', act: 'over' }]],
+    ['echo x >> a.ts', []],
+    [
+      'ln -sf a.ts l.ts',
+      [
+        { path: '/home/u/proj/l.ts', act: 'link' },
+        { path: '/home/u/proj/l.ts', act: 'over-name', from: '/home/u/proj/a.ts' },
+      ],
+    ],
     ['git restore --staged .', []],
   ];
   for (const [command, relies] of ROWS)

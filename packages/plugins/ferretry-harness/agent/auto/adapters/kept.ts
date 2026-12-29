@@ -18,6 +18,31 @@ export async function changesKept(folder: string): Promise<boolean> {
 }
 
 /**
+ * The files of these with something in them that git does not hold: a change to one it knows, or one it was never given. What git was told to
+ * ignore is not named. `undefined` without an answer.
+ */
+export async function notHeld(paths: readonly string[]): Promise<ReadonlyMap<string, 'changed' | 'new'> | undefined> {
+  const [first] = paths;
+  if (first === undefined) return new Map();
+  const { base } = knownPart(first);
+  const there = await stat(base).catch(() => undefined);
+  const folder = there?.isDirectory() === true ? base : dirname(base);
+  const root = await git(folder, ['rev-parse', '--show-toplevel']);
+  if (root === undefined) return undefined;
+  const said = await git(folder, [
+    'status',
+    '--porcelain',
+    '-z',
+    '--no-renames',
+    '--untracked-files=all',
+    '--',
+    ...paths,
+  ]);
+  if (said === undefined) return undefined;
+  return new Map(standing(said).map(line => [join(root, line.slice(3)), line.startsWith('??') ? 'new' : 'changed']));
+}
+
+/**
  * Whether what is committed in the repository at `root` stands elsewhere too. A worktree keeps nothing itself (its `.git` is a file); a repository of
  * its own takes the commits no remote has, and its stash, with it.
  */

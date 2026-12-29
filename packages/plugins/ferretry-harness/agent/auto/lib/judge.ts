@@ -15,7 +15,6 @@ import {
   holdsEveryKey,
   holdsFolder,
   holdsKey,
-  isPrecious,
   KEYED,
   LOADED,
   namesKey,
@@ -67,16 +66,20 @@ export interface Push {
 /** A path as the shell would open it, its `..` still in it, and what is done there. */
 export interface Relied {
   readonly path: string;
-  /** The name it is carried from (`plain`), or moved from (`write`). */
+  /** The name it is carried from (`plain`), moved from (`write`), or kept by when it lands in a folder (`over`). */
   readonly from?: string;
   /**
    * `move`: the name goes to another place. `stood` and `plain`: see {@link Asked}. `stand`: the folder must be there, for a delete behind it names no folder. `changed`: every change git has not kept in this work tree would be
-   * lost; `new`: every file git does not know beneath the path would be.
+   * lost; `new`: every file git does not know beneath the path would be. `over`: what stands there is replaced (`over-name`: by a link, and
+   * a link that stood there is only a name); `back`: it is put
+   * back to what git holds.
    */
   readonly act:
     | 'read'
     | 'write'
     | 'over'
+    | 'over-name'
+    | 'back'
     | 'move'
     | 'remove'
     | 'remove-all'
@@ -350,7 +353,8 @@ export class Judge {
       this.scope.cwd = from;
       this.run(name, rest, command.heredoc);
       // `bash < x`: no program is named, so what is fed to it is the program.
-      if (READS_PROGRAM.test(name.text) && rest.every(each => each.text.startsWith('-')))
+      const isTold = /sh$/u.test(name.text) && rest.some(each => /^-[a-z]*s$/u.test(each.text));
+      if (READS_PROGRAM.test(name.text) && (isTold || rest.every(each => each.text.startsWith('-'))))
         for (const file of fed) this.starts(file);
       ends.add(this.scope.cwd);
       said = [name, ...rest].map(each => each.text).join(' ');
@@ -358,9 +362,13 @@ export class Judge {
     // `cd $each`: more than one place to stand in is one place only while all of them are the ferret's own.
     if (ends.size > 1 && ![...ends].every(end => end !== undefined && own(end, this.place))) this.scope.cwd = undefined;
     if (forOne) this.fyChanged = before;
+    const news = this.relies.slice(written);
+    // `cat x > y`: of a file from the web.
+    const isCopied =
+      COPIES.test(said) && news.some(({ act, path }) => act === 'read' && this.isLoaded(absolute(path, '/')));
     // What a page was written to, by a `>` or by a program behind the pipe.
-    if (/^(?:curl|wget)\b/u.test(said) || /^(?:curl|wget)\b/u.test(this.upstream ?? ''))
-      for (const { act, path } of this.relies.slice(written))
+    if (isCopied || /^(?:curl|wget)\b/u.test(said) || /^(?:curl|wget)\b/u.test(this.upstream ?? ''))
+      for (const { act, path } of news)
         if (act === 'write' && !path.startsWith('/dev/')) this.loaded.add(absolute(path, '/'));
     return said;
   }
@@ -513,11 +521,22 @@ export class Judge {
     this.relies.push({ path: this.opened(file), act: 'move' });
   }
 
-  /** The file is written from its beginning: what stood in a key file or a database is gone. */
-  replaces(file: Arg, from?: Arg): void {
+  /** The file is written from its beginning: what stood there is gone. `lays`: what is laid there keeps its name in a folder. */
+  replaces(file: Arg, from?: Arg, lays?: Arg): void {
     this.writes(file, from);
-    if ((isPrecious(file.text) || isPattern(file.text)) && this.path(file) !== undefined)
-      this.relies.push({ path: this.opened(file), act: 'over' });
+    this.lays(file, lays);
+  }
+
+  /** `isLink`: a link takes the place of the name itself, not of what it leads to. */
+  lays(file: Arg, from?: Arg, isLink = false): void {
+    if (this.path(file) === undefined) return;
+    const named = from === undefined || this.path(from) === undefined ? {} : { from: this.opened(from) };
+    this.relies.push({ path: this.opened(file), act: isLink ? 'over-name' : 'over', ...named });
+  }
+
+  /** A file is put back to what git holds: a change it does not hold is gone. */
+  putsBack(file: Arg): void {
+    if (this.path(file) !== undefined) this.relies.push({ path: this.opened(file), act: 'back' });
   }
 
   reads(file: Arg): void {
@@ -691,6 +710,9 @@ const SHELL_WORDS =
 
 /** Without a file named, what they read is the program they run. */
 const READS_PROGRAM = /(?:^|\/)(?:(?:ba|da|z)?sh|node|deno|bun|python[\d.]*|ruby|php|perl)$/u;
+
+/** What they write is what they read. */
+const COPIES = /^(?:cat|tee|sed|awk|head|tail|tr|install|dd|gunzip|zcat|base64)\b/u;
 
 /** Behind a pipe they hand on some of the lines they get, and none of their own. */
 const HANDS_ON = /^(?:sort|uniq|head|tail|[efz]?grep|tee|cat|tac|shuf)\b/u;
