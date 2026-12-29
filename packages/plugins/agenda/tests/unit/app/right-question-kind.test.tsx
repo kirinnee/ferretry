@@ -14,10 +14,9 @@ import {
   unseenFoot,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { type RequestKind, useRequestKinds } from '@ferretry/app';
+import { NOT_HERE_WORDS, type RequestKind, useRequestKinds } from '@ferretry/app';
 import {
   MOST_CARDS,
-  NOT_HERE_WORDS,
   RightQuestionCard,
   rightQuestionHost,
   rightQuestionKind,

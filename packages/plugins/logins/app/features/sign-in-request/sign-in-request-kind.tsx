@@ -221,6 +221,6 @@ export function LoginSignInRequestSource({ daemon, client }: BackgroundViewProps
       }),
     [client, daemon, router],
   );
-  useRegisterRequestKind(daemon, 'logins.sign-in', kind);
+  useRegisterRequestKind(daemon, 'logins.sign-in', kind, 'POST /v1/logins/sign-in');
   return null;
 }

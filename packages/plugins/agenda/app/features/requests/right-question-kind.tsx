@@ -14,6 +14,7 @@
  */
 import {
   type BackgroundViewProps,
+  NOT_HERE_WORDS,
   controlState,
   LinkPlaceProvider,
   RequestButtons,
@@ -49,9 +50,6 @@ const DECIDED_STAYS_MS = 3_000;
 
 /** What a decided card says in place of its buttons. */
 export const sentWords = (label: string): string => `Sent: ${label}`;
-
-/** In place of the buttons on a device whose access is limited: the machine would refuse every press, a No too. */
-export const NOT_HERE_WORDS = 'This device may not answer requests. Use another one.';
 
 /** The most questions one machine's window lists; a longer list is cut here, and the rest are still on their own pages. */
 export const MOST_CARDS = 100;

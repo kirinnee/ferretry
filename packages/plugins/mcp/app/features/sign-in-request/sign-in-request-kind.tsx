@@ -201,6 +201,6 @@ export function McpSignInRequestSource({ daemon, client }: BackgroundViewProps) 
     () => mcpSignInKind(client, () => router?.navigate(daemonSettingsHref(daemon, 'mcp', 'sign-ins'))),
     [client, daemon, router],
   );
-  useRegisterRequestKind(daemon, 'mcp.sign-in', kind);
+  useRegisterRequestKind(daemon, 'mcp.sign-in', kind, 'POST /v1/mcp/auth/:component');
   return null;
 }

@@ -12,11 +12,17 @@
  * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself.
  */
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  RequestAnswer,
+  type RequestCard,
+  type RequestKind,
+  useRegisterRequestKind,
+} from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
 import { type InputRequest, InputsChanged } from '../../../contract/index.ts';
-import { listAllInputRequests, observeInput } from '../../lib/input-api.ts';
+import { DELIVER_ROUTE, listAllInputRequests, observeInput } from '../../lib/input-api.ts';
 import { asksCode, titleWords } from '../../lib/input-card.ts';
 import type { VaultClient } from '../../shell.tsx';
 import { readFerretNames } from '../../lib/ferret-names.ts';
@@ -39,14 +45,16 @@ export function inputCard(client: VaultClient, request: InputRequest, agentName?
     staleAfterMs: STALE_CARD_MS,
     observe: () => observeInput(client, request),
     render: ({ onDone, onRefresh }) => (
-      <InputCard
-        {...(agentName === undefined ? {} : { agentName })}
-        client={client}
-        embedded
-        onDone={onDone}
-        onRefresh={onRefresh}
-        request={request}
-      />
+      <RequestAnswer>
+        <InputCard
+          {...(agentName === undefined ? {} : { agentName })}
+          client={client}
+          embedded
+          onDone={onDone}
+          onRefresh={onRefresh}
+          request={request}
+        />
+      </RequestAnswer>
     ),
   };
 }
@@ -78,6 +86,6 @@ export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient
 /** Mounted once per paired machine (`shell.background`): gives that machine's input cards to the Requests modal. Draws nothing. */
 export function InputRequestSource({ daemon, client }: BackgroundViewProps) {
   const kind = useMemo(() => inputRequestKind(client), [client]);
-  useRegisterRequestKind(daemon, 'vault.input', kind);
+  useRegisterRequestKind(daemon, 'vault.input', kind, DELIVER_ROUTE);
   return null;
 }
