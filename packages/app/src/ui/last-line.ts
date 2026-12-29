@@ -12,7 +12,7 @@ const LINE_OFF = 2;
 const PARTS = 40;
 /** Of a picture this much of its edge is asked for: the whole of a tall one never fits. */
 const PICTURE_EDGE = 24;
-/** A text fits when this much room is left beside it: the way to the end leaves a gap under it, and nobody may be sent where it can not be read. */
+/** A box has room when this much is left beside it: the way to the end leaves a gap under it. */
 const ROOM_LEFT = 48;
 
 const PICTURES = 'img, svg, canvas, video, iframe, object';
@@ -172,15 +172,6 @@ export const lastLineInSight = (text: Element): boolean => {
   return line === undefined ? isNothingDrawn(text) : isLineInSight(line, text);
 };
 
-/** Whether the whole text, from its first line to its last, can stand on the screen at once. */
-const fitsOnScreen = (first: Line, last: Line): boolean => {
-  const room = cuttersOf(last.inside)
-    // A box that holds all it has cuts nothing off.
-    .filter(({ box, y }) => y && box.scrollHeight > box.clientHeight + EDGE_NEAR)
-    .reduce((least, { box }) => Math.min(least, box.clientHeight), window.innerHeight);
-  return last.place.bottom - first.place.top + ROOM_LEFT <= room;
-};
-
 /** Whether the box this text stands in has room as a whole in all that scrolls around it: with the keyboard open a chat is much lower than the window. */
 export const boxHasRoom = (text: Element): boolean =>
   cuttersOf(text.parentElement)
@@ -195,36 +186,28 @@ export const firstLineInSight = (text: Element): boolean => {
 };
 
 /**
- * Whether the end of a text is what a person has before the eyes: the mark after it and its last line. `began`: its first line was in sight before. A text that
- * fits on the screen asks for that too. Before, and not at the same moment: a head that stays over the text can take the room for both at once, and then
- * the yes would never come; scrolled up and down again it always does.
+ * Whether the end of a text is what a person has before the eyes: the mark after it and its last line. `began`: its first line was in sight before; every text
+ * asks for that, a long one too. Before, and not at the same moment: a head that stays over the text can take the room for both at once, and then the yes would
+ * never come; scrolled up and down again it always does.
  */
 export const endInSight = (mark: Element, text: Element, began: boolean): boolean => {
   if (!isPlaceInSight(mark.getBoundingClientRect(), mark.parentElement, text, EDGE_NEAR)) return false;
   const last = lineOf(text, 'last');
   if (last === undefined) return isNothingDrawn(text);
-  if (!isLineInSight(last, text)) return false;
-  const first = began ? undefined : lineOf(text, 'first');
-  return first === undefined || !fitsOnScreen(first, last);
+  return isLineInSight(last, text) && (began || lineOf(text, 'first') === undefined);
 };
 
 /** Stands on the text as long as its first line counts as seen. */
 export const BEGAN_MARK = 'data-read-began';
 
 /**
- * Where the way to the end leads: to the last line; in a text that fits, for one who has that before the eyes already, to the first line, which is what is still missing then.
+ * Where the way to the end leads: to the first line as long as that was not seen, and to the last one then.
  * What scrolls inside the text is brought there at once; the text itself is moved by who asks.
  */
 export const leadTo = (text: Element): 'start' | 'end' => {
   const last = lineOf(text, 'last');
   const first = lineOf(text, 'first');
-  const isFirstMissing =
-    !text.hasAttribute(BEGAN_MARK) &&
-    first !== undefined &&
-    last !== undefined &&
-    fitsOnScreen(first, last) &&
-    isLineInSight(last, text) &&
-    !isLineInSight(first, text);
+  const isFirstMissing = !text.hasAttribute(BEGAN_MARK) && first !== undefined && !isLineInSight(first, text);
   const side = isFirstMissing ? 'start' : 'end';
   const line = isFirstMissing ? first : last;
   for (const { box, y } of cuttersOf(line?.inside ?? null)) {

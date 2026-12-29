@@ -612,6 +612,20 @@ const ANSWERS = [
 ] as const;
 let nth = 0;
 /** One request: untouched, after a throw to the bottom, after the way to the end. Says what was wrong. */
+const answerNo = async (where: string): Promise<void> => {
+  const no = phone
+    .locator(`${where} :is([data-answer], [data-right-question-answer])`)
+    .filter({ hasText: /^No$/u })
+    .first();
+  await underNoWindow();
+  await no.scrollIntoViewIfNeeded();
+  // A press on a button that has just moved is not sent, and the card says so: then once more, so that no request stays open for the next case.
+  for (let tries = 0; tries < 3 && (await no.isVisible()); tries += 1) {
+    await sleep(800);
+    await no.click();
+    await sleep(1_500);
+  }
+};
 const readsRight = async (
   place: 'chat' | 'page',
   count: number,
@@ -667,7 +681,7 @@ const readsRight = async (
     say(`lines: ${name}, ${when}: ${JSON.stringify(now)}`);
     await shot(phone, `lines-${nth}-${when}`);
     // A little less than the half second: the first look is not on a frame.
-    if (now.free !== null && (now.free.last < 350 || (now.free.fits && !now.free.first)))
+    if (now.free !== null && (now.free.last < 350 || !now.free.first))
       wrong.push(`${name}, ${when}: free with ${JSON.stringify(now.free)}`);
     // Nobody did anything yet, so what the page itself pushed out of sight is not read.
     if (when === 'untouched' && now.blind) wrong.push(`${name}: free by itself with its last line out of sight`);
@@ -701,18 +715,55 @@ const readsRight = async (
     await judge('by hand');
   }
   if ((await stood()).free === null) wrong.push(`${name}: a dead end, no yes comes free`);
-  const no = phone
-    .locator(`${where} :is([data-answer], [data-right-question-answer])`)
-    .filter({ hasText: /^No$/u })
-    .first();
-  await underNoWindow();
-  await no.scrollIntoViewIfNeeded();
-  await sleep(800);
-  await no.click();
-  await sleep(1_500);
+  await answerNo(where);
   if (at !== null) await phone.setViewportSize(at);
   return wrong;
 };
+
+test('in the chat by Enter alone: the line over the buttons leads to the first line, then to the end, and the chat stays where it led', async () => {
+  if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+  await phone.setViewportSize({ width: 390, height: 660 });
+  await forgotten();
+  await phone.goto(`${origin()}/ferrets/${TALK_FERRET}/chat`);
+  await sleep(6_000);
+  for (const lines of [2, 24]) {
+    nth += 1;
+    const title = `garden book number ${String(nth).padStart(3, '0')}`;
+    await phone.evaluate(lookOn, title);
+    const id = await world.raiseAs(
+      'git-accounts',
+      {
+        kind: 'choice',
+        title: `Tal wants to write in the ${title}`,
+        why: ['- Repository: `octo/garden`', '- Ferret: `Tal`', '', '```sh', ...LONG.slice(0, lines), '```'].join('\n'),
+        options: ANSWERS,
+        about: { kind: 'ferret', ref: TALK_FERRET },
+      },
+      `lines-${nth}`,
+      `gh-ask:lines-${nth}:1`,
+    );
+    const where = `[data-chat-request="${id}"]`;
+    await phone.locator(`${where} [data-read-to-end]`).first().waitFor({ timeout: 90_000 });
+    await sleep(2_500);
+    await underNoWindow();
+    expect((await stood()).free).toBeNull();
+    const way = phone.locator(`${where} button[data-right-question-gate]`);
+    let presses = 0;
+    for (; presses < 4 && (await stood()).free === null; presses += 1) {
+      await way.focus();
+      await phone.keyboard.press('Enter');
+      await sleep(2_000);
+      say(`enter: ${lines} lines, press ${presses + 1}: ${JSON.stringify(await stood())}`);
+    }
+    await shot(phone, `enter-${lines}`);
+    expect((await stood()).free).toMatchObject({ first: true });
+    expect(presses).toBeLessThanOrEqual(2);
+    // It stays: the line is gone from over the buttons, the chat changed its size, and the last line still stands there.
+    await sleep(1_500);
+    expect((await stood()).blind).toBe(false);
+    await answerNo(where);
+  }
+});
 
 /** On its own page the look begins with the document itself. */
 const lookFromTheStart = async (): Promise<void> => {
