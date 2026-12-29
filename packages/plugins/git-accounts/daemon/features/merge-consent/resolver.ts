@@ -29,9 +29,9 @@ import {
   ferretInTitle,
   type RaiseInput,
 } from '@ferretry/core-asks/contract/v2';
-import type { GrantRequest, ReviewProof } from '../../lib/merge-grant/review-proof.ts';
+import { type GrantRequest, type ReviewProof, UNREAD } from '../../lib/merge-grant/review-proof.ts';
 import type { TopicGrant } from '../../lib/merge-grant/topic-grant.ts';
-import { mergeIdentity, pushIdentity } from './claims.ts';
+import { mergeIdentity, pullMark, pushIdentity } from './claims.ts';
 import type {
   GitAccountId,
   GitApiAnswer,
@@ -39,6 +39,7 @@ import type {
   MergeConsentRepo,
   MergeConsentSource,
   MergeConsentStatus,
+  MergedByPerson,
   StandingConsent,
 } from '../../../contract/index.ts';
 import { MERGE_ASK_MINUTES, MergeRequestsState } from '../../../contract/index.ts';
@@ -114,6 +115,8 @@ export interface PushTarget {
 /** One yes-or-no for the owner: what it is bound to, the words it is named by, and how long this call waits. */
 interface Question {
   readonly identity: string;
+  /** The pull request it is about ({@link pullMark}); a push has none. */
+  readonly mark?: string;
   readonly project: string;
   readonly where: string;
   readonly raise: RaiseInput;
@@ -121,7 +124,7 @@ interface Question {
 }
 
 /** Why a merge was refused, in one word for the audit line (`helper` is the point-21 rule). */
-export type MergeRefusal = 'never' | 'helper' | 'unreviewed' | 'no-grant' | 'owner' | 'consent';
+export type MergeRefusal = 'never' | 'helper' | 'unreviewed' | 'no-grant' | 'owner' | 'consent' | 'merged';
 
 export type MergeVerdict =
   | { readonly allowed: true; readonly source: MergeConsentSource }
@@ -170,6 +173,8 @@ export class MergeConsent {
   readonly #memo = new Map<string, Memo>();
   readonly #etags = new Map<string, { readonly etag: string; readonly body: unknown }>();
   readonly #questions: OwnerQuestions;
+  /** The pull requests the person merged by a press on a card, since this daemon started. A later one is told by GitHub itself. */
+  readonly #byPerson = new Set<string>();
 
   constructor(private readonly deps: MergeConsentDeps) {
     this.#questions = deps.questions ?? new OwnerQuestions(deps, [MERGE_QUESTION]);
@@ -226,8 +231,11 @@ export class MergeConsent {
             : `Merging through the API needs the owner's topic grant, and it does not cover this: ${grant.why}. Use \`gh pr merge <number>\` and the owner will be asked, or ask the owner to merge it.`,
       };
     const where = `${target.repo}#${target.number}`;
+    const mark = pullMark(target.repo, target.number);
+    if (this.#byPerson.has(mark)) return { allowed: false, reason: 'merged', sentence: mergedWords(where) };
     const answer = await this.#ask({
       identity: mergeIdentity(target),
+      mark,
       project: target.project,
       where,
       raise: askOf(target, where, await this.#who(target.ferret)),
@@ -304,6 +312,37 @@ export class MergeConsent {
     return undefined;
   }
 
+  /** Whether the judge passed this head, for a card that says so; `undefined` where no review is asked for (no rounds here, no task holds it) or none could be read. */
+  async reviewed(pull: Omit<MergedByPerson, 'ferret'>): Promise<boolean | undefined> {
+    const proof = await this.deps.reviewProof({ ...pull, ferret: '' }).catch(() => undefined);
+    if (proof === undefined || proof.passed) return proof?.passed;
+    return proof.loopsOff === true || proof.nobody === true || proof.why === UNREAD ? undefined : false;
+  }
+
+  /** The person merged it by a press on a card: its open questions close, and each ferret it concerns is told, once. */
+  async mergedByPerson({ repo, number, headSha, ferret }: MergedByPerson): Promise<void> {
+    const mark = pullMark(repo, number);
+    if (this.#byPerson.size >= MAX_MEMO) this.#byPerson.clear();
+    this.#byPerson.add(mark);
+    const asks = this.deps.asks();
+    if (asks === undefined) return;
+    const told = new Set(ferret === undefined ? [] : [ferret]);
+    const open = await asks
+      .find({ state: ['open'], keyPrefix: `${MERGE_QUESTION.key}${mark}`, limit: 100 })
+      .catch(() => undefined);
+    for (const row of open?.rows ?? []) {
+      if (row.about.kind === 'ferret') told.add(row.about.ref);
+      await asks
+        .close(row.id, { reason: 'approved' }, { requestId: `merge-by-person:${row.id}` })
+        .catch(() => undefined);
+    }
+    const where = `${repo}#${String(number)}`;
+    for (const each of told)
+      await asks
+        .tell?.(each, mergedWords(where), `merged:${mark}${headSha.slice(0, 12)}:${each}`, { hold: true })
+        .catch(() => undefined);
+  }
+
   /** The answer check and the deadlines of the questions ({@link OwnerQuestions.attach}). */
   async attach(): Promise<boolean> {
     return await this.#questions.attach();
@@ -370,14 +409,17 @@ export class MergeConsent {
     const answer = await this.#questions.ask({
       kind: MERGE_QUESTION,
       identity: question.identity,
+      ...(question.mark === undefined ? {} : { mark: question.mark }),
       book: this.#bookOf(question.identity),
       raise: question.raise,
       waitMs: question.waitMs,
       words: wordsOf(question.where),
       ended: async () =>
-        (await this.deps.setting(question.project)) === 'never'
-          ? 'This project is now set to never let ferrets merge.'
-          : undefined,
+        question.mark !== undefined && this.#byPerson.has(question.mark)
+          ? mergedWords(question.where)
+          : (await this.deps.setting(question.project)) === 'never'
+            ? 'This project is now set to never let ferrets merge.'
+            : undefined,
     });
     return answer.yes
       ? { allowed: true, source: { kind: 'owner-yes', ask: answer.ask } }
@@ -465,6 +507,9 @@ export class MergeConsent {
   }
 }
 
+/** What a ferret hears when the person pressed Merge on the card. */
+const mergedWords = (where: string): string => `The person merged ${where} themselves. Nothing is left to merge.`;
+
 const waiting = (where: string, ask: string): string =>
   `Still waiting for the owner to say yes to merging ${where} (^${ask}). Run the same command again once they have answered; they have ${MERGE_ASK_MINUTES} minutes.`;
 
@@ -496,7 +541,7 @@ const LINE_CHARS = 160;
 
 /** The first line of a merge question: what is approved, in full where it fits; the pull request's title gives way first. */
 function mergeWhy(prTitle: string, where: string): string {
-  const tail = ` in ${where}. Yes lets only this one merge through.`;
+  const tail = ` in ${where}. Only this one merge goes through.`;
   const room = LINE_CHARS - tail.length - 2;
   const quoted = room >= 12 ? `“${clipAtWord(oneLine(prTitle, 300), Math.min(70, room))}”` : '';
   const line = `${quoted}${tail}`.trim();
