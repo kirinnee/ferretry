@@ -155,12 +155,18 @@ export async function waitFor<T>(
 export const stateOf = async (rig: OnDaemon, id: string): Promise<string> =>
   ((await rig.daemon.call('GET', `/v1/ferrets/${id}`)).json?.state as string | undefined) ?? '';
 
+/** A question as the person's card reads it. */
+interface Card {
+  readonly id: string;
+  readonly tool: string;
+  readonly what?: string;
+  readonly options: readonly { readonly kind: string }[];
+}
+
 /** The permission card the ferret is stopped on, as a person sees it, or none. */
-export const cardOf = async (rig: OnDaemon, id: string): Promise<{ id: string } | undefined> =>
-  ((await rig.daemon.call('GET', `/v1/ferrets/${id}/prompt`)).json?.permissionRequest as
-    | { id: string }
-    | null
-    | undefined) ?? undefined;
+export const cardOf = async (rig: OnDaemon, id: string): Promise<Card | undefined> =>
+  ((await rig.daemon.call('GET', `/v1/ferrets/${id}/prompt`)).json?.permissionRequest as Card | null | undefined) ??
+  undefined;
 
 /** Where `marker` stands in the files under the home, one entry per place, so a count that is off says where. */
 export async function hits(rig: OnDaemon, marker: string): Promise<string[]> {

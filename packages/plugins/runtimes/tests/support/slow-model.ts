@@ -9,7 +9,9 @@ interface Asked {
   readonly body: string;
 }
 /** What one model call answers: words in two halves, or a shell command. `rest` and `command` come only once {@link SlowModel.release} was called. */
-type Answer = { readonly first: string; readonly rest: string } | { readonly command: string; readonly held: boolean };
+type Answer =
+  | { readonly first: string; readonly rest: string }
+  | { readonly command: string; readonly held: boolean; readonly bare: boolean };
 
 export interface SlowModel {
   readonly url: string;
@@ -17,8 +19,8 @@ export interface SlowModel {
   readonly asked: readonly Asked[];
   /** Words that stop in the middle until {@link release}. */
   readonly saysInTwo: (first: string, rest: string) => void;
-  /** A shell command; `held` waits for {@link release} before the agent hears of it. */
-  readonly runs: (command: string, held?: boolean) => void;
+  /** A shell command; `held` waits for {@link release} before the agent hears of it, `bare` says no word about what the command is for. */
+  readonly runs: (command: string, held?: boolean, bare?: boolean) => void;
   readonly release: () => void;
   readonly stop: () => Promise<void>;
 }
@@ -107,7 +109,7 @@ export function startSlowModel(models: readonly string[]): SlowModel {
             send,
             `call_${calls}`,
             shellOf(tools),
-            JSON.stringify({ command: given.command, description: 'Say it' }),
+            JSON.stringify({ command: given.command, ...(given.bare ? {} : { description: 'Say it' }) }),
           );
           wire.end(send, true);
         } else {
@@ -160,9 +162,9 @@ export function startSlowModel(models: readonly string[]): SlowModel {
       gate = Promise.withResolvers<void>();
       next.push({ first, rest });
     },
-    runs: (command, held = false) => {
+    runs: (command, held = false, bare = false) => {
       if (held) gate = Promise.withResolvers<void>();
-      next.push({ command, held });
+      next.push({ command, held, bare });
     },
     release: () => gate.resolve(),
     stop: async () => await server.stop(true),
