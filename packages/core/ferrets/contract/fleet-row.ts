@@ -32,7 +32,7 @@ import {
   LoginNameSchema,
   RuntimeNameSchema,
 } from './ids.ts';
-import { FerretTagsSchema } from './tags.ts';
+import { ReadFerretTagsSchema } from './tags.ts';
 import { LinkChipSchema } from './tail/link.ts';
 
 /** The most characters of a wait's who or what a row carries. */
@@ -106,7 +106,7 @@ export const FleetRowSchema = z
     runtime: RuntimeNameSchema.optional(),
     login: LoginNameSchema.optional(),
     pinnedAt: InstantSchema.optional(),
-    tags: FerretTagsSchema.optional(),
+    tags: ReadFerretTagsSchema,
     finishedAt: InstantSchema.optional(),
     waiting: WaitingSchema.optional(),
     link: LinkChipSchema.optional(),

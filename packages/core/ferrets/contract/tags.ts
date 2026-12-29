@@ -30,6 +30,12 @@ export const FerretTagSchema = z
 /** The tags of a ferret, in the order they were set. A ferret with none has no list, never an empty one. */
 export const FerretTagsSchema = z.array(FerretTagSchema).min(1).max(MAX_FERRET_TAGS);
 
+/**
+ * The tags as a page READS them, on a ferret and on its row. A list this build cannot read (a later build with another bound) is
+ * no tags, never a ferret that is missing from the list: the bounds hold where a tag is set and stored.
+ */
+export const ReadFerretTagsSchema = FerretTagsSchema.optional().catch(undefined);
+
 /** One stored tag: the word, who set it, and when. */
 export const StoredFerretTagSchema = z.intersection(
   z.object({ tag: FerretTagSchema, at: InstantSchema }),
