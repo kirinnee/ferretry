@@ -149,7 +149,6 @@ async function main(): Promise<void> {
           }
           if (hash.digest('hex') !== sha) throw new Error('the rig file was not the pattern');
         },
-        write: async () => undefined,
         remove: async () => undefined,
         freeBytes: async () => undefined,
       };

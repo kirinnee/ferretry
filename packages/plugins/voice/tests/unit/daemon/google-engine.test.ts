@@ -99,9 +99,6 @@ class Files implements EnginePathsPort {
     this.reads.push(file.role);
     return this.held.get(file.role)?.slice();
   }
-  async write(file: { role: string }, bytes: Uint8Array) {
-    this.held.set(file.role, bytes);
-  }
   async verify(wanted: readonly EngineFile[]) {
     return verifyHeld(this.held, wanted, role => this.reads.push(role));
   }
@@ -1789,8 +1786,8 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
       this.onSize?.();
       return await super.size(file);
     }
-    override async write(file: { role: string }, bytes: Uint8Array) {
-      await super.write(file, bytes);
+    override async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+      await super.put(file, chunks);
       this.onWrite?.(file.role);
     }
   }
