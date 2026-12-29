@@ -1923,6 +1923,16 @@ describe('B144: text of ours left unsubmitted, the ferret idle', () => {
     should(world.retyped).be.empty();
   });
 
+  it('never waits longer than a minute for words not yet shown when the clock was set back', async () => {
+    const world = new World(directUnconfirmed());
+    world.inPane = false;
+    world.evidence(new ClaudeObservedInputObserver(), []);
+
+    await world.checkAt(-60 * 60_000);
+
+    should(world.scheduled.at(-1)?.delayMs).equal(defaultSendTrackerSettings.busyExtensionMs);
+  });
+
   it('presses at most the bounded number of times while the Enter does not take, then leaves it to the Warden', async () => {
     const world = new World(unconfirmed());
     world.inPane = 'composer';
@@ -2719,20 +2729,27 @@ describe("typing a person's send that nothing was typed for yet", () => {
     should(world.scheduled.at(-1)?.delayMs).equal(60_000 - 10_000 - firstCheckMs);
   });
 
-  it('keeps the look asked for when the running look fails, and never one that is past', async () => {
-    const { busyExtensionMs, firstCheckMs, untypedLookMs } = defaultSendTrackerSettings;
+  it('waits its whole minute after a look that failed, though that look asked for a sooner one', async () => {
+    const { busyExtensionMs, untypedLookMs } = defaultSendTrackerSettings;
     const world = new World(record({ untyped: true }));
-    world.nowMs = T0 + untypedLookMs;
-    world.tracker.track(ID);
-    world.onRead = () => world.records.clear();
+    world.onRead = () => {
+      world.tracker.track(ID);
+      world.records.clear();
+    };
     world.retypeFails = true;
 
-    await should(world.checkAt(untypedLookMs + 500)).be.rejected();
-    should(world.scheduled.at(-1)?.delayMs).equal(firstCheckMs - 500);
-
-    world.records.set('send-1', record({ untyped: true }));
-    await should(world.checkAt(untypedLookMs + firstCheckMs + 500)).be.rejected();
+    await should(world.checkAt(untypedLookMs)).be.rejected();
     should(world.scheduled.at(-1)?.delayMs).equal(busyExtensionMs);
+  });
+
+  it('drops a look asked for that is past', async () => {
+    const { firstCheckMs } = defaultSendTrackerSettings;
+    const world = new World(record({}));
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.tracker.track(ID);
+
+    await world.checkAt(firstCheckMs + 500);
+    should(world.scheduled.at(-1)?.delayMs).equal(60_000 - firstCheckMs - 500);
   });
 
   it('waits out a draft in the way or a failed retype rather than settling it', async () => {

@@ -192,7 +192,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
 
   /**
    * A look's own next look. One timer is kept per session, so this one REPLACES a look asked for while the look ran — a
-   * message it typed asks for one — and that one is then kept when it is the sooner.
+   * message it typed asks for one — and that one is then kept when it is the sooner. A look that FAILED does not come here: it
+   * waits its whole minute, or a ledger that cannot be written would be tried every few seconds.
    */
   private scheduleNext(id: SessionId, delayMs: number): void {
     const asked = (this.askedAt.get(id) ?? 0) - Date.parse(this.ports.clock.now());
@@ -246,7 +247,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     try {
       await this.ports.serial.run(id, async () => await this.checkLocked(id));
     } catch (error) {
-      this.scheduleNext(id, this.settings.busyExtensionMs);
+      this.scheduleLook(id, this.settings.busyExtensionMs);
       throw error;
     }
   }
@@ -796,7 +797,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   private unseenLookDelay(record: SendRecord, now: number): number {
     const settled = Date.parse(record.fateAt ?? record.attemptAt ?? record.acceptedAt);
     const soon = this.settings.unseenLooksMs.find(offset => settled + offset > now);
-    if (soon !== undefined) return settled + soon - now;
+    // A clock set back puts the settling ahead of now; the wait is never longer than it was without these looks.
+    if (soon !== undefined) return Math.min(settled + soon - now, this.settings.busyExtensionMs);
     const past = now - this.typedSince(record) - this.settings.strandedWatchMs;
     if (past <= 0) return this.settings.busyExtensionMs;
     return Math.min(this.settings.strandedBackoffMaxMs, Math.max(this.settings.busyExtensionMs, past));
