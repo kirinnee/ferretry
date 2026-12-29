@@ -41,16 +41,30 @@ export const yesStarts =
   (needs: YesStartsNeeds): YesStarts =>
   async (task, line, sendId) => {
     if (!(await nobodyLeads(needs.lead, task))) return false;
+    let ferret: string | undefined;
     try {
       const first = await needs.noteOnce(task.id, YES_STARTS, `board.yes-starts.${sendId}`);
-      const ferret = first ? (await needs.start(task.id, `yes:${sendId}`)).ferret : await needs.holder(task.id);
-      // Whoever has it now, a new ferret or one that was put on it before, hears what the owner said yes to.
-      if (ferret !== undefined) await needs.tell?.(ferret, line, sendId);
+      ferret = first ? (await needs.start(task.id, `yes:${sendId}`)).ferret : await needs.holder(task.id);
     } catch (error) {
       await needs.note(
         task.id,
         `The owner said yes, and nobody goes on: ${wordsOf(error)}`.slice(0, 2000),
         `board.yes-start.${sendId}`,
+      );
+      return true;
+    }
+    if (ferret === undefined) return true;
+    try {
+      // Whoever has it now, a new ferret or one that was put on it before, hears what the owner said yes to.
+      await needs.tell?.(ferret, line, sendId);
+    } catch (error) {
+      await needs.note(
+        task.id,
+        `A ferret has this task since the owner’s yes, but the board could not tell it (${wordsOf(error)}); write it a line: ${line}`.slice(
+          0,
+          2000,
+        ),
+        `board.yes-untold.${sendId}`,
       );
     }
     return true;

@@ -16,12 +16,13 @@ import { formatTaskRef, type TaskStartState, type TaskView } from '../../../cont
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { newFerretPath } from '../../lib/paths.ts';
+import { yesStartsWords } from './yes-starts-line.tsx';
 
 const START_ROUTE = 'POST /v1/board/tasks/:taskId/start';
 
 /** Said before the yes: what it does, and with whom. */
 const yesWords = (starts: string | undefined): string =>
-  starts === undefined ? 'It waits for your yes.' : `It waits for your yes. Your yes starts a ferret, with ${starts}.`;
+  starts === undefined ? 'It waits for your yes.' : `It waits for your yes. ${yesStartsWords(starts)}`;
 
 export interface TaskStartProps {
   readonly store: DaemonBoardStore;
