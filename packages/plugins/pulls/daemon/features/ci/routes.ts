@@ -45,6 +45,8 @@ export function failWith(failure: ReadFailure): never {
       throw new ApiError(502, failure.message, PULLS_CODES.signedOut);
     case PULLS_CODES.orgBlocked:
       throw new ApiError(502, failure.message, PULLS_CODES.orgBlocked);
+    case PULLS_CODES.ssoNeeded:
+      throw new ApiError(502, failure.message, PULLS_CODES.ssoNeeded);
     case PULLS_CODES.refused:
       throw new ApiError(409, failure.message, PULLS_CODES.refused);
     default:

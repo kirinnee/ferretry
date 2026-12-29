@@ -44,6 +44,7 @@ const STATUS: Readonly<Record<PullsCode, number>> = {
   [PULLS_CODES.denied]: 403,
   [PULLS_CODES.signedOut]: 502,
   [PULLS_CODES.orgBlocked]: 403,
+  [PULLS_CODES.ssoNeeded]: 403,
   [PULLS_CODES.github]: 502,
   [PULLS_CODES.refused]: 502,
 };

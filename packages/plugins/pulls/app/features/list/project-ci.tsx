@@ -89,9 +89,9 @@ export function ProjectRuns({
           Couldn’t refresh ({reading.stale}). This is the last list that was read.
         </p>
       )}
+      {view?.unreadable !== undefined && <RefusedRepos refused={view.unreadable} scope="runs" />}
       {tab === undefined || tab.mains.length === 0 ? (
         <>
-          {view?.unreadable !== undefined && <RefusedRepos refused={view.unreadable} scope="runs" />}
           <p className="m-0 text-meta text-muted" data-runs-empty={view?.unreadable === undefined ? 'none' : 'refused'}>
             {view?.unreadable === undefined
               ? 'No repository is watched here yet.'
