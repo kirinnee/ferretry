@@ -170,6 +170,15 @@ describe('a card that takes a value, in the window', () => {
     expect(card.sent()).toBe(1);
   });
 
+  it('a value that is pasted and sent at once goes, once the card stood there', async () => {
+    const card = await opened(terminalRequest());
+    await still();
+    await typeInto(card.box(), 'roses');
+    await press(card.box(), 'Enter');
+    await settle();
+    expect(card.sent()).toBe(1);
+  });
+
   it('a login: Enter in the first of two boxes does nothing, in the last it is Send', async () => {
     const card = await opened(login());
     await typeInto(card.box(0), 'rose');
