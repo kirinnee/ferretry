@@ -185,7 +185,7 @@ export class SpeakerGate {
           // Every turn is heard until the model is here. Nothing of those turns is embedded, so nothing of them is learned.
           this.mode = 'coming';
           this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, lock: 'coming' });
-          void this.wait(embedder);
+          void this.joinWhenHere(embedder);
         },
         () => this.giveUp('probe_failed'),
       ),
@@ -193,7 +193,7 @@ export class SpeakerGate {
   }
 
   /** The model is on its way: once it is here it is loaded, unless the call ended meanwhile. One wait per call. */
-  private async wait(embedder: SpeakerEmbedder): Promise<void> {
+  private async joinWhenHere(embedder: SpeakerEmbedder): Promise<void> {
     await embedder.settled();
     if (this.over) return;
     try {
