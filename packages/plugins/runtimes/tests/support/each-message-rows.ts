@@ -149,9 +149,13 @@ export function eachMessageRows({
       const rows = (await world.daemon.call('GET', `/v1/ferrets/${ferret}/sends?limit=100`)).json.sends as {
         sendId: string;
         fate: string;
+        message: string;
       }[];
       const mine = rows.filter(row => sent.has(row.sendId) || row.sendId.startsWith(`${name}-`));
-      expect(mine).toHaveLength(sent.size);
+      // Counted by message, not by row: several that come close together to a busy Claude go as ONE turn, which is one row.
+      const words = mine.flatMap(row => row.message.match(/Note [\w-]+\./gu) ?? []);
+      expect(words.length, words.join(' ')).toBe(sent.size);
+      expect(new Set(words).size, words.join(' ')).toBe(sent.size);
       open = mine.filter(row => row.fate !== 'delivered');
       return open.length;
     };
