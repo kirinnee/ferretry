@@ -310,6 +310,8 @@ describe('RemoteBrowserViewer', () => {
       />
     );
     const renderer = render(viewer(running('session-a', 'page-b')));
+    const { sessionId, viewport, viewers, persistentProfile, idleTimeoutSeconds, capacity } = running('session-a');
+    const statusBase = { sessionId, viewport, viewers, persistentProfile, idleTimeoutSeconds, capacity };
     const end = (reason: string) =>
       run(() => sockets.at(-1)?.emit('close', new CloseEvent('close', { code: 1000, reason })));
     const state = () =>
@@ -338,7 +340,7 @@ describe('RemoteBrowserViewer', () => {
     expect(sockets).toHaveLength(4);
     // Stopped, and the status says so before the pause is over: nothing is asked again.
     end('browser stopped');
-    run(() => renderer.update(viewer({ ...running('session-a', 'page-b'), state: 'stopped' } as BrowserStatus)));
+    run(() => renderer.update(viewer({ ...statusBase, state: 'stopped', pages: [] })));
     await wait();
     expect(sockets).toHaveLength(4);
     expect(state()).toBe('idle');
