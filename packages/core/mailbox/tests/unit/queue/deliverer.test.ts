@@ -319,6 +319,72 @@ describe('handing over a queue', () => {
     should(world.state('a')?.state).equal('delivered');
   });
 
+  it('should let the message after a stop past one that was never proved, and still settle that one when its proof comes', async () => {
+    const world = new World(message('notice', 'daemon'));
+    world.answers.push({ kind: 'unproven' });
+    await world.deliverer.enqueued(ID);
+    world.fates.set('notice', 'accepted');
+    world.log.push({
+      v: 1,
+      kind: 'enqueued',
+      at: new Date(T0).toISOString() as Instant,
+      message: message('owner', 'human', 1),
+    });
+    await world.deliverer.enqueued(ID);
+    should(world.handed).eql(['notice']);
+
+    world.target = { ...world.target, status: 'stopped' };
+    await world.deliverer.changed(ID);
+    should(world.handed).eql(['notice', 'owner']);
+    should(world.state('notice')?.state).equal('unconfirmed');
+
+    // Started again, and still no proof: it holds the next one no more than it held that one.
+    world.target = { ...world.target, status: 'running' };
+    world.log.push({
+      v: 1,
+      kind: 'enqueued',
+      at: new Date(T0).toISOString() as Instant,
+      message: message('third', 'human', 2),
+    });
+    await world.deliverer.enqueued(ID);
+    should(world.handed).eql(['notice', 'owner', 'third']);
+
+    world.fates.set('notice', 'delivered');
+    await world.deliverer.changed(ID);
+    should(world.handed).eql(['notice', 'owner', 'third']);
+    should(world.state('notice')?.state).equal('read');
+  });
+
+  it('should hold the next message behind an unproved one after a stop nobody could confirm, or a look that failed', async () => {
+    for (const unsure of ['kill_failed', 'unreadable'] as const) {
+      const world = new World(message('a', 'human'), message('b', 'human', 1));
+      world.answers.push({ kind: 'unproven' });
+      await world.deliverer.enqueued(ID);
+      world.fates.set('a', 'accepted');
+
+      if (unsure === 'unreadable') world.pane = 'unreadable';
+      else world.target = { ...world.target, status: unsure };
+      await world.deliverer.changed(ID);
+
+      should(world.handed).eql(['a']);
+      should(world.state('a')?.state).equal('typing');
+    }
+  });
+
+  it('should mark every message of one combined turn when the ferret stops before its proof', async () => {
+    const world = new World(message('a', 'agent', 0, { label: 'action' }), message('b', 'agent', 1, { label: 'action' }));
+    world.nowMs = T0 + 600_000;
+    world.answers.push({ kind: 'unproven' });
+    await world.deliverer.enqueued(ID);
+    should(world.deliveries[0]?.delivery.members).have.length(2);
+    world.fates.set('a', 'accepted');
+
+    world.target = { ...world.target, status: 'stopped' };
+    await world.deliverer.changed(ID);
+
+    should([world.state('a')?.state, world.state('b')?.state]).eql(['unconfirmed', 'unconfirmed']);
+  });
+
   it('should put a refused message back with the reason, and never fail it', async () => {
     const world = new World(message('a', 'human'));
     world.answers.push({ kind: 'refused', reason: 'unreadable' });

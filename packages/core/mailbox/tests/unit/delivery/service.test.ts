@@ -1256,6 +1256,21 @@ describe('re-attempting a send under its original id', () => {
       should(retries(repository)).be.empty();
     });
 
+    it('never queues it again behind a running turn either: the way it went is enough, also without the mark', async () => {
+      for (const path of ['native-inline', 'native-file'] as const) {
+        const { service, terminal } = await settled('accepted', { path }, [
+          pane({ promptReady: false, activeWork: true }),
+        ]);
+        terminal.notReady = busy;
+
+        const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+        should(withheld).be.instanceof(SendRetypeWithheld);
+        should((withheld as SendRetypeWithheld).reason).equal('busy');
+        should(terminal.calls).not.containEql('queue');
+      }
+    });
+
     it('does not journal a retry the pane refused before its first key, and puts the record back', async () => {
       const { service, terminal, ledger, repository } = await settled('accepted', { untyped: true });
       terminal.notReady = busy;
