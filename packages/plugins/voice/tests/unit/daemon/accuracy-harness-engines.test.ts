@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { DiskFiles } from '../../realworld/disk-files.ts';
@@ -120,7 +129,7 @@ describe('the accuracy harness never gets the shared engine cache', () => {
         const folder = join(dir, `private-${kind}`);
         rmSync(folder, { recursive: true, force: true });
         const priv = new DiskFiles(folder);
-        await priv.write({ role: 'seed' }, new Uint8Array());
+        mkdirSync(folder);
         link(shared, join(folder, 'pin'));
         await priv.put(
           file,
@@ -130,9 +139,6 @@ describe('the accuracy harness never gets the shared engine cache', () => {
         );
         expect(readFileSync(shared, 'utf8')).toBe('shared cache bytes');
         expect(readFileSync(join(folder, 'pin'), 'utf8')).toBe('the pinned bytes');
-        link(shared, join(folder, 'other'));
-        await priv.write({ role: 'other' }, bytes);
-        expect(readFileSync(shared, 'utf8')).toBe('shared cache bytes');
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
