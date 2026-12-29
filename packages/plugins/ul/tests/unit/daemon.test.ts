@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import daemon from '../../daemon/index.ts';
 import { as, gateStanding } from '../support/callers.ts';
@@ -22,7 +23,7 @@ const world = async () => {
     },
     { requestId: 'raise-1' },
   );
-  const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks } });
+  const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: new FakeFerrets() } });
   const at = `/v1/ul/words/item/${item}`;
   return { host, item, at };
 };
@@ -61,8 +62,11 @@ describe('the words of an item through the real host', () => {
     expect(await status('item/A999')).toBe(404);
     expect(await status(`topic/${item}`)).toBe(404);
     expect(await status('shelf/A1')).toBe(400);
-    expect(await status('project/garden', 'ferret/f-own')).toBe(403);
-    expect(await status('project/garden')).toBe(200);
+    // A project's words are the repository's own UL.yaml: nothing is written for them.
+    expect(await status('project/garden', 'ferret/f-own')).toBe(404);
+    expect(await status('project/garden')).toBe(404);
+    expect(await status('task/T1')).toBe(404);
+    expect(words(await host.request('GET', '/v1/ul/words/project/garden', as('ferret/f-own')))).toEqual([]);
     await host.stop();
   });
 
@@ -107,7 +111,7 @@ describe('an item’s words with its topic’s', () => {
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks } });
+    const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: new FakeFerrets() } });
     return { host, item, topic };
   };
 

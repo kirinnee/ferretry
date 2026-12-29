@@ -1,9 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import type { Word, WordSpace } from '../../contract/index.ts';
-import { changed, pluralOf, shownWords, TooManyWordsError, WordBook, type WordStore } from '../../daemon/lib/book.ts';
+import {
+  changed,
+  pluralOf,
+  type ProjectWordSource,
+  shownWords,
+  TooManyWordsError,
+  WordBook,
+  type WordStore,
+} from '../../daemon/lib/book.ts';
 
 const NAS: Word = { term: 'NAS', aliases: ['home disk'], meaning: 'The disk at home' };
 const BED: Word = { term: 'bed', meaning: 'A strip of earth' };
+/** A project with no words of its own. */
+const NO_PROJECTS: ProjectWordSource = { read: async () => [] };
 
 describe('the words of one place', () => {
   test('a word gets its new meaning where it stood, a new one goes last, and one is taken off by its name in any case', () => {
@@ -54,14 +64,10 @@ describe('the words of one place', () => {
         return kept.get(key(space)) ?? [];
       },
     };
-    const book = new WordBook(store);
+    const book = new WordBook(store, NO_PROJECTS);
     await book.change({ kind: 'item', id: 'A1' }, { set: [BED], remove: [] });
-    expect((await book.words({ kind: 'item', id: 'A1' })).map(word => word.term)).toEqual(['bed']);
-    expect(await book.words({ kind: 'topic', id: 'A1' })).toEqual([]);
-    await book.keep('A2', [NAS, { term: 'x'.repeat(61), meaning: 'Too long to draw' }]);
-    await book.keep('A3', []);
-    expect((await book.words({ kind: 'item', id: 'A2' })).map(word => word.term)).toEqual(['NAS']);
-    expect(kept.has('item-A3')).toBe(false);
+    expect((await book.words([{ kind: 'item', id: 'A1' }])).map(word => word.term)).toEqual(['bed']);
+    expect(await book.words([{ kind: 'topic', id: 'A1' }])).toEqual([]);
   });
 });
 
@@ -82,10 +88,10 @@ describe('the words that hold where a text stands', () => {
           { term: 'Bed', meaning: 'The topic’s bed' },
           { term: 'heap', meaning: 'Where scraps rot' },
         ],
-        'project-garden': [{ term: 'seedling', meaning: 'A young plant' }],
       }),
+      { read: async project => (project === 'garden' ? [{ term: 'seedling', meaning: 'A young plant' }] : []) },
     );
-    expect(await book.words(ITEM, TOPIC, PROJECT)).toEqual([
+    expect(await book.words([ITEM, TOPIC, PROJECT])).toEqual([
       { term: 'bed', aliases: ['beds'], meaning: 'This item’s bed', from: 'item' },
       { term: 'heap', aliases: ['heaps'], meaning: 'Where scraps rot', from: 'topic' },
       { term: 'seedling', aliases: ['seedlings'], meaning: 'A young plant', from: 'project' },
@@ -100,26 +106,30 @@ describe('the words that hold where a text stands', () => {
           { term: 'beds', meaning: 'The whole plot' },
         ],
       }),
+      NO_PROJECTS,
     );
-    const shown = await book.words(ITEM);
+    const shown = await book.words([ITEM]);
     expect(shown.find(word => word.term === 'bed')?.aliases).toBeUndefined();
   });
 
   test('one place alone is as it was, and one that cannot be read throws and is not answered as none', async () => {
-    const book = new WordBook(store({ 'item-A9': [{ term: 'bed', meaning: 'm' }] }));
-    expect((await book.words(ITEM)).map(word => word.from)).toEqual(['item']);
-    const broken = new WordBook({
-      read: async space => {
-        if (space.kind === 'topic') throw new Error('damaged');
-        return [{ term: 'bed', meaning: 'm' }];
+    const book = new WordBook(store({ 'item-A9': [{ term: 'bed', meaning: 'm' }] }), NO_PROJECTS);
+    expect((await book.words([ITEM])).map(word => word.from)).toEqual(['item']);
+    const broken = new WordBook(
+      {
+        read: async space => {
+          if (space.kind === 'topic') throw new Error('damaged');
+          return [{ term: 'bed', meaning: 'm' }];
+        },
+        update: async () => [],
       },
-      update: async () => [],
-    });
-    await expect(broken.words(TOPIC, ITEM)).rejects.toThrow('damaged');
+      NO_PROJECTS,
+    );
+    await expect(broken.words([TOPIC, ITEM])).rejects.toThrow('damaged');
   });
 
   test('a FARTHER place that cannot be read is left out and said in the log; the place asked for still gives its words', async () => {
-    const said: { what: string; detail: Readonly<Record<string, unknown>> }[] = [];
+    const said: { what: string; detail: Readonly<Record<string, string | number | boolean | null | undefined>> }[] = [];
     const book = new WordBook(
       {
         read: async space => {
@@ -128,9 +138,10 @@ describe('the words that hold where a text stands', () => {
         },
         update: async () => [],
       },
+      NO_PROJECTS,
       (what, detail) => said.push({ what, detail }),
     );
-    expect((await book.words(ITEM, TOPIC, PROJECT)).map(word => [word.term, word.from])).toEqual([['bed', 'item']]);
+    expect((await book.words([ITEM, TOPIC, PROJECT])).map(word => [word.term, word.from])).toEqual([['bed', 'item']]);
     expect(said).toHaveLength(1);
     expect(said[0]?.detail).toEqual({ place: 'topic/A3', error: 'damaged' });
   });

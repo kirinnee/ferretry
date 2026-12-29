@@ -70,4 +70,10 @@ export default definePlugin({
   },
 
   data: { state: [WORDS] },
+
+  // A project's words are the UL.yaml of its repository, read through the Kernel's own no-link reader, at these places and no other.
+  permissions: {
+    roots: ['project-files'],
+    projectFiles: ['UL.yaml', 'docs/UL.yaml', 'docs/standards/UL.yaml', 'docs/domain/UL.yaml'],
+  },
 });
