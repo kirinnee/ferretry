@@ -14,6 +14,7 @@ import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { turnsOver } from '../../support/daemon/turns.ts';
 import { nextTurn } from '../../support/turns.ts';
+import { waitingSocket } from '../../support/daemon/waiting-socket.ts';
 
 /** V-6a: a dictate stream is `test` plus the final text once per take, then the stream ends. */
 const LOUD = 6_000;
@@ -41,16 +42,10 @@ async function rig(options: { text?: string; mayChat?: () => boolean; logged?: [
   const sent: string[] = [];
   let counter = 0;
   let ended = 0;
-  const downstream: SocketDownstream = {
-    send(frame) {
-      frames.push(frame as Uint8Array);
-      return (frame as Uint8Array).byteLength;
-    },
-    close(code, reason) {
-      closes.push({ code, reason });
-    },
-    bufferedBytes: () => 0,
-  };
+  const downstream: SocketDownstream = waitingSocket(
+    frame => void frames.push(frame),
+    (code, reason) => void closes.push({ code, reason }),
+  );
   const stream = new VoiceStream({
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
@@ -144,6 +139,18 @@ describe('dictation on the machine (V-6a)', () => {
       .filter(snapshot => snapshot.last !== undefined)
       .at(-1);
     expect(last?.last).toEqual({ turn: 1, outcome: 'heard' });
+  });
+
+  test('a long dictation arrives whole: its last piece goes out in the same moment as the end of the stream', async () => {
+    const text = Array.from({ length: 400 }, (_, index) => `word${index}`).join(' ');
+    const r = await rig({ text });
+    r.start(dictate);
+    await r.talk(400);
+    await r.talk(1_200, { loud: true });
+    await r.talk(200, { control: 'muted' });
+    await r.talk(2_000);
+    expect(r.revisions().filter(revision => revision.final)).toEqual([{ text, final: true }]);
+    expect(r.closes).toEqual([STREAM_CLOSES.ended]);
   });
 
   test("the product's own words the engine misheard are put right in the final text, and the start log names the link class", async () => {
