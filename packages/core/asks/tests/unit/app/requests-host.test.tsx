@@ -18,6 +18,7 @@ import {
   type RequestCard,
   type RequestKind,
   useRegisterRequestKind,
+  useRequestsWait,
 } from '@ferretry/app';
 import {
   ensureDom,
@@ -2343,6 +2344,41 @@ describe('the window that comes by itself', () => {
       expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
+    }
+  });
+
+  it('never comes by itself over a page that must be finished first; a tap opens it there, and it comes when the page is left', async () => {
+    POPUP.pauseMs = 0;
+    function FirstPasskey() {
+      useRequestsWait();
+      return <p>Add a passkey</p>;
+    }
+    const world = rig([card('a')]);
+    const page = (pairing: boolean) => (
+      <>
+        <Machine daemon="m" kind={world.kind} />
+        {pairing ? <FirstPasskey /> : null}
+      </>
+    );
+    const mounted = await mount(page(true));
+    try {
+      await settle();
+      expect(shown()).toBeNull();
+      expect(bar()).not.toBeNull();
+      await mounted.render(page(false));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+    const tapped = await mount(page(true));
+    try {
+      await settle();
+      await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await tapped.unmount();
     }
   });
 
