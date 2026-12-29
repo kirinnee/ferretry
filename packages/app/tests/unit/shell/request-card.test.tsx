@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import {
   forgetStoodPress,
+  openRequest,
   PageCoveredProvider,
   publishRequestFeed,
   REQUEST_WAITS,
+  RequestBody,
   RequestButtons,
   type RequestCard,
   RequestHere,
@@ -17,6 +19,7 @@ import {
   requestOpens,
   STOOD_STILL,
   useRequestsOnScreen,
+  useStillReading,
 } from '../../../src/index.ts';
 import {
   ensureDom,
@@ -25,6 +28,7 @@ import {
   type ManualClock,
   type Mounted,
   mount,
+  unseenFoot,
 } from '../../../src/testing/index.ts';
 
 ensureDom();
@@ -357,13 +361,206 @@ describe('the row of answers', () => {
     await wait(90);
     expect(page.find('[data-yes]')).toBeNull();
     const went: unknown[] = [];
-    const card = page.find('[data-request-here="card"]') as HTMLElement;
-    card.scrollIntoView = how => void went.push(how);
+    const end = page.find('[data-request-end]') as HTMLElement;
+    end.scrollIntoView = how => void went.push(how);
     await page.press('footer [data-request-look]');
     expect(went).toEqual([{ block: 'end', behavior: 'smooth' }]);
     await interact(() => sees(1, 'end'));
     await wait(70);
     expect(page.find('footer [data-yes]')).not.toBeNull();
+  });
+
+  it('does not count as seen while the card still reads what it allows', async () => {
+    let done = (): void => undefined;
+    const Reads = () => {
+      const [reads, setReads] = useState(true);
+      done = () => setReads(false);
+      useStillReading(reads);
+      return null;
+    };
+    const card = cardOf();
+    list([{ ...card, render: props => [<Reads key="reads" />, <div key="card">{card.render(props)}</div>] }]);
+    const page = await here({}, () => (
+      <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+    ));
+    await interact(() => sees(1));
+    await wait(200);
+    expect(page.find('[data-yes]')).toBeNull();
+    expect(page.find('footer [data-request-look]')).not.toBeNull();
+    await interact(() => done());
+    await wait(40);
+    expect(page.find('[data-yes]')).toBeNull();
+    await wait(40);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
+  });
+
+  it('says over the buttons at the foot what came of a press, for the end of the card may be out of sight', async () => {
+    list([
+      cardOf({
+        render: () => (
+          <RequestButtons says={<p data-refused="">Nothing was allowed.</p>}>
+            <button data-yes="" type="button">
+              Yes
+            </button>
+          </RequestButtons>
+        ),
+      }),
+    ]);
+    const page = await here({}, () => (
+      <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+    ));
+    // Also while the way to the request stands there: a No can be refused before the end was seen.
+    expect(page.find('footer [data-refused]')).not.toBeNull();
+    expect(page.find('footer [data-yes]')).toBeNull();
+    await interact(() => sees(1));
+    await wait(150);
+    const said = page.find('footer [data-refused]') as HTMLElement;
+    const yes = page.find('footer [data-yes]') as HTMLElement;
+    expect(page.root.querySelectorAll('[data-refused]')).toHaveLength(1);
+    expect(said.compareDocumentPosition(yes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(0);
+    expect(said.closest('[data-request-buttons]')).toBeNull();
+    // A press on a button that has just moved says so there too, and nowhere else.
+    const at = { top: 40 };
+    yes.getBoundingClientRect = () => ({ left: 0, top: at.top, width: 330, height: 0 }) as DOMRect;
+    await page.press('footer [data-yes]');
+    expect(page.find('footer [data-request-says] [data-request-too-soon]')).not.toBeNull();
+    expect(page.root.querySelectorAll('[data-request-too-soon]')).toHaveLength(1);
+  });
+
+  it('says it under the buttons in the card itself, so no button moves', async () => {
+    list([
+      cardOf({
+        render: () => (
+          <RequestButtons says={<p data-refused="">Nothing was allowed.</p>}>
+            <button data-yes="" type="button">
+              Yes
+            </button>
+          </RequestButtons>
+        ),
+      }),
+    ]);
+    const page = await here();
+    const said = page.find('[data-refused]') as HTMLElement;
+    const yes = page.find('[data-yes]') as HTMLElement;
+    expect(yes.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(0);
+  });
+
+  /** A kind that has an answer that gives nothing, and one that forgets where the way to the request belongs. */
+  const twoAnswers = (forgets = false) =>
+    cardOf({
+      render: ({ onDone }) => (
+        <RequestButtons>
+          {look => (
+            <>
+              {look !== undefined && !forgets ? (
+                look
+              ) : (
+                <button data-yes="" onClick={() => answered.push('yes')} type="button">
+                  Allow
+                </button>
+              )}
+              <button
+                data-no=""
+                data-request-at-once=""
+                onClick={() => {
+                  answered.push('no');
+                  onDone();
+                }}
+                type="button"
+              >
+                No
+              </button>
+            </>
+          )}
+        </RequestButtons>
+      ),
+    });
+  const docked = () =>
+    here({}, () => <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>);
+
+  it('has the answer that gives nothing at once, in the place where it stays; the yes comes when the end was seen', async () => {
+    list([twoAnswers()]);
+    const page = await docked();
+    const no = page.find('footer [data-no]');
+    expect([page.find('[data-yes]'), page.root.querySelectorAll('[data-request-look]').length]).toEqual([null, 1]);
+    await interact(() => sees(1));
+    await wait(70);
+    expect([page.find('footer [data-yes]') !== null, page.find('[data-request-look]')]).toEqual([true, null]);
+    // The very same button: a finger that is down on it is not lost.
+    expect(page.find('footer [data-no]')).toBe(no);
+  });
+
+  it('takes a No before the end was seen', async () => {
+    list([twoAnswers()]);
+    const page = await docked();
+    // The foot comes a moment after the card, and its buttons are looked at every tenth of a second.
+    await wait(200);
+    await page.press('footer [data-no]');
+    expect(answered).toEqual(['no']);
+  });
+
+  it('does not count the end while a picture of the card is still loading: it has no height yet', async () => {
+    const card = cardOf();
+    list([{ ...card, render: props => [<img alt="" key="form" />, <div key="card">{card.render(props)}</div>] }]);
+    const page = await docked();
+    const picture = page.find('img') as HTMLImageElement;
+    let isLoaded = false;
+    Object.defineProperty(picture, 'complete', { get: () => isLoaded });
+    await interact(() => sees(1));
+    await wait(200);
+    expect(page.find('[data-yes]')).toBeNull();
+    isLoaded = true;
+    await wait(70);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
+  });
+
+  it('stops a yes that a kind draws before the end was seen', async () => {
+    list([twoAnswers(true)]);
+    const page = await docked();
+    await wait(200);
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual([]);
+    await interact(() => sees(1));
+    await wait(90);
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual(['yes']);
+  });
+
+  it('holds in the window too, and there a card without such a row keeps its own buttons', async () => {
+    const inWindow = (card: RequestCard) =>
+      here({}, () => (
+        <Dock>
+          {place => (
+            <RequestBody
+              buttonsAt={place}
+              card={card}
+              live
+              onDone={() => undefined}
+              onRefresh={() => undefined}
+              surface="window"
+            />
+          )}
+        </Dock>
+      ));
+    const page = await inWindow(cardOf());
+    expect([page.find('[data-yes]'), page.find('footer [data-request-look]') !== null]).toEqual([null, true]);
+    await interact(() => sees(1));
+    await wait(70);
+    expect([page.find('footer [data-yes]') !== null, page.find('[data-request-look]')]).toEqual([true, null]);
+    await mounted?.unmount();
+    const bare = await inWindow(cardOf({ render: () => <button data-send="" type="button" /> }));
+    expect([bare.find('[data-send]') !== null, bare.find('footer button')]).toEqual([true, null]);
+    expect(await unseenFoot(twoAnswers())).toEqual({ look: true, atOnce: ['No'], other: [] });
+    expect((await unseenFoot(twoAnswers(true))).other).toEqual(['Allow']);
+  });
+
+  it('leads to a card on an item that has its buttons in itself', async () => {
+    list([cardOf({ render: () => <button data-send="" type="button" /> })]);
+    const page = await docked();
+    expect(page.find('footer [data-request-look]')).not.toBeNull();
+    await interact(() => sees(1));
+    await wait(70);
+    expect(page.find('footer button')).toBeNull();
   });
 
   it('is nowhere while that place is not on the page yet', async () => {
@@ -491,6 +688,107 @@ describe('no window over a card in front of the person', () => {
     await interact(() => sees(1));
     const { anywhere: _, ...silent } = cardOf();
     await interact(() => list([silent]));
+    expect(held()).toBe(false);
+  });
+
+  it('keeps its place after the press for as long as the list still holds the request, so the window never opens with the card just answered', async () => {
+    list([cardOf()]);
+    const page = await here({}, card => (
+      <>
+        <Window />
+        {card}
+      </>
+    ));
+    await interact(() => sees(1));
+    await wait(80);
+    expect(held()).toBe(true);
+    const before = seen.length;
+    await page.press('[data-no]');
+    expect(answered).toEqual(['no']);
+    expect(page.find('[data-kind]')).toBeNull();
+    expect(seen.slice(before).every(asks => asks.has('A12'))).toBe(true);
+    expect(held()).toBe(true);
+    await interact(() => list([]));
+    expect(held()).toBe(false);
+  });
+
+  it('lets go when the answer did not count: the machine still asks, the card is back, and only one in sight holds the window off', async () => {
+    const real = REQUEST_WAITS.done;
+    REQUEST_WAITS.done = 80;
+    try {
+      list([cardOf()]);
+      const page = await here({}, card => (
+        <>
+          <Window />
+          {card}
+        </>
+      ));
+      await interact(() => sees(1));
+      await wait(80);
+      await page.press('[data-no]');
+      await wait(120);
+      // The card is back before the hold ends, so there is no moment between the two for the window.
+      expect(page.find('[data-kind]')).not.toBeNull();
+      expect(held()).toBe(true);
+      await wait(500);
+      expect(held()).toBe(false);
+      await interact(() => sees(1));
+      expect(held()).toBe(true);
+    } finally {
+      REQUEST_WAITS.done = real;
+    }
+  });
+
+  it('a page that goes on at the answer takes the card away: still no window for it, until the list drops it, changes it, or somebody opens it', async () => {
+    const GoesOn = () => {
+      const [on, setOn] = useState(false);
+      return on ? (
+        <p>the next item</p>
+      ) : (
+        <RequestHere ask="A12" daemon={DAEMON} onAnswered={() => setOn(true)} surface="item" />
+      );
+    };
+    const ends: (() => void)[] = [
+      () => list([]),
+      () => list([cardOf({ version: '2' })]),
+      () => openRequest({ daemon: DAEMON, ask: 'A12' }),
+    ];
+    for (const end of ends) {
+      forgetStoodPress();
+      list([cardOf()]);
+      const page = await here({}, () => (
+        <>
+          <Window />
+          <GoesOn />
+        </>
+      ));
+      await interact(() => sees(1));
+      await wait(80);
+      const before = seen.length;
+      await page.press('[data-no]');
+      expect(page.root.textContent).toBe('the next item');
+      expect(seen.slice(before).every(asks => asks.has('A12'))).toBe(true);
+      // Read again with the same card: the machine has not caught up yet.
+      await interact(() => list([cardOf()]));
+      expect(held()).toBe(true);
+      await interact(end);
+      expect(held()).toBe(false);
+      await mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('keeps its place when the record says it is over before the list does, and holds nothing once both do', async () => {
+    list([cardOf()]);
+    const page = await here({ over: <RequestLine words="Allowed" /> }, card => (
+      <>
+        <Window />
+        {card}
+      </>
+    ));
+    expect(page.root.textContent).toContain('Allowed');
+    expect(held()).toBe(true);
+    await interact(() => list([]));
     expect(held()).toBe(false);
   });
 

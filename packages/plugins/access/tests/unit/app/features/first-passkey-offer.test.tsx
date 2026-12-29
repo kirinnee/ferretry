@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { z } from 'zod';
-import type { CredentialsPort } from '@ferretry/app';
+import { type CredentialsPort, useRequestsMustWait } from '@ferretry/app';
 import { PairingScreen } from '../../../../app/features/pairing/pairing-screen.tsx';
 import { PairedNext } from '../../../../app/features/pairing/paired-next.tsx';
 import type { StepUpClient } from '../../../../app/lib/step-up-client.ts';
@@ -202,6 +202,35 @@ describe('the first-passkey offer on the pairing-success screen', () => {
 });
 
 describe('the passkey offer as a page in the step frame', () => {
+  it('no request opens its window over it while it stands, and nothing waits for a page with nothing to offer', async () => {
+    const { client } = machine(OPEN);
+    let waits: boolean | undefined;
+    function Window() {
+      waits = useRequestsMustWait();
+      return null;
+    }
+    const page = (offers: boolean) => (
+      <>
+        <Window />
+        <PairedNext
+          connection={connection}
+          createClient={offers ? async () => client : undefined}
+          offer={{ credentials: () => credentials(), origin: () => ORIGIN, supported: () => true, now: () => NOW }}
+          onContinue={() => undefined}
+        />
+      </>
+    );
+    const screen = await mount(page(true));
+    try {
+      await interact(async () => await Promise.resolve());
+      expect(waits).toBe(true);
+      await screen.render(page(false));
+      expect(waits).toBe(false);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it('has "Not now" as the footer\'s one quiet action and the add button in the body, in no inner card', async () => {
     const { client } = machine(OPEN);
     let moved = 0;

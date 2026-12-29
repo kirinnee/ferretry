@@ -46,7 +46,7 @@ const isQuiet = (): boolean => {
 };
 
 const inWindow = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest('[data-requests-modal]') !== null;
+  target instanceof Element && target.closest('[data-requests-modal], [data-requests-answers]') !== null;
 
 /** Inputs where Space is a press (a box to tick, a button) and not a letter. */
 const NOT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'range', 'color']);

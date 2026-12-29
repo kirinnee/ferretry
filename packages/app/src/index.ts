@@ -133,8 +133,10 @@ export {
   type RequestHereProps,
   RequestLine,
   useGuardedHere,
+  useStillReading,
   useLiveAfter,
 } from './shell/request-card.tsx';
+export { useRequestsMustWait, useRequestsWait } from './shell/request-wait.ts';
 export {
   forgetStoodPress,
   noteRequestPress,

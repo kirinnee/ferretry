@@ -196,10 +196,10 @@ describe('a ferret’s request to ssh (Ask first)', () => {
     await click(view.container.querySelector('[data-ssh-grant-no]'));
     await settle();
     expect(refreshed).toBe(1);
-    expect(view.container.querySelector('[data-ssh-grant-notice]')?.textContent).toContain('changed');
+    expect(view.container.querySelector('[data-answer-notice]')?.textContent).toContain('changed');
     await click(view.container.querySelector('[data-ssh-grant-no]'));
     await settle();
-    expect(view.container.querySelector('[data-ssh-grant-notice]')?.textContent).toContain('busy');
+    expect(view.container.querySelector('[data-answer-notice]')?.textContent).toContain('busy');
   });
 
   it('should list the daemon’s cards under their ask, naming the ferret from the machine’s list', async () => {

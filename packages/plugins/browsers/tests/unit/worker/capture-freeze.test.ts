@@ -58,6 +58,8 @@ function twoTabs(
   return {
     commands,
     lifecycle,
+    /** A scroll of the tab that is on its way until `work` ends. */
+    scroll: (work: () => Promise<void>) => capture.pass(survivor, work),
     capture: () =>
       capture.fieldShot(survivor, async () => {
         throw new Error('the fixture should prevent taking pixels');
@@ -227,4 +229,24 @@ it('a frozen live frame is withheld when a password field appears between the fi
 
   await expect(capture.frame(page, 'native-frame')).rejects.toThrow(/changed during capture/u);
   expect(sent).toContain('Page.captureScreenshot');
+});
+
+it('a picture taken of a frozen page is refused while a scroll is on its way, and freezes nothing', async () => {
+  const tabs = twoTabs(() => undefined);
+  const arrived = Promise.withResolvers<void>();
+  const scroll = tabs.scroll(() => arrived.promise);
+  await expect(tabs.capture()).rejects.toThrow('a renderer write is in flight');
+  expect(tabs.commands).toEqual([]);
+  arrived.resolve();
+  await scroll;
+  await expect(tabs.capture()).rejects.toThrow(INSPECTION_FAILURE);
+});
+
+it('a scroll waits until the picture of a frozen page is taken and the page runs again', async () => {
+  const order: string[] = [];
+  const tabs = twoTabs((tab, state) => void order.push(`${tab} ${state}`));
+  const picture = tabs.capture().catch(() => undefined);
+  const scroll = tabs.scroll(async () => void order.push('scroll'));
+  await Promise.all([picture, scroll]);
+  expect(order).toEqual(['first frozen', 'survivor frozen', 'first active', 'survivor active', 'scroll']);
 });

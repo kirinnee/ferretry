@@ -11,7 +11,7 @@ import { placeWords } from '../../contract/routes/index.ts';
 import type { RequestFacts } from './sign-in-request.ts';
 
 export const GRANT_REQUEST_TITLE = 'Sign-in request';
-export const GRANT_YES = 'Yes';
+export const GRANT_YES = 'Allow the sign-in';
 export const GRANT_NO = 'No';
 /** What a yes lasts, said as the daemon keeps it (docs/input-requests.md: until the ferret stops, 8 hours at most). */
 const GRANT_LASTS = 'until it stops, or 8 hours at most';

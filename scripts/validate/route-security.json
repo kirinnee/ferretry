@@ -1504,6 +1504,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/archived-ferrets",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/archived-sessions",
       "minimum": "operator",
       "caller": "any",
@@ -3164,6 +3180,14 @@
         "capability": "fleet",
         "axis": "use"
       }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/requests",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     },
     {
       "table": "route",
@@ -5414,6 +5438,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/requests/ends",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/requests/rows",
       "minimum": "operator",
       "caller": "any",
@@ -7512,6 +7544,54 @@
     {
       "table": "route",
       "key": "POST /v1/antigravity/sign-in/code",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/archived-ferrets/deleting",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/archived-ferrets/keep",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/archived-ferrets/let-go",
       "minimum": "operator",
       "caller": "person",
       "capability": {

@@ -97,6 +97,25 @@ describe('answering the "Switch model?" confirm, through the same guarded bindin
     expect(world.guards[0]?.[4]).toContain('#{C/r:^[[:space:]│|]*❯ 1\\. Yes#, switch to Sonnet 5\\.5[[:space:]│|]*$}');
   });
 
+  it('answers the effort’s confirm the same way, and sends no key when another level replaces it before the write', async () => {
+    const confirm = await dialog('claude-2.1.353-effort-switch.txt');
+    const same = subject();
+    same.server.modalReplacesComposer = true;
+    same.server.modal = confirm;
+    expect(await same.runner.answerModelSwitch(same.handle, 'low')).toBe('answered');
+    expect(enters(same)).toBe(1);
+    expect(same.guards[0]?.[4]).toContain('#{C:Change effort level}');
+
+    const moved = subject();
+    moved.server.modalReplacesComposer = true;
+    moved.server.modal = confirm;
+    moved.beforeGuard(() => {
+      moved.server.modal = confirm.replace('Yes, switch to low', 'Yes, switch to max');
+    });
+    expect(await moved.runner.answerModelSwitch(moved.handle, 'low')).toBe('absent');
+    expect(enters(moved)).toBe(0);
+  });
+
   it('sends no key when ANOTHER model replaces the confirm between the frame that named the requested one and the write (finding 2)', async () => {
     const world = subject();
     world.server.modalReplacesComposer = true;

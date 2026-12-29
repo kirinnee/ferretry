@@ -13,10 +13,22 @@ export class CaptureFrameWindow {
   /** Reads of inserted blocks that have not answered yet. */
   private readonly reads = new Set<Promise<void>>();
   private asleep = false;
+  private looked = false;
 
   invalidate(): void {
+    this.looked = false;
+    this.grown();
+  }
+
+  /** An element came: the clean interval ends, but the rest of the page was looked at and what came is read by itself. */
+  private grown(): void {
     this.epoch++;
     this.cleanAt = undefined;
+  }
+
+  /** Whether this document was looked at and found clean, and nothing since made that doubtful (a new document, an input, a field that changed). */
+  known(): boolean {
+    return this.looked;
   }
 
   /**
@@ -49,7 +61,7 @@ export class CaptureFrameWindow {
       this.watched.add(session);
       const treeChanged = () => {
         this.ready.delete(session);
-        this.invalidate();
+        this.grown();
       };
       const blocks = new InsertedBlocks({
         session,
@@ -62,6 +74,7 @@ export class CaptureFrameWindow {
       session.on('DOM.documentUpdated', () => {
         blocks.forget();
         treeChanged();
+        this.invalidate();
       });
       session.on('DOM.childNodeInserted', ({ node }) => {
         // Text/title animation cannot introduce a sensitive field. New element subtrees can, and
@@ -118,6 +131,7 @@ export class CaptureFrameWindow {
     // Retain the start of the uninterrupted clean interval. Chrome can deliver a frame rendered
     // before the immediately preceding receipt scan; an earlier clean scan still brackets it.
     this.cleanAt = before ?? completedAt;
+    this.looked = true;
     return { before, completedAt };
   }
 

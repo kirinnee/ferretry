@@ -1813,8 +1813,33 @@ describe('the person merged it by a press on a card', () => {
     expect(toldTo(w)).toEqual([]);
   });
 
+  test('merged at GitHub: its question closes by itself, never as a yes, and the ferret that asked hears it once', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    await w.consent.mergedAtGithub(PRESS);
+    await w.consent.mergedAtGithub(PRESS);
+    const [ask] = [...w.store.asks.values()];
+    expect([ask?.full.state, ask?.full.closeReason]).toEqual(['dismissed', 'source-gone']);
+    expect(toldTo(w)).toEqual(['ferret-1']);
+    expect(await w.consent.decide(target())).toEqual({
+      allowed: false,
+      reason: 'merged',
+      sentence: 'acme/app#12 is merged already. Nothing is left to merge.',
+    });
+  });
+
+  test('after a press here, GitHub saying the same changes nothing', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    await w.consent.mergedByPerson(PRESS);
+    await w.consent.mergedAtGithub(PRESS);
+    expect([...w.store.asks.values()].map(ask => ask.full.closeReason)).toEqual(['approved']);
+    expect(await w.consent.decide(target())).toMatchObject({ sentence: SAID });
+  });
+
   test('without an agenda nothing breaks', async () => {
     await world({ asks: false }).consent.mergedByPerson({ ...PRESS, ferret: 'ferret-1' });
+    await world({ asks: false }).consent.mergedAtGithub(PRESS);
   });
 });
 

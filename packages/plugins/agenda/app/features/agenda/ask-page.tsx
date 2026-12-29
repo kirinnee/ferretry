@@ -18,7 +18,7 @@
  * by its RAISER (`ask-renderers.tsx`), in the place of the options.
  */
 
-import { INPUT_LIST_SUBJECT } from '@ferretry/core-asks/contract/v2';
+import { INPUT_LIST_SUBJECT, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -153,8 +153,8 @@ import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
-import { askFormFor, askFromOf, contextStandsFirst } from './ask-renderers.tsx';
-import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
+import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret } from './ask-renderers.tsx';
+import { currentRound, doneCount, itemDraftKey, itemPageOf, taskOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, TODO_TAB } from './item/item-parts.tsx';
@@ -162,6 +162,7 @@ import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { MergeCardsHere } from './merge-cards-here.tsx';
 import { yesSays } from '../../lib/yes-says.ts';
+import { isMoreTab, NO_LABELS, ReadFirstLine, useAllowedText } from '../requests/allowed-text.tsx';
 import { mergeWordsBeside, useMergeQuestion } from './merge-question.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
@@ -373,6 +374,17 @@ export function AskPage({
   const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
   const closeLabel = request?.label ?? listLabel;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
+  /** A question whose yes lets something through that cannot be taken back: its whole text is seen first, as on the card of the request. */
+  const isRight =
+    shown?.state === 'open' && isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey });
+  /** What more there is to know stands folded in its own part of the page. */
+  const allowedTabs = useMemo(() => (isRight ? tabs.tabs.filter(tab => !isMoreTab(tab)) : []), [isRight, tabs.tabs]);
+  const allowed = useAllowedText(
+    isRight ? shown : undefined,
+    allowedTabs,
+    tabs.state === 'ready' || tabs.state === 'none',
+    true,
+  );
   /** An agenda ask (an E7a object, whoever raised it) is answered in its own round, never with the generic Done row. */
   const agenda = subject?.type === 'agenda';
   const [roundTurn, setRoundTurn] = useState(0);
@@ -947,7 +959,7 @@ export function AskPage({
     overOwnChat !== `${daemon}/${ferret ?? ''}` &&
     who !== undefined;
   const drawn =
-    shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
+    shown === undefined || (from === undefined && !drawnWithoutFerret(shown.raiser))
       ? {}
       : askFormFor(daemon, shown, from ?? { ferret: '', ferretName: '' });
   // A closed approval of repository files (or of a Loops watch or stopped loop) is a record: what was asked about, never the live card, which could approve what is there now.
@@ -973,6 +985,12 @@ export function AskPage({
     answers.map(answer => answer.label),
   );
   const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
+  /** A yes to a push, a command, a tool, or a merge past its box waits until the end of the text stood on the screen; a no never waits. */
+  const waitsForEnd = isRight && !agenda && !mergeQuestion.holdsYes && answers.length > 0;
+  /** Rewritten words bring NEW buttons: a finger that was down on the old one, however long, lifts on nothing. */
+  const answersKey = isRight ? `answers-${shown?.version}` : 'answers';
+  const isHeldBack = (label: string): boolean =>
+    (mergeQuestion.yesWaits && label === 'Yes') || (waitsForEnd && !allowed.allowed && !NO_LABELS.includes(label));
   const details = new Map((shown?.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
   /** A question whose yes can last: its two short answers, the plain yes and the no, share one line, so that all are seen at once on a phone. */
   const lasting = answers.some(answer => answerEnd(right, answer.label, now) !== undefined);
@@ -1059,7 +1077,7 @@ export function AskPage({
               recommended: answer.label === recommended.label,
               // Merge on the card is the main button; No beside it is never the bright one.
               tone: mergeQuestion.holdsYes ? 'calm' : answerTone(right, answer.label),
-              held: mergeQuestion.yesWaits && answer.label === 'Yes',
+              held: isHeldBack(answer.label),
               half: lasting && details.get(answer.label) === undefined,
               onPress: () => press(answer),
             }));
@@ -1104,7 +1122,7 @@ export function AskPage({
           asks,
         },
   );
-  const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
+  const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab) && !(waitsForEnd && !isMoreTab(tab)));
   const given = tabs.tabs.filter(isLinksTab);
   /** A notice is read and a topic only stands there, so neither is put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
@@ -1112,7 +1130,7 @@ export function AskPage({
     shown !== undefined &&
     shown.type !== 'notice' &&
     shown.type !== 'topic' &&
-    (forms.planForm === undefined || shown.raiser === 'mcp');
+    (forms.planForm === undefined || shown.raiser === 'mcp' || shown.raiser === 'ferrets');
   /**
    * LATER from the clock or "…": an answer like any other, never held back by the words in the box: the page goes on to the next item, and
    * the line over that one says when this one is back. A frame with no next item (and a device that keeps nothing) keeps the page, which
@@ -1274,13 +1292,14 @@ export function AskPage({
     shown !== undefined && ((shown.type === 'notice' && once.need === undefined) || itemPage?.type === 'got-it');
   // A program's words about what it asks stand inside the need's box, so ONLY when that box is drawn: never for a notice or a Got it.
   const factsInside =
-    program &&
-    open &&
-    shown !== undefined &&
-    asksSomething &&
-    !itemAnswers &&
-    once.about !== undefined &&
-    !asksNothingNow;
+    waitsForEnd ||
+    (program &&
+      open &&
+      shown !== undefined &&
+      asksSomething &&
+      !itemAnswers &&
+      once.about !== undefined &&
+      !asksNothingNow);
   // DECIDED ONCE: is the need's box drawn? Its facts and its program's "Then" line stand inside it only then; otherwise the about box and the outer "Then" line draw them.
   const hasAskWords = once.need !== undefined || factsInside;
   const needTitled = itemPage === undefined || (!itemAnswers && once.need !== undefined) || factsInside;
@@ -1515,6 +1534,8 @@ export function AskPage({
           ...(answerable ? { answersGoTo } : {}),
           ...(open ? {} : { closed: true as const }),
           topic: plainTitle(subject.title),
+          task: taskOfItem(readyRound ?? shown, planOn?.plan.task),
+          ...(open && planOn !== undefined ? { yes: true as const } : {}),
           onReplied: () => {
             const to = `Sent${who === undefined ? '' : ` to ${who}`}.`;
             // Where only a press counts, words are never taken for the yes: the page says so, or the item seems to have lost its answer.
@@ -1598,6 +1619,7 @@ export function AskPage({
   const needNodeOf = (part: 'card' | 'answers' | 'both') =>
     shown === undefined ? null : (
       <AskNeed
+        key={answersKey}
         part={part}
         answersId={answersId}
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
@@ -1656,18 +1678,19 @@ export function AskPage({
             {/* What the program wrote about what it asks stands right after the need's words, before any form and before every button. */}
             {factsInside ? (
               <div className="fy-ask-need__facts" data-ask-part="about">
-                <WorkProse
-                  docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
-                  text={once.about as string}
-                  {...(descriptionTextTarget(shown.type) === undefined
-                    ? {}
-                    : { postProcessing: descriptionTextTarget(shown.type) })}
-                />
-                {besideCard === undefined ? null : (
-                  <details className="fy-ask-need__more" data-ask-merge-details="">
-                    <summary>Details</summary>
-                    <WorkProse docKey={`agenda:${id}:details`} text={besideCard.details} />
-                  </details>
+                {waitsForEnd ? (
+                  <>
+                    {besideCard === undefined ? null : <p className="m-0 mb-2">{besideCard.line}</p>}
+                    {allowed.words}
+                  </>
+                ) : (
+                  <WorkProse
+                    docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
+                    text={once.about as string}
+                    {...(descriptionTextTarget(shown.type) === undefined
+                      ? {}
+                      : { postProcessing: descriptionTextTarget(shown.type) })}
+                  />
                 )}
               </div>
             ) : null}
@@ -1848,6 +1871,14 @@ export function AskPage({
           </div>,
           atFoot,
         );
+  /** Why the yes is off, wherever it stands. It keeps its room once the end was seen, so no answer moves under a finger. */
+  const readFirst = waitsForEnd ? (
+    <ReadFirstLine
+      again={tabs.state === 'failed' ? tabs.again : undefined}
+      done={allowed.allowed}
+      lead={allowed.lead}
+    />
+  ) : null;
 
   const number =
     subject.type === 'topic'
@@ -2159,8 +2190,10 @@ export function AskPage({
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
+          {readFirst}
           {onBox ? (
             <DockAnswers
+              key={answersKey}
               choices={choices}
               disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
               pressed={phase.kind === 'sending' ? pressed : null}
@@ -2177,6 +2210,7 @@ export function AskPage({
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
+          {readFirst}
         </div>
       )}
     </section>

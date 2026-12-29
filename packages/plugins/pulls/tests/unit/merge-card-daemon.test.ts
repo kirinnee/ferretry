@@ -103,6 +103,7 @@ async function boot(
   checks();
   const merges: GitPullMerge[] = [];
   const told: MergedByPerson[] = [];
+  const over: Omit<MergedByPerson, 'ferret'>[] = [];
   let standing: CallStanding = ownerStanding();
   const gate = options.gate ?? new FakeGate();
   const host = await testHost({
@@ -115,6 +116,7 @@ async function boot(
         recordKeys: async () => undefined,
         mergeReviewed: options.reviewed ?? (async () => undefined),
         mergedByPerson: async merged => void told.push(merged),
+        mergedAtGithub: async merged => void over.push(merged),
         mergePull: async (_account, call) => {
           merges.push(call);
           const answer = await (options.merge ?? (async () => answered(200, { merged: true, sha: 'e'.repeat(40) })))(
@@ -137,6 +139,7 @@ async function boot(
     now,
     merges,
     told,
+    over,
     gate,
     host,
     set: (runs: readonly Run[]) => {
@@ -234,6 +237,16 @@ describe('GET …/merge-box', () => {
       expect(w.merges).toEqual([]);
     },
   );
+
+  test('one that GitHub says is merged is told once per read as over, never as a press of the person; an open one is not told', async () => {
+    const w = await boot();
+    await w.read();
+    expect(w.over).toEqual([]);
+    w.now.pull = { ...PULL, state: 'MERGED' };
+    expect((await w.read()).stand).toBe('merged');
+    expect(w.over).toEqual([{ repo: 'octo/demo', number: 7, headSha: SHA }]);
+    expect(w.told).toEqual([]);
+  });
 
   test('checks: one that runs and one that failed hold it, and none at all is said as none', async () => {
     const w = await boot({ runs: [...GREEN, ['lint', 'in_progress', null]] });

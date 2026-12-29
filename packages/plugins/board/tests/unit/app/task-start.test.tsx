@@ -210,6 +210,7 @@ describe('the start of a task on its page', () => {
     for (const [now, words] of [
       [{ state: 'yes' }, 'It waits for your yes.'],
       [{ state: 'yes', starts: 'Garden Claude' }, 'Your yes starts a ferret, with Garden Claude.'],
+      [{ state: 'yes', wakes: 'Mara' }, 'It waits for your yes. Your yes starts Mara again.'],
       [{ state: 'waits', why: '&F1 waits on &F9' }, '&F1 waits on &F9'],
       [{ state: 'over' }, 'Bird Search'],
       [refusal(500, 'down'), 'Bird Search'],

@@ -193,13 +193,13 @@ describe('what a Claude Code ferret offers', () => {
   });
 });
 
-describe('the confirm Claude Code asks after a typed /model', () => {
+describe('the confirm Claude Code asks after a typed /model or /effort', () => {
   const inject = (extra: Record<string, unknown>) =>
     ({ kind: 'inject', command: '/x', claimsOutcome: true, ...extra }) as Parameters<
       NonNullable<ReturnType<typeof claudeRuntimeSwitchFor>['quirks']['afterInject']>
     >[0];
 
-  it('should answer it for the model that was typed, and for no other', async () => {
+  it('should answer it for the model or the level that was typed, and never after a fast mode', async () => {
     const asked: string[] = [];
     const switched = claudeRuntimeSwitchFor({
       answerModelSwitch: async requested => {
@@ -214,21 +214,23 @@ describe('the confirm Claude Code asks after a typed /model', () => {
     await switched.quirks.afterInject!(inject({ command: '/effort high', requestedEffort: 'high' }));
     await switched.quirks.afterInject!(inject({ command: '/fast on', requestedFast: true }));
 
-    should(asked).eql(['claude-sonnet-5-5']);
+    should(asked).eql(['claude-sonnet-5-5', 'high']);
   });
 
   it('should say a confirm is still waiting when the pane found it but could not answer it, and nothing otherwise', async () => {
-    const outcomes: ('answered' | 'absent' | 'awaiting')[] = ['awaiting', 'answered', 'absent'];
+    const outcomes: ('answered' | 'absent' | 'awaiting')[] = ['awaiting', 'answered', 'absent', 'awaiting'];
     const switched = claudeRuntimeSwitchFor({ answerModelSwitch: async () => outcomes.shift()! });
     const plan = inject({ command: '/model claude-sonnet-5-5', requestedModel: 'claude-sonnet-5-5' });
 
     const waiting = await switched.quirks.afterInject!(plan);
     const answered = await switched.quirks.afterInject!(plan);
     const none = await switched.quirks.afterInject!(plan);
+    const effort = await switched.quirks.afterInject!(inject({ command: '/effort max', requestedEffort: 'max' }));
 
     should(waiting).match({ awaiting: /a Switch model\? confirm is waiting on the screen/u });
     should(answered).equal(undefined);
     should(none).equal(undefined);
+    should(effort).match({ awaiting: /a Change effort level\? confirm is waiting on the screen.*so the effort/u });
   });
 
   it('should do nothing when the pane offers no such answer, and keep everything else of the switch', async () => {

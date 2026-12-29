@@ -19,4 +19,9 @@ export interface RetentionPort {
    * `ferret:<id>`). One indexed read; a store that cannot be read answers with a sentence: an `in_use` check never guesses.
    */
   unsettled(caller: string): Promise<string | undefined>;
+  /**
+   * Sets `deleteAfter` of `kind` to `off` in `config/retention.yaml`, for the owner who said so on the plugin's own page. Only this way round,
+   * and only for a kind this plugin offers: turning it on, or any other key, stays the owner's own edit. Throws a sentence when it is not written.
+   */
+  neverDelete(kind: string): Promise<void>;
 }

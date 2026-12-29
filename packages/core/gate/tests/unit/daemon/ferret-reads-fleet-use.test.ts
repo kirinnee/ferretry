@@ -19,6 +19,7 @@ const FERRET_READS = [
   'GET /v1/ferrets/:ferretId',
   'GET /v1/ferrets/by-request/:requestId',
   'GET /v1/archived-sessions',
+  'GET /v1/archived-ferrets',
   'GET /v1/ferrets/:ferretId/pins',
   'GET /v1/restarts',
   'GET /v1/ferrets/:ferretId/relaunch-settings',

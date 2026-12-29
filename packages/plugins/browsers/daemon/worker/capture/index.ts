@@ -64,6 +64,8 @@ const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan
 
 /** The one picture a page sends once it has stood still: crisp enough to read small text, and only one. */
 export const SHARP_FRAME_QUALITY = 80;
+/** A page whose look failed (it puts in elements all the time, say) is not looked at again for a scroll this long: the inputs of a screen wait for one another. */
+export const LOOK_AGAIN_MS = 1_000;
 /** Every picture of a page in motion. */
 export const MOVING_FRAME_QUALITY = 50;
 
@@ -72,7 +74,13 @@ export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
   private readonly pixels: CapturePixels;
   private readonly pixelTurns = new WeakMap<BrowserContext, Promise<void>>();
+  /** Contexts whose picture in hand is of a frozen page: nothing may move it, not even a scroll. */
+  private readonly stillTurns = new WeakSet<BrowserContext>();
   private readonly writers = new WeakMap<BrowserContext, number>();
+  /** Input on its way that only passes over a page (`passing-input.ts`). */
+  private readonly passers = new WeakMap<BrowserContext, number>();
+  /** When a look for a scroll last failed. */
+  private readonly failedLooks = new WeakMap<Page, number>();
   /** What a picture could not set back in a page that lives. That page alone gives no picture until it is done. */
   private readonly owed = new WeakMap<Page, SetBack[]>();
   private readonly masksByContext = new WeakMap<BrowserContext, CaptureValues>();
@@ -268,19 +276,53 @@ export class BrowserCapture {
     }
   }
 
-  private async pixelTurn<T>(context: BrowserContext, work: () => Promise<T>): Promise<T> {
+  /**
+   * Whether an input may {@link pass} over this page: it was looked at and holds no secret field. One not looked at since its last write or its new
+   * document may hold one, so it is looked at now; when that fails, the input is a write,
+   * and so is every one after it for {@link LOOK_AGAIN_MS}.
+   */
+  async passable(page: Page): Promise<boolean> {
+    const window = this.frameWindow(page.context());
+    if (this.paintsOwnPixels(page)) return false;
+    if (window.known()) return true;
+    const failedAt = this.failedLooks.get(page);
+    if (failedAt !== undefined && this.now() - failedAt < LOOK_AGAIN_MS) return false;
+    await this.cleanFrame(page).catch(() => undefined);
+    if (!window.known()) this.failedLooks.set(page, this.now());
+    return window.known() && !this.paintsOwnPixels(page);
+  }
+
+  /**
+   * Input that only passes over the page, which has no secret field: it ends no clean interval, and it and the picture of a frozen page alone wait
+   * for one another. Any other picture may be of a page that scrolls, as when the page scrolls by itself.
+   */
+  async pass<T>(page: Page, work: () => Promise<T>): Promise<T> {
+    const context = page.context();
+    while (this.stillTurns.has(context)) await this.pixelTurns.get(context);
+    this.passers.set(context, (this.passers.get(context) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      this.passers.set(context, (this.passers.get(context) ?? 1) - 1);
+    }
+  }
+
+  /** `still`: the page is measured and drawn in two steps, so nothing may move it, not even a scroll. */
+  private async pixelTurn<T>(context: BrowserContext, still: boolean, work: () => Promise<T>): Promise<T> {
     while (this.pixelTurns.has(context)) await this.pixelTurns.get(context);
     let release: () => void = () => undefined;
     const turn = new Promise<void>(resolve => {
       release = resolve;
     });
     this.pixelTurns.set(context, turn);
+    if (still) this.stillTurns.add(context);
     try {
-      if ((this.writers.get(context) ?? 0) > 0)
+      if ((this.writers.get(context) ?? 0) > 0 || (still && (this.passers.get(context) ?? 0) > 0))
         throw new Error('a renderer write is in flight; pixels are withheld until it finishes');
       return await work();
     } finally {
       this.pixelTurns.delete(context);
+      this.stillTurns.delete(context);
       release();
     }
   }
@@ -343,7 +385,7 @@ export class BrowserCapture {
   }
 
   private async frozen<T>(page: Page, work: (session: CDPSession, scan: CaptureScan) => Promise<T>): Promise<T> {
-    return await this.pixelTurn(page.context(), async () => {
+    return await this.pixelTurn(page.context(), true, async () => {
       await this.settled(page);
       const session = await this.session(page);
       this.watchContext(page.context());
@@ -521,7 +563,7 @@ export class BrowserCapture {
     shoot?: () => Promise<T>,
   ): Promise<T | undefined> {
     const context = page.context();
-    return await this.pixelTurn(context, async () => {
+    return await this.pixelTurn(context, false, async () => {
       await this.settled(page);
       this.watchContext(context);
       const epoch = this.contextEpochs.get(context);

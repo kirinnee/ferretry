@@ -58,7 +58,8 @@
   gap: 0 var(--gap-md);
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
-.fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+/* "Open the new item" can stand there alone: an item that gave way to a new one, closed without a note. */
+.fy-ask-state:not(:has(> .fy-ask-page__meta, > button)) {
   display: none;
 }
 .fy-ask-page__title {
@@ -80,19 +81,19 @@
   margin: 0;
   font: inherit;
 }
-/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so it stands in the small line under the head there. */
+/* On a phone the head's line is dear, so the number stands in the small line under the head there when that line says something else too (whose item it is).
+   A line for the number alone costs more than the title gives up, so then it stands beside the title, as on a wide page: the item's words begin higher. */
 .fy-ask-state > .fy-ask-state__number {
   display: none;
 }
 @media (max-width: 559.98px) {
-  /* Not over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
-  .fy-ask-sheet:not([data-lasting]) > .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
-    display: flex;
-  }
   .fy-ask-state > .fy-ask-state__number {
     display: inline-block;
   }
-  .fy-ask-page__title > :not(.fy-ask-head__heading) {
+  /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
+  .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > :is(.fy-ask-page__meta, button)))
+    .fy-ask-page__title
+    > :is(.fy-item-number, [data-number-card]) {
     display: none;
   }
 }
@@ -607,6 +608,11 @@
 .fy-overlay--over-chat .fy-ask-reply {
   padding: 0;
 }
+/* The message box under it is the chat's own, so a phone with its browser's bars leaves less than a page's least height: the words give way and scroll, the
+   answers at the foot never do. */
+.fy-overlay--over-chat .fy-overlay__body .fy-page-fill.fy-ask-page {
+  min-height: 0;
+}
 /* A phone's keyboard makes the sheet take the whole screen: the box keeps its edges then too. */
 @media (max-width: 767.98px) {
   .fy-overlay__body .fy-ask-reply.fy-ask-reply {
@@ -951,17 +957,6 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   word-break: break-word;
-}
-/* "Details" beside a merge box: Git accounts' own words, whole, closed until they are wanted. */
-.fy-ask-need__more > summary {
-  min-height: 2.75rem;
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  cursor: pointer;
-  font-size: var(--text-sm);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 /* A tab of a program's question holds what was too long for the card: a line that ran out to the side would be a part nobody saw. */
 .fy-ask-need__facts :is(pre, code),

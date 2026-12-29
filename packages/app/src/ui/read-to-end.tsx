@@ -33,6 +33,8 @@ export function ReadToEnd(props: {
   readonly onRead: (isRead: boolean) => void;
   /** How the text is drawn (Markdown, say), when plain letters are not how it reads; `text` is still what must be read and what keys the box. */
   readonly children?: ReactNode;
+  /** The text stands at its whole height, without a frame: the page around it scrolls. */
+  readonly page?: boolean;
 }) {
   return <ReadBox key={props.text} {...props} />;
 }
@@ -42,12 +44,14 @@ function ReadBox({
   label = 'The whole text',
   onRead,
   children,
+  page = false,
 }: {
   readonly text: string;
   /** The box's name for a screen reader. */
   readonly label?: string;
   readonly onRead: (isRead: boolean) => void;
   readonly children?: ReactNode;
+  readonly page?: boolean;
 }) {
   const box = useRef<HTMLElement>(null);
   const end = useRef<HTMLSpanElement>(null);
@@ -92,11 +96,15 @@ function ReadBox({
   return (
     <section
       aria-label={label}
-      className="m-0 max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-2 font-mono text-cell leading-base text-fg"
+      className={
+        page
+          ? 'm-0 min-w-0 whitespace-pre-wrap break-words'
+          : 'm-0 max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-2 font-mono text-cell leading-base text-fg'
+      }
       data-read-to-end=""
       ref={box}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls is reached with the keyboard too
-      tabIndex={0}
+      // A box that scrolls is reached with the keyboard too; a page that scrolls has its own keys.
+      tabIndex={page ? undefined : 0}
     >
       {children ?? text}
       <span aria-hidden="true" className="block h-px" data-read-end="" ref={end} />

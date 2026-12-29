@@ -1,0 +1,172 @@
+/**
+ * "Sign in again: <server>" in the Requests window: MCP's kind lists only this plugin's own open Request by its raise key, draws the
+ * daemon's own words and ONE button that opens the Sign-ins page, and never a field to type into. A machine with no Agenda lists nothing.
+ */
+import { describe, expect, it } from 'bun:test';
+import type { RequestCard } from '@ferretry/app';
+import { DaemonCallError } from '@ferretry/app';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { isValidElement, type ReactElement } from 'react';
+import { mcpRows, mcpSignInKind } from '../../../app/features/sign-in-request/sign-in-request-kind.tsx';
+
+const AT = '2026-12-28T20:00:00.000Z';
+const KEY = 'mcp.sign-in:abc:def:1';
+
+const whole = (over: Record<string, unknown> = {}) => ({
+  title: 'Sign in again: Linear',
+  why: 'Linear refused to renew its sign-in. Sign in again; your other tools keep working.',
+  raiseKey: KEY,
+  state: 'open',
+  version: 3,
+  ...over,
+});
+
+/** A client that answers the Agenda's list with `rows` and each whole ask by its id; `down` makes the list fail (Agenda off). */
+const client = (rows: readonly object[], wholes: Record<string, object>, down = false) => ({
+  call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
+    if (route === 'GET /v1/agenda/asks') {
+      if (down) throw new DaemonCallError(0, 'plugin_paused', 'Agenda is off on this daemon.');
+      return { rows };
+    }
+    const found = wholes[init?.params?.ask ?? ''];
+    if (found === undefined) throw new DaemonCallError(404, 'not_found', 'no such ask');
+    return found;
+  },
+});
+
+const cards = async (c: ReturnType<typeof client>): Promise<readonly RequestCard[]> =>
+  await mcpSignInKind(c as never, () => undefined).list();
+
+describe('MCP sign-in Requests in the window', () => {
+  it('lists its own open Requests by key (sign in again AND sign in tonight, both marked Requests by the table); every other row stays on its page', async () => {
+    const list = await cards(
+      client(
+        [
+          { id: 'A1', raiser: 'mcp', at: AT },
+          { id: 'A2', raiser: 'mcp', at: AT },
+          { id: 'A3', raiser: 'accounts', at: AT },
+          { id: 'A4', raiser: 'mcp', at: AT },
+          { id: 'A5', raiser: 'mcp', at: AT },
+        ],
+        {
+          A1: whole(),
+          A2: whole({ raiseKey: 'mcp.evening:2026-12-28', title: 'Sign in tonight' }),
+          A3: whole(),
+          A4: whole({ state: 'answered' }),
+          A5: whole({ raiseKey: 'mcp.repo-files:abc' }),
+        },
+      ),
+    );
+    expect(list.map(card => card.ask)).toEqual(['A1', 'A2']);
+    expect(list[0]).toMatchObject({ pending: true, title: 'Sign in again: Linear', version: '3' });
+  });
+
+  it('reads rows by raiser and skips one it cannot read', () => {
+    expect(mcpRows({ rows: [{ id: 'A1', raiser: 'mcp', at: AT }, { nonsense: true }, { id: 'A2', at: AT }] })).toEqual([
+      { id: 'A1', at: AT },
+    ]);
+  });
+
+  it('draws the daemon words and one button, and nothing to type', async () => {
+    const [card] = await cards(client([{ id: 'A1', raiser: 'mcp', at: AT }], { A1: whole() }));
+    expect(card?.anywhere).toBe(true);
+    const html = renderToStaticMarkup(card?.render({ onDone: () => undefined, onRefresh: () => undefined }) as never);
+    // The window draws the title as the card's heading: the card says it once, never again.
+    expect(html).not.toContain('Sign in again: Linear');
+    expect(html).toContain('refused to renew');
+    expect(html.match(/<button/gu)).toHaveLength(1);
+    expect(html).not.toMatch(/<(input|textarea|select)/u);
+  });
+
+  it('the one button opens the page where the sign-in is and then leaves the card', async () => {
+    const calls: string[] = [];
+    const kind = mcpSignInKind(client([{ id: 'A1', raiser: 'mcp', at: AT }], { A1: whole() }) as never, () =>
+      calls.push('open'),
+    );
+    const [card] = await kind.list();
+    const element = card?.render({ onDone: () => calls.push('done'), onRefresh: () => undefined }) as ReactElement<{
+      onOpen: () => void;
+    }>;
+    expect(isValidElement(element)).toBe(true);
+    element.props.onOpen();
+    expect(calls).toEqual(['open', 'done']);
+  });
+
+  it('a hiccup of the line is NOT "nothing is waiting": a failed list throws, so the window keeps what it last listed', async () => {
+    const broke = {
+      call: async (): Promise<unknown> => {
+        throw new DaemonCallError(500, 'internal', 'the list broke');
+      },
+    };
+    await expect(mcpSignInKind(broke as never, () => undefined).list()).rejects.toThrow('the list broke');
+  });
+
+  it('one ask that cannot be read stands as a small card and hides no other; every read failing (the line is down) throws; an ask that is gone is left out', async () => {
+    const wholes = { A1: whole() };
+    const second = { id: 'A2', raiser: 'mcp', at: AT };
+    const listed = [{ id: 'A1', raiser: 'mcp', at: AT }, second];
+    const failing = {
+      call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
+        if (route === 'GET /v1/agenda/asks') return { rows: listed };
+        if (init?.params?.ask === 'A1') return wholes.A1;
+        throw new DaemonCallError(500, 'internal', 'the read broke');
+      },
+    };
+    const partly = await mcpSignInKind(failing as never, () => undefined).list();
+    expect(partly.map(card => [card.ask, card.version])).toEqual([
+      ['A1', expect.any(String)],
+      ['A2', 'unread'],
+    ]);
+    // Even when EVERY read fails (one question, and it is the broken one) the way to its page stands: only the list itself failing throws.
+    const only = await mcpSignInKind(
+      {
+        call: async (route: string): Promise<unknown> =>
+          route === 'GET /v1/agenda/asks' ? failing.call(route) : failing.call(route, { params: { ask: 'A2' } }),
+      } as never,
+      () => undefined,
+    ).list();
+    expect(only.map(card => [card.ask, card.version])).toEqual([
+      ['A1', 'unread'],
+      ['A2', 'unread'],
+    ]);
+    // A2 is gone (404): left out, A1 still stands.
+    const gone = await mcpSignInKind(client(listed, wholes) as never, () => undefined).list();
+    expect(gone.map(card => card.ask)).toEqual(['A1']);
+  });
+
+  it('an ask of a shape this build cannot read stands as a small card, and the next one still draws: two asks, one strange = two cards', async () => {
+    const listed = [
+      { id: 'A1', raiser: 'mcp', at: AT },
+      { id: 'A2', raiser: 'mcp', at: AT },
+    ];
+    const list = await mcpSignInKind(
+      client(listed, { A1: { nonsense: true }, A2: whole() }) as never,
+      () => undefined,
+    ).list();
+    expect(list.map(card => [card.ask, card.version])).toEqual([
+      ['A1', 'unread'],
+      ['A2', expect.any(String)],
+    ]);
+  });
+
+  it('Open puts the whole batch off when the host gives later(), and only marks the card done when it does not (yet)', async () => {
+    const calls: string[] = [];
+    const [card] = await mcpSignInKind(client([{ id: 'A1', raiser: 'mcp', at: AT }], { A1: whole() }) as never, () =>
+      calls.push('open'),
+    ).list();
+    if (card === undefined) throw new Error('no card');
+    const press = (hooks: object): void =>
+      (
+        card.render({ onDone: () => calls.push('done'), onRefresh: () => undefined, ...hooks }) as ReactElement<{
+          onOpen: () => void;
+        }>
+      ).props.onOpen();
+    press({ later: () => calls.push('later') });
+    press({});
+    expect(calls).toEqual(['open', 'later', 'open', 'done']);
+  });
+
+  it('lists nothing when Agenda is off', async () => {
+    expect(await cards(client([], {}, true))).toEqual([]);
+  });
+});

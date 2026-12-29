@@ -17,6 +17,7 @@ import {
   claudeTurnDoneCommand,
   withSignalHooks,
 } from '../../../daemon/lib/harness/signal-hook.ts';
+import { claudeProjectToolsCommand, claudeToolsModeCommand } from '../../../daemon/lib/harness/project-tools-hook.ts';
 
 /**
  * The report hooks Claude runs for its own ferret: what each event says, that the one command exits 0 at once on every
@@ -53,8 +54,9 @@ describe('the Claude report hooks in the fixed layer', () => {
       should(commands('PreCompact')).have.length(2);
       should(commands('PreCompact')[1]).equal(claudeSignalCommand('compaction-start'));
       // SessionStart: the compact print hook, the clear print hook, the compact report, the conversation report of EVERY source (no matcher), and last
-      // Ferretry's own pkill and killall.
-      should(commands('SessionStart')).have.length(5);
+      // Ferretry's own pkill and killall; after them, only where nothing asks, a project's own tools.
+      should(commands('SessionStart').slice(5)).eql(mode === 'skip' ? [claudeProjectToolsCommand()] : []);
+      should(commands('PreToolUse').includes(claudeToolsModeCommand())).equal(mode === 'skip');
       should(commands('SessionStart')[2]).equal(claudeSignalCommand('compaction-done'));
       should(commands('SessionStart')[3]).equal(claudeConversationCommand());
       should(commands('SessionStart')[4]).equal(claudeOwnKillCommand());
@@ -64,6 +66,7 @@ describe('the Claude report hooks in the fixed layer', () => {
         'compact',
         undefined,
         undefined,
+        ...(mode === 'skip' ? [undefined] : []),
       ]);
       should(commands('UserPromptSubmit')).eql([claudeConversationCommand(), taskAskCommand('prompt')]);
       // The one hook that does nothing, on Bash only, with its own short limit: so a real Claude writes the call into its file. Never in bypass mode.
@@ -82,7 +85,10 @@ describe('the Claude report hooks in the fixed layer', () => {
               },
               ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
             ]
-          : CLAUDE_SIGNAL_HOOKS.PreToolUse,
+          : [
+              ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
+              { matcher: 'Bash', hooks: [{ type: 'command', command: claudeToolsModeCommand() }] },
+            ],
       );
       should(CLAUDE_CALL_RECORD_TIMEOUT_SECONDS).be.belowOrEqual(2);
       // Never in the fingerprinted settings entry, which is what a ferret's own folder reads.

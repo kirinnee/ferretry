@@ -48,6 +48,8 @@ import { FilesPanelBridge } from './files-panel-bridge.tsx';
 import { type ChatSession, isUnread } from './chat-session.ts';
 import {
   CONVERSATION_ABOVE_COMPOSER_SLOT,
+  CONVERSATION_RESTING_SLOT,
+  type ConversationRestingProps,
   CONVERSATION_COMPOSER_SLOT,
   type ComposerAccount,
 } from '../../contract/index.ts';
@@ -113,6 +115,7 @@ import { NotStartedNotice } from './not-started-notice.tsx';
 import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
+import { useChatRequests } from './chat-requests-view.tsx';
 
 /**
  * The ask this conversation is drawn under (Agenda's `agenda.conversation` slot): what the owner types here is a reply
@@ -151,6 +154,10 @@ export interface AskReply {
   readonly answersGoTo?: 'ferret' | 'plugin' | undefined;
   /** The item is closed: the box says "Reply to <ferret>", not "Answer this item". */
   readonly closed?: true | undefined;
+  /** The one task the item is about: over the box of a ferret that does not run a plugin says who has it now (`conversation.resting`). */
+  readonly task?: string | undefined;
+  /** The item is the yes to that task's plan: what starts its ended ferret again is said by the plugin that takes the yes, in that same place. */
+  readonly yes?: true | undefined;
   /** The box stands at the foot of its ferret's own chat, in the place of the chat's box (`item-box.ts`). Absent: under the item, as a box of its own. */
   readonly oneBox?:
     | {
@@ -308,6 +315,7 @@ export function SessionChatPage({
   // or the navigator — never with a status tick, which would re-parse every rendered block.
   // `:agent` is proved from this daemon's fleet; `@file` only where Ferrets offers an opener AND a workspace shows Files.
   const fleet = useChatFleet(client);
+  const chatRequests = useChatRequests(client, daemonId, ferretId, !embedded);
   const fileOpenHook = useAppHook(daemonId, FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN);
   const fileOpen = !embedded && isFerretsFileOpen(fileOpenHook) ? fileOpenHook : undefined;
   const showFiles = useRef<(() => void) | undefined>(undefined);
@@ -497,6 +505,7 @@ export function SessionChatPage({
         : session.state.status === 'starting'
           ? 'starting'
           : undefined;
+  const yesSaysIt = ask?.yes === true && ask.task !== undefined && ended;
   const onUsable = ask?.onUsable;
   const usable = showComposer && !composerShut;
   // While the first read is on its way nobody knows yet: "no" would make the item page draw a second box for a moment.
@@ -641,6 +650,7 @@ export function SessionChatPage({
                   pinSignal={pinSignal}
                   {...(readingPosition === undefined ? {} : { readingPosition })}
                   {...(history === undefined ? {} : { history })}
+                  requests={chatRequests}
                   sessionId={ferretId}
                 />
               </QuestionPickContext.Provider>
@@ -734,8 +744,17 @@ export function SessionChatPage({
                   <EndedUnderAsk
                     name={agentName}
                     rest={restUnderAsk}
-                    sendStarts={!(forForm && ask?.answersGoTo === 'plugin')}
+                    sendStarts={!(forForm && ask?.answersGoTo === 'plugin') && !yesSaysIt}
                     why={session.notStarted?.why}
+                  />
+                )}
+                {restUnderAsk === undefined || ask?.task === undefined ? null : (
+                  <PanelSlot
+                    daemon={daemonId}
+                    props={{ task: ask.task, ...(yesSaysIt ? { yes: true } : {}) } satisfies ConversationRestingProps}
+                    quietWhenOff
+                    slot={CONVERSATION_RESTING_SLOT}
+                    subject={ferretId}
                   />
                 )}
                 {oneBox !== undefined ? (
