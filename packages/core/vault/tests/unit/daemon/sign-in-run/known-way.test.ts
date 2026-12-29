@@ -587,12 +587,15 @@ describe('a known way: the end and the secrets', () => {
     await pending;
     await t.run.end('worked', {});
 
+    // The Save question names the username by design (it is plain text on the page afterwards); a password and a code are in nothing.
     const reach = JSON.stringify([t.shown, t.settled, t.kept, t.yoursNotes, t.holder, t.run.view()]);
     const printed = `${inspect(t.holder)} ${String(t.holder)} ${inspect(t.run.view(), { depth: 6 })}`;
-    for (const secret of [NAME, SECRET, SECRET_2, ONE_TIME]) {
+    for (const secret of [SECRET, SECRET_2, ONE_TIME]) {
       should(reach.includes(secret)).equal(false);
       should(printed.includes(secret)).equal(false);
     }
+    should(JSON.stringify([t.settled, t.kept, t.yoursNotes, t.holder]).includes(NAME)).equal(false);
+    should(`${inspect(t.holder)} ${String(t.holder)}`.includes(NAME)).equal(false);
   });
 });
 
