@@ -95,7 +95,7 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
     surfaces,
     standing: () => ({ state: 'allowed' }),
     subscribe: () => () => undefined,
-    appHook: () => undefined,
+    appHook: (_daemon: string, name: string): unknown => hooks[name],
   };
   return (
     <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
@@ -104,6 +104,8 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
   );
 };
 
+/** The app hooks some plugin gives on this machine in a test (by name). */
+let hooks: Record<string, unknown> = {};
 let view: Mounted | null = null;
 let restore: () => void = () => undefined;
 /** What the daemon serves for the task now, and the store the open detail reads it through. */
@@ -113,6 +115,7 @@ afterEach(async () => {
   await view?.unmount();
   view = null;
   gate.held = false;
+  hooks = {};
   restore();
 });
 
@@ -338,5 +341,44 @@ describe('a term the reader is on survives a task refresh', () => {
     } finally {
       other.remove();
     }
+  });
+});
+
+describe('the words that explain a task’s texts come from the place that keeps them, behind the task’s own', () => {
+  const termsIn = (root: HTMLElement): string[] =>
+    [...root.querySelectorAll('section[data-mark="durian"]')].map(each => each.getAttribute('data-terms') ?? '');
+
+  it('asks once for the task it shows, and its own terms stand first in every text', async () => {
+    freshStorage();
+    const asked: unknown[] = [];
+    hooks = {
+      'ul.words': {
+        read: () => [{ term: 'cache', meaning: 'work kept for later', from: 'From the project' }],
+        watch: (shown: unknown) => {
+          asked.push(shown);
+          return () => undefined;
+        },
+      },
+    };
+    const root = await detail(
+      boardTask('F1', { brief: 'Upgrade the cache.', terms: [{ term: 'Lane', meaning: 'A column of the board.' }] }),
+      'garden',
+      true,
+    );
+    expect(asked.length).toBe(1);
+    expect((asked[0] as { task?: string }).task).toBe('F1');
+    const brief = termsIn(root.querySelector('[data-section="brief"]') as HTMLElement);
+    expect(brief.every(each => each === 'lane,cache' || each === 'Lane,cache')).toBe(true);
+    expect(brief.length).toBeGreaterThan(0);
+  });
+
+  it('asks nothing and draws only the task’s own terms where no plugin gives words', async () => {
+    freshStorage();
+    const root = await detail(
+      boardTask('F1', { brief: 'Upgrade the cache.', terms: [{ term: 'Lane', meaning: 'A column of the board.' }] }),
+      'garden',
+      true,
+    );
+    expect(termsIn(root.querySelector('[data-section="brief"]') as HTMLElement)).toEqual(['Lane']);
   });
 });

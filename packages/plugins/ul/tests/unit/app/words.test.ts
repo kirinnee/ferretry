@@ -1,0 +1,159 @@
+import { describe, expect, test } from 'bun:test';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type ShownWord, UL_PROVIDED_APP_HOOKS, UL_WORDS_HOOK } from '../../../contract/index.ts';
+import { ulWords } from '../../../app/words.ts';
+
+/** A daemon that answers each text its words and counts every request: a request is the only cost the page has. */
+const daemon = (answers: Record<string, readonly ShownWord[] | Error>) => {
+  const asked: string[] = [];
+  const client = {
+    call: async (_route: string, init?: { readonly params?: Readonly<Record<string, string>> }) => {
+      const at = `${init?.params?.kind}/${init?.params?.id}`;
+      asked.push(at);
+      await Promise.resolve();
+      const answer = answers[at] ?? [];
+      if (answer instanceof Error) throw answer;
+      return { words: answer };
+    },
+    subscribe: () => () => undefined,
+  } as unknown as PluginClient;
+  return { client, asked, answers };
+};
+
+const NAS: ShownWord = { term: 'NAS', aliases: ['NASes'], meaning: 'The disk at home', from: 'project' };
+const BED: ShownWord = { term: 'bed', meaning: 'A strip of earth', from: 'item' };
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+};
+
+/** A page that comes back, by hand. */
+const coming = () => {
+  const again: (() => void)[] = [];
+  let stopped = 0;
+  let time = 0;
+  return {
+    comingBack: (call: () => void) => {
+      again.push(call);
+      return () => {
+        stopped += 1;
+      };
+    },
+    now: () => time,
+    advance: (ms: number) => {
+      time += ms;
+    },
+    fire: () => {
+      for (const call of again) call();
+    },
+    stopped: () => stopped,
+  };
+};
+
+describe('UL words, as the shell reads them', () => {
+  test('the hook it gives has the shape the shell door checks', () => {
+    const value = ulWords(daemon({}).client);
+    expect(UL_PROVIDED_APP_HOOKS[UL_WORDS_HOOK](value)).toBe(true);
+  });
+
+  test('one read when a text opens: its words come with the sentence that says where each comes from, the same list until they change', async () => {
+    const { client, asked } = daemon({ 'item/A12': [NAS, BED] });
+    const words = ulWords(client, coming());
+    const changes: number[] = [];
+    const stop = words.watch({ item: 'A12', stamp: '1' }, () => changes.push(1));
+    expect(words.read({ item: 'A12' })).toEqual([]);
+    await settle();
+    expect(asked).toEqual(['item/A12']);
+    expect(changes.length).toBe(1);
+    expect(words.read({ item: 'A12' })).toEqual([
+      { term: 'NAS', aliases: ['NASes'], meaning: 'The disk at home', from: 'From the project' },
+      { term: 'bed', meaning: 'A strip of earth', from: 'From this item' },
+    ]);
+    expect(words.read({ item: 'A12' })).toBe(words.read({ item: 'A12' }));
+    stop();
+  });
+
+  test('a second place that reads the same text asks nothing; a rewritten text (its stamp) is read again', async () => {
+    const { client, asked, answers } = daemon({ 'topic/T1': [NAS] });
+    const words = ulWords(client, coming());
+    const one = words.watch({ topic: 'T1', stamp: '1' }, () => undefined);
+    const two = words.watch({ topic: 'T1', stamp: '1' }, () => undefined);
+    await settle();
+    expect(asked.length).toBe(1);
+    answers['topic/T1'] = [NAS, BED];
+    const changes: number[] = [];
+    const three = words.watch({ topic: 'T1', stamp: '2' }, () => changes.push(1));
+    await settle();
+    expect(asked.length).toBe(2);
+    expect(words.read({ topic: 'T1' }).length).toBe(2);
+    for (const stop of [one, two, three]) stop();
+  });
+
+  test('the same words again say nothing and are the same list', async () => {
+    const { client } = daemon({ 'task/F1': [BED] });
+    const around = coming();
+    const words = ulWords(client, around);
+    let changes = 0;
+    const stop = words.watch({ task: 'F1' }, () => (changes += 1));
+    await settle();
+    const first = words.read({ task: 'F1' });
+    around.advance(6000);
+    around.fire();
+    await settle();
+    expect(changes).toBe(1);
+    expect(words.read({ task: 'F1' })).toBe(first);
+    stop();
+  });
+
+  test('a word set while the page stands open appears when the page comes back, and not more than once in five seconds', async () => {
+    const { client, asked, answers } = daemon({ 'ferret/abc': [] });
+    const around = coming();
+    const words = ulWords(client, around);
+    const stop = words.watch({ ferret: 'abc' }, () => undefined);
+    await settle();
+    answers['ferret/abc'] = [BED];
+    around.advance(1000);
+    around.fire();
+    await settle();
+    expect(asked.length).toBe(1);
+    around.advance(6000);
+    around.fire();
+    await settle();
+    expect(asked.length).toBe(2);
+    expect(words.read({ ferret: 'abc' }).length).toBe(1);
+    stop();
+    expect(around.stopped()).toBe(1);
+  });
+
+  test('a read that fails leaves the words read before; a text that names nothing asks nothing', async () => {
+    const { client, asked, answers } = daemon({ 'item/A1': [BED] });
+    const around = coming();
+    const words = ulWords(client, around);
+    const stop = words.watch({ item: 'A1' }, () => undefined);
+    await settle();
+    answers['item/A1'] = new Error('down');
+    around.advance(6000);
+    around.fire();
+    await settle();
+    expect(words.read({ item: 'A1' }).length).toBe(1);
+    const none = words.watch({}, () => undefined);
+    await settle();
+    expect(asked.filter(each => each !== 'item/A1').length).toBe(0);
+    none();
+    stop();
+  });
+
+  test('the words of a closed page stay for the next open, and only fifty texts are remembered', async () => {
+    const answers: Record<string, readonly ShownWord[]> = {};
+    for (let n = 0; n < 60; n += 1) answers[`item/A${n}`] = [BED];
+    const { client, asked } = daemon(answers);
+    const words = ulWords(client, coming());
+    for (let n = 0; n < 60; n += 1) {
+      const stop = words.watch({ item: `A${n}` }, () => undefined);
+      await settle();
+      stop();
+    }
+    expect(words.read({ item: 'A59' }).length).toBe(1);
+    expect(words.read({ item: 'A0' })).toEqual([]);
+    expect(asked.length).toBe(60);
+  });
+});

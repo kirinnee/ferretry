@@ -20,7 +20,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  kinds: ['instruction', 'command'],
+  kinds: ['instruction', 'command', 'view'],
 
   // Asks: whose item or topic it is (only the ferret that raised it, or the owner, says what its words mean). Ferrets: a chat's folder.
   needs: { asks: AsksPortV2, ferrets: FerretsPort },

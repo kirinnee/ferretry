@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import type { ProseTerm } from '../../../src/prose/prose-view.tsx';
 import {
@@ -205,28 +205,30 @@ describe('the words of a shown text', () => {
     expect(plugin.asked).toEqual([]);
   });
 
-  test('a text is drawn again only when the list it reads is another list', async () => {
+  test('a long chat reads once and draws a row again only when the words changed, never for the same words', async () => {
     const plugin = keeper();
-    let draws = 0;
-    function Counted() {
+    const draws = new Map<number, number>();
+    const Row = memo(function Row({ at }: { readonly at: number }) {
       useShownWords();
-      draws += 1;
+      draws.set(at, (draws.get(at) ?? 0) + 1);
       return null;
-    }
-    view = await mount(
-      inShell(
-        { [PROSE_WORDS_HOOK]: plugin.value },
-        <ShownTextProvider shown={{ ferret: 'abc' }}>
-          <Counted />
-        </ShownTextProvider>,
-      ),
-    );
-    const first = draws;
-    await interact(() => plugin.change(plugin.watching.size > 0 ? [NAS] : []));
-    // The same words as another array: the provider hands the row the list it read, so a row that has it is not drawn for nothing
-    // only when the plugin answers the SAME list (its contract); a changed list is one more draw.
-    expect(draws).toBeGreaterThanOrEqual(first);
-    expect(draws - first).toBeLessThanOrEqual(1);
+    });
+    const rows = Array.from({ length: 200 }, (_, at) => ({ at, id: `row-${String(at)}` })).map(row => (
+      <Row at={row.at} key={row.id} />
+    ));
+    const chat = (shown: ShownText) => <ShownTextProvider shown={shown}>{rows}</ShownTextProvider>;
+    view = await mount(inShell({ [PROSE_WORDS_HOOK]: plugin.value }, chat({ ferret: 'abc' })));
+    const total = (): number => [...draws.values()].reduce((sum, each) => sum + each, 0);
+    expect(plugin.asked).toEqual([{ ferret: 'abc' }]);
+    const first = total();
+    // The page is drawn again with the very same shown: not one row follows.
+    await view.render(inShell({ [PROSE_WORDS_HOOK]: plugin.value }, chat({ ferret: 'abc' })));
+    expect(total()).toBe(first);
+    expect(plugin.asked.length).toBe(1);
+    // Another list: each row once. The very same words as another list from the plugin is the plugin's to hold back (its contract).
+    await interact(() => plugin.change([BED]));
+    expect(total()).toBe(first + 200);
+    expect(plugin.asked.length).toBe(1);
   });
 });
 
