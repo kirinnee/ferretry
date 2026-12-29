@@ -247,6 +247,12 @@ test('the font of a table and the controls, in the real app', async () => {
           await page
             .locator('.dh-doc .table-wrap')
             .first()
+            .scrollIntoViewIfNeeded()
+            .catch(() => undefined);
+          await page.waitForTimeout(1200);
+          await page
+            .locator('.dh-doc .table-wrap')
+            .first()
             .screenshot({ path: join(shots, `${process.env.WHO}--table-${wide}-dark.png`) })
             .catch(() => undefined);
           await page.emulateMedia({ colorScheme: 'light' });
