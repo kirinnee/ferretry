@@ -17,18 +17,20 @@ export const record = (id: string, parent?: string): FerretRecord => ({
   stateAt: T0,
 });
 
-export const harnessPlugin = implementDaemon(
-  definePlugin({
-    id: 'claude-code',
-    title: 'Claude Code (fake)',
-    version: '5.0.0',
-    api: 5,
-    core: false,
-    kinds: [],
-    hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
-  }),
-  { build: () => ({ hooks: { 'harnesses:claude-code': new FakeHarness() } }) },
-);
+export const harnessPluginOf = (harness: FakeHarness) =>
+  implementDaemon(
+    definePlugin({
+      id: 'claude-code',
+      title: 'Claude Code (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
+    }),
+    { build: () => ({ hooks: { 'harnesses:claude-code': harness } }) },
+  );
+export const harnessPlugin = harnessPluginOf(new FakeHarness());
 export const runnerPlugin = implementDaemon(
   definePlugin({
     id: 'terminals',

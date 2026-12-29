@@ -2293,6 +2293,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ddd/contexts",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ddd/marks/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/device-codes",
       "minimum": "operator",
       "caller": "person",
@@ -13579,6 +13595,14 @@
         "capability": "terminal",
         "axis": "use"
       }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/ddd/marks/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     },
     {
       "table": "route",
