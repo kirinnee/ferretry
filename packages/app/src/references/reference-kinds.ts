@@ -13,24 +13,84 @@ export interface ReferenceKindRow {
   readonly icon: string;
   /** What a screen reader says before the name where the written sign is not drawn: "terminal dev". */
   readonly word: string;
+  /**
+   * That icon as one shape. A text may hold hundreds of references, and an icon drawn by its component costs five times as much as this;
+   * `reference-link.test.tsx` holds each to what the icon set draws.
+   */
+  readonly shape: string;
   /** Drawn as a solid shape: outlined at the height of a letter, a paw reads as a flower. */
   readonly solid?: true;
 }
 
 export const REFERENCE_KINDS: { readonly [Kind in ReferenceKindName]: ReferenceKindRow } = {
-  agent: { icon: 'paw-print', word: 'ferret', solid: true },
-  file: { icon: 'file-text', word: 'file' },
-  task: { icon: 'square-check', word: 'task' },
-  attention: { icon: 'inbox', word: 'agenda item' },
-  topic: { icon: 'layers', word: 'topic' },
-  loop: { icon: 'repeat', word: 'loop' },
-  project: { icon: 'folder', word: 'project' },
-  skill: { icon: 'wand-sparkles', word: 'skill' },
-  pull: { icon: 'git-pull-request', word: 'pull request' },
-  terminal: { icon: 'terminal', word: 'terminal' },
-  browser: { icon: 'globe', word: 'browser page' },
-  phone: { icon: 'smartphone', word: 'phone' },
-  attachment: { icon: 'paperclip', word: 'file' },
+  agent: {
+    icon: 'paw-print',
+    word: 'ferret',
+    solid: true,
+    shape:
+      'M9 4a2 2 0 1 0 4 0a2 2 0 1 0 -4 0ZM16 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0ZM18 16a2 2 0 1 0 4 0a2 2 0 1 0 -4 0ZM9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z',
+  },
+  file: {
+    icon: 'file-text',
+    word: 'file',
+    shape: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8',
+  },
+  task: {
+    icon: 'square-check',
+    word: 'task',
+    shape: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2ZM9 12l2 2 4-4',
+  },
+  attention: {
+    icon: 'inbox',
+    word: 'agenda item',
+    shape:
+      'M22 12 16 12 14 15 10 15 8 12 2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+  },
+  topic: {
+    icon: 'layers',
+    word: 'topic',
+    shape:
+      'M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83zM2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17',
+  },
+  loop: {
+    icon: 'repeat',
+    word: 'loop',
+    shape: 'M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3',
+  },
+  project: {
+    icon: 'folder',
+    word: 'project',
+    shape:
+      'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z',
+  },
+  skill: {
+    icon: 'wand-sparkles',
+    word: 'skill',
+    shape:
+      'M21.64 3.64l-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72M14 7l3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9',
+  },
+  pull: {
+    icon: 'git-pull-request',
+    word: 'pull request',
+    shape: 'M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0ZM3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0ZM13 6h3a2 2 0 0 1 2 2v7M6 9L6 21',
+  },
+  terminal: { icon: 'terminal', word: 'terminal', shape: 'M4 17 10 11 4 5M12 19L20 19' },
+  browser: {
+    icon: 'globe',
+    word: 'browser page',
+    shape: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0ZM12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20',
+  },
+  phone: {
+    icon: 'smartphone',
+    word: 'phone',
+    shape: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-16a2 2 0 0 1 2 -2ZM12 18h.01',
+  },
+  attachment: {
+    icon: 'paperclip',
+    word: 'file',
+    shape:
+      'M13.234 20.252 21 12.3M16 6l-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486',
+  },
 };
 
 export const referenceKindName = (reference: ResolvedReference): ReferenceKindName =>

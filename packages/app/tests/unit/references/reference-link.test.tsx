@@ -40,7 +40,41 @@ const drawn = (kind: ReferenceKindName, stays = false): string => {
   return renderToStaticMarkup(stays ? <AddressesStay>{link}</AddressesStay> : link);
 };
 
+/** The nodes lucide draws, as one path: what `shape` in `reference-kinds.ts` must be. */
+const onePath = (svg: string): string =>
+  [...svg.matchAll(/<(path|circle|rect|line|polyline) ([^>]*)>/gu)]
+    .map(([, tag, written = '']) => {
+      const at = Object.fromEntries(
+        [...written.matchAll(/([\w-]+)="([^"]*)"/gu)].map(([, name, value]) => [name, value]),
+      );
+      const n = (name: string): number => Number(at[name]);
+      if (tag === 'circle')
+        return `M${n('cx') - n('r')} ${at.cy}a${at.r} ${at.r} 0 1 0 ${2 * n('r')} 0a${at.r} ${at.r} 0 1 0 ${-2 * n('r')} 0Z`;
+      if (tag === 'rect') {
+        const [r, w, h] = [n('rx'), n('width') - 2 * n('rx'), n('height') - 2 * n('rx')];
+        const arc = (x: number, y: number): string => `a${r} ${r} 0 0 1 ${x} ${y}`;
+        return `M${n('x') + r} ${at.y}h${w}${arc(r, r)}v${h}${arc(-r, r)}h${-w}${arc(-r, -r)}v${-h}${arc(r, -r)}Z`;
+      }
+      if (tag === 'line') return `M${at.x1} ${at.y1}L${at.x2} ${at.y2}`;
+      if (tag === 'polyline') return `M${at.points}`;
+      // A path of its own may begin with a small `m`; behind another one that would count from where that ended.
+      return (at.d ?? '').replace(
+        /^m(-?[\d.]+)[ ,]?(-?[\d.]+)([ ,]?)(?=(.?))/u,
+        (_whole, x, y, _gap, next) => `M${x} ${y}${/[\d.-]/u.test(next) ? 'l' : ''}`,
+      );
+    })
+    .join('');
+
 describe('the icon of each kind', () => {
+  test('the one shape it is drawn as is the icon of the set, part for part', () => {
+    for (const kind of KINDS) {
+      const Glyph = ICONS[REFERENCE_KINDS[kind].icon];
+      expect(REFERENCE_KINDS[kind].shape, kind).toBe(
+        onePath(Glyph === undefined ? '' : renderToStaticMarkup(<Glyph />)),
+      );
+    }
+  });
+
   test('every kind has one the app can draw, and no two kinds share one', () => {
     for (const kind of KINDS) expect(ICONS[REFERENCE_KINDS[kind].icon], kind).toBeDefined();
     expect(new Set(KINDS.map(kind => REFERENCE_KINDS[kind].icon)).size).toBe(KINDS.length);
