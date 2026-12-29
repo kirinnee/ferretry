@@ -113,7 +113,7 @@
   padding-block: 0.4rem;
   max-inline-size: 100%;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* THE ANSWERS OF A REQUEST ON A LOW SCREEN (`shell/request-card.tsx`; a phone with its browser's bars, a keyboard open): side by side in equal parts while
    their words fit, so No stays where it is when the yes takes the place of "See the request". One whose words need the whole width has a line of its own. */
