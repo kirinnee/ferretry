@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
-import { type AccountList, AccountListSchema, type Place } from '../../../contract/routes/index.ts';
+import { type AccountList, AccountListSchema, type IdentityLink, type Place } from '../../../contract/routes/index.ts';
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../../../contract/sign-in-tool.ts';
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import { JustInTimeLedger } from '../../../daemon/lib/just-in-time/ledger.ts';
@@ -61,6 +61,7 @@ interface Options {
   readonly strength?: 'app' | 'off' | 'passkey';
   readonly fresh?: (ask: { ferret: string; profile: string; url: string; signIn?: string }) => MachineSignInAnswer;
   readonly covered?: boolean;
+  readonly links?: IdentityLink[];
   readonly noGate?: boolean;
   readonly cap?: number;
 }
@@ -83,7 +84,7 @@ function world(options: Options = {}) {
   };
   const tool = new SignInTool({
     accounts: { listing: async () => options.listing ?? listing() },
-    links: { links: async () => [] },
+    links: { links: async () => options.links ?? [] },
     choice: { of: async () => ({ defaults: {} }) as never },
     switchOf: handle => switches[handle] ?? 'ask-first',
     profileOf: async () => 'agent',
@@ -110,6 +111,16 @@ function world(options: Options = {}) {
   const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
   return { tool, seen, open, grants };
 }
+
+/** Seen in the profile and signed out since: the route the machine would run (the heal case). */
+const out = (n: number, identity = 'agent'): IdentityLink => ({
+  signIn: SI(n),
+  identity,
+  seenAt: AT,
+  lastSeenSignedOut: '2026-12-29T09:30:00.000Z',
+  how: 'filled',
+});
+const live = (n: number, identity = 'agent'): IdentityLink => ({ signIn: SI(n), identity, seenAt: AT, how: 'filled' });
 
 const ONE = { status: 'waiting', request: 'req_one', window: 'machine' };
 const NO_STEP: MachineSignInAnswer = { status: 'stopped', why: 'No sign-in step here.', noStep: true };
@@ -160,7 +171,7 @@ describe('a saved account on the one request', () => {
   });
 
   it("should take today's road, not one line different, for Use automatically, Never, strength passkey or off, and a covering grant", async () => {
-    const auto = world({ switches: { PLAIN: 'auto' } });
+    const auto = world({ switches: { PLAIN: 'auto' }, links: [out(5)] });
     should((await auto.tool.run('f1', { site: 'plain.example.com' })).status).equal('signed-in');
     should(auto.seen.fresh).eql([]);
     should(auto.seen.machine).eql([{ host: 'plain.example.com' }]);
@@ -242,7 +253,7 @@ describe('a page that leads to the host where the account is saved', () => {
   });
 
   it('should do exactly what sign_in on that host does for Use automatically, Never and two accounts', async () => {
-    const auto = world({ fresh: lead('auth.example.com'), switches: { [AUTH]: 'auto' } });
+    const auto = world({ fresh: lead('auth.example.com'), switches: { [AUTH]: 'auto' }, links: [out(1)] });
     should((await auto.tool.run('f1', { site: 'https://app.example.com/' })).status).equal('signed-in');
     should(auto.seen.machine).eql([{ host: 'auth.example.com' }]);
     should(auto.seen.fresh).have.length(1);
@@ -318,5 +329,63 @@ describe('a live grant', () => {
     should(w.grants.covers('f1', chain)).equal(false);
     // Asking once, then the owner's yes, would cover it: here the read alone changes nothing.
     should(w.open()).have.length(0);
+  });
+});
+
+describe('the route of the graph does not stop a saved account that never signed in here', () => {
+  it('should open the one request for an account with no edge at all, Ask first and Use automatically', async () => {
+    const ask = world();
+    should(await ask.tool.run('f1', { site: 'plain.example.com' })).eql(ONE);
+    should(ask.seen.need).equal(0);
+    const auto = world({ switches: { PLAIN: 'auto' } });
+    should(await auto.tool.run('f1', { site: 'plain.example.com' })).eql(ONE);
+    should(auto.seen.machine).eql([]);
+    should(auto.seen.need).equal(0);
+  });
+
+  it('should do the same for an account seen in ANOTHER profile only', async () => {
+    const ask = world({ links: [live(5, 'work')] });
+    should(await ask.tool.run('f1', { site: 'plain.example.com' })).eql(ONE);
+    const auto = world({ switches: { PLAIN: 'auto' }, links: [live(5, 'work')] });
+    should(await auto.tool.run('f1', { site: 'plain.example.com' })).eql(ONE);
+  });
+
+  it("should keep a cleared route for Use automatically on today's machine, and still offer Ask first the one request", async () => {
+    const auto = world({ switches: { PLAIN: 'auto' }, links: [out(5)] });
+    should((await auto.tool.run('f1', { site: 'plain.example.com' })).status).equal('signed-in');
+    should(auto.seen.fresh).eql([]);
+    should(auto.seen.machine).eql([{ host: 'plain.example.com' }]);
+    const ask = world({ links: [out(5)] });
+    should(await ask.tool.run('f1', { site: 'plain.example.com' })).eql(ONE);
+  });
+
+  it('should stop at the route when the page shows no step and the route is not cleared, as it always did', async () => {
+    const w = world({ fresh: () => NO_STEP });
+    should(await w.tool.run('f1', { site: 'plain.example.com' })).match({ status: 'stopped', step: 'run' });
+    should(w.seen.need).equal(0);
+  });
+
+  it('should stop at the chain, as today, when another account is live at the site in this profile', async () => {
+    const w = world({
+      switches: { [OTHER]: 'never' },
+      links: [live(2)],
+      listing: listing({
+        accounts: [account(OTHER, 'Auth two', [SI(2)])],
+        signIns: [signIn(2, OTHER, site('plain.example.com'))],
+      }),
+    });
+    should(await w.tool.run('f1', { site: 'plain.example.com' })).match({ status: 'stopped', step: 'chain' });
+    should(w.seen.fresh).eql([]);
+  });
+
+  it('should keep ROUTE_WORDS for two nodes or an SSO account, whatever the route says', async () => {
+    const w = world({
+      listing: listing({
+        accounts: [account(SOCIAL, 'Social', [SI(3)])],
+        signIns: [signIn(3, SOCIAL, site('social.example.com'), AUTH)],
+      }),
+    });
+    should(await w.tool.run('f1', { site: 'social.example.com' })).match({ status: 'stopped', step: 'run' });
+    should(w.seen.fresh).eql([]);
   });
 });

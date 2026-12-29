@@ -195,17 +195,25 @@ export class SignInTool {
   }
 
   /**
-   * Whether this call takes the one-request road for a SAVED account: the chain has exactly one node and it must sign in, the account is
-   * Ask first, the strength is `app`, no live grant covers it, and it is a password sign-in on a page through no other account.
-   * Anything else is today's road, not one line different.
+   * Whether this call takes the one-request road for a SAVED account: the chain has exactly one node and it must sign in, the strength is
+   * `app`, no live grant covers it, and it is a password sign-in on a page through no other account. The account is Ask first (the graph's
+   * route does not matter: the Vault types only at an address this sign-in signs in at, and the owner presses with the name before them),
+   * or Use automatically while the route is NOT cleared (an account that never signed in in this profile has no edge, so today it would
+   * stop for ever; after the one press the graph knows it and it goes in by itself). Anything else is today's road, not one line different.
    */
-  async #oneRequest(ferret: string, chosen: SignInSummary, chain: SignInChain): Promise<boolean> {
+  async #oneRequest(
+    ferret: string,
+    chosen: SignInSummary,
+    chain: SignInChain,
+    routeCleared: boolean,
+  ): Promise<boolean> {
     const { fresh, strength, covered } = this.deps;
     if (fresh === undefined || strength === undefined || covered === undefined) return false;
     if (chain.nodes.length !== 1 || chain.needs.length !== 1 || chain.needs[0] !== chosen.id) return false;
     if (chosen.method.kind !== 'password' || chosen.via !== undefined || chosen.place.kind !== 'site') return false;
     if (strength() !== 'app' || covered(ferret, chain)) return false;
-    return (await this.deps.switchOf(chosen.account)) === 'ask-first';
+    const setting = await this.deps.switchOf(chosen.account);
+    return setting === 'ask-first' || (setting === 'auto' && !routeCleared);
   }
 
   /** A site no saved account signs in at: the machine's own window at the address the ferret gave, never an address it did not. */
@@ -316,11 +324,10 @@ export class SignInTool {
     const drawn = signInChain(links, only, profile, host);
     if (!drawn.ok) return stopped(host, 'chain', drawn.refusal.message);
     const { chain } = drawn;
-    // A chain that must run is run by the machine along the graph's route: when that is not the cleared one, nothing is asked or opened.
-    if (chain.needs.length > 0 && !routeIsCleared(links, list, host, chain)) return stopped(host, 'run', ROUTE_WORDS);
+    const routeCleared = chain.needs.length === 0 || routeIsCleared(links, list, host, chain);
     // ONE REQUEST FOR A SAVED ACCOUNT: the page is read first; when it is a password sign-in, the machine opens the one request that offers
     // this account, and the owner's one press answers it. A page with no sign-in step, or no window, goes on with today's road below.
-    if (await this.#oneRequest(ferret, chosen, chain)) {
+    if (await this.#oneRequest(ferret, chosen, chain, routeCleared)) {
       const url = freshSignInUrl(own?.site ?? (call.site as string), own?.host ?? host);
       if (url !== undefined) {
         const ran = await this.deps
@@ -331,6 +338,8 @@ export class SignInTool {
           return await this.#goOn(ferret, call, host, ran, own);
       }
     }
+    // A chain that must run is run by the machine along the graph's route: when that is not the cleared one, nothing is asked or opened.
+    if (!routeCleared) return stopped(host, 'run', ROUTE_WORDS);
     const verdict = await this.deps
       .need(ferret, chain)
       .catch((): JustInTimeVerdict => ({ kind: 'unavailable', message: NEED_WORDS }));
@@ -344,8 +353,7 @@ export class SignInTool {
       case 'clear': {
         // Cleared by a grant (not already signed in): the machine runs it in its own window and the answer is what it proved.
         if (verdict.because !== 'signed-in') {
-          // The machine runs the graph's route for this host: it must be the route the owner cleared, or nothing opens.
-          if (!routeIsCleared(links, list, host, chain)) return stopped(host, 'run', ROUTE_WORDS);
+          // The route was checked above: the machine runs only the one the owner cleared.
           const ran = await this.deps
             .machine({ ferret, profile: chain.profile, host, chain })
             .catch((): MachineSignInAnswer => ({ status: 'stopped', why: RUN_WORDS }));

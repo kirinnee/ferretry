@@ -320,7 +320,7 @@ describe('door 2: sign_in with no saved account', () => {
   it('should give up after 15 seconds when no step ever appears, and close the window', async () => {
     const w = world({ pages: [snapshot('home')] });
     const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
-    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP, noStep: true });
     should(w.clock.t).be.aboveOrEqual(15_000);
     should(w.clock.t).be.below(15_000 + 700);
     should(w.log.closed).eql(['win']);
@@ -347,7 +347,7 @@ describe('door 2: sign_in with no saved account', () => {
       advance: 'alternate',
     });
     const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
-    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP, noStep: true });
     should(w.log.opened).eql([]);
     should(w.log.closed).eql(['win']);
   });
