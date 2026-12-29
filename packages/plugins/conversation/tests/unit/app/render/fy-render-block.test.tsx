@@ -744,6 +744,8 @@ describe('FyRenderBlock fallback', () => {
       const tree = render(<FyRenderBlock block={mermaidBlock()} />);
       run(() => sandboxProps(tree).onFailed({ detail: null, kind }));
       should(count(tree, 'iframe')).equal(0);
+      // It is not on its way any more: whoever waits for it goes on.
+      should(tree.root.findAll(node => COMING_DRAWING_ATTRIBUTE in node.props)).have.length(0);
 
       // Act
       run(() => quietAction(tree).props.onClick());

@@ -3,7 +3,7 @@
  * end passes by the top of the screen first, and a page that is only leafed through was not read. A diagram that is still being made pushes the end down
  * when it comes, so the end counts only when nothing around it is on its way. A browser that cannot tell says nothing.
  */
-import { END_STAYS_MS, isStillComing } from '@ferretry/app';
+import { END_STAYS_MS, holdsDrawing, isStillComing } from '@ferretry/app';
 import { type RefObject, useEffect, useRef } from 'react';
 
 /** How long the end stands in sight before the text counts as read. */
@@ -48,12 +48,15 @@ export const useEndSeen = (
           begin(foot);
           return;
         }
-        if (isStillComing(mark.closest('.fy-work-doc'))) {
-          look();
-          return;
+        const text = mark.closest('.fy-work-doc');
+        if (holdsDrawing(text)) {
+          if (isStillComing(text)) {
+            look();
+            return;
+          }
+          // It was pushed out in this very moment: the observer says so next.
+          if (mark.getBoundingClientRect().top >= window.innerHeight) return;
         }
-        // It was pushed out in this very moment: the observer says so next.
-        if (mark.getBoundingClientRect().top >= window.innerHeight) return;
         stop();
         tell.current?.();
       }, END_SEEN_MS);

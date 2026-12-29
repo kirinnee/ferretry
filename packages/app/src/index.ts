@@ -552,6 +552,7 @@ export {
   COMING_DRAWING_ATTRIBUTE,
   DRAWING_PLACE_ATTRIBUTE,
   END_STAYS_MS,
+  holdsDrawing,
   isStillComing,
 } from './prose/still-coming.ts';
 export {

@@ -3,7 +3,7 @@
  * tab "To do" lists them and ticks itself. A button does only what stood on the screen: before that it is the way there ("Read the spec").
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
-import { DRAWING_PLACE_ATTRIBUTE, END_STAYS_MS, isStillComing } from '@ferretry/app';
+import { END_STAYS_MS, holdsDrawing, isStillComing } from '@ferretry/app';
 import type { SpecSeen } from '../../../../contract/slots.ts';
 import type { ActState, ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
@@ -166,8 +166,8 @@ export function ActTextEnd({
       seen => {
         clearTimeout(timer);
         if (seen.at(-1)?.isIntersecting !== true) return;
-        if (tab?.querySelector(`[${DRAWING_PLACE_ATTRIBUTE}]`) == null) onEnd(now.current);
-        else wait();
+        if (holdsDrawing(tab)) wait();
+        else onEnd(now.current);
       },
       { root: sheet, rootMargin: `0px 0px -${String(Math.max(0, foot - 8))}px 0px` },
     );

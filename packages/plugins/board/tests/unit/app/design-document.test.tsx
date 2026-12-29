@@ -15,6 +15,7 @@ import {
   RouterProvider,
   WithViewPlace,
 } from '@ferretry/app/testing';
+import { COMING_DRAWING_ATTRIBUTE } from '@ferretry/app';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { FunctionComponent } from 'react';
 import type { DesignPart, DesignView, TaskStartState, TaskView } from '../../../contract/index.ts';
@@ -688,6 +689,20 @@ describe('what is new for the reader', () => {
   it('is not said of a design nobody read yet', async () => {
     await show(world(design(3, { a: 'a', b: 'b' }), ['a', 'b']));
     expect(marks()).toEqual([]);
+  });
+
+  it('is a page whose diagram is still being made, though its end was in sight', async () => {
+    const text = '# Rain\n\n```mermaid\nflowchart TD\n  a --> b\n```';
+    const w = world(design(3, { a: text }, { reads: [{ page: 'a', sha: sha(OLD), at: AT }] }), [text, OLD]);
+    await show(w);
+    find('[data-page-drawing]').setAttribute(COMING_DRAWING_ATTRIBUTE, '');
+    await eyes.end(true);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    // It is there, or it said that it cannot be drawn.
+    find('[data-page-drawing]').removeAttribute(COMING_DRAWING_ATTRIBUTE);
+    await eyes.end(true);
+    expect(w.read).toEqual([`a:${text}`]);
   });
 
   it('is a page never read, and one read with another text; the mark goes when the page was read and left', async () => {
