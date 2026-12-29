@@ -183,7 +183,8 @@ export function useAllowedText(
   const box = useRef<HTMLDivElement>(null);
   const lead = useCallback((): void => {
     const read = box.current?.querySelector<HTMLElement>('[data-read-to-end]') ?? null;
-    if (read === null) return;
+    // The end is in sight and only has to stay there: a press moves nothing, else a quick second one would lead away from it again.
+    if (read === null || stays) return;
     // In a box of its own the keyboard goes with it: the line that was pressed goes away.
     if (!page) read.focus({ preventScroll: true });
     // A box that has room on the screen is shown whole, and stays where it is when it is: nothing moves under the finger then.
@@ -194,7 +195,7 @@ export function useAllowedText(
         behavior: page && !isTry ? 'smooth' : 'instant',
       });
     });
-  }, [page]);
+  }, [page, stays]);
   return {
     seen,
     stays,
