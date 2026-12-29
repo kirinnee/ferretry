@@ -37,6 +37,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import { DEVICE_NOTE_SLOT } from './device-note-slot.ts';
 import type {
+  PairAskRights,
   DeviceForm,
   DeviceGrantsPatch,
   DeviceUnlockPatch,
@@ -94,7 +95,26 @@ interface HeldInvite {
   readonly minted: PairingCodeMintResponse;
 }
 
+/**
+ * The ask of a ferret this screen was opened for: its words, as the ferret wrote them (`name`), and what it asked. The person's own
+ * choice of rights is made here and defaults to limited, whatever was asked.
+ */
+export interface PairAskHeld {
+  readonly id: string;
+  readonly name: string;
+  readonly askedRights: PairAskRights;
+}
+
+const RIGHTS_SENTENCE: Readonly<Record<PairAskRights, string>> = {
+  limited: 'It can chat with ferrets and look. It cannot open terminals, browsers or files, or change settings.',
+  full: 'It can do everything this machine allows. Choose it only for a device you own.',
+};
+
 export interface AddDeviceCardProps {
+  /** A ferret's ask this screen answers: shown above the choice, with the rights to pick (limited first). */
+  readonly ask?: PairAskHeld | undefined;
+  readonly rights?: PairAskRights;
+  readonly onChooseRights?: (rights: PairAskRights) => void;
   readonly connection: DaemonConnection;
   readonly view: PairedDevicesView;
   /** The live invite, when one has been minted in this panel. */
@@ -129,6 +149,9 @@ export interface AddDeviceCardProps {
  * component is what the harness screenshots and what a test drives.
  */
 export function AddDeviceCard({
+  ask,
+  rights = 'limited',
+  onChooseRights,
   connection,
   view,
   invite,
@@ -157,6 +180,33 @@ export function AddDeviceCard({
     <AccessTab name="devices">
       <div data-add-device-surface={String(connection.daemonId)}>
         <SettingGroup label="Add a device">
+          {invite === null && ask !== undefined ? (
+            <>
+              <p className="m-0 break-words px-panel py-2 text-cell leading-base text-fg-muted" data-pair-ask-note="">
+                A ferret asked for a device called <span className="text-fg">“{ask.name}”</span>
+                {ask.askedRights === 'full' ? ', and asked for full rights' : ''}. Nothing is made until you press the
+                button below and confirm with your passkey. The code is for you alone: the ferret is never told it.
+              </p>
+              <SettingRow
+                name="What may it do?"
+                hint={RIGHTS_SENTENCE[rights]}
+                dataAttributes={{ 'data-pair-rights': rights }}
+                control={() => (
+                  <Segmented
+                    label="What may it do?"
+                    value={rights}
+                    fill
+                    disabled={busy}
+                    options={[
+                      { id: 'limited', label: 'Limited' },
+                      { id: 'full', label: 'Full' },
+                    ]}
+                    onChange={next => onChooseRights?.(next)}
+                  />
+                )}
+              />
+            </>
+          ) : null}
           {invite === null ? (
             <SettingRow
               name="Phone or laptop?"
@@ -190,7 +240,7 @@ export function AddDeviceCard({
                   className="kt-btn min-h-[44px] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Plus size={15} aria-hidden="true" />
-                  Add a device
+                  {ask === undefined ? 'Add a device' : 'Make the code'}
                 </button>
               ) : null
             }
@@ -260,7 +310,10 @@ export function AddDeviceSurface({
   createClient: injectedClient,
   now = Date.now,
   initialForm,
+  ask,
 }: {
+  /** A ferret's ask this screen was opened for (the card's Allow): the rights start on limited, and the mint names the ask. */
+  readonly ask?: PairAskHeld | undefined;
   readonly connection: DaemonConnection;
   readonly createClient?: PairingClientFactory;
   readonly now?: PairingClock;
@@ -276,6 +329,7 @@ export function AddDeviceSurface({
   const [form, setForm] = useState<DeviceForm>(
     () => initialForm ?? prefillDeviceForm(detectDeviceKind(globalThis.navigator)),
   );
+  const [rights, setRights] = useState<PairAskRights>('limited');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<PairingFailure | null>(null);
   const [grantFailure, setGrantFailure] = useState<{
@@ -318,13 +372,16 @@ export function AddDeviceSurface({
     setBusy(true);
     setFailure(null);
     try {
-      setInvite({ daemonId: connection.daemonId, minted: await mintPairingCode(client, form) });
+      setInvite({
+        daemonId: connection.daemonId,
+        minted: await mintPairingCode(client, form, ask === undefined ? undefined : { grants: rights, ask: ask.id }),
+      });
     } catch (cause) {
       setFailure(pairingFailure(cause));
     } finally {
       setBusy(false);
     }
-  }, [client, connection.daemonId, form, loaded?.daemonId]);
+  }, [ask, client, connection.daemonId, form, loaded?.daemonId, rights]);
 
   const revokeCode = useCallback(async () => {
     const held = invite;
@@ -404,6 +461,9 @@ export function AddDeviceSurface({
     return (
       <>
         <AddDeviceCard
+          ask={ask}
+          rights={rights}
+          onChooseRights={setRights}
           connection={connection}
           view={loaded.view}
           invite={invite?.daemonId === connection.daemonId ? invite.minted : null}

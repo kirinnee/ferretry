@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { CAPABILITY_NAMES, type CapabilityName, CapabilityGrantsSchema } from '@ferretry/core-gate/contract';
 import { PublishedCarriersSchema, SocketEndpointSchema } from '@ferretry/plugin-connections/contract';
 import { ADVERTISEMENT_REFUSALS, type AdvertisementRefusal } from './address.ts';
+import { PairAskIdSchema } from './pair-ask.ts';
 
 /** Pairing codes are deliberately short-lived and have a small online-attempt budget. */
 export const PAIRING_CODE_TTL_SECONDS = 120 as const;
@@ -368,6 +369,8 @@ export const PairingCodeMintRequestSchema = z
     kind: PairingKindSchema.optional(),
     grants: PairingGrantSetSchema.optional(),
     form: DeviceFormSchema.optional(),
+    /** The ferret's ask this code is made for (docs/pairing.md, "A ferret asks for a pairing"): a code of a device, never a worker or a host. */
+    ask: PairAskIdSchema.optional(),
   })
   .refine(
     request => request.kind !== 'worker' || (request.grants === undefined && request.form === undefined),
@@ -376,6 +379,10 @@ export const PairingCodeMintRequestSchema = z
   .refine(
     request => request.grants !== 'host' || request.form === undefined,
     'a host code pairs a Tail host, not a device: a host has no form, so it cannot name one',
+  )
+  .refine(
+    request => request.ask === undefined || (request.kind !== 'worker' && request.grants !== 'host'),
+    'a ferret asks for a device: a worker machine and a host are never made for an ask',
   );
 export type PairingCodeMintRequest = z.infer<typeof PairingCodeMintRequestSchema>;
 
