@@ -228,7 +228,12 @@ export function Transcript({
   const quoted = useQuoteSource({ daemon: daemonId });
 
   return (
-    <ChatRequestsProvider daemon={daemonId} plan={requestPlan} refresh={requests?.refresh ?? NO_REFRESH}>
+    <ChatRequestsProvider
+      daemon={daemonId}
+      ferretName={agentName}
+      plan={requestPlan}
+      refresh={requests?.refresh ?? NO_REFRESH}
+    >
       <section
         aria-label={label}
         className="fy-transcript-shell"
