@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
-import { forgetDeletedFerrets, type KeptPerFerret } from '../../../../daemon/adapters/terminal/deleted-ferrets.ts';
+import {
+  forgetDeletedFerrets,
+  keptInTerminalsFile,
+  type KeptPerFerret,
+} from '../../../../daemon/adapters/terminal/deleted-ferrets.ts';
 
 /** A place that keeps something of these ferrets. `stuck` ones cannot be removed, `broken` ones throw. */
 function placeOf(names: readonly string[], trouble: { stuck?: readonly string[]; broken?: readonly string[] } = {}) {
@@ -78,4 +82,36 @@ test('a long list lets other work run, and a stop ends the pass', async () => {
   w.stop.abort();
   expect(await w.run()).toBe(0);
   expect(w.asked).toHaveLength(20);
+});
+
+test("a launch scope's name goes only when nothing runs in it any more", async () => {
+  let members: () => Promise<readonly number[]> = async () => [7];
+  let scope: string | undefined = 'made-up.scope';
+  const forgotten: unknown[] = [];
+  const place = keptInTerminalsFile({
+    panes: {
+      withoutPane: async sessionOf => [sessionOf('f1')],
+      scopeOf: async () => scope,
+      forget: async (ferret: string, what: unknown) => void forgotten.push([ferret, what]),
+    } as never,
+    host: { scopeMembers: async () => (await members()) as never },
+    sessionOf: ferret => `s-${ferret}`,
+  });
+  expect(await place.ferrets()).toEqual(['s-f1']);
+
+  // The history goes at once; the name stays for the helper that still runs, and the next pass asks again.
+  expect(await place.forget('f1')).toBe(false);
+  members = async () => {
+    throw new Error('made-up fault');
+  };
+  await expect(place.forget('f1')).rejects.toThrow('made-up fault');
+  members = async () => [];
+  expect(await place.forget('f1')).toBe(true);
+  scope = undefined;
+  expect(await place.forget('f1')).toBe(true);
+  expect(forgotten).toEqual([
+    ['f1', { ring: 'drop' }],
+    ['f1', { ring: 'drop', scope: 's-f1' }],
+    ['f1', { ring: 'drop', scope: 's-f1' }],
+  ]);
 });

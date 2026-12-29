@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 
 import type { TmuxCommandPort } from '../../../../daemon/lib/tmux/contracts.ts';
+import { HeldFiles } from '../../../../daemon/adapters/held-pipes/files.ts';
 import { heldWorld, hostProof, Lines, type Held } from '../support/held-fixture.ts';
 import { BunTmuxProcess } from '../support/host-spawn.ts';
 import { waitFor } from '../support/wait-for.ts';
@@ -143,4 +144,12 @@ test('a folder that holds anything Ferretry did not put there is left as it is',
   await writeFile(join(w.folder('2'.repeat(24)), 'notes.txt'), 'somebody else');
   expect(await w.files.removeFerret(w.ferret)).toBe(false);
   expect(await readFile(join(w.folder('2'.repeat(24)), 'notes.txt'), 'utf8')).toBe('somebody else');
+});
+test('a folder that cannot be read is told as not removed, and the next pass tries again', async () => {
+  const unreadable = {
+    entries: async () => {
+      throw new Error('made-up fault');
+    },
+  };
+  expect(await new HeldFiles(unreadable as never, {} as never, {} as never).removeFerret('held-gone')).toBe(false);
 });
