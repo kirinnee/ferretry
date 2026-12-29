@@ -1,5 +1,5 @@
 /**
- * KIRIN SITS IN A FERRET'S CHAT AND AN ITEM COMES (`hooks/use-item-comes.ts`): it opens once, by itself, over a chat nobody touches. Everything
+ * SOMEBODY SITS IN A FERRET'S CHAT AND AN ITEM COMES (`hooks/use-item-comes.ts`): it opens once, by itself, over a chat nobody touches. Everything
  * else leaves the number alone. The page's own clock is set by the test.
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
@@ -40,8 +40,8 @@ afterEach(async () => {
 });
 
 /** The chat, open for a while already with `first` in its list. */
-const sit = async (first: ReturnType<typeof mine>[] = []) => {
-  const world = askWorld({ '': page(first) });
+const sit = async (first: ReturnType<typeof mine>[] = [], more: Parameters<typeof askWorld>[0] = {}) => {
+  const world = askWorld({ '': page(first), ...more });
   const table = tableOf(world, DAEMON);
   table.modes['ferret-1'] = true;
   const Panel = createAgendaLinePanel(table.runtime);
@@ -88,6 +88,24 @@ describe('an item that comes while the person sits in the chat', () => {
     await spin();
     await comes([mine(1), mine(2)]);
     expect(here()).toMatch(OPENED('A2'));
+  });
+
+  it('an old one that is read only now, from a further page of a long list, has not come', async () => {
+    const old = mine(2, { at: '2026-12-08T10:05:00.000Z' });
+    // More pages than the chat reads by itself.
+    const { comes } = await sit([], {
+      '': page([mine(1)], 'p2'),
+      p2: page([], 'p3'),
+      p3: page([], 'p4'),
+      p4: page([], 'p5'),
+    });
+    goTo(CHAT);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await spin();
+    await comes([mine(1), old]);
+    expect(here()).toBe(CHAT);
+    await comes([mine(1), old, mine(3, { at: '2026-12-09T11:00:00.000Z' })]);
+    expect(here()).toMatch(OPENED('A3'));
   });
 
   it('with the caret in the empty message box it opens; with words or a file in it, or the caret in another field, only the number is there', async () => {
