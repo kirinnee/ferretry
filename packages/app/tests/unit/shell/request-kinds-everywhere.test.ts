@@ -13,12 +13,13 @@ import { dirname, join, relative, resolve } from 'node:path';
 
 /** What a drawing outside the window may never hold: something to type in, a password, a code field. */
 const TYPING = [
-  /<input\b/iu,
+  // A box to tick or a radio is not something to type in; any other <input> is. (Case matters: `z.ZodType<Input>` is a type, not a tag.)
+  /<input\b(?![^>]*\btype=["'](?:checkbox|radio)["'])/u,
   /<textarea\b/iu,
   /<select\b/iu,
   /contentEditable/u,
   /type=["']password["']/u,
-  /<(?:Input|Textarea|TextArea|TextField|SecretField|SecretInput|PasswordField|PasswordInput|CodeField|CodeInput|OtpInput|PinInput|SelectBox|PickerCombobox|FormField)\b/u,
+  /<(?:Input|Textarea|TextArea|TextField|SecretField|SecretInput|PasswordField|PasswordInput|CodeField|CodeInput|OtpInput|PinInput|SelectBox|PickerCombobox|FormField)(?=[\s/])/u,
   /\binputMode=/u,
   /\bautoComplete=/u,
 ] as const;
@@ -144,6 +145,19 @@ describe('every kind of request card: what may stand outside the window', () => 
     expect(faultsOf({ file: 'packages/zz/app/bad-kind.tsx', says: false, drawing })).toEqual([]);
     const field = new Map([['packages/zz/app/part.tsx', '<SecretField name="token" />']]);
     expect(faultsOf({ file: 'packages/zz/app/bad-kind.tsx', says: true, drawing: field })).toHaveLength(1);
+  });
+
+  it('a tick box or a radio is no field to type in, a type argument is no tag, a text box is a fault', () => {
+    const faults = (text: string) =>
+      faultsOf({ file: 'packages/zz/app/k.tsx', says: true, drawing: new Map([['packages/zz/app/p.tsx', text]]) });
+    expect(
+      faults('<input\n  type="checkbox"\n  checked={a}\n  onChange={event => b(event.target.checked)}\n/>'),
+    ).toEqual([]);
+    expect(faults('<input type="radio" name="a" />')).toEqual([]);
+    expect(faults('readonly input?: z.ZodType<Input>;')).toEqual([]);
+    expect(faults('<input type="text" />')).toHaveLength(1);
+    expect(faults('<input value={v} onChange={e => set(e.target.value)} />')).toHaveLength(1);
+    expect(faults('<Input name="a" />')).toHaveLength(1);
   });
 
   it('reads `anywhere` as yes unless it is the word false (a rule, a call, the shorthand)', () => {
