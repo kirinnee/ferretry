@@ -22,7 +22,6 @@ export {
   useAppHook,
   useOpenBeside,
   useReferenceProofs,
-  useReferenceSurface,
   showTopicHere,
   TopicMark,
   topicAddress,
