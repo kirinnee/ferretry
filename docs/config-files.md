@@ -485,6 +485,8 @@ left out.
 | `POST /v1/config/discard-set`  | each file's capability, `configure`; no passkey of its own; never an agent                                                                                                 | drop a list of held edits by path and etag                  |
 | `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹                                       | the owner sets or clears one default account line           |
 | `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account         |
+| `GET /v1/config/asks`         | a person; `fleet.use` | what ferrets ask to have turned on or off |
+| `POST /v1/config/asks/answer` | a person; the file's capability, `configure`; fresh passkey remotely for a yes | allow or refuse one ask, or put its restart off |
 | `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                        |
 
 **What `GET /v1/config/file` says differs in three values from the fixed file-kind list it replaces**: `kind` is the id of the
@@ -533,6 +535,37 @@ make 1 request for all the changes, instead of unlocking the passkey like 10 tim
 - **GAP:** only a FERRET's changes are one touch. The Runtimes / Logins "apply all" for the app's own changes follows; each change
   made in the app still asks for its own touch until then. With a passkey for each act turned on, a file in a list answers
   "cannot be changed from this device", which is not true.
+
+### A ferret asks for a plugin
+
+A ferret may not write `plugins.yaml`. It may **ask** (the owner, 2026-12-26: "can my ferrets turn on plugins and wtv and i click
+approve with my passkey?"), with the tool `plugin_ask` or, in its own pane, `fy plugin on|off <id> --why "<reason>"`. It needs no
+switch: "Ferretry settings" may stay off, because an ask changes nothing. (Our reading, not the owner's words; the switch still
+decides whether a ferret may write a file.)
+
+- **The ask stands beside the files** (`state/kernel/ferret-asks.json`), not in one as a held edit does. So it never stands in the way
+  of the person's own switches, and an ask to turn something OFF waits too.
+- **It is one Request** (raise key `ferret-ask:<id>`, the kernel's kind `ferret-ask` on the one card, drawn whole in the window, the
+  asking ferret's chat, its item and a list). An answer to the agenda item itself is refused.
+- **What it shows is what is done.** Every plugin that changes, also what comes along (what it needs, or what needs it), what each is for, and
+  what it lets ferrets do or spend, in the program's words (`PLUGIN_ASKS`). The ferret's reason stands under that, marked as its own:
+  one plain line, at most 280 characters, no link, no picture sign, nothing that looks like a key. The yes carries an etag over all of it
+  and over the version of the file; when anything moved, nothing is changed and the card is read again.
+- **The yes is the switch of Settings › Plugins** (`pluginSwitcher`: the same judge, writer and record), and it takes the passkey each time, for
+  off as well. A device that may not change plugins there cannot do it here. While another change waits in `plugins.yaml` a yes says so.
+- **The restart is the person's.** After the yes the same card says what a restart does to running ferrets and offers **Restart now**
+  or **With the next restart**. Nothing restarts by itself. The ferret is told the answer, and again when the plugin runs.
+- **What may be asked is one table** (`packages/core/kernel/contract/ferret-ask.ts`), on and off apart. Never: who gets in and how the machine
+  is reached, logins, runtimes, updates, and a guard to go off (Warden, Accounts, Agenda, Usage, Git accounts, Proxies). A plugin that is not
+  in the table is never askable; a test fails when a new one is left out.
+- **No nagging.** One open ask per ferret (up to five plugins in it), ten on the machine, and after a No no ferret may ask for the same for
+  24 hours; the refusal says until when. The person's own switch is not touched by that.
+- **It leaves by itself,** and the card says why: the person made the change by hand, its ferret ended or is gone, or it would now take
+  another plugin along. Put away in the agenda, it counts as a No.
+- **A daemon that stops between the yes and the write** reads the file when it is back: the card is open again, or allowed. A word to the
+  ferret that could not be sent is sent later, once.
+
+Declared gaps: only plugins can be asked for; the settings files follow. The ask of an ended ferret leaves about a minute after it ended.
 
 ¹ Removing one default can still change which account an input offers first: a narrower line (a project or a folder)
 that is removed lets a broader `sites` line for the same place apply. Removing never adds an account or a line, and

@@ -1,4 +1,4 @@
-import { HELD_ANSWER_REFUSED, isHeldChangeRow } from './held-change.ts';
+import { heldAnswerRefused, isHeldChangeRow } from './held-change.ts';
 import {
   ANSWER_IN_APP,
   REQUEST_ENDED,
@@ -65,7 +65,7 @@ export async function answerAgenda(
     if (options.inChat && !(await inChatOf(ctx, row))) throw new AskForbiddenError(ANSWER_IN_APP);
     // A held change is opened, never answered: only a Later (it stays open) is taken.
     if (parsed.reply.type !== 'later' && isHeldChangeRow(row))
-      throw new AskRefusedError(HELD_ANSWER_REFUSED, 'invalid');
+      throw new AskRefusedError(heldAnswerRefused(row), 'invalid');
     if (parsed.etag !== etagOf(idText(row.id), row.version))
       throw new AskRefusedError('the agenda changed since you read it: read it again, then reply', 'ask_changed');
     const object = await objectOf(ctx, row.id);
