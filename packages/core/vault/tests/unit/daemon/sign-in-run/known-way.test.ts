@@ -1115,6 +1115,37 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
     await second;
   });
 
+  it('should ask the code, type nothing and not say changed, when a code page comes after the guessed name and password', async () => {
+    const t = build(undefined, undefined, {}, {});
+    const first = arrive(t, ['username'], 'username');
+    await flush();
+    t.run.pressSaved('ACC');
+    await first;
+    await arrive(t, ['password'], 'password');
+    const code = arrive(t, ['code'], 'code');
+    await flush();
+
+    should(texts(t)).eql([NAME, SECRET]);
+    should(t.filled).eql(['username', 'password']);
+    should(last(t).card.phase).equal('ask');
+    should(last(t).card.changed).equal(undefined);
+    should(last(t).fields.map(field => field.id)).eql(['code']);
+    await t.run.abort('owner');
+    await code;
+  });
+
+  it('should note a person’s step after the guessed name and password, and not say changed', async () => {
+    const t = build(undefined, undefined, {}, {});
+    const first = arrive(t, ['username'], 'username');
+    await flush();
+    t.run.pressSaved('ACC');
+    await first;
+    await arrive(t, ['password'], 'password');
+
+    should(await t.run.person({ kind: 'phone', origin: A, number: '42' })).equal('noted');
+    should(last(t).card.changed).equal(undefined);
+  });
+
   it('should ask both boxes with one Send when the owner types instead of pressing the saved account', async () => {
     const t = build(undefined, undefined, {}, {});
     const first = arrive(t, ['username'], 'username');
