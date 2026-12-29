@@ -1,4 +1,4 @@
-import { jsonObject } from '@ferretry/std';
+import { type FrozenJsonValue, jsonObject } from '@ferretry/std';
 import type { FerretDetails, FerretId, RuntimeModelCatalog } from '../../../../contract/index.ts';
 import { loginMoveEffort } from '../../../../contract/move-effort.ts';
 import type { SessionState } from '../../protocol/session.ts';
@@ -16,7 +16,10 @@ export interface PickKeeperPorts {
   readonly writeDetails: (ferret: FerretId, details: FerretDetails) => Promise<void>;
   /** Writes the model into the ferret's launch basis, where it has one. */
   readonly rebase: (ferret: FerretId, model: string) => Promise<void>;
-  readonly updateConfig: (ferret: FerretId, change: (current: unknown) => Record<string, unknown>) => Promise<unknown>;
+  readonly updateConfig: (
+    ferret: FerretId,
+    change: (current: FrozenJsonValue) => Record<string, unknown>,
+  ) => Promise<unknown>;
   /** Runs under the ferret's own key, behind a change Ferretry is making at that moment. */
   readonly exclusive: (ferret: FerretId, work: () => Promise<void>) => Promise<void>;
   /** Whether every level this ferret's harness names is the one its session stands on (`TranscriptReader.namesStandingEffort`). */
