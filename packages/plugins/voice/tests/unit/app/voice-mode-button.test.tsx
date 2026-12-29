@@ -109,7 +109,7 @@ describe('the Voice mode button', () => {
   });
 
   /** Presses Talk on a page whose own voice notes what it is told, or refuses it. The machine never answers, so all of it is said inside the tap. */
-  const taps = async (replyOnPhone: boolean | 'unreadable', refusals: number, times: number) => {
+  const taps = async (replyOnPhone: boolean | 'unreadable', refusals: number, times: number, speech = true) => {
     const said: { text: string; volume: number }[] = [];
     const errors: unknown[] = [];
     let refuse = refusals;
@@ -125,17 +125,18 @@ describe('the Voice mode button', () => {
       },
     });
     const warned = spyOn(console, 'warn').mockImplementation(() => undefined);
-    Object.assign(globalThis, {
-      speechSynthesis: {
-        getVoices: () => [],
-        speak: (each: { text: string; volume: number }) => {
-          if (refuse > 0) {
-            refuse -= 1;
-            throw new Error('not allowed');
-          }
-          said.push(each);
-        },
+    const synth = {
+      getVoices: () => [],
+      speak: (each: { text: string; volume: number }) => {
+        if (refuse > 0) {
+          refuse -= 1;
+          throw new Error('not allowed');
+        }
+        said.push(each);
       },
+    };
+    Object.assign(globalThis, {
+      speechSynthesis: speech ? synth : undefined,
       SpeechSynthesisUtterance: class {
         volume = 1;
         constructor(readonly text: string) {}
@@ -177,6 +178,10 @@ describe('the Voice mode button', () => {
     // Safari may cut the page's other sound off when speech begins, and the computer's voice is that other sound.
     expect(await taps(false, 0, 2)).toEqual({ said: [], asked: 2, errors: [], warned: [] });
     expect(await taps('unreadable', 0, 1)).toEqual({ said: [], asked: 1, errors: [], warned: [] });
+  });
+
+  test('this device was chosen to read and its browser has no voice at all: the call starts all the same', async () => {
+    expect(await taps(true, 0, 1, false)).toEqual({ said: [], asked: 1, errors: [], warned: [] });
   });
 
   test('this device was chosen to read: the tap lets its voice in, once for the page, and a refusal never stops the call', async () => {

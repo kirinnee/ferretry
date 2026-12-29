@@ -395,7 +395,7 @@ function deviceReads(): boolean {
 export function unlockDeviceVoice(): void {
   if (!deviceReads()) return;
   const synth = globalThis.speechSynthesis;
-  if (tapped?.synth !== synth) {
+  if (tapped === undefined || tapped.synth !== synth) {
     const speaker = browserSpeaker();
     if (!speaker.supported) return;
     tapped = { synth, speaker };
