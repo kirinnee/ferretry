@@ -25,8 +25,8 @@ const WAYS: SignInWaysView = {
   ],
 };
 
-function rig(ways?: SignInWaysView) {
-  const made = accountPorts(ways === undefined ? {} : { ways });
+function rig(ways?: SignInWaysView, forgot?: boolean) {
+  const made = accountPorts({ ...(ways === undefined ? {} : { ways }), ...(forgot === undefined ? {} : { forgot }) });
   return { ...made, controller: new AccountController(made.ports) };
 }
 
@@ -76,6 +76,20 @@ describe('AccountController ways', () => {
     should(said[0]).equal(
       'Forgot the steps of https://login.example.com. Your accounts stay; the next sign-in there is asked step by step.',
     );
+  });
+});
+
+describe('AccountController ways forget, other answers', () => {
+  it('should say nothing was kept for an address with no steps, and change nothing', async () => {
+    const { controller, said } = rig(undefined, false);
+    await controller.waysForget('https://nothing.example.com', {});
+    should(said[0]).equal('No steps were kept for https://nothing.example.com. Nothing changed.');
+  });
+
+  it('should print the document with --json', async () => {
+    const { controller, said } = rig();
+    await controller.waysForget('https://login.example.com', { json: true });
+    should(JSON.parse(said[0] ?? '')).eql({ start: 'https://login.example.com', forgotten: true });
   });
 });
 

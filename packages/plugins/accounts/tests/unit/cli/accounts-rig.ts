@@ -94,6 +94,8 @@ export interface RigOptions {
   readonly lookAlike?: AccountLookAlike;
   readonly hint?: AccountHintList;
   readonly ways?: SignInWaysView;
+  /** What forgetting a way answers; it defaults to true (there was one). */
+  readonly forgot?: boolean;
   readonly recipeFiles?: Readonly<Record<string, string>>;
 }
 
@@ -159,7 +161,10 @@ class FakeAccountGateway implements IAccountGateway {
     return await this.#go('signInWays', [], () => this.options.ways ?? { v: 1, ways: [] });
   }
   async forgetSignInWay(start: string): Promise<ForgottenSignInWay> {
-    return await this.#go('forgetSignInWay', [start], () => ({ start: start as never, forgotten: true }));
+    return await this.#go('forgetSignInWay', [start], () => ({
+      start: start as never,
+      forgotten: this.options.forgot ?? true,
+    }));
   }
   async addSignIn(accountId: string, body: Parameters<IAccountGateway['addSignIn']>[1]): Promise<SignInSummary> {
     return await this.#go('addSignIn', [accountId, body], () =>
