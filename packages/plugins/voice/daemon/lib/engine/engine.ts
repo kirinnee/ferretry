@@ -25,6 +25,7 @@ import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
 import type { KeywordPort } from '../stream/keyword-spotter.ts';
 import type { DetectorEngine } from './detector-engine.ts';
 import { detailOf } from './detail.ts';
+import { installCodeOf } from './install-code.ts';
 import { FAST_VOICE, slowVoice } from './voice-words.ts';
 import { OfflineTurn } from './offline-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
@@ -166,7 +167,7 @@ const STOPPED_WHILE_SAVING =
 
 /** What Settings says when an Install ends on this error: its own code, or a failed download when it is none of ours. */
 function failureOf(error: unknown): VoiceFailure {
-  const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
+  const code = installCodeOf(error);
   // A download whose voice process stopped is not the disk's fault.
   if (code === 'write_failed' && wasStopped(error)) return { code, sentence: STOPPED_WHILE_SAVING };
   return {

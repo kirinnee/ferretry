@@ -17,6 +17,7 @@ import {
 } from '../../../daemon/lib/native/catalog.ts';
 import { REPLY_FILES, REPLY_NATIVE_MODEL, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
+import { ReplyPace } from '../../../daemon/lib/reply/pace.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
@@ -213,6 +214,7 @@ function replyEngine(
     free?: number;
     files?: Files;
     limits?: (() => void)[];
+    pace?: ReplyPace;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -230,6 +232,7 @@ function replyEngine(
     catalog: REPLY_CATALOG,
     nativeModel: REPLY_FP32,
     native: nativeParts('target' in options ? options.target : TARGET, options.threads),
+    ...(options.pace === undefined ? {} : { pace: options.pace }),
   });
   return { engine, files, requested: net.requested, requests, logged };
 }
@@ -275,6 +278,30 @@ describe('the native catalog', () => {
 });
 
 describe('the reply voice, native first', () => {
+  test('too slow is remembered of this engine, this model and this number of threads: with another one it is not measured yet', async () => {
+    const first = replyEngine();
+    await first.engine.install();
+    await first.engine.settled();
+    const slow = (voice: string, threads: number) =>
+      replyEngine({
+        files: first.files,
+        threads,
+        pace: new ReplyPace(
+          { read: async () => ({ voice, slow: { at: 0, by: 'line' } }), write: async () => undefined },
+          () => 1,
+          { info: () => undefined },
+        ),
+      }).engine.view();
+    const model = REPLY_FP32.sha256.slice(0, 12);
+    expect((await slow(`native/${model}/4`, 4)).tooSlow).toBe(true);
+    for (const [voice, threads] of [
+      [`native/${model}/4`, 2],
+      ['native/another-model/4', 4],
+      [`wasm/${model}/1`, 4],
+    ] as const)
+      expect(await slow(voice, threads)).not.toHaveProperty('tooSlow');
+  });
+
   test('installs the library, proves it loads, then the fp32 model; never fetches the WebAssembly files', async () => {
     const { engine, files, requested, requests } = replyEngine();
     expect((await engine.view()).sizeBytes).toBe(
@@ -289,7 +316,7 @@ describe('the reply voice, native first', () => {
     // The library comes first and is tried before the 326 MB model is downloaded.
     expect(requested.slice(0, 3)).toEqual(TARGET.files.map(file => file.url));
     // The proof is not a use: the voice is unloaded at once, and a native one is asked to free its models before its thread ends.
-    expect(requests.map(r => r.kind)).toEqual(['probe', 'load', 'speak', 'release']);
+    expect(requests.map(r => r.kind)).toEqual(['probe', 'load', 'speak', 'speak', 'release']);
     expect(requested).not.toContain(REPLY_CATALOG.find(f => f.role === 'model')?.url);
     expect(requested).not.toContain(REPLY_CATALOG.find(f => f.role === 'runtime')?.url);
     expect(files.has('model')).toBe(false);
@@ -370,6 +397,7 @@ describe('the reply voice, native first', () => {
       'probe',
       'load:native',
       'load:wasm',
+      'speak',
       'speak',
     ]);
   });

@@ -57,3 +57,18 @@ export const VERIFIED_STATE = defineState({
   maxBytes: 256 * 1024,
   onDamaged: { narrower: 'every model file is hashed again at its next load; nothing else is affected' },
 });
+
+/**
+ * `state/voice/reply-pace.json`: whether this machine is too slow to speak (`daemon/lib/reply/pace.ts`), so a restart does not have to
+ * learn it from a call with holes again. An engine's name and a few numbers. A document that is missing or unreadable reads as "not
+ * measured": the machine speaks, and the next calls measure it.
+ */
+export const REPLY_PACE_STATE = defineState({
+  name: 'reply-pace',
+  path: 'reply-pace.json',
+  store: 'json',
+  format: 1,
+  schema: z.looseObject({ voice: z.string() }),
+  maxBytes: 4 * 1024,
+  onDamaged: { narrower: 'whether this machine is too slow to speak is measured again; nothing else is affected' },
+});

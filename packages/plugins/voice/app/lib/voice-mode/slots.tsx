@@ -71,6 +71,8 @@ export interface PanelSlotProps {
   readonly machine: string;
   readonly state: StreamState;
   readonly stream: VoiceStreamHandle | null;
+  /** This device's own voice reads the call: what the machine would say aloud in it, this device says. */
+  readonly deviceReads?: boolean;
   readonly end: () => void;
   /** The client of the machine THIS call runs on: the slots are one for the page, whichever of its machines was opened last. */
   readonly client?: VoicePluginClient;
