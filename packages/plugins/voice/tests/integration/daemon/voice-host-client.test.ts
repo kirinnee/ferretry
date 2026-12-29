@@ -457,7 +457,7 @@ describe('deadlines', () => {
     await host.terminate();
   });
 
-  test.each(['idle', 'tested'] as const)(
+  test.each(['idle', 'tested', 'pick'] as const)(
     'an engine opened in the very moment the last one leaves (%s) is answered, by a new host',
     async why => {
       const host = hostOf({ clock: fixedClock(), idleMs: 5_000 });
@@ -478,7 +478,7 @@ describe('deadlines', () => {
     },
   );
 
-  test.each(['install', 'pick', 'removed', 'stuck'] as const)(
+  test.each(['install', 'removed', 'stuck'] as const)(
     'a last engine let go for another reason (%s) leaves the host its idle time',
     async why => {
       const clock = fixedClock();

@@ -506,9 +506,9 @@ function letGo(chunk: Uint8Array): void {
  *   misses in a row, across engines, restart the whole host. A bulk call's miss ends only that call.
  * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
  *   the next use starts a new host. The daemon is not touched.
- * - A host with nothing open is ended, so an idle machine holds none: AT ONCE when its last engine left because nobody used it or because an
- *   Install's own proof was over (the first call comes right behind it, and would load on top of what the proof left), after
- *   {@link HOST_IDLE_MS} otherwise (another pick loads the next engine right behind the old one). At once, because an engine that
+ * - A host with nothing open is ended, so an idle machine holds none: AT ONCE when its last engine left because nobody used it, because an
+ *   Install's own proof was over or because another model was picked (the next call comes right behind it, and would load on top of what the
+ *   one before left), after {@link HOST_IDLE_MS} otherwise. At once, because an engine that
  *   leaves gives back only a part of its memory: a load into the same host came on top of 1.4 GB that the ones before had left there (measured,
  *   three loads: 2.1, 2.6, 3.1 GB). A use while it is still ending waits for a new one.
  * - WHAT IS LET GO IS SAID, once each: every engine (which one, why, after how many seconds, how many are still open) and every host. A host
@@ -528,7 +528,7 @@ export class VoiceHost {
   private bulkBusy = 0;
   /** Downloads open (begun, not yet ended or aborted): the host is busy for all of them, also while the network is slow. */
   private putsOpen = 0;
-  /** The last engine left for want of use, or after an Install's proof: what it leaves in the host's memory goes only with the host, so it ends as soon as nothing is open, also when a download was still open then. */
+  /** The last engine left for want of use, after an Install's proof or for another pick: what it leaves in the host's memory goes only with the host, so it ends as soon as nothing is open, also when a download was still open then. */
   private spent = false;
   private cancelIdle: (() => void) | undefined;
   /** Everybody who waits for a host to go waits together. */
@@ -836,7 +836,7 @@ export class VoiceHost {
     });
     // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
     this.tell(state, reason);
-    this.spent = reason === undefined && (state.why === 'idle' || state.why === 'tested');
+    this.spent = reason === undefined && (state.why === 'idle' || state.why === 'tested' || state.why === 'pick');
     this.maybeIdle();
   }
 
