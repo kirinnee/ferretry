@@ -10,6 +10,16 @@ export function startupModelArguments(model: string): readonly string[] {
   return ['--model', model];
 }
 
+/**
+ * The reasoning level every new Claude Code invocation receives on its launch argv. The `effortLevel` of the home's own
+ * `settings.json` is NOT read by Claude Code (MEASURED on 2.1.327 and 2.1.353, six models: `tests/integration/launch-effort-real.test.ts`),
+ * so a level kept only there ran at the model's default without a word. The flag takes every level, `max` too, and Claude only
+ * warns about one it does not know.
+ */
+export function startupEffortArguments(level: string): readonly string[] {
+  return ['--effort', level];
+}
+
 /** A runtime command typed before turn one (the only one a Claude start needs). */
 interface StartupRuntimeCommand {
   readonly action: 'effort';
