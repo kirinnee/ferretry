@@ -56,6 +56,8 @@ export type VoiceRuntime = z.infer<typeof VoiceRuntimeSchema>;
  * page does not (`detail`, `measured`): `?detail=1`. Without it the answer holds none of them (the schemas are strict).
  */
 export const VOICE_DETAIL_QUERY = 'detail';
+/** A page asks for `tooSlow` in the reply voice view with it: the pages before it already ask for {@link VOICE_DETAIL_QUERY}. */
+export const VOICE_PACE_QUERY = 'pace';
 /** A page that knows the `stopWords` field asks for it (`?stopWords=1`): the pages before it know `detail` and refuse an answer with this one. */
 export const VOICE_STOP_WORDS_QUERY = 'stopWords';
 
@@ -232,7 +234,8 @@ export interface VoiceEngineApi {
 /** The engine's refusal: a stable code and a sentence a person reads. */
 export class VoiceEngineError extends Error {
   constructor(
-    readonly code: VoiceEngineFailureCode | 'not_ready',
+    /** `too_slow`: this machine makes the reply voice slower than it is heard (`daemon/lib/reply/pace.ts`), so it does not begin. */
+    readonly code: VoiceEngineFailureCode | 'not_ready' | 'too_slow',
     message: string,
     options?: ErrorOptions,
   ) {
