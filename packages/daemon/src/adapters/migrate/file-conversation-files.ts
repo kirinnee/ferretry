@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { chmod, copyFile, type FileHandle, mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { Harness } from '@ferretry/protocol';
-import type { ConversationFilesPort, PriorConversation } from '../../lib/migrate/conversation-carry.ts';
+import { z } from 'zod';
+import type { ClaudeAccount, ConversationFilesPort, PriorConversation } from '../../lib/migrate/conversation-carry.ts';
 import { claudeProjectDirectory } from '../../lib/session/transcript/claude-path.ts';
 import type { CodexRolloutIndex } from '../../lib/session/transcript/index.ts';
 
@@ -82,6 +83,40 @@ export class FileConversationFiles implements ConversationFilesPort {
     }
   }
 
+  async marks(file: string): Promise<readonly ClaudeAccount[]> {
+    const handle = await open(file, 'r').catch(() => undefined);
+    if (handle === undefined) return [];
+    try {
+      return await markLines(handle).catch(() => []);
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async account(home: string): Promise<ClaudeAccount | undefined> {
+    const text = await this.read(join(home, CLAUDE_ACCOUNT_FILE), CLAUDE_ACCOUNT_MAX_BYTES);
+    return AccountDocumentSchema.safeParse(json(text ?? '')).data?.oauthAccount;
+  }
+
+  /**
+   * Whether `text` stands in ANOTHER conversation of this one's folder, written since `sinceMs`, that also names `session`, the folder
+   * every turn of this session is handed over from. That is what is left when Claude went on in a copy of the conversation: the
+   * message arrived, only not in the file the daemon reads.
+   */
+  async arrivedBeside(file: string, text: string, session: string, sinceMs: number): Promise<boolean> {
+    const folder = dirname(file);
+    // One row of it, as JSON holds it: a transcript is JSON, and the harness may keep the rows apart.
+    const row = text.split('\n').find(line => line.trim() !== '') ?? '';
+    const needle = JSON.stringify(row.trim()).slice(1, -1);
+    if (needle === '') return false;
+    for (const name of await readdir(folder).catch(() => [])) {
+      const beside = join(folder, name);
+      if (beside === file || !name.endsWith('.jsonl') || (await modified(beside)) < sinceMs) continue;
+      if ((await mentions(beside, needle)) && (await mentions(beside, session))) return true;
+    }
+    return false;
+  }
+
   async prior(harness: Harness, home: string, cwd: string, needle: string): Promise<readonly PriorConversation[]> {
     return harness === 'claude' ? await this.claude(home, cwd, needle) : await this.codex(home, needle);
   }
@@ -115,6 +150,56 @@ export class FileConversationFiles implements ConversationFilesPort {
         mentionsSession: candidate.correlated,
       })),
     );
+  }
+}
+
+/** Where Claude keeps the account of a login, inside its home. */
+const CLAUDE_ACCOUNT_FILE = '.claude.json';
+/** It also holds every project's settings, so it grows; past this it is not read. */
+const CLAUDE_ACCOUNT_MAX_BYTES = 64 * 1024 * 1024;
+const AccountSchema = z.object({ accountUuid: z.string(), organizationUuid: z.string() });
+const AccountDocumentSchema = z.object({ oauthAccount: AccountSchema });
+const MarkSchema = AccountSchema.extend({ type: z.literal('session-owner') });
+const MARK = Buffer.from('"session-owner"', 'utf8');
+/** A mark is a few hundred bytes; a longer row that quotes the word is somebody's message. */
+const MARK_MAX_BYTES = 64 * 1024;
+const NEWLINE = 0x0a;
+
+function json(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Claude's own marks in a transcript, a chunk at a time: the file can be hundreds of megabytes. */
+async function markLines(handle: FileHandle): Promise<readonly ClaudeAccount[]> {
+  const found: ClaudeAccount[] = [];
+  const chunk = Buffer.allocUnsafe(MENTION_CHUNK_BYTES + MARK_MAX_BYTES);
+  let carried = 0;
+  let position = 0;
+  for (;;) {
+    const { bytesRead } = await handle.read(chunk, carried, MENTION_CHUNK_BYTES, position);
+    const held = chunk.subarray(0, carried + bytesRead);
+    // The last row may go on in the next chunk, unless this is the end.
+    const whole = bytesRead === 0 ? held.length : held.lastIndexOf(NEWLINE) + 1;
+    for (let at = held.indexOf(MARK); at !== -1 && at < whole; ) {
+      const start = held.lastIndexOf(NEWLINE, at) + 1;
+      const newline = held.indexOf(NEWLINE, at);
+      const end = newline === -1 ? held.length : newline;
+      const row = held.subarray(start, end);
+      const mark = MarkSchema.safeParse(json(row.toString('utf8')));
+      if (mark.success)
+        found.push({ accountUuid: mark.data.accountUuid, organizationUuid: mark.data.organizationUuid });
+      at = held.indexOf(MARK, end);
+    }
+    if (bytesRead === 0) return found;
+    // A longer rest cannot be a mark; its tail does not parse and is passed over.
+    const rest = held.subarray(Math.max(whole, held.length - MARK_MAX_BYTES));
+    rest.copy(chunk, 0);
+    carried = rest.length;
+    position += bytesRead;
   }
 }
 

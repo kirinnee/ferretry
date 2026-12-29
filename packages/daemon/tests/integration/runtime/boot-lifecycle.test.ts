@@ -3804,7 +3804,15 @@ describe('daemon boot lifecycle', () => {
     const started = await transcriptOf(claudeId);
     const realId = String(started.harnessSessionId);
     const realFile = String(started.file);
-    const realBody = `${JSON.stringify({ type: 'user', message: { content: `read ${sessionDirectory}/turns/turn-001.md` } })}\n`;
+    // Claude marks a conversation with the account it runs on.
+    const account = { accountUuid: 'account-of-the-origin', organizationUuid: 'organisation-1' };
+    const realBody =
+      `${JSON.stringify({ type: 'session-owner', ...account, sessionId: realId })}\n` +
+      `${JSON.stringify({ type: 'user', message: { content: `read ${sessionDirectory}/turns/turn-001.md` } })}\n`;
+    const signTargetInAs = async (oauthAccount: object): Promise<void> => {
+      await mkdir(login(TARGET_WRAPPER), { recursive: true });
+      await writeFile(join(login(TARGET_WRAPPER), '.claude.json'), JSON.stringify({ oauthAccount }), { mode: 0o600 });
+    };
     await writeTranscript(realFile, realBody, 1_800_000_000);
     const newId = '62c20739-0000-4000-8000-000000000001';
     const newFile = join(dirname(realFile), `${newId}.jsonl`);
@@ -3824,7 +3832,15 @@ describe('daemon boot lifecycle', () => {
     const repairedRaw: unknown = await repaired.json();
     const repairedArgv = lastArgv();
     const afterRepair = await transcriptOf(claudeId);
-    // ANOTHER LOGIN of the same harness.
+    // ANOTHER LOGIN of the same harness, on another account: Claude Code would stop at a question of its own there.
+    await signTargetInAs({ ...account, accountUuid: 'account-of-the-target' });
+    const relaunchesBeforeOther = reviver.relaunched.length;
+    const other = await migrate(claudeId, { agent: TARGET_WRAPPER });
+    const otherBody = ConversationUnresumableBodySchema.parse(await other.json());
+    const relaunchesAfterOther = reviver.relaunched.length;
+    const afterOther = await documentOf(claudeId, 'config.json');
+    // And one on the same account.
+    await signTargetInAs(account);
     const moved = await migrate(claudeId, { agent: TARGET_WRAPPER });
     const movedArgv = lastArgv();
     const afterMove = await transcriptOf(claudeId);
@@ -3883,6 +3899,11 @@ describe('daemon boot lifecycle', () => {
     should(repairedArgv).containDeep(['--resume', realId]);
     should(repairedArgv).not.containEql('--session-id');
     should(afterRepair).match({ harnessSessionId: realId, file: realFile });
+    // Onto another account: refused in one sentence, before anything was stopped, copied or written.
+    should(other.status).equal(409);
+    should(otherBody.error).containEql('belongs to another Claude account');
+    should(relaunchesAfterOther).equal(relaunchesBeforeOther);
+    should(afterOther).match({ agent: WRAPPER, transcript: { harnessSessionId: realId, file: realFile } });
     // Onto another login: the same conversation, copied into its home and resumed by the same id.
     should(moved.status).equal(200);
     should(movedArgv[0]).equal(join(binary, TARGET_WRAPPER));

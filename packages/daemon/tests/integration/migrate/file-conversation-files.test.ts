@@ -42,6 +42,64 @@ describe('FileConversationFiles', () => {
     should(await subject.written(join(home, 'absent.jsonl'))).be.false();
   });
 
+  it('should read Claude’s marks at the start, across a chunk’s edge and in a last row with no end, and no quoted one', async () => {
+    // Arrange
+    const home = await tempDirectory('conversation-marks');
+    const file = join(home, 'a.jsonl');
+    const mark = (n: number) =>
+      JSON.stringify({ type: 'session-owner', accountUuid: `a-${n}`, organizationUuid: 'o', sessionId: 's' });
+    const quoted = JSON.stringify({ type: 'user', message: { content: `it says ${mark(9)}` } });
+    const long = JSON.stringify({ type: 'user', message: { content: `"session-owner" ${'x'.repeat(200_000)}` } });
+    const first = `${mark(1)}\n${quoted}\n{"type":"session-owner"}\n{"type":"session-owner"\n${long}\n`;
+    // The second mark begins just before the end of the first megabyte read.
+    const pad = JSON.stringify({ pad: 'y'.repeat(1024 * 1024 - first.length - 40) });
+    await put(file, `${first}${pad}\n${mark(2)}\n${long}\n${mark(3)}`, 1_800_000_000);
+    const subject = new FileConversationFiles(new NodeCodexRolloutIndex());
+
+    // Act / Assert
+    should((await subject.marks(file)).map(found => found.accountUuid)).deepEqual(['a-1', 'a-2', 'a-3']);
+    should(await subject.marks(join(home, 'absent.jsonl'))).deepEqual([]);
+    should(await subject.marks(home)).deepEqual([]);
+  });
+
+  it('should read the account of a login from its home, and none from a missing, broken or keyless file', async () => {
+    // Arrange
+    const home = await tempDirectory('conversation-account');
+    const subject = new FileConversationFiles(new NodeCodexRolloutIndex());
+    const account = { accountUuid: 'a-1', organizationUuid: 'o-1' };
+
+    // Act / Assert
+    should(await subject.account(home)).be.undefined();
+    for (const text of ['{', '{}', '{"oauthAccount":{"accountUuid":"a-1"}}']) {
+      await put(join(home, '.claude.json'), text, 1_800_000_000);
+      should(await subject.account(home)).be.undefined();
+    }
+    await put(join(home, '.claude.json'), JSON.stringify({ oauthAccount: { ...account, name: 'x' } }), 1_800_000_000);
+    should(await subject.account(home)).deepEqual(account);
+  });
+
+  it('should find a message in a copy of the conversation, only when that copy is this session’s and newer', async () => {
+    // Arrange
+    const home = await tempDirectory('conversation-beside');
+    const ours = join(home, 'ours.jsonl');
+    const said = 'Plant the "beans"\nand water them';
+    const row = (text: string) => `${JSON.stringify({ type: 'user', message: { content: text } })}\n`;
+    const subject = new FileConversationFiles(new NodeCodexRolloutIndex());
+    const beside = async (since = 1_800_000_000_000) => await subject.arrivedBeside(ours, said, SESSION, since);
+    await put(ours, row(`${SESSION}/turns/turn-001.md`) + row(said), 1_800_000_100);
+    await put(join(home, 'other.jsonl'), row(said), 1_800_000_100);
+    await put(join(home, 'copy.txt'), row(SESSION) + row(said), 1_800_000_100);
+    await put(join(home, 'early.jsonl'), row(SESSION) + row(said), 1_700_000_000);
+
+    // Act / Assert
+    should(await beside()).be.false();
+    await put(join(home, 'copy.jsonl'), row(`${SESSION}/turns/turn-001.md`) + row(said), 1_800_000_100);
+    should(await beside()).be.true();
+    should(await beside(1_800_000_200_000)).be.false();
+    should(await subject.arrivedBeside(ours, ' \n ', SESSION, 0)).be.false();
+    should(await subject.arrivedBeside(join(home, 'absent', 'x.jsonl'), said, SESSION, 0)).be.false();
+  });
+
   it('should leave nothing behind when the copy fails', async () => {
     // Arrange
     const home = await tempDirectory('conversation-copy-fails');

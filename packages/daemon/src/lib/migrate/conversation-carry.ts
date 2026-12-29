@@ -109,6 +109,37 @@ function codexTarget(source: TranscriptProvenance, targetHome: string): string |
   return join(targetHome, inside);
 }
 
+/** The Claude account a conversation is marked with, or a login is on: ids only, never a token. */
+export interface ClaudeAccount {
+  readonly accountUuid: string;
+  readonly organizationUuid: string;
+}
+
+/**
+ * Why a Claude conversation cannot go to another login, or `undefined` when nothing proves that it cannot.
+ *
+ * Claude Code marks a conversation with the account it runs on and, on another account, stops the resume at a question of its own whose
+ * chosen answer is Exit. The daemon does not know that screen: the hand-over was called "not delivered", and taking the copy it offers
+ * left the daemon reading the old file and typing each message again. So it is asked before anything is stopped. A mark or an
+ * account that cannot be read proves nothing, and the move goes on as it always did.
+ */
+export function otherAccountRefusal(request: {
+  readonly marks: readonly ClaudeAccount[];
+  readonly target: ClaudeAccount | undefined;
+  readonly targetAgent: string;
+}): ConversationUnresumable | undefined {
+  const { marks, target } = request;
+  if (target === undefined) return undefined;
+  const foreign = marks.some(
+    mark => mark.accountUuid !== target.accountUuid || mark.organizationUuid !== target.organizationUuid,
+  );
+  return foreign
+    ? unresumable(
+        `This conversation belongs to another Claude account than the one ${request.targetAgent} uses, so Claude Code would not go on with it there.`,
+      )
+    : undefined;
+}
+
 /** One transcript in a harness home that might be this session's earlier conversation. */
 export interface PriorConversation {
   /** The harness's own session id for it. */
@@ -181,6 +212,10 @@ export interface ConversationFilesPort {
   read(file: string, maxBytes: number): Promise<string | undefined>;
   /** Writes a file whole and private, creating its folders: a converted transcript, or an attachment. */
   write(file: string, data: string | Uint8Array): Promise<void>;
+  /** The accounts Claude marked this conversation with, oldest first; none when the file cannot be read. */
+  marks(file: string): Promise<readonly ClaudeAccount[]>;
+  /** The account the login of this Claude home is on, as Claude wrote it there; `undefined` when it wrote none. */
+  account(home: string): Promise<ClaudeAccount | undefined>;
   /** The transcripts a harness home holds for this working directory, and whether each names `needle`. */
   prior(harness: Harness, home: string, cwd: string, needle: string): Promise<readonly PriorConversation[]>;
 }

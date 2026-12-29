@@ -946,6 +946,7 @@ import {
   parseWardenConfigPatch,
   parseWatchdogLimit,
   passkeyVerifier,
+  otherAccountRefusal,
   planConversationCarry,
   planConversationConvert,
   planInitialAttachments,
@@ -5432,6 +5433,15 @@ async function decideRelaunchConversation(
     cwd: config.cwd,
   });
   if (planned.kind === 'unresumable') return planned;
+  // Only a MOVE: a Restart stays on the login the conversation already runs on.
+  if (harness === 'claude' && planned.copy !== undefined) {
+    const refused = otherAccountRefusal({
+      marks: await parts.conversationFiles.marks(planned.copy.from),
+      target: await parts.conversationFiles.account(planned.provenance.home),
+      targetAgent: subject.targetAgent,
+    });
+    if (refused !== undefined) return refused;
+  }
   return { ...planned, launchArguments: transcriptLaunchArguments(harness, planned.provenance, []) };
 }
 
@@ -9260,6 +9270,17 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
           },
           notifier: {
             notify: async (sender, recipient, record) => await sendNotices.notify(sender, recipient, record),
+          },
+          elsewhere: async (id, record) => {
+            const config = SessionConfigSchema.safeParse(await storage.readConfig(id));
+            const file = config.data?.transcript?.file;
+            if (config.data?.harness !== 'claude' || file === undefined) return false;
+            return await new FileConversationFiles(codexRollouts).arrivedBeside(
+              file,
+              record.matchText ?? record.message,
+              createSessionPaths(paths, id).directory,
+              Date.parse(record.acceptedAt),
+            );
           },
           scheduler: new TimerSendScheduler(),
           roster: { sessions: () => storage.listSessions().map(session => session.id) },

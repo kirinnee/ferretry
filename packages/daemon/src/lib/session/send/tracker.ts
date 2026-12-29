@@ -108,6 +108,11 @@ export interface SendTrackerPorts {
   readonly notifier: SendFailureNotifier;
   readonly scheduler: SendScheduler;
   readonly roster: SendRoster;
+  /**
+   * Whether the message stands in another conversation the harness went on in, a copy it made of this session's. Asked only when a send
+   * would be called absent and typed again; without it, or when it cannot say, absence is decided as before.
+   */
+  readonly elsewhere?: ((id: SessionId, record: SendRecord) => Promise<boolean>) | undefined;
   /** Its own queue: a look reads a whole transcript and must not hold the send lock while it does. */
   readonly serial: SerialExecutor;
   readonly clock: ClockPort;
@@ -579,6 +584,9 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // it again is the duplicate in the receiver's chat. Waiting is safe — the transcript can still prove
     // it, and the hold ceiling still ends it as unconfirmed rather than as lost.
     if (turnStartedAfter(record, target)) return await this.wait(id, record, now);
+    // The agent has it, in a conversation this daemon does not read: typing it again is a second copy, every time.
+    if ((await this.ports.elsewhere?.(id, record).catch(() => false)) === true)
+      return await this.settle(id, record, 'unaccounted', 'transcript_unbound');
     // PROVEN ABSENT: not in the transcript, not in the harness's queue, not on screen.
     const reason: SendUnaccountedReason = verdict?.released === true ? 'composer_discarded' : 'not_delivered';
     if ((record.attempt ?? 1) < attemptsAllowed(record, this.settings)) {
