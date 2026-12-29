@@ -191,6 +191,7 @@ describe('TmuxRunner stop of a ferret without a group of its own', () => {
       await runner.stop(gone.handle, 'now', ferretId('abca'));
 
       await runner.stop(gone.handle, how, ferretId('abca'));
+      expect(await runner.paneOf(ferretId('abca'))).toBe('gone');
 
       expect([await living(gone.own), await living(beside.own)]).toEqual([0, 2]);
     }, 30_000);
