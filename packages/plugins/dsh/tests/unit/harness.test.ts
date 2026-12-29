@@ -276,8 +276,8 @@ describe('dsh launches', () => {
     const PLUGIN = 'f1/ferretry-shell.mjs';
     const NOTE = 'f1/ferretry-shell-ready';
     const missed = () => f.host.logs.filter(line => line.message.includes('lets its shell speak'));
-    /** The look runs beside the start: a few turns of the loop and it has read the note and sleeps. */
-    const firstLook = async () => {
+    /** A look runs beside the start and beside the clock: a few turns of the loop and it has read the note. */
+    const looked = async () => {
       for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
     };
     await f.harness.prepareHome(f.spec);
@@ -288,18 +288,21 @@ describe('dsh launches', () => {
     f.host.putRoot('agent-homes', NOTE, 'ready\n');
     await started(f);
     expect(f.host.rootText('agent-homes', PLUGIN)).toBe(plugin as string);
-    await firstLook();
+    await looked();
     // The start has answered already; a dsh that loads the plugin a breath later is not called mute.
     expect(missed()).toEqual([]);
     f.host.putRoot('agent-homes', NOTE, 'ready\n');
     await f.host.clock.advance(seconds(10));
+    await looked();
     expect(missed()).toEqual([]);
     // One that never does is, once, after the second look.
     await started(f);
-    await firstLook();
+    await looked();
     await f.host.clock.advance(seconds(9));
+    await looked();
     expect(missed()).toEqual([]);
     await f.host.clock.advance(seconds(1));
+    await looked();
     expect(missed()).toMatchObject([{ level: 'warn', fields: { ferret: f.spec.ferret } }]);
     await f.host.stop();
   });
