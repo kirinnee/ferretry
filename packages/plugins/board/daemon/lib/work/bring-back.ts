@@ -28,7 +28,7 @@ const lastMove = (task: Task): { readonly to: CardStage; readonly reason: string
 
 /**
  * Where it stands again. A task that waited for a slot waits for one again. Any other stop comes back only with the question the owner has about it;
- * without one nobody would ever send it on, so it is parked. A story that is not kept says nothing: then it is at its plan, or not triaged yet.
+ * without one nobody would ever send it on, so it is parked. A story that names no move leaves what the task holds: a plan, or not even that.
  */
 const stageAgain = (task: Task): CardStage => {
   const move = lastMove(task);
@@ -69,7 +69,6 @@ export const broughtBack = (task: Task, reason: string | undefined, index: Board
   const waits = stage === 'parked' || stage === 'stalled';
   const work: WorkBlock = { ...rest, stage, ...(waits ? { resumeTo: resumeTo ?? standsAt(task) } : {}) };
   const laneId = workLaneOfTask({ work, assignee: task.assignee });
-  const why = reason === undefined ? 'brought back' : `brought back: ${reason}`;
   const back: Task = { ...task, work, laneId, dropped: null };
   const loop = loopThrough(back, index);
   if (loop !== undefined)
@@ -77,7 +76,10 @@ export const broughtBack = (task: Task, reason: string | undefined, index: Board
       'cycle',
       `${ref} does not come back like this, its waits would close a loop: ${loop}. Take one of these waits off first`,
     );
-  return { task: back, move: { type: 'staged', from: 'dropped', to: stage, reason: why, lane: laneId } };
+  return {
+    task: back,
+    move: { type: 'staged', from: 'dropped', to: stage, reason: reason ?? 'brought back', lane: laneId },
+  };
 };
 
 /** What the ferret that has the task reads when it is back. */

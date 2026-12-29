@@ -66,7 +66,7 @@ describe('a dropped task stands again where it was', () => {
     const history = [...task.history.slice(0, 2), changed, { ...task.history[2], seq: 4 }] as Task['history'];
     const { task: next, move } = back({ ...task, history }, [], 'after all');
     expect(next.work.stage).toBe('spec');
-    expect(move.reason).toBe('brought back: after all');
+    expect(move.reason).toBe('after all');
   });
 
   test('one that was not dropped has nothing to come back from', () => {

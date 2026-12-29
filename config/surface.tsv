@@ -1561,6 +1561,9 @@ flag	task block --kind
 flag	task block --nudge
 flag	task block --on
 flag	task block --session
+flag	task bring-back --json
+flag	task bring-back --reason
+flag	task bring-back --session
 flag	task claim --json
 flag	task claim --session
 flag	task clarify --json
@@ -3442,6 +3445,7 @@ verb	task answer
 verb	task approve
 verb	task assign
 verb	task block
+verb	task bring-back
 verb	task claim
 verb	task clarify
 verb	task comments
