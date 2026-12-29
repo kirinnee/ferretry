@@ -816,6 +816,41 @@ for (const [width, big, item] of [
       }),
   );
 
+// With no ferret's name the small line is there for the sleep alone, and goes with it.
+for (const width of [390, 1280])
+  check(`an item that sleeps says until when and can be brought back, at ${width}`, () =>
+    scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&item=1&asleep=1');
+      await page.waitForSelector('.fy-dock-answer');
+      await settled(page);
+      const look = await page.evaluate(() => {
+        const inSight = (selector: string): boolean => {
+          const part = document.querySelector(selector);
+          const rect = part?.getBoundingClientRect();
+          if (part == null || rect === undefined || rect.height === 0 || rect.right > window.innerWidth) return false;
+          const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return top !== null && (part.contains(top) || top.contains(part));
+        };
+        return {
+          names: document.querySelectorAll('.fy-ask-state > [data-ask-ferret]').length,
+          words: inSight('[data-ask-sleeps] .fy-ask-page__meta'),
+          button: inSight('[data-ask-bring-back]'),
+          numbers: [
+            ...document.querySelectorAll('.fy-ask-state__number, .fy-ask-page__title > :not(.fy-ask-head__heading)'),
+          ].filter(each => each.getBoundingClientRect().height > 0).length,
+          sideways: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(look).toEqual({ names: 0, words: true, button: true, numbers: 1, sideways: false });
+      await run.shot(page, `item-asleep-${width}`);
+      await page.click('[data-ask-bring-back]');
+      await page.waitForSelector('[data-ask-sleeps]', { state: 'detached' });
+      const line = await page.evaluate(() => document.querySelector('.fy-ask-state')?.getBoundingClientRect().height);
+      expect(line, 'awake: no empty line is left').toBe(0);
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
 check('the sizes of a wide page: 15 px words on the cards and in "Now", 14 px names, the badge 13, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
