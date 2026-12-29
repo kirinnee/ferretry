@@ -215,7 +215,7 @@ describe('a press', () => {
     top = 40;
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
-    expect(page.find('[data-request-too-soon]')?.textContent).toBe('Too soon, nothing was sent. Press again.');
+    expect(page.find('[data-request-too-soon]')?.textContent).toBe('Too soon, not sent. Press again.');
     await wait(90);
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
@@ -284,7 +284,7 @@ describe('a press', () => {
     const page = await here();
     expect(page.find('[data-request-note]')?.textContent).toBe('Read to the end first');
     await page.press('[data-yes]');
-    expect(page.find('[data-request-note]')?.textContent).toBe('Too soon, nothing was sent. Press again.');
+    expect(page.find('[data-request-note]')?.textContent).toBe('Too soon, not sent. Press again.');
   });
 
   it('counts on a button that a press draws smaller: its middle stays where it was', async () => {
