@@ -88,10 +88,7 @@ async function* inflated(packed: AsyncIterable<Uint8Array>): AsyncGenerator<Uint
     await fed;
   } catch (thrown) {
     // What ended the stream first is the reason: the network's own error, or bytes that do not inflate.
-    const reason: unknown = await fed.then(
-      () => thrown,
-      (error: unknown) => error,
-    );
+    const reason: unknown = (await fed.catch((error: unknown) => error)) ?? thrown;
     if (reason instanceof Error && 'code' in reason && String(reason.code).startsWith('Z_')) throw broken();
     throw reason;
   }
