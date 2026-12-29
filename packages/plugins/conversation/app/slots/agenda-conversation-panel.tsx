@@ -35,7 +35,7 @@ export interface AgendaConversationProps {
   readonly formChanges?: number;
   /** What the item's own fields hold: the arrow sends them with the words. */
   readonly fields?: 'empty' | 'before' | 'filled';
-  /** Told whether the box can take words now (not under a stopped, unread or moved ferret). */
+  /** Told whether the box can take words now (not under an unread or moved ferret). */
   readonly onUsable?: (usable: boolean) => void;
   /** Told the words in the box, at first and on every change. */
   readonly onDraft?: (words: string) => void;
@@ -45,6 +45,10 @@ export interface AgendaConversationProps {
   readonly answersGoTo?: 'ferret' | 'plugin';
   /** The ask is closed: the box says "Reply to <ferret>". */
   readonly closed?: true;
+  /** The tasks the ask is about. */
+  readonly tasks?: readonly string[];
+  /** The ask is the yes to the plan of its one task. */
+  readonly yes?: true;
 }
 
 export function isAgendaConversationProps(props: unknown): props is AgendaConversationProps {
@@ -131,6 +135,8 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
     answersGoTo,
     closed,
     fields,
+    tasks,
+    yes,
   } = props;
   const screen = (
     <ChatScreen
@@ -148,6 +154,8 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
         ...(typeof asked === 'number' ? { asked } : {}),
         ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
         ...(closed === true ? { closed } : {}),
+        ...(Array.isArray(tasks) ? { tasks } : {}),
+        ...(yes === true ? { yes } : {}),
         ...(shared === undefined ? {} : { oneBox: shared.oneBox }),
       }}
       embedded

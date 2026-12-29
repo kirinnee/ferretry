@@ -335,7 +335,7 @@ describe('starting an update', () => {
     should(again.message).match(/already running/u);
   });
 
-  it('updates now with ferrets mid-turn, because they keep running through the restart', async () => {
+  it('updates now with ferrets mid-turn: that is no reason to refuse', async () => {
     const { service, launched, activity } = world();
     await service.tick();
     activity.midTurn = 2;

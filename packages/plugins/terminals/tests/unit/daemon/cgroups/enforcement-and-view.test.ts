@@ -229,6 +229,21 @@ describe('saying it in plain words', () => {
     should(() => LimitsViewSchema.parse(view)).not.throw();
   });
 
+  it('should say that swap is shared by all ferrets and comes on top of their memory limits', () => {
+    // Arrange — only the group of all ferrets has a swap limit; the kernel counts a ferret's swap outside its memory limit
+    const swap = (swapMax: number | null | undefined) => {
+      const { swapMax: _, ...fleet } = live.applied.fleet;
+      const applied = { ...live.applied, fleet: swapMax === undefined ? fleet : { ...fleet, swapMax } };
+      return buildLimitsView({ ...base, live: { ...live, applied } }).lines[2];
+    };
+
+    // Act / Assert
+    const rest = 'shared by all ferrets; it comes on top of their memory limits';
+    should(swap(live.applied.fleet.swapMax)).equal(`swap: up to 4.8 GiB, ${rest}`);
+    should(swap(null)).equal(`swap: any amount, ${rest}`);
+    should(swap(undefined)).equal(`swap: an unknown amount, ${rest}`);
+  });
+
   it('should print the weights the kernel holds, never the numbers the units were written with', () => {
     // Arrange
     const line = (services: ServiceWeights) => buildLimitsView({ ...base, services }).lines[0];

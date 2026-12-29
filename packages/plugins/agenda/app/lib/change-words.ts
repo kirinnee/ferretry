@@ -6,6 +6,7 @@
  */
 
 import { REQUEST_ENDED } from '@ferretry/core-asks/contract/v2';
+import type { NotCounted, NotCountedBy } from '../shell.ts';
 import type { AgendaRound } from './agenda-round.ts';
 
 /** The plugin whose question this is. */
@@ -18,6 +19,8 @@ export const MAX_CHANGE_WORDS = 2048;
 
 /** The label of the box. */
 export const CHANGE_LABEL = 'What should change?';
+/** Said in place of the box when its words are of an earlier visit: the item keeps its room, and nothing typed is lost out of sight. */
+export const BEGAN_WORDS = 'You began to write what should change.';
 /** What is said above Send while the box is empty. */
 export const WITHOUT_WORDS = 'Without words, the ferret will ask you what to change.';
 
@@ -63,6 +66,43 @@ const answeredLabel = (round: Pick<AgendaRound, 'agenda'>): string => {
 export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>): string => {
   const label = answeredLabel(round);
   return label === '' ? 'Already answered.' : `Already answered on another device: ${label}.`;
+};
+
+/** Who a stored answer came from, as the machine writes it: `host` (at the machine), `device:<holder>`, `ferret:<name>`. */
+const bySaid = (by: string | undefined): NotCountedBy | undefined => {
+  if (by === undefined) return undefined;
+  if (by === 'host') return { kind: 'machine' };
+  if (by.startsWith('ferret:') && by.length > 'ferret:'.length)
+    return { kind: 'ferret', name: by.slice('ferret:'.length) };
+  return { kind: 'device' };
+};
+
+/**
+ * What is told to a person whose answer did not count because the round was answered (or ended) before it arrived: who answered, and what, for a
+ * choice only. `undefined` when the answer on the machine IS the one that was sent (both pressed the same): nobody is told their answer did not count.
+ */
+export const notCountedFacts = (
+  round: (Pick<AgendaRound, 'agenda'> & { readonly state?: string }) | undefined,
+  sentChoice: string | undefined,
+  sentWords = false,
+): Pick<NotCounted, 'by' | 'answer' | 'kindOfAnswer' | 'why' | 'sentence'> | undefined => {
+  if (round === undefined) return { why: 'refused', sentence: 'This question is already closed.' };
+  if (round.state !== 'answered') return { why: 'withdrawn' };
+  const last = round.agenda.rounds.at(-1) as
+    | {
+        readonly reply?: {
+          readonly by?: string;
+          readonly answer?: { readonly type?: string; readonly choice?: string };
+        };
+      }
+    | undefined;
+  const chosen = last?.reply?.answer?.choice;
+  if (chosen !== undefined && chosen === sentChoice) return sentWords ? { why: 'words' } : undefined;
+  const label = answeredLabel(round);
+  const by = bySaid(last?.reply?.by);
+  return chosen !== undefined && label !== ''
+    ? { ...(by === undefined ? {} : { by }), kindOfAnswer: 'choice', answer: label }
+    : { ...(by === undefined ? {} : { by }), kindOfAnswer: 'text' };
 };
 
 /**

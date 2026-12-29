@@ -10,7 +10,7 @@ import { AskStepsContext } from '../features/agenda/ask-steps.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { useItemSteps } from '../hooks/use-item-steps.ts';
-import { useNextItem } from '../hooks/use-next-item.ts';
+import { onwardTo, useNextItem } from '../hooks/use-next-item.ts';
 import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
@@ -62,10 +62,10 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     // Asked for at the press, before the answered item leaves the list.
     const onAnswering = useCallback(() => {
       const row = next();
-      return () => {
+      return onwardTo(row, () => {
         if (row === undefined) back();
         else goTo(row);
-      };
+      });
     }, [next, back, goTo]);
     const ofRequest = useRequestWay(daemon);
     // Told on the ask's machine (the owner opened it): its buzz comes down on every device.

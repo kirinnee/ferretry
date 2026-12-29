@@ -9,7 +9,8 @@ export function gitAccountsProvides(
   service: GitAccountsService,
   keyService: ProjectKeyService,
   agents: KeyAgents,
-  consent: Pick<MergeConsent, 'reviewed' | 'mergedByPerson'>,
+  consent: Pick<MergeConsent, 'reviewed' | 'mergedByPerson' | 'mergedAtGithub'>,
+  looks?: () => 'on' | 'ask' | 'off' | 'unknown',
 ): GitAccountsApi {
   return {
     list: () => service.list(),
@@ -24,5 +25,13 @@ export function gitAccountsProvides(
     knownHostsFile: () => agents.knownHostsFile(),
     mergeReviewed: pull => consent.reviewed(pull),
     mergedByPerson: merged => consent.mergedByPerson(merged),
+    mergedAtGithub: merged => consent.mergedAtGithub(merged),
+    lookSetting: async () => {
+      try {
+        return looks?.() ?? 'unknown';
+      } catch {
+        return 'unknown';
+      }
+    },
   };
 }

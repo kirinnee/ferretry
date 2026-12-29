@@ -45,11 +45,11 @@ export interface ItemRoundProps {
   /** The Requests it shows (`lib/item-requests.ts`). */
   readonly requests?: ItemRequests | undefined;
   readonly onRequestPressed?: ((request: string) => void) | undefined;
-  readonly onRequestAnswered?: ((request: string) => void) | undefined;
+  readonly onRequestAnswered?: ((request: string, only?: 'yes') => void) | undefined;
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
   readonly plan?: PlanOnPage | undefined;
-  /** Given the place at the foot of the design's pages for the item's answers (`ItemPartsProps.onActions`). */
-  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
+  /** Told where the document a yes is for stands (`ItemPartsProps.onPlanTab`). */
+  readonly onPlanTab?: ItemPartsProps['onPlanTab'];
   /** Goes to another item; absent where the page belongs to a frame that goes on by itself. */
   readonly onItem?: ((row: AskRow) => void) | undefined;
   /** The item is a ferret's own (no Request, not a right the program asks): its own tabs may draw illustrations (`ItemPartsProps.illustrations`). */
@@ -170,7 +170,7 @@ function Parts({
   go,
   onOpen,
   plan,
-  onActions,
+  onPlanTab,
   onItem,
   acts,
   requests,
@@ -208,7 +208,7 @@ function Parts({
       daemon={runtime.connection.daemonId}
       go={go}
       ferret={ferret}
-      onActions={onActions}
+      onPlanTab={onPlanTab}
       onOpen={onOpen}
       overPlan={overPlan}
       plan={plan}

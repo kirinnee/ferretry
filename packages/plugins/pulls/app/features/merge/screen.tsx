@@ -10,7 +10,17 @@
  *    it is read), and a press on one card stops them all for that long: two cards under one finger are one merge at most.
  *  - ONLY THE PROJECT THE TEXT STANDS IN, read and merged as that project's account; any other repository is one sentence.
  */
-import { type LinkPlace, useLinkPlace, useRead, useViewPlace, whileVisible } from '@ferretry/app';
+import {
+  type LinkPlace,
+  STOOD_STILL,
+  useGuardedHere,
+  useLinkPlace,
+  useLiveAfter,
+  useRead,
+  useStoodStill,
+  useViewPlace,
+  whileVisible,
+} from '@ferretry/app';
 import { useNear } from '@ferretry/app/ui';
 import type { AppComponent, RendererProps } from '@ferretry/kernel/manifest';
 import { type MouseEvent, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -22,17 +32,13 @@ import { projectReposOf, repoKey } from '../../lib/project-repos.ts';
 import { actOf, type CardPress, MergeCardView, TOO_SOON_WORDS } from './merge-card-view.tsx';
 import { type MergePhase, useMerge } from './use-merge.ts';
 
-/** How long the button does nothing after the card came, became ready or moved, and after any press on a card. */
-export const SETTLE_MS = 500;
-/** How often a card that can be pressed looks whether it has moved. */
-const LOOK_MS = 100;
 /** A card that is open and in sight is read again this often; the daemon's own word comes first. */
 const BEAT_MS = 45_000;
-/** Less than this is no move: a pixel of rounding, a font arriving. */
-const MOVED_PX = 4;
 
 export const NOT_THIS_PROJECT = 'It is not a pull request of this project, so it cannot be merged from here.';
 const NO_PROJECT = 'Ferretry could not read which project this is, so it cannot be merged from here.';
+/** While GitHub is being read nothing can be pressed here, and what stands beside the box is not the only answer. */
+const READING = 'reading it from GitHub…';
 const NOT_READ_NOW = 'Ferretry could not read it again just now.';
 
 const Named = z.object({ repo: z.string(), number: z.number().int().positive() });
@@ -45,6 +51,7 @@ const Named = z.object({ repo: z.string(), number: z.number().int().positive() }
 type OnStands = (stands: boolean, tells: boolean, stand: CardStand | undefined) => void;
 /** The box's one act, for a page that draws the button itself. A press while it is held does nothing. */
 interface GivenAct {
+  readonly does: 'merge' | 'look';
   readonly label: string;
   readonly held: boolean;
   /** To stand beside the button for a moment: why the last press did not count. */
@@ -75,50 +82,31 @@ function useSaidStands(
 /** How long the line about a press that did not count stands. */
 const TOO_SOON_MS = 4_000;
 
-/** When any card was last pressed: one finger, one merge. */
-let lastPress = Number.NEGATIVE_INFINITY;
-
 /** What a press would merge: another one of these is another merge. */
 const whatOf = (card: MergeCard): string =>
   JSON.stringify([card.headSha, card.baseRef, card.method, card.account.id, card.checks?.failed ?? 0]);
 
 /**
- * Whether a press may count now: the card has stood still, as it is, for {@link SETTLE_MS}. Where the page draws the button (`placed`) only what
- * it would merge counts, for the button is not in the box.
+ * Whether a press may count now, by the app's one guard (`use-stood-still.ts`): the button has stood still, as it is and with nothing over it, for
+ * {@link STOOD_STILL}. In a Request's card that guard stands round the card already. Where the page draws the button (`placed`) what it would merge
+ * must have stood that long, for the button is not in the box.
  */
-function useStoodStill(
-  box: RefObject<HTMLElement | null>,
-  ready: boolean,
-  what: string | undefined,
-  placed: boolean,
-): () => boolean {
-  const since = useRef(Number.POSITIVE_INFINITY);
-  const at = useRef<{ readonly left: number; readonly top: number } | undefined>(undefined);
-  const look = useCallback((): void => {
-    const shown = box.current;
-    if (shown === null) return;
-    // The button itself: a line that comes inside the box moves it, and the box stays where it is.
-    const { left, top } = (shown.querySelector('[data-merge-card-button]') ?? shown).getBoundingClientRect();
-    const was = at.current;
-    if (was !== undefined && (placed || (Math.abs(top - was.top) <= MOVED_PX && Math.abs(left - was.left) <= MOVED_PX)))
-      return;
-    // Kept from here on, so many small moves are one move.
-    since.current = performance.now();
-    at.current = { left, top };
-  }, [box, placed]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another thing to merge under the same button starts the time anew, though it is read nowhere inside.
-  useEffect(() => {
-    if (!ready) return undefined;
-    at.current = undefined;
-    look();
-    const every = setInterval(look, LOOK_MS);
-    return () => clearInterval(every);
-  }, [ready, what, look]);
+function useMayPress(box: RefObject<HTMLElement | null>, what: string | undefined, placed: boolean): () => boolean {
+  const guarded = useGuardedHere();
+  const buttons = useRef(function* (): Iterable<Element> {
+    const button = box.current?.querySelector('[data-merge-card-button]');
+    if (button != null) yield button;
+  });
+  const stood = useStoodStill(buttons, placed || guarded ? undefined : what);
+  const seen = useLiveAfter(placed ? what : undefined, STOOD_STILL.ms);
   return useCallback(() => {
-    look();
-    const now = performance.now();
-    return now - since.current >= SETTLE_MS && now - lastPress >= SETTLE_MS;
-  }, [look]);
+    if (placed) return seen;
+    if (guarded) return true;
+    const button = box.current?.querySelector('[data-merge-card-button]');
+    if (button == null || !stood.may(button)) return false;
+    stood.pressed();
+    return true;
+  }, [box, placed, guarded, seen, stood]);
 }
 
 const pressOf = (phase: MergePhase): CardPress =>
@@ -193,7 +181,7 @@ function OpenCard({
     if (ready) setSeen(current => current ?? what);
   }, [ready, what]);
   const moved = seen !== undefined && what !== undefined && seen !== what && value?.state === 'open';
-  const still = useStoodStill(box, ready && !moved, what, onAct !== undefined);
+  const still = useMayPress(box, ready && !moved ? what : undefined, onAct !== undefined);
   const merged = phase.status === 'merged' && value?.state === 'open';
   const card: MergeCard | undefined =
     value === undefined
@@ -216,7 +204,6 @@ function OpenCard({
     const counts = still();
     setTooSoon(counts ? undefined : performance.now());
     if (!counts) return;
-    lastPress = performance.now();
     void mergeCard(value.method, value.headSha, {
       baseRef: value.baseRef,
       failedChecks: value.checks?.failed ?? 0,
@@ -230,22 +217,22 @@ function OpenCard({
     doAct.current = act === undefined || act.held ? () => undefined : act.does === 'look' ? lookAgain : merge;
   });
   const label = act?.label;
+  const does = act?.does;
   const held = act?.held === true;
   const quick = tooSoon !== undefined;
   useEffect(() => {
     onAct?.(
-      label === undefined
+      label === undefined || does === undefined
         ? undefined
-        : { label, held, ...(quick ? { note: TOO_SOON_WORDS } : {}), press: () => doAct.current() },
+        : { does, label, held, ...(quick ? { note: TOO_SOON_WORDS } : {}), press: () => doAct.current() },
     );
-  }, [onAct, label, held, quick]);
+  }, [onAct, does, label, held, quick]);
   useEffect(() => () => onAct?.(undefined), [onAct]);
 
   if (card === undefined)
     return (
       <p className="m-0 text-meta text-muted" ref={box} role="status">
-        {owner}/{name} #{number}
-        {error === undefined ? '' : `: ${reasonOf(error)}`}
+        {owner}/{name} #{number}: {error === undefined ? READING : reasonOf(error)}
       </p>
     );
   const page =
@@ -306,8 +293,7 @@ function PlacedCard({
   if (none)
     return (
       <p className="m-0 text-meta text-muted" data-merge-card-none="" role="status">
-        {repo} #{number}
-        {version === 0 ? '' : `: ${answer === undefined ? NO_PROJECT : NOT_THIS_PROJECT}`}
+        {repo} #{number}: {version === 0 ? READING : answer === undefined ? NO_PROJECT : NOT_THIS_PROJECT}
       </p>
     );
   return (

@@ -63,6 +63,8 @@ export interface MergeServices {
   readonly card: Pick<CardServices, 'checksOn' | 'switchOf' | 'reviewed'>;
   /** The person merged from a card: the ferret that showed it hears so, once, and a question about the same merge closes. Never rejects. */
   readonly mergedByPerson: (merged: MergedByPerson) => Promise<void>;
+  /** A card was read and GitHub says it is merged: a question that still waits on it closes by itself. Never rejects. */
+  readonly mergedAtGithub: (merged: Omit<MergedByPerson, 'ferret'>) => Promise<void>;
 }
 
 interface CardAccount {
@@ -231,6 +233,7 @@ export function mergeHandlers(services: MergeServices) {
   };
   /** Two presses on one pull request go one after the other, so the second reads what the first did. */
   const turns = new Map<string, Promise<unknown>>();
+  const turnOf = ({ project, repo, number }: Params): string => `${project}:${repo}:${number}`.toLowerCase();
   const inTurn = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
     const before = turns.get(key) ?? Promise.resolve();
     const mine = before.then(work, work);
@@ -263,14 +266,20 @@ export function mergeHandlers(services: MergeServices) {
     const { target, repo, number } = await addressOf(services, params);
     const read = await readMergeCard(cardServices, target, repo, number);
     if (!read.ok) throw new ApiError(read.error.status, read.error.message, read.error.code);
+    const { stand, headSha } = read.value;
+    // In turn with a press on the same pull request, so a merge made here is told as the person's own first.
+    if (stand === 'merged')
+      void inTurn(turnOf(params), async () => {
+        await services.mergedAtGithub({ repo: `${repo.owner}/${repo.name}`, number, headSha }).catch(() => undefined);
+      });
     return read.value;
   };
 
   const merge: EndpointHandler<typeof MergeEndpoints.merge> = async given => {
     const { card: pressed } = given.body;
     if (pressed === undefined) return await mergeOne(given);
-    const { project, repo, number } = given.params;
-    return await inTurn(`${project}:${repo}:${number}`.toLowerCase(), async () => {
+    const { repo, number } = given.params;
+    return await inTurn(turnOf(given.params), async () => {
       const answer = await mergeOne(given);
       // Only GitHub's own "merged", and never the kernel's replay of it, comes here: told once.
       if ('kind' in answer && answer.kind === 'merged') {

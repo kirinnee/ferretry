@@ -27,11 +27,12 @@ import {
   clipAtWord,
   MERGE_QUESTION_KEY,
   ferretInTitle,
+  pullMark,
   type RaiseInput,
 } from '@ferretry/core-asks/contract/v2';
 import { type GrantRequest, type ReviewProof, UNREAD } from '../../lib/merge-grant/review-proof.ts';
 import type { TopicGrant } from '../../lib/merge-grant/topic-grant.ts';
-import { mergeIdentity, pullMark, pushIdentity } from './claims.ts';
+import { mergeIdentity, pushIdentity } from './claims.ts';
 import type {
   GitAccountId,
   GitApiAnswer,
@@ -173,8 +174,8 @@ export class MergeConsent {
   readonly #memo = new Map<string, Memo>();
   readonly #etags = new Map<string, { readonly etag: string; readonly body: unknown }>();
   readonly #questions: OwnerQuestions;
-  /** The pull requests the person merged by a press on a card, since this daemon started. A later one is told by GitHub itself. */
-  readonly #byPerson = new Set<string>();
+  /** The pull requests known to be merged since this daemon started, with what a ferret that asks about one hears. */
+  readonly #merged = new Map<string, string>();
 
   constructor(private readonly deps: MergeConsentDeps) {
     this.#questions = deps.questions ?? new OwnerQuestions(deps, [MERGE_QUESTION]);
@@ -232,7 +233,8 @@ export class MergeConsent {
       };
     const where = `${target.repo}#${target.number}`;
     const mark = pullMark(target.repo, target.number);
-    if (this.#byPerson.has(mark)) return { allowed: false, reason: 'merged', sentence: mergedWords(where) };
+    const merged = this.#merged.get(mark);
+    if (merged !== undefined) return { allowed: false, reason: 'merged', sentence: merged };
     const answer = await this.#ask({
       identity: mergeIdentity(target),
       mark,
@@ -320,10 +322,28 @@ export class MergeConsent {
   }
 
   /** The person merged it by a press on a card: its open questions close, and each ferret it concerns is told, once. */
-  async mergedByPerson({ repo, number, headSha, ferret }: MergedByPerson): Promise<void> {
+  async mergedByPerson(merged: MergedByPerson): Promise<void> {
+    await this.#over(merged, 'approved', mergedWords(`${merged.repo}#${String(merged.number)}`));
+  }
+
+  /** GitHub says it is merged and no press here did it: its open questions close by themselves, never as a yes of the person. */
+  async mergedAtGithub(merged: Omit<MergedByPerson, 'ferret'>): Promise<void> {
+    if (this.#merged.has(pullMark(merged.repo, merged.number))) return;
+    await this.#over(
+      merged,
+      'source-gone',
+      `${merged.repo}#${String(merged.number)} is merged already. Nothing is left to merge.`,
+    );
+  }
+
+  async #over(
+    { repo, number, headSha, ferret }: MergedByPerson,
+    reason: 'approved' | 'source-gone',
+    words: string,
+  ): Promise<void> {
     const mark = pullMark(repo, number);
-    if (this.#byPerson.size >= MAX_MEMO) this.#byPerson.clear();
-    this.#byPerson.add(mark);
+    if (this.#merged.size >= MAX_MEMO) this.#merged.clear();
+    this.#merged.set(mark, words);
     const asks = this.deps.asks();
     if (asks === undefined) return;
     const told = new Set(ferret === undefined ? [] : [ferret]);
@@ -332,14 +352,11 @@ export class MergeConsent {
       .catch(() => undefined);
     for (const row of open?.rows ?? []) {
       if (row.about.kind === 'ferret') told.add(row.about.ref);
-      await asks
-        .close(row.id, { reason: 'approved' }, { requestId: `merge-by-person:${row.id}` })
-        .catch(() => undefined);
+      await asks.close(row.id, { reason }, { requestId: `merge-by-person:${row.id}` }).catch(() => undefined);
     }
-    const where = `${repo}#${String(number)}`;
     for (const each of told)
       await asks
-        .tell?.(each, mergedWords(where), `merged:${mark}${headSha.slice(0, 12)}:${each}`, { hold: true })
+        .tell?.(each, words, `merged:${mark}${headSha.slice(0, 12)}:${each}`, { hold: true })
         .catch(() => undefined);
   }
 
@@ -415,11 +432,10 @@ export class MergeConsent {
       waitMs: question.waitMs,
       words: wordsOf(question.where),
       ended: async () =>
-        question.mark !== undefined && this.#byPerson.has(question.mark)
-          ? mergedWords(question.where)
-          : (await this.deps.setting(question.project)) === 'never'
-            ? 'This project is now set to never let ferrets merge.'
-            : undefined,
+        (question.mark === undefined ? undefined : this.#merged.get(question.mark)) ??
+        ((await this.deps.setting(question.project)) === 'never'
+          ? 'This project is now set to never let ferrets merge.'
+          : undefined),
     });
     return answer.yes
       ? { allowed: true, source: { kind: 'owner-yes', ask: answer.ask } }
@@ -570,7 +586,7 @@ function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
 /** The words of a direct push's question. They keep "wants to merge", which is how a restart finds the open ones again. */
 /** The first line of a direct push's question: the branch and the whole repository. */
 function pushWhy(repo: string, branch: string, gone: boolean): string {
-  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. Yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
+  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. A yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
   return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
 }
 

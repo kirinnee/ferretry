@@ -24,7 +24,6 @@ import {
 } from '../../contract/index.ts';
 import { useDesignComments } from '../hooks/use-design-comments.ts';
 import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
-import { useHostPlace } from '../hooks/use-host-place.ts';
 import { useStill } from '../hooks/use-still.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
 import { usePagePictures } from '../hooks/use-page-pictures.ts';
@@ -39,6 +38,7 @@ import { PagesComing, PagesMissing, PicturesBroken, ReadCount } from './detail/r
 import { useCommentLayer } from './detail/use-comment-layer.tsx';
 import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
+import { YesStartsLine } from './detail/yes-starts-line.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
 
 /** The page that holds what the Discovery found. No page of a design can be called this: their names have no `_`. */
@@ -86,7 +86,7 @@ export interface DesignDocumentProps {
    * The host stands its own buttons at the foot of the pages: it is given the empty place for them while the version waits for a yes, and `null`
    * when the place goes. Nothing of this view is put in it.
    */
-  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
+  readonly answers?: boolean | undefined;
   /** The document has the screen to itself: the open page stands in the address. */
   readonly inAddress?: boolean;
   /** The host has the task's title right above: it is not said twice. */
@@ -103,7 +103,7 @@ export function DesignDocument({
   stamp = '',
   approve = 'here',
   onDesign,
-  onActions,
+  answers,
   inAddress = false,
   titled = false,
   none,
@@ -152,7 +152,7 @@ export function DesignDocument({
       machine={machine}
       other={otherVersion(shown, now)}
       now={now}
-      onActions={onActions}
+      answers={answers}
       onDesign={onDesign}
       onRead={setHeld}
       unsure={read.kind === 'failed' ? { why: read.why, onRetry: askAgain } : null}
@@ -181,7 +181,7 @@ function DesignReading({
   inAddress,
   title,
   onDesign,
-  onActions,
+  answers,
   onRead,
   onRefused,
   unsure,
@@ -198,7 +198,7 @@ function DesignReading({
   readonly inAddress: boolean;
   readonly title: string | null;
   readonly onDesign: ((seen: SpecSeen | null) => void) | undefined;
-  readonly onActions: ((place: HTMLElement | null) => void) | undefined;
+  readonly answers: boolean | undefined;
   readonly onRead: (design: DesignView) => void;
   readonly onRefused: () => void;
   /** The design could not be read again: what stands here is the last one, so nobody knows whether it still waits. */
@@ -348,13 +348,11 @@ function DesignReading({
         {coming === 0 && stands ? null : <PagesComing here={coming === 0} key={coming === 0 ? open : ''} />}
       </>
     );
-  // The host's own buttons, held or not, stand here for as long as the version waits.
-  const hosts = !mine && onActions !== undefined && design.state === 'waits';
-  const hostPlace = useHostPlace(onActions);
+  // The host's own buttons stand under this view: here only what their yes starts, for as long as the version waits.
+  const hosts = !mine && answers === true && design.state === 'waits';
   // The yes, or what holds it, stays in sight while this view's reader reads. Where a later version counts, the line that says so stays there instead.
   const foot =
-    hosts ||
-    (mine && now.version === version && (button !== null || counted || unsure !== null || layer.foot !== null));
+    mine && now.version === version && (button !== null || counted || unsure !== null || layer.foot !== null);
   return (
     <div className="fy-item-work" data-design={design.state} data-foot={foot ? '' : undefined} data-task={task.id}>
       <WorkDocument
@@ -393,14 +391,13 @@ function DesignReading({
                     </button>
                   )}
                   {button}
-                  {hosts ? <div className="fy-work-doc__host" ref={hostPlace} /> : null}
+                  {hosts ? <YesStartsLine machine={machine} store={store} task={task} /> : null}
                 </div>
               )
         }
         before={place.before}
         beside={layer.beside}
         foot={foot}
-        footAlways={hosts}
         headRef={line}
         note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}

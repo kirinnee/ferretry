@@ -20,17 +20,18 @@ describe('board manifest', () => {
     expect(keys.some(key => /import|\/sessions\//.test(key))).toBe(false);
     expect(manifest.actions.cli.some(verb => verb.verb.includes('import'))).toBe(false);
     const verbs = manifest.actions.cli.map(verb => verb.verb);
-    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(33);
+    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(34);
     expect(verbs.some(verb => /^card\b/u.test(verb))).toBe(false);
   });
   test('each task route is answered again under its former path, by the same descriptor (same guard, grant and audit)', () => {
     const byKey = new Map<string, Record<string, unknown>>(
       manifest.actions.routes.map(route => [route.key, route as unknown as Record<string, unknown>] as const),
     );
-    // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
+    // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path. Nor has the read of a start.
     const taskKeys = [...byKey.keys()].filter(
       key =>
         key.includes('/v1/board/tasks') &&
+        key !== 'GET /v1/board/tasks/:taskId/start' &&
         !/\/(triage|answer|unknown|stage|spec|spec\/approve|supersede|hold|design|design\/.+)$/u.test(key),
     );
     expect(taskKeys).toHaveLength(6);
@@ -127,7 +128,7 @@ describe('board manifest', () => {
       'board.work-dispatch',
       'board.loop-now',
     ]);
-    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
+    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage', 'runtimes']);
   });
   test('a wish made and triaged in one step is audited as any act on a task', () => {
     const audit = manifest.actions.routes.find(route => route.key === 'POST /v1/board/triage')?.audit;

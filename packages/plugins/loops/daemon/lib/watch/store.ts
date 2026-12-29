@@ -19,6 +19,7 @@ import {
 } from '../../../contract/index.ts';
 import { LoopsStoreError } from '../store.ts';
 import { DAY_MS, FOLDED, heardReason, HELD, TOLD, TOLD_HEARD } from './step.ts';
+import { BARRED, SELF_START_LIMIT } from '../../../contract/watch-wire.ts';
 import { type EndWrite, insertEnd } from './window-end-store.ts';
 
 export interface WatchRecord {
@@ -109,6 +110,12 @@ export interface CheckWrite {
 
 /** The wakes one watch may hold unsent: the newest are kept. */
 const MAX_UNSENT_WAKES = 20;
+/** How many watches a lead holds that it started for itself and that stand approved: read in the write that gives one more. */
+const SELF_HELD_BY_NEW =
+  "SELECT count(*) FROM watches w WHERE w.state = 'active' AND w.approved_by = 'self' AND w.lead = ?";
+const SELF_HELD_BY_EXCLUDED =
+  "SELECT count(*) FROM watches w WHERE w.state = 'active' AND w.approved_by = 'self' AND w.lead = excluded.lead";
+
 /** A Log line that was a message to the lead ({@link TOLD}). */
 const WAS_TOLD = `(reason LIKE '%${TOLD}' OR reason LIKE '%${TOLD_HEARD}')`;
 
@@ -148,6 +155,48 @@ export class WatchStore {
   }
 
   /** Watches that are active (approved or waiting): what the cap counts. */
+  /** How many ACTIVE watches this lead started by itself, without a yes (`approved_by = 'self'`): a ferret may hold {@link SELF_START_LIMIT} of them. (The ones that WAIT are not counted.) */
+  async countSelf(lead: string): Promise<number> {
+    const rows = unwrap(
+      await this.db.read<unknown>(
+        "SELECT count(*) AS n FROM watches WHERE state = 'active' AND approved_by = 'self' AND lead = ? LIMIT 1",
+        [lead],
+      ),
+    );
+    return CountSchema.parse(rows[0]).n;
+  }
+
+  /** The messages the watches this lead started alone sent since `sinceMs`, all of them together: the day's ten are the ferret's, not each watch's. */
+  async toldBySelf(lead: string, sinceMs: number): Promise<number> {
+    const rows = unwrap(
+      await this.db.read<unknown>(
+        `SELECT count(*) AS n FROM checks WHERE tick_at > ? AND ${WAS_TOLD}
+           AND task IN (SELECT task FROM watches WHERE lead = ? AND creator = lead) LIMIT 1`,
+        [sinceMs, lead],
+      ),
+    );
+    return CountSchema.parse(rows[0]).n;
+  }
+
+  /**
+   * Closes a start without a yes to this task until a person says yes: the last start was stopped by a person (`generation` of the stopped row), or a person turned
+   * the question of a waiting watch away. A stop by the ferret itself marks nothing.
+   */
+  async bar(task: string, generation: number): Promise<void> {
+    await this.stamped(
+      'owner',
+      `bar:${task}:${String(generation)}`,
+      { op: 'bar', task, generation },
+      [
+        {
+          sql: `UPDATE watches SET approved_by = '${BARRED}' WHERE task = ? AND generation = ? AND (state = 'stopped' OR approved_digest IS NULL)`,
+          params: [task, generation],
+        },
+      ],
+      task,
+    );
+  }
+
   async countActive(): Promise<number> {
     const rows = unwrap(
       await this.db.read<unknown>("SELECT count(*) AS n FROM watches WHERE state = 'active' LIMIT 1"),
@@ -182,8 +231,10 @@ export class WatchStore {
       { op: 'start', ...watch },
       [
         {
-          sql: `DELETE FROM checks WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
-          params: [watch.task, watch.task],
+          // A watch a FERRET starts keeps what its last day told, whatever road the start takes: stop and start again must not begin a day of ten messages anew.
+          sql: `DELETE FROM checks WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')
+                  AND NOT (? = 1 AND tick_at > ? AND ${WAS_TOLD})`,
+          params: [watch.task, watch.task, watch.creator === watch.lead ? 1 : 0, watch.startedAt - DAY_MS],
         },
         {
           sql: `DELETE FROM unsent_wakes WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
@@ -194,11 +245,23 @@ export class WatchStore {
           params: [watch.task, watch.task],
         },
         {
+          // The yes a watch gives ITSELF is decided in this very write, not only before it: a lead that already holds the limit (two starts in one second),
+          // or a task whose start is barred (a person stopped it, or a taken-back yes), gets a watch that WAITS. The bar stays through a start that waits and
+          // only a person's yes lifts it.
           sql: `INSERT INTO watches (task, state, spec_json, stats_json, broken_reported, lead, creator, approved_digest, approved_by, started_at, generation)
-                VALUES (?, 'active', ?, ?, 0, ?, ?, ?, ?, ?, 1)
+                VALUES (?, 'active', ?, ?, 0, ?, ?,
+                  CASE WHEN ? = 'self' AND (${SELF_HELD_BY_NEW}) >= ${String(SELF_START_LIMIT)} THEN NULL ELSE ? END,
+                  CASE WHEN ? = 'self' AND (${SELF_HELD_BY_NEW}) >= ${String(SELF_START_LIMIT)} THEN NULL ELSE ? END, ?, 1)
                 ON CONFLICT (task) DO UPDATE SET state = 'active', spec_json = excluded.spec_json, stats_json = excluded.stats_json,
-                  broken_reported = 0, lead = excluded.lead, creator = excluded.creator, approved_digest = excluded.approved_digest,
-                  approved_by = excluded.approved_by, started_at = excluded.started_at,
+                  broken_reported = 0, lead = excluded.lead, creator = excluded.creator,
+                  approved_digest = CASE WHEN excluded.approved_by = 'self'
+                      AND (watches.approved_by = '${BARRED}' OR (${SELF_HELD_BY_EXCLUDED}) >= ${String(SELF_START_LIMIT)}) THEN NULL ELSE excluded.approved_digest END,
+                  approved_by = CASE
+                      WHEN excluded.approved_by IS NULL AND watches.approved_by = '${BARRED}' THEN '${BARRED}'
+                      WHEN excluded.approved_by = 'self' AND watches.approved_by = '${BARRED}' THEN '${BARRED}'
+                      WHEN excluded.approved_by = 'self' AND (${SELF_HELD_BY_EXCLUDED}) >= ${String(SELF_START_LIMIT)} THEN NULL
+                      ELSE excluded.approved_by END,
+                  started_at = excluded.started_at,
                   generation = watches.generation + 1
                   WHERE watches.state <> 'active'`,
           params: [
@@ -207,7 +270,11 @@ export class WatchStore {
             JSON.stringify(watch.stats),
             watch.lead,
             watch.creator,
+            watch.approvedBy,
+            watch.lead,
             watch.approvedDigest,
+            watch.approvedBy,
+            watch.lead,
             watch.approvedBy,
             watch.startedAt,
           ],
@@ -245,6 +312,28 @@ export class WatchStore {
       task,
     );
     return answer === 'stale' ? 'stale' : 'approved';
+  }
+
+  /**
+   * Takes back a yes the watch gave ITSELF (`approved_by = 'self'`), only while it is still this start of it: the watch waits, and the owner is
+   * asked once, as for any watch that was never approved. A yes the OWNER gave is never taken back here. `stale`: nothing was withdrawn.
+   */
+  async withdraw(task: string, generation: number): Promise<'withdrawn' | 'stale'> {
+    const answer = await this.stamped(
+      SELF_CALLER,
+      `withdraw:${task}:${String(generation)}`,
+      { op: 'withdraw', task, generation },
+      [
+        {
+          sql: `UPDATE watches SET approved_digest = NULL, approved_by = '${BARRED}'
+                  WHERE task = ? AND state = 'active' AND generation = ? AND approved_by = 'self'`,
+          params: [task, generation],
+          expectChanges: 1,
+        },
+      ],
+      task,
+    );
+    return answer === 'stale' ? 'stale' : 'withdrawn';
   }
 
   /**
@@ -368,6 +457,7 @@ export class WatchStore {
     state: 'stopped' | 'ended',
     stats: WatchStats,
     end?: EndWrite,
+    bar = false,
   ): Promise<'done' | 'stale'> {
     const answer = await this.stamped(
       SELF_CALLER,
@@ -381,6 +471,15 @@ export class WatchStore {
           params: [state, JSON.stringify(stats), task, before.generation, lastTickText(before.stats)],
           expectChanges: 1,
         },
+        // A person's stop bars a start without a yes to this task until a person says yes (point 176): in this very write.
+        ...(bar
+          ? [
+              {
+                sql: `UPDATE watches SET approved_by = '${BARRED}' WHERE task = ? AND generation = ?`,
+                params: [task, before.generation],
+              },
+            ]
+          : []),
         // A stopped watch tells nobody anything more; an ended one still delivers what it could not send.
         ...(state === 'stopped' ? [{ sql: 'DELETE FROM unsent_wakes WHERE task = ?', params: [task] }] : []),
         // How the window ended is kept in the same write (E14), so a crash after it loses nothing.

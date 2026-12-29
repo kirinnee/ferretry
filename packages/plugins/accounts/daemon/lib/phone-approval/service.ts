@@ -26,6 +26,7 @@ import type {
   PhoneApprovalPushPort,
   PhoneApprovalTerminalPort,
   PhoneApprovalTimers,
+  PhoneApprovalClose,
 } from './ports.ts';
 
 /**
@@ -110,10 +111,10 @@ const digest = (parts: readonly unknown[]): string =>
   createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 
 /** The note a card closes with, as Asks takes it: a reason. The owner's words ride on the card's own state. */
-const SETTLED_REASON: Readonly<Record<Exclude<PhoneApprovalState, 'waiting'>, 'answered' | 'expired' | 'withdrawn'>> = {
+const SETTLED_REASON: Readonly<Record<Exclude<PhoneApprovalState, 'waiting'>, PhoneApprovalClose>> = {
   'moved-on': 'answered',
   'timed-out': 'expired',
-  refused: 'withdrawn',
+  refused: 'refused',
   gone: 'withdrawn',
 };
 

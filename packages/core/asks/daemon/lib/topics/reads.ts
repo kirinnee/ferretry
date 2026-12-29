@@ -13,6 +13,7 @@ import {
   ANSWER_IN_APP,
   answeredInChat,
   AskForbiddenError,
+  isRightQuestionRow,
   etagOf,
   HUNG_ACTS_READ,
   readOfRequest,
@@ -149,8 +150,10 @@ export async function readAgenda(
     return options.existing && row.kind !== 'topic' ? existingAgenda(row, ctx.deps.clock.now()) : undefined;
   const object = snapshot.object as ObjectDb;
   if (options.inChat === true && isRequest(row, object)) {
-    // The program's own is listed nowhere there, so it reads as an id that is not there.
-    if (row.raised_by !== 'agent') return undefined;
+    // The program's own is listed nowhere there, so it reads as an id that is not there; but the merge, push, GitHub-command and tool questions
+    // are listed (they were before they were Requests) and say they are answered in the app.
+    if (row.raised_by !== 'agent' && !isRightQuestionRow({ raiser: row.raiser ?? undefined, raiseKey: row.raise_key }))
+      return undefined;
     throw new AskForbiddenError(ANSWER_IN_APP);
   }
   const stored = JSON.parse(object.body_json) as StoredAgenda;
@@ -158,6 +161,11 @@ export async function readAgenda(
   const rounds = roundsWithReply(row, stored);
   const talk = talkCount((await ctx.deps.store.rows<SaidCount>(planSaidCounts(row.id))) ?? [], rounds);
   const topic = idText(object.topic_id as number);
+  // Never for a Request: what a command, a merge or a sign-in allows is the press alone.
+  const wordsWith =
+    row.state === 'open' && row.raise_key !== null && !isRequest(row, object)
+      ? (ctx.deps.asks.wordsWith?.(row.raiser, row.raise_key) ?? [])
+      : [];
   return {
     id: idText(row.id),
     etag: etagOf(idText(row.id), row.version),
@@ -181,6 +189,7 @@ export async function readAgenda(
     ...(stored.page === undefined ? {} : { page: stored.page }),
     action: (rounds.at(-1) as AgendaRound).action,
     ...(talk === 0 ? {} : { talk }),
+    ...(wordsWith.length === 0 ? {} : { wordsWith }),
     ...(object.request_json === null
       ? {}
       : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),

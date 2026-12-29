@@ -55,10 +55,12 @@
 .fy-ask-state {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0 var(--gap-md);
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
-.fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+/* "Open the new item" can stand there alone: an item that gave way to a new one, closed without a note. */
+.fy-ask-state:not(:has(> .fy-ask-page__meta, > button)) {
   display: none;
 }
 .fy-ask-page__title {
@@ -80,19 +82,19 @@
   margin: 0;
   font: inherit;
 }
-/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so it stands in the small line under the head there. */
+/* On a phone the head's line is dear, so the number stands in the small line under the head there when that line says something else too (whose item it is).
+   A line for the number alone costs more than the title gives up, so then it stands beside the title, as on a wide page: the item's words begin higher. */
 .fy-ask-state > .fy-ask-state__number {
   display: none;
 }
 @media (max-width: 559.98px) {
-  /* Not over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
-  .fy-ask-sheet:not([data-lasting]) > .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
-    display: flex;
-  }
   .fy-ask-state > .fy-ask-state__number {
     display: inline-block;
   }
-  .fy-ask-page__title > :not(.fy-ask-head__heading) {
+  /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
+  .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > :is(.fy-ask-page__meta, button)))
+    .fy-ask-page__title
+    > :is(.fy-item-number, [data-number-card]) {
     display: none;
   }
 }
@@ -339,19 +341,6 @@
 }
 .fy-ask-page__answers[data-listed] {
   flex-direction: column;
-}
-/* The answers at the foot of a design's pages, with what a press did right over them. A box to write in never takes the whole screen from the page. */
-.fy-ask-at-foot {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-sm);
-}
-.fy-ask-at-foot__note {
-  overflow-y: auto;
-  max-height: 40vh;
-}
-.fy-ask-at-foot__note:empty {
-  display: none;
 }
 /* The way back to the note over a spec: one line, never more. While the note is in sight it keeps its room, so no button moves. */
 .fy-ask-need__below.fy-ask-note-line {
@@ -607,6 +596,11 @@
 .fy-overlay--over-chat .fy-ask-reply {
   padding: 0;
 }
+/* The message box under it is the chat's own, so a phone with its browser's bars leaves less than a page's least height: the words give way and scroll, the
+   answers at the foot never do. */
+.fy-overlay--over-chat .fy-overlay__body .fy-page-fill.fy-ask-page {
+  min-height: 0;
+}
 /* A phone's keyboard makes the sheet take the whole screen: the box keeps its edges then too. */
 @media (max-width: 767.98px) {
   .fy-overlay__body .fy-ask-reply.fy-ask-reply {
@@ -644,14 +638,48 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* The words went and the item stays: what became of them, and the one way on, cut at the end of the line. */
+.fy-dock-stays {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-xs) var(--ask-dock-gutter) 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-dock-stays > p {
+  flex: none;
+  margin: 0;
+}
+.fy-dock-stays > button {
+  min-width: 0;
+  min-height: var(--control-h);
+}
+.fy-dock-stays__way {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* What a press did, or the field it opened (what should change): it never takes the whole screen from the words. */
 .fy-dock-note:not(:empty) {
+  overflow-y: auto;
+  max-height: 40vh;
   padding: var(--gap-xs) var(--ask-dock-gutter);
+}
+/* The line of the document a yes waits for, and the way to the note, on the edges of the answers under them. */
+:is(.fy-ask-reply, .fy-ask-foot) > :is(.fy-plan-newer, .fy-ask-note-line, .fy-ask-first) {
+  margin-inline: var(--ask-dock-gutter);
+}
+/* No message box: the answers stand clear of the screen's own edge. */
+.fy-ask-foot > .fy-dock-answers:last-child {
+  margin-block-end: max(var(--gap-md), env(safe-area-inset-bottom, 0px));
 }
 /* What each answer means, in the item, when its button stands on the box. */
 .fy-ask-said {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -659,6 +687,11 @@
 .fy-ask-said .fy-ask-choice__mark {
   padding: 0;
   border: 0;
+  white-space: nowrap;
+}
+.fy-ask-said .fy-ask-choice__detail {
+  color: inherit;
+  font-size: inherit;
 }
 .fy-ask-said > li {
   display: flex;
@@ -853,9 +886,6 @@
 .fy-ask-part[data-seg='where'] {
   --seg: var(--seg-where);
 }
-.fy-ask-part[data-seg='after'] {
-  --seg: var(--seg-after);
-}
 /* Inside a card: 8 px over, 9 under, 12 at the sides, the name as ONE quiet
    line ABOVE its words at every width, the words the whole width. */
 .fy-ask-part__box {
@@ -929,22 +959,16 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-/* "Details" beside a merge box: Git accounts' own words, whole, closed until they are wanted. */
-.fy-ask-need__more > summary {
-  min-height: 2.75rem;
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  cursor: pointer;
-  font-size: var(--text-sm);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
 /* A tab of a program's question holds what was too long for the card: a line that ran out to the side would be a part nobody saw. */
 .fy-ask-need__facts :is(pre, code),
+.fy-ask-need__facts .md pre code,
 .fy-ask-part[data-ask-part='tab'][data-program] :is(pre, code) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.fy-ask-need__facts .md-table-scroll,
+.fy-ask-part[data-ask-part='tab'][data-program] .md-table-scroll {
+  max-width: 100%;
 }
 /* "Your answer": the first card of a closed item, in the accent (natalie's drawing, 2026-12-26). */
 .fy-your-answer {
@@ -987,7 +1011,8 @@
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.fy-your-answer__facts :is(pre, code) {
+.fy-your-answer__facts :is(pre, code),
+.fy-your-answer__facts .md pre code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1115,22 +1140,6 @@
   .fy-ask-sheet > .fy-ask-parts {
     padding-top: 22px;
   }
-}
-/* What happens after: the words in the full text colour and the size of the other cards. */
-.fy-ask-part[data-ask-part='after'] .fy-ask-page__line,
-.fy-ask-part[data-ask-part='after'] [data-agenda-after] {
-  color: var(--fg);
-  font-size: inherit;
-}
-/* What follows the answer of an item with a page: one small line under the answers. */
-.fy-ask-after {
-  margin: var(--gap-sm) 0 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-.fy-ask-after__name {
-  font-weight: var(--weight-strong);
 }
 /* A note travelling with a Yes or a No is a note: ordinary weight and size, under the answer. */
 .fy-your-answer__text[data-note] {

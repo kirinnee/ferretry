@@ -484,7 +484,7 @@ Updating an agent CLI is the same act and the same gate: `GET /v1/harnesses/upda
 **Reading a ferret's record is `fleet.use`.** A ferret record is more than a name: it carries the folder it works in,
 the login it runs on, where its transcript lives (with the daemon's attribution token) and the harness's own conversation
 id. So `GET /v1/ferrets`, `GET /v1/ferrets/:ferretId`, `GET /v1/ferrets/by-request/:requestId`,
-`GET /v1/archived-sessions`, `GET /v1/ferrets/:ferretId/pins`, `GET /v1/restarts`,
+`GET /v1/archived-sessions`, `GET /v1/archived-ferrets`, `GET /v1/ferrets/:ferretId/pins`, `GET /v1/restarts`,
 `GET /v1/ferrets/:ferretId/handover`, `GET /v1/ferrets/:ferretId/relaunch-settings` and the `GET /v1/events` journal
 stream all ask `fleet.use`. So does what a ferret SAID, was SENT, ASKED or REPORTED: `GET /v1/ferrets/:ferretId/logs`,
 `/log-page`, `/conversation-search`, `/messages` (its transcript), `/transcript-images/:handle`, `/question` (the pending
@@ -1229,7 +1229,7 @@ browser's unlock, the remote `configure` lock and the per-change confirmation â€
 compatibility**. [design/zero-trust.md](design/zero-trust.md) B owns the ceremony (who verifies it, the
 step-up window, which origin a passkey belongs to); this section owns what the grant layer does with it.
 When a per-act step-up is asked for, its window is the `stepUpWindowMinutes` security setting (0â€“60, default
-15); at `0` a step-up admits exactly one act and the boundary spends it. An unlock is never spent.
+1; one passkey covers the next minute of every act that does not always ask: [design/zero-trust.md](design/zero-trust.md), "One passkey covers the next minute"); at `0` a step-up admits exactly one act and the boundary spends it. An unlock is never spent.
 
 **A spent step-up still confirms the act it admitted.** The spend ends the WINDOW (the next call needs another step-up);
 it does not take the passkey proof away from the call it was spent on. A call admitted on a step-up the machine then

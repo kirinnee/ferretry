@@ -8,8 +8,9 @@ import type { WorkersPort } from '@ferretry/kernel/contract';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { DB_LIMITS } from '@ferretry/kernel/worker-db';
 import { milliseconds } from '@ferretry/std';
+import { WRITE_AGAIN_MS } from '../../../daemon/adapters/store/lazy-db.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
-import { as, boot, makeTask, restsOnRealTime, WRITE_AGAIN_MS } from './harness.ts';
+import { as, boot, databasesOf, makeTask, restsOnRealTime } from './harness.ts';
 
 /** Whether `waiting` ended within `ms` real milliseconds. */
 const endsWithin = async (waiting: Promise<unknown>, ms: number): Promise<boolean> =>
@@ -117,4 +118,61 @@ test('a read of the Board that ran out is answered although nobody moves the clo
   expect(await endsWithin(read, 10_000)).toBe(true);
   expect((await read).status).toBe(200);
   await host.stop();
+});
+
+describe('a leap of the clock', () => {
+  /** A database that is asked by a timer in the middle of the leap and asks again after each answer; `says`: whether it answers. */
+  const leap = async (says: boolean, waits: boolean) => {
+    const databases = databasesOf(200);
+    const clock = fixedClock();
+    if (waits) clock.between = databases.answered;
+    let hear: (message: unknown) => void = () => undefined;
+    const thread = databases
+      .over({
+        start: () => ({
+          post: message => {
+            if (says) setTimeout(() => hear({ kind: 'answer', id: (message as { id: number }).id }), 5);
+          },
+          onMessage: listener => {
+            const heard = hear;
+            hear = message => {
+              heard(message);
+              listener(message);
+            };
+            return () => undefined;
+          },
+          onExit: () => () => undefined,
+          terminate: async () => undefined,
+        }),
+      })
+      .start(new URL('file:///made-up.ts'));
+    const seen: string[] = [];
+    thread.onMessage(() => seen.push('answer'));
+    hear({ kind: 'ready' });
+    seen.length = 0;
+    clock.after(milliseconds(100), () => thread.post({ op: 'read', id: 1 }));
+    clock.after(milliseconds(2_100), () => seen.push('too late'));
+    await clock.advance(3_600_000);
+    return seen;
+  };
+
+  test('lets a database answer before more time goes by, and without the wait the time is over first', async () => {
+    expect(await leap(true, true)).toEqual(['answer', 'too late']);
+    expect(await leap(true, false)).toEqual(['too late']);
+  });
+
+  test('goes on without a database that says nothing', async () => {
+    expect(await leap(false, true)).toEqual(['too late']);
+  });
+
+  test('of an hour, with a real write under way, leaves the daemon able to stop and start again', async () => {
+    const clock = fixedClock();
+    const { host } = await boot({ clock });
+    const making = makeTask(host);
+    await clock.advance(3_600_000);
+    const { id } = await making;
+    const next = await host.restart();
+    expect((await next.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).status).toBe(200);
+    await next.stop();
+  });
 });

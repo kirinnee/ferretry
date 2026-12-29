@@ -206,10 +206,12 @@ describe('apply-act log lines', () => {
 
     expect((await run(MINTED)).status).toBe(200);
     expect(wrote).toEqual(['instructions']);
+    // The person's own press for exactly this change: the minute of a recent passkey may stand in for it (point 170), and the
+    // claim says so ({ minute: true }). The files that always ask (gate.yaml, accounts.yaml) are refused the cover in Gate's judge, not here.
     expect(asked).toEqual([
-      ['loosen-config', MINTED],
-      ['loosen-config', MINTED],
-      ['loosen-config', MINTED],
+      ['loosen-config', MINTED, { minute: true }],
+      ['loosen-config', MINTED, { minute: true }],
+      ['loosen-config', MINTED, { minute: true }],
     ]);
   });
 

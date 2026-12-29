@@ -814,6 +814,26 @@ export const CardStartResponseSchema = z.strictObject({
 export type TaskStartResponse = z.infer<typeof CardStartResponseSchema>;
 
 /**
+ * `GET /v1/board/tasks/:taskId/start`: what the owner's start would meet NOW, by the very rule the start itself decides with, so a page never
+ * guesses who has a task. `held`: a live ferret has it. `yes`: its spec or design waits for the owner's yes, which comes first; with `starts` nobody leads the task, and
+ * that yes itself starts a ferret on this runtime; with `wakes` its lead, by this name, does not run, and that yes starts it again.
+ * `waits`: the start would be refused, and why. `free`: a start starts one, in `folder`, on the machine's default `runtime` (by the name every screen
+ * gives it; absent when the machine has none, and a start could only fail). `over`: the task is finished or dropped.
+ */
+export const TaskStartStateSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('held'), ferret: FerretRefSchema, name: z.string().min(1) }),
+  z.strictObject({
+    state: z.literal('yes'),
+    starts: z.string().min(1).optional(),
+    wakes: z.string().min(1).optional(),
+  }),
+  z.strictObject({ state: z.literal('waits'), why: z.string().min(1) }),
+  z.strictObject({ state: z.literal('free'), folder: z.string().min(1), runtime: z.string().min(1).optional() }),
+  z.strictObject({ state: z.literal('over') }),
+]);
+export type TaskStartState = z.infer<typeof TaskStartStateSchema>;
+
+/**
  * Every task id this machine holds, whatever its project, lane, state or assignee, and nothing else about
  * it: what `&F12` is proved against, so a reference to a task on another project still opens its task.
  */
@@ -971,6 +991,8 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('undepend'), task: CardRefSchema, reason }),
   z.strictObject({ action: z.literal('drop'), reason }),
+  /** A dropped task stands again where it was. A person's alone: no ferret takes a drop back this way. */
+  z.strictObject({ action: z.literal('bring-back'), reason: reason.optional() }),
   z.strictObject({
     action: z.literal('clarify'),
     text: z.string().min(1).max(MAX_TASK_BRIEF_LENGTH),

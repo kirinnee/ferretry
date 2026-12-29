@@ -64,9 +64,9 @@ export class TopicsService {
     return agendaWrites.createAgenda(this.#ctx, ...args);
   }
 
-  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, onItemOf?: string) {
+  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, ferret?: string) {
     // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
-    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args), onItemOf);
+    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args), ferret);
   }
 
   oneOff(
@@ -116,6 +116,11 @@ export class TopicsService {
 
   answerAgenda(...args: Rest<typeof answers.answerAgenda>) {
     return answers.answerAgenda(this.#ctx, ...args);
+  }
+
+  /** One more line of the owner on an item they answered (`AsksService.addWords`). */
+  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<void> {
+    await this.#ctx.deps.asks.addWords(...args);
   }
 
   readTopic(...args: Rest<typeof reads.readTopic>) {

@@ -491,9 +491,9 @@ describe('browser worker client — screencast', () => {
     await client.startScreencast('p1', VIEWPORT, otherListener);
 
     // Act — a wish from a viewer that is in the cast, from one that is not, and from a page that has no cast
-    client.setScreencastPace('p1', quickListener, 34);
-    client.setScreencastPace('p1', () => undefined, 34);
-    client.setScreencastPace('p2', quickListener, 34);
+    client.setScreencastPace('p1', quickListener, 34, false);
+    client.setScreencastPace('p1', () => undefined, 34, false);
+    client.setScreencastPace('p2', quickListener, 34, false);
     await client.navigate('p1', 'emit-frames');
     await waitFor(() => quick.length === 2 && other.length === 2, "both viewers to receive the cast's frames");
 
@@ -503,7 +503,7 @@ describe('browser worker client — screencast', () => {
     await waitFor(async () => (await castLog(client)).includes('pace:p1:34'), 'the worker to hear the quick wish');
     should((await castLog(client)).filter(entry => entry.startsWith('pace:'))).containEql('pace:p1:66');
     await client.stopScreencast('p1', quickListener);
-    client.setScreencastPace('p1', quickListener, 34);
+    client.setScreencastPace('p1', quickListener, 34, false);
     // The other viewer is alone now, at the ordinary pace: the cast is told so once the second since the last change is over
     should((await client.location()).activePageId).equal('p1');
   });
@@ -515,7 +515,7 @@ describe('browser worker client — screencast', () => {
 
     // Act
     await client.startScreencast('p1', VIEWPORT, listener);
-    client.setScreencastPace('p1', listener, 34);
+    client.setScreencastPace('p1', listener, 34, false);
 
     // Assert — the worker was sent the start and nothing about a pace
     should((await castLog(client)).filter(entry => entry.startsWith('pace:'))).deepEqual([]);

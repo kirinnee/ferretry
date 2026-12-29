@@ -50,6 +50,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         started: task => kernel.events.publish(TaskWorkStarted, { task }),
         changed: () => kickItems(),
         decisions: () => uses.decisions.current(),
+        runtimes: () => uses.runtimes.current(),
+        pulls: () => uses.pulls.current(),
       });
 
       let half: RoundsHalf | undefined;

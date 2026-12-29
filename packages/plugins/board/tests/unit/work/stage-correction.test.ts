@@ -693,7 +693,9 @@ describe('dropped', () => {
 
   test('a drop nobody can read any more stays too', async () => {
     const w = world({ stage: 'dropped' }, { ...drop('ferret'), history: drop('ferret').history.slice(0, 1) });
-    expect(await w.no('spec')).toContain('only the owner brings it back');
+    expect(await w.no('spec')).toContain(
+      'no ferret is known to have dropped &F1. Only the owner brings it back, on its page or with fy task bring-back F1',
+    );
   });
 
   test('a helper does not undo what its lead dropped; the lead does', async () => {

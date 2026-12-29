@@ -354,7 +354,7 @@ export class JustInTimeGrants {
     const consumed = await this.deps.asks.closeIfRevision(
       card.ask,
       saw.revision,
-      yes ? 'withdrawn' : 'dismissed',
+      yes ? 'approved' : 'refused',
       yes ? 'Answered: you said yes.' : 'Answered: you said no.',
     );
     if (!consumed) {

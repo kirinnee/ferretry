@@ -36,6 +36,8 @@ const ConfigPendingSchema = z.looseObject({
   ownSave: z.boolean().optional(),
   /** The ferret that made it, by callsign (or short id). */
   ferretName: NonEmpty.optional(),
+  /** The session id of that ferret, so its chat can draw the card where it asked. */
+  ferret: NonEmpty.optional(),
   alsoOwnSave: z.boolean().optional(),
   alsoOutside: z.boolean().optional(),
   alone: z.boolean().optional(),
@@ -138,6 +140,32 @@ export async function confirmHeld(
     return result.confirmed ? null : (result.reason ?? STALE_CONFIRM);
   } catch (cause) {
     return reasonOf(cause);
+  }
+}
+
+/** What the first try of an Allow came to: it went through, it was refused for a reason, or the machine wants the passkey first (no minute is running, or this act always asks). */
+export type HeldAnswer =
+  | { readonly kind: 'done' }
+  | { readonly kind: 'failed'; readonly sentence: string }
+  | { readonly kind: 'step-up' };
+
+/**
+ * Tries to confirm one held edit and says which of the three it came to, never throwing. The machine itself decides whether the passkey minute covers this
+ * act: only a refusal that wants the passkey is a `step-up`; the caller then asks for it once and sends the same confirm once more.
+ */
+export async function tryConfirmHeld(
+  client: KernelClient,
+  pending: Pick<ConfigPending, 'path' | 'etag'>,
+): Promise<HeldAnswer> {
+  try {
+    const result = ConfigConfirmResultSchema.parse(
+      await client.call('POST /v1/config/confirm', { body: { path: pending.path, etag: pending.etag } }),
+    );
+    return result.confirmed ? { kind: 'done' } : { kind: 'failed', sentence: result.reason ?? STALE_CONFIRM };
+  } catch (cause) {
+    return StepUpBodySchema.safeParse((cause as { readonly body?: unknown } | null)?.body).success
+      ? { kind: 'step-up' }
+      : { kind: 'failed', sentence: reasonOf(cause) };
   }
 }
 

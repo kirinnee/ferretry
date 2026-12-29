@@ -14,7 +14,7 @@ const read = (config: unknown, state: unknown) =>
   launchFacts({ readConfig: async () => config, readState: async () => state }, ID);
 
 describe('current launch facts', () => {
-  test('keeps newer pane model and effort, using the move keep check helpers', async () => {
+  test('keeps the newer pane model and the picked effort, using the move keep check helpers', async () => {
     expect(
       await read(
         launchConfig({ model: 'old', launchReasoningEffort: 'low' }),
@@ -24,7 +24,17 @@ describe('current launch facts', () => {
           observedModelAt: LATER,
         }),
       ),
-    ).toEqual({ model: 'new', effort: 'high' });
+    ).toEqual({ model: 'new', effort: 'low' });
+  });
+
+  test('reads the model picked on a running ferret, not the older report that still names the one before', async () => {
+    const documents = {
+      readConfig: async () => launchConfig({ model: 'new' }),
+      readState: async () =>
+        launchState({ observedModel: 'old', observedModelAt: LATER, observedModelEvidenceAt: LATER }),
+    };
+    expect(await launchFacts(documents, ID)).toEqual({ model: 'old' });
+    expect(await launchFacts(documents, ID, () => '2027-01-15T10:00:00.000Z')).toEqual({ model: 'new' });
   });
 
   test('keeps an exact selector when the harness reports its plain model', async () => {

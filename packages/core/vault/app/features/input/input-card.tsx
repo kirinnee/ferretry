@@ -858,6 +858,8 @@ function OneInputCard({
 
   const agentName = namedAgent ?? 'The ferret';
   const blocked = sendBlock(request, now);
+  // The machine takes the value and tells its list before it answers this very Send: "no longer waiting" would read as if the value came too late.
+  const blockedWords = sending ? undefined : blocked;
   const facts = factsOf(request);
   const title = titleWords(request, agentName);
   // One code and nothing else: the card is the number pad under one line (site, account, ferret, time left).
@@ -943,7 +945,7 @@ function OneInputCard({
         >
           {facts === undefined ? (
             <p className="m-0 text-ui text-warn" data-input-observing="" role="status">
-              {blocked ?? 'Ferretry is looking at the target again'}…
+              {blockedWords ?? 'Ferretry is looking at the target again'}…
             </p>
           ) : (
             <>
@@ -1025,9 +1027,9 @@ function OneInputCard({
       ) : request.source !== undefined ? (
         // A paste of a secure copy has nothing to type: the owner allows it, and the daemon pastes what the request names.
         <>
-          {blocked !== undefined && facts !== undefined ? (
+          {blockedWords !== undefined && facts !== undefined ? (
             <p className="m-0 text-meta text-warn" data-input-blocked="" role="status">
-              {blocked}
+              {blockedWords}
             </p>
           ) : null}
           <SealedPasteSection
@@ -1052,9 +1054,9 @@ function OneInputCard({
         </>
       ) : (
         <>
-          {blocked !== undefined && (facts !== undefined || codeCard) ? (
+          {blockedWords !== undefined && (facts !== undefined || codeCard) ? (
             <p className="m-0 text-meta text-warn" data-input-blocked="" role="status">
-              {blocked}
+              {blockedWords}
             </p>
           ) : null}
           {asksFormFirst(request) ? <FormAsk client={client} onRefresh={onRefresh} request={request} /> : null}

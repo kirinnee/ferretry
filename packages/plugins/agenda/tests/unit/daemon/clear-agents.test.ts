@@ -85,6 +85,23 @@ describe('AgendaAgentClearer', () => {
     expect(await openOn(world, 'a')).toHaveLength(3);
   });
 
+  it('what the program itself asks about a ferret stays open and is not counted, when the ferret is stopped or its list is cleared', async () => {
+    const closed: string[] = [];
+    const rows = [
+      { id: 'A1', type: 'agenda', about: { kind: 'ferret', ref: 'a' }, raisedBy: 'daemon' },
+      { id: 'A2', type: 'agenda', about: { kind: 'machine' }, from: 'a', raisedBy: 'agent' },
+    ];
+    const clearer = new AgendaAgentClearer({ agentFerrets: async () => ['a' as FerretId] }, {
+      find: async () => ({ rows, next: null }),
+      close: async (ref: string) => void closed.push(ref),
+    } as never);
+    expect(await clearer.preview()).toEqual({ cleared: 1, ferrets: 1 });
+    expect(await clearer.ofFerret('a' as FerretId, { dryRun: true, by: 'host' })).toEqual({ cleared: 1, ferrets: 1 });
+    await clearer.ofFerret('a' as FerretId, { dryRun: false, by: 'host' });
+    await clearer.clear();
+    expect(closed).toEqual(['A2', 'A2']);
+  });
+
   it('a topic is no item: a clear neither counts nor closes it', async () => {
     const closed: string[] = [];
     const rows = [

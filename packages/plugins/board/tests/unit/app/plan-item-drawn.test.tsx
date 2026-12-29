@@ -1,6 +1,6 @@
 /** "APPROVE THE PLAN" AS IT IS DRAWN: Markdown neither eats nor hides a character of the plan, on the first screen and in the tab. Names are invented. */
 
-import { afterEach, expect, it } from 'bun:test';
+import { afterEach, beforeEach, expect, it } from 'bun:test';
 import type { FunctionComponent } from 'react';
 import { LinkPlaceProvider } from '@ferretry/app';
 import {
@@ -21,11 +21,16 @@ import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import { specBytes } from '../../../contract/index.ts';
 import { planItemWords } from '../../../daemon/lib/work/plan-item.ts';
 import { fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { specState, specTask } from './work-detail-support.ts';
+import { specState, specTask, withoutSight } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
+let sightBack: () => void = () => undefined;
+beforeEach(() => {
+  sightBack = withoutSight();
+});
 afterEach(async () => {
+  sightBack();
   await view?.unmount();
   view = null;
 });
@@ -114,14 +119,17 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
       expect(read()).toContain(each);
     expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
     expect(drawn.container.querySelector('table')).not.toBeNull();
-    // A sign that goes from the page takes the page with it: the whole text stands there as plain code, and THAT is what the yes is for.
+    // The diagram is drawn, and all of its source stands open under it while the yes waits.
+    expect(drawn.container.querySelectorAll('[data-page-drawing]')).toHaveLength(1);
+    expect(drawn.container.querySelector('[data-source]')?.getAttribute('data-source')).toBe('open');
+    // A sign that goes from the page takes its part of the page with it: that part stands there as plain code, and THAT is what the yes is for.
     await interact(() => drawn.container.querySelector('[data-shown-whole] :is(h1, h2, h3, h4)')?.remove());
     await settleUntil(
       () => drawn.container.querySelector('[data-shown-whole="code"]') !== null,
       'the code stands',
       interact,
     );
-    expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(markdown);
+    expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(`# Titles\n\n${HIDDEN}`);
     expect(yes()?.disabled).toBe(false);
     await drawn.unmount();
     view = null;

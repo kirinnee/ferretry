@@ -9,6 +9,7 @@ import type { AgendaRound } from '../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AGENDA_ANSWER, AGENDA_SHOW_BUTTON } from '../lib/agenda-wire.ts';
 import { actStands, type ItemAct, type ItemActs, itemActsOf } from '../lib/item-acts.ts';
+import { useMayAnswer } from './use-may-answer.ts';
 
 /** How long a button that has just become the yes stays off: a finger that was on its way to another word presses nothing. */
 const STILL_MS = 500;
@@ -38,6 +39,8 @@ export interface ActsOnPage extends ItemActs {
   readonly press: (act: ItemAct, what: ActPress) => void;
   /** Something is on its way: every button of the item is off. */
   readonly busy: boolean;
+  /** This device may press them; where it may not there is only the way to read. */
+  readonly may: boolean;
 }
 
 const CHANGED = 'It changed while you read it. Look again, then press.';
@@ -59,11 +62,14 @@ export function useItemActs(
   still: number = STILL_MS,
 ): ActsOnPage {
   const acts = useMemo(() => itemActsOf(item), [item]);
+  const may = useMayAnswer();
   const [seen, setSeen] = useState<Readonly<Record<string, SpecSeen | null>>>({});
   const [pressing, setPressing] = useState<{ readonly key: string; readonly what: ActPress } | undefined>();
   const [refused, setRefused] = useState<Readonly<Record<string, string>>>({});
   const [noted, setNoted] = useState<ReadonlySet<string>>(new Set());
   const [read, setRead] = useState<ReadonlySet<string>>(new Set());
+  const shown = useRef(seen);
+  shown.current = seen;
   const giving = useRef(false);
   const live = useRef(true);
   useEffect(() => {
@@ -74,8 +80,9 @@ export function useItemActs(
   }, []);
 
   const standsOf = (act: ItemAct): ActState['stands'] => {
-    const stands = actStands(act, seen[keyOf(act)]);
-    return stands === 'press' && !read.has(keyOf(act)) ? 'end' : stands;
+    const key = keyOf(act);
+    const stands = actStands(act, seen[key]);
+    return stands === 'press' && !read.has(key) && seen[key]?.read !== true ? 'end' : stands;
   };
   /** The acts whose whole text stood here, since a moment ago. */
   const armed = acts.each
@@ -98,6 +105,7 @@ export function useItemActs(
         (before?.version === now.version &&
           before.newest === now.newest &&
           before.whole === now.whole &&
+          before.read === now.read &&
           before.canApprove === now.canApprove)
       )
         return held;
@@ -112,6 +120,7 @@ export function useItemActs(
 
   const onEnd = useCallback((act: ItemAct) => {
     const key = keyOf(act);
+    shown.current[key]?.onEnd?.();
     setRead(held => (held.has(key) ? held : new Set([...held, key])));
   }, []);
 
@@ -154,6 +163,7 @@ export function useItemActs(
     onEnd,
     press,
     busy: pressing !== undefined,
+    may,
     stateOf: act => {
       const key = keyOf(act);
       const stands = standsOf(act);

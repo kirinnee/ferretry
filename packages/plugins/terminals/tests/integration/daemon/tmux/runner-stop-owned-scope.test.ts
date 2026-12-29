@@ -103,6 +103,11 @@ for (const record of ['orphan', 'missing', 'foreign', 'valid'] as const) {
           'own orphan',
         );
         const helper = Number(await readFile(join(root, 'helper'), 'utf8'));
+        // Its number is written the moment it is forked. Only as `sleep` has it set its trap: before that the closing window ends it.
+        await waitFor(
+          async () => (await readFile(`/proc/${helper}/cmdline`, 'utf8').catch(() => '')).startsWith('sleep'),
+          'the helper that ignores the hang-up',
+        );
         expect((await readFile(`/proc/${helper}/cgroup`, 'utf8')).includes(`/${scope}`)).toBe(true);
         if (record === 'orphan') {
           await tmux.execute(['kill-session', '-t', `=${ferretTmuxSession(id)}`]);

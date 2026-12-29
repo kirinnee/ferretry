@@ -304,6 +304,11 @@ export const AnalyticsRawSessionSchema = z.object({
    * source is gone. Absent otherwise, and from a daemon older than the field. A different reason from `countedOldWay`.
    */
   keepsOldPrice: z.boolean().optional(),
+  /**
+   * Beside `keepsOldPrice`: the model without a price, when that alone keeps the older figures. Its conversation was read whole, so a price
+   * for this model has it counted again. Absent when the conversation cannot be read, when tokens may be missing, and in every doubt.
+   */
+  keptForPrice: z.string().optional(),
   turns: z.number().finite().nonnegative().nullable(),
   durationMs: z.number().finite().nonnegative().nullable(),
   /** See the aggregate measure. Defaulted on read for the same older-daemon reason. */

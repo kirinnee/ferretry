@@ -26,6 +26,7 @@ import {
   type BackgroundViewProps,
   daemonSettingsHref,
   publishHeldFiles,
+  RequestButtons,
   type RequestCard,
   type RequestKind,
   useOptionalRouter,
@@ -36,10 +37,10 @@ import { Button, RouteLink } from '@ferretry/app/ui';
 import { useEffect, useMemo, useState } from 'react';
 import { ConfigChanged } from '../../contract/index.ts';
 import type { KernelClient } from '../lib/client.ts';
-import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
+import { type ConfigIssue, type ConfigPending, discardHeld, readConfigStatus, tryConfirmHeld } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
-import { askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
+import { allowWords, askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
 import { type AskSetPasskey, heldSetCard, type Mark } from './held-set-request.tsx';
 
 /** What the card did last. */
@@ -122,8 +123,16 @@ export function HeldChangeCard({
   const decide = (act: 'allow' | 'refuse'): void => {
     if (!mayDecide) return;
     setDoing({ status: 'busy', act });
-    const allow = async (): Promise<string | null> =>
-      askPasskey === undefined || (await askPasskey(pending.path)) ? await confirmHeld(client, pending) : NOT_CONFIRMED;
+    // The yes is tried FIRST: the machine says whether a minute that a passkey already began covers it. Only a refusal that wants the passkey opens the
+    // prompt, once, and the same yes is then sent once more.
+    const allow = async (): Promise<string | null> => {
+      const first = await tryConfirmHeld(client, pending);
+      if (first.kind === 'done') return null;
+      if (first.kind === 'failed') return first.sentence;
+      if (askPasskey === undefined || !(await askPasskey(pending.path))) return NOT_CONFIRMED;
+      const again = await tryConfirmHeld(client, pending);
+      return again.kind === 'done' ? null : again.kind === 'failed' ? again.sentence : NOT_CONFIRMED;
+    };
     void (act === 'allow' ? allow() : discardHeld(client, pending)).then(sentence => {
       if (sentence === null) {
         setDoing({ status: 'done', act });
@@ -138,6 +147,8 @@ export function HeldChangeCard({
   const busy = doing.status === 'busy';
   // The daemon's own words say it cannot be allowed here: no Allow (it would ask the passkey and be refused), Refuse alone.
   const noAllow = cannotBeAllowedHere(pending.changes);
+  // A No that may drop more than the card names is no harmless answer: it waits for the end of the card as the yes does.
+  const noAtOnce = knowsNoLaterChange(pending);
   // Decided: nothing waits any more, so nothing is left to press.
   if (doing.status === 'done')
     return (
@@ -221,39 +232,51 @@ export function HeldChangeCard({
           )}
         </div>
       </details>
-      {doing.status === 'failed' ? (
-        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-change-failed="">
-          {doing.sentence}
-        </span>
-      ) : null}
-      {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
-      <span
-        className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
-        data-held-change-actions=""
+      <RequestButtons
+        says={
+          doing.status === 'failed' ? (
+            <span
+              role="alert"
+              className="min-w-0 break-words text-cell leading-base text-err"
+              data-held-change-failed=""
+            >
+              {doing.sentence}
+            </span>
+          ) : null
+        }
       >
-        {noAllow ? null : (
-          <Button
-            type="button"
-            variant="primary"
-            className="min-h-[44px]"
-            data-held-change-allow=""
-            disabled={busy || !mayDecide}
-            onClick={() => decide('allow')}
-          >
-            {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : 'Allow'}
-          </Button>
+        {look => (
+          <span className="flex min-w-0 flex-wrap items-center gap-2" data-held-change-actions="">
+            {noAllow && !(look && !noAtOnce)
+              ? null
+              : (look ?? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="min-h-[44px]"
+                    data-held-change-allow=""
+                    disabled={busy || !mayDecide}
+                    onClick={() => decide('allow')}
+                  >
+                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : allowWords(pending)}
+                  </Button>
+                ))}
+            {look && !noAtOnce ? null : (
+              <Button
+                type="button"
+                {...(noAllow ? { variant: 'primary' as const } : {})}
+                className="min-h-[44px]"
+                data-held-change-refuse=""
+                data-request-at-once={noAtOnce ? '' : undefined}
+                disabled={busy || !mayDecide}
+                onClick={() => decide('refuse')}
+              >
+                {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
+              </Button>
+            )}
+          </span>
         )}
-        <Button
-          type="button"
-          {...(noAllow ? { variant: 'primary' as const } : {})}
-          className="min-h-[44px]"
-          data-held-change-refuse=""
-          disabled={busy || !mayDecide}
-          onClick={() => decide('refuse')}
-        >
-          {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
-        </Button>
-      </span>
+      </RequestButtons>
     </section>
   );
 }
@@ -343,11 +366,13 @@ function heldSetCardOf(
     if (movedSince(seen.first(daemon, file.path, nowOf(file)), nowOf(file))) return 'edited';
     return seenHere.has(file.path) ? undefined : 'joined';
   };
+  const from = files.find(file => file.ferret !== undefined)?.ferret;
   return heldSetCard({
     client,
     set,
     files,
     raisedAt,
+    ...(from === undefined ? {} : { from }),
     markOf,
     warnings,
     ...(reviewTo === undefined ? {} : { reviewTo }),
@@ -389,6 +414,9 @@ export function heldChangeCard(
     ...(pending.ask === undefined ? {} : { ask: pending.ask }),
     pending: true,
     ...(pending.ownSave === true ? { own: true as const } : {}),
+    // No field, value or code: it may be drawn whole in the asking ferret's chat, on its item and in a list.
+    anywhere: true as const,
+    ...(pending.ferret === undefined ? {} : { from: pending.ferret }),
     // The key already holds the version (path and etag): a new text under a finger is a new card.
     version: pending.etag,
     rank: 1,
@@ -504,7 +532,7 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
     () => heldChangeKind(client, daemon, askPasskey, askSetPasskey),
     [client, daemon, askPasskey, askSetPasskey],
   );
-  useRegisterRequestKind(daemon, 'config-held', kind);
+  useRegisterRequestKind(daemon, 'config-held', kind, 'POST /v1/config/confirm');
   useEffect(() => () => publishHeldFiles(daemon, undefined), [daemon]);
   return null;
 }

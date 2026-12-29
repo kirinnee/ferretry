@@ -1,11 +1,11 @@
 /**
- * ONE PAGE OF A DESIGN AS IT IS DRAWN (`contract/work/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
+ * ONE PAGE OF A DESIGN, OR ANOTHER TEXT SOMEBODY SAYS YES TO, AS IT IS DRAWN (`contract/work/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
  * there; a drawing by the narrow door of a page (`illustrations`), with its source under it; a picture of this version as an `<img>` and nothing else.
  *
  * WHILE THE VERSION WAITS FOR A YES EVERY SOURCE STANDS OPEN. A drawing can hold what it does not show, and the ferret that builds reads the source. So
  * the yes waits until each source stands there whole, as it does for the text. When nobody is asked they are folded behind a button.
  */
-import { type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
+import { DRAWING_PLACE_ATTRIBUTE, type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
@@ -181,7 +181,15 @@ function Picture({
   );
 }
 
-const marked =
+/** For a text that has no pictures of its own: such a line stays the text it is. */
+export const NO_PICTURES: PagePictures = {
+  pictures: [],
+  read: () => undefined,
+  want: () => () => undefined,
+  retry: () => undefined,
+};
+
+export const marked =
   (part: number, is: boolean) =>
   (before: ReadonlySet<number>): ReadonlySet<number> => {
     if (before.has(part) === is) return before;
@@ -263,7 +271,7 @@ export function PageBody({
         </ShownWhole>
       );
     return (
-      <div className="fy-page-drawing" data-page-drawing="" key={key}>
+      <div className="fy-page-drawing" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
         <WorkProse className="fy-seg" docKey={key} fileKey={`page:${key}`} illustrations text={part.block} />
         <Source
           docKey={`${key}:source`}

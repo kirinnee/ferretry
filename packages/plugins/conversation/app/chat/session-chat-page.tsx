@@ -32,6 +32,7 @@ import {
   useReferenceProofs,
   useLiveActivity,
   PageCoveredProvider,
+  useHeadCovered,
   usePageCovered,
 } from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
@@ -47,6 +48,8 @@ import { FilesPanelBridge } from './files-panel-bridge.tsx';
 import { type ChatSession, isUnread } from './chat-session.ts';
 import {
   CONVERSATION_ABOVE_COMPOSER_SLOT,
+  CONVERSATION_RESTING_SLOT,
+  type ConversationRestingProps,
   CONVERSATION_COMPOSER_SLOT,
   type ComposerAccount,
 } from '../../contract/index.ts';
@@ -107,11 +110,12 @@ import { hideWaiting } from './waiting-fold.ts';
 import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
 import { AboutAskChip } from './about-ask-chip.tsx';
-import { EndedUnderAsk } from './ended-under-ask.tsx';
+import { EndedUnderAsk, type FerretRest } from './ended-under-ask.tsx';
 import { NotStartedNotice } from './not-started-notice.tsx';
 import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
+import { useChatRequests } from './chat-requests-view.tsx';
 
 /**
  * The ask this conversation is drawn under (Agenda's `agenda.conversation` slot): what the owner types here is a reply
@@ -144,12 +148,16 @@ export interface AskReply {
   /** Bumped when a part of the ask is asked about: the chip is back, so the question names the ask. */
   readonly asked?: number | undefined;
   /**
-   * Who gets an answer pressed on the item, for the line above a shut box: this ferret (which starts it again when it has ended) or the
+   * Who gets an answer pressed on the item, for the line over the box of a ferret that has ended: this ferret (which starts it again when it has ended) or the
    * plugin that raised the item. Absent: it has no button to press.
    */
   readonly answersGoTo?: 'ferret' | 'plugin' | undefined;
   /** The item is closed: the box says "Reply to <ferret>", not "Answer this item". */
   readonly closed?: true | undefined;
+  /** The tasks the item is about: over the box of a ferret that does not run a plugin says who has them now (`conversation.resting`). */
+  readonly tasks?: readonly string[] | undefined;
+  /** The item is the yes to the plan of its one task: what starts its ended ferret again is said by the plugin that takes the yes, in that same place. */
+  readonly yes?: true | undefined;
   /** The box stands at the foot of its ferret's own chat, in the place of the chat's box (`item-box.ts`). Absent: under the item, as a box of its own. */
   readonly oneBox?:
     | {
@@ -307,6 +315,9 @@ export function SessionChatPage({
   // or the navigator — never with a status tick, which would re-parse every rendered block.
   // `:agent` is proved from this daemon's fleet; `@file` only where Ferrets offers an opener AND a workspace shows Files.
   const fleet = useChatFleet(client);
+  // A chat that lies under an open item (a page opened by its address has the ferret's chat under it) is not in front of the person: it does not say its card is coming.
+  const pageCovered = usePageCovered();
+  const chatRequests = useChatRequests(client, daemonId, ferretId, !embedded && !pageCovered);
   const fileOpenHook = useAppHook(daemonId, FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN);
   const fileOpen = !embedded && isFerretsFileOpen(fileOpenHook) ? fileOpenHook : undefined;
   const showFiles = useRef<(() => void) | undefined>(undefined);
@@ -368,6 +379,7 @@ export function SessionChatPage({
     daemonFerretKey(daemonFerretScope(daemonConnection(daemonId), ferretId, overItem?.id)),
   );
   const covered = usePageCovered() && (overItem === undefined || itemInBox);
+  const headCovered = useHeadCovered();
   const pauseEnter = useEnterPause(covered ? 'under' : 'front', false);
   const askReplied = ask?.onReplied;
   const answerForm = ask?.answerForm;
@@ -479,9 +491,24 @@ export function SessionChatPage({
   // reply box is not that box: it answers THE ITEM, through the Agenda's answer route, so a question the ferret is
   // waiting on never takes it away (the item is a card of that very question as often as not).
   const showComposer = session.movedTo === undefined && (askId !== undefined || !awaitingAnswer);
-  const composerShut = TERMINAL_STATUSES.has(session.state.status) || !canControl || isUnread(session);
-  // Under an item nothing else says that its ferret has ended: a line says it in place of the "Reply to" chip, and so does the box.
-  const shutUnderAsk = askId !== undefined && ended && canControl;
+  // Under an item the box stays open when the ferret has ended: the person's own words start it again, once (see `ended-under-ask.tsx`), so nobody
+  // has to leave the item for Resume. On the ferret's own page Resume stands in the header, and its box is shut as before.
+  const endedUnderAsk = askId !== undefined && ended && canControl;
+  const composerShut = (ended && !endedUnderAsk) || !canControl || isUnread(session);
+  const restUnderAsk: FerretRest | undefined =
+    askId === undefined || !canControl
+      ? undefined
+      : ended
+        ? session.notStarted !== undefined
+          ? 'not-started'
+          : session.state.status === 'completed'
+            ? 'finished'
+            : 'stopped'
+        : session.state.status === 'starting'
+          ? 'starting'
+          : undefined;
+  const askTasks = ask?.tasks ?? [];
+  const yesSaysIt = ask?.yes === true && askTasks.length > 0 && ended;
   const onUsable = ask?.onUsable;
   const usable = showComposer && !composerShut;
   // While the first read is on its way nobody knows yet: "no" would make the item page draw a second box for a moment.
@@ -626,6 +653,7 @@ export function SessionChatPage({
                   pinSignal={pinSignal}
                   {...(readingPosition === undefined ? {} : { readingPosition })}
                   {...(history === undefined ? {} : { history })}
+                  requests={chatRequests}
                   sessionId={ferretId}
                 />
               </QuestionPickContext.Provider>
@@ -715,16 +743,24 @@ export function SessionChatPage({
                     This ferret could not be read, so nothing can be sent to it until it can.
                   </p>
                 ) : null}
-                {shutUnderAsk ? (
+                {restUnderAsk === undefined ? null : (
                   <EndedUnderAsk
-                    answersGoTo={ask?.answersGoTo ?? 'none'}
-                    daemon={daemonId}
-                    ferret={ferretId}
-                    finished={session.state.status === 'completed'}
                     name={agentName}
-                    {...(onNavigate === undefined ? {} : { onNavigate })}
+                    rest={restUnderAsk}
+                    sendStarts={!(forForm && ask?.answersGoTo === 'plugin') && !yesSaysIt}
+                    why={session.notStarted?.why}
                   />
-                ) : oneBox !== undefined ? (
+                )}
+                {restUnderAsk === undefined || askTasks.length === 0 ? null : (
+                  <PanelSlot
+                    daemon={daemonId}
+                    props={{ tasks: askTasks, ...(yesSaysIt ? { yes: true } : {}) } satisfies ConversationRestingProps}
+                    quietWhenOff
+                    slot={CONVERSATION_RESTING_SLOT}
+                    subject={ferretId}
+                  />
+                )}
+                {oneBox !== undefined ? (
                   <BoxToLine
                     closed={ask?.closed === true}
                     onSwitch={oneBox.toChat}
@@ -786,9 +822,8 @@ export function SessionChatPage({
                     {...(ask?.onRestored === undefined ? {} : { onRestored: ask.onRestored })}
                     // Said in the shut box itself, so nothing moves when the first read answers.
                     {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
-                    {...(shutUnderAsk ? { placeholder: `Closed until ${agentName} runs again` } : {})}
                     // Under an item the box says what its words are: the answer of this item, or (the item taken off) a message to the ferret.
-                    {...(askId !== undefined && !undecided && !shutUnderAsk
+                    {...(askId !== undefined && !undecided
                       ? aboutAsk
                         ? {
                             placeholder:
@@ -844,7 +879,11 @@ export function SessionChatPage({
                 data-session={ferretId}
               >
                 {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
-                {askId === undefined ? header : null}
+                {askId === undefined ? (
+                  <div className="contents" inert={headCovered}>
+                    {header}
+                  </div>
+                ) : null}
                 {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
                 {embedded || session.movedTo !== undefined ? (
                   chat

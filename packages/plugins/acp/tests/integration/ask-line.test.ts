@@ -55,8 +55,14 @@ describe('questions line up', () => {
     expect(await w.runner.answerRequest?.(handle, '0123456789abcdef', { kind: 'choice', number: 1 })).toBe('gone');
     expect(await w.runner.answerRequest?.(handle, first.id, { kind: 'choice', number: 1 })).toBe('answered');
     expect(await w.runner.answerRequest?.(handle, first.id, { kind: 'choice', number: 1 })).toBe('gone');
-    await until(async () => (await cardOf(w, handle)).tool === 'Run second');
+    // Between the first answer and the second card the look holds NO card: wait for a card with ANOTHER id, then read it (cardOf throws on none).
+    await until(async () => {
+      const look = await w.runner.look(handle);
+      const shown = PermissionRequestSchema.safeParse(look?.request);
+      return look?.permission === true && shown.success && shown.data.id !== first.id;
+    });
     const second = await cardOf(w, handle);
+    expect(second.tool).toBe('Run second');
     expect(second.id).not.toBe(first.id);
     expect(await w.runner.answerRequest?.(handle, first.id, { kind: 'choice', number: 1 })).toBe('gone');
     expect(await w.runner.answerRequest?.(handle, second.id, { kind: 'deny' })).toBe('answered');

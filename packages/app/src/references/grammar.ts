@@ -131,7 +131,7 @@ interface LoopReference {
  * the kind now is what stops a second surface grammar being invented next to
  * this one.
  */
-const SURFACE_KINDS = ['terminal', 'browser', 'attachment'] as const;
+const SURFACE_KINDS = ['terminal', 'browser', 'phone', 'attachment'] as const;
 export type SurfaceKind = (typeof SURFACE_KINDS)[number];
 
 /**
@@ -287,7 +287,7 @@ const PROJECT_TOKEN = new RegExp(`^\\${PROJECT_SIGIL}(${PROJECT_HANDLE_BODY})$`,
  * would swallow the full stop into the identity and address nothing.
  */
 const SURFACE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const SURFACE_TOKEN = /^%(terminal|browser):([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/iu;
+const SURFACE_TOKEN = /^%(terminal|browser|phone):([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/iu;
 /**
  * An attachment is named by the folder and the file name the agent was delivered it under
  * (`…/attachments/<attachment id>/<delivered name>`, `deliveredFilename`), so the key is `<attachment id>/<name>` and
@@ -347,7 +347,7 @@ const CANDIDATE_ALTERNATIVES = [
   `${TOPIC_REFERENCE_SIGIL}${TOPIC_REFERENCE_BODY}${BOUNDARY_AFTER}`,
   `${LOOP_SIGIL}${LOOP_ID_BODY}${BOUNDARY_AFTER}`,
   `\\${PROJECT_SIGIL}${PROJECT_HANDLE_BODY}${BOUNDARY_AFTER}`,
-  `%(?:terminal|browser):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
+  `%(?:terminal|browser|phone):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
   `%attachment:${ATTACHMENT_KEY_BODY}${BOUNDARY_AFTER}`,
   // With its file first: `%pull:octo/demo#7: see` is the pull request and a colon of the sentence.
   `${PULL_BODY}:${FILE_PATH_BODY}(?::L?[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,

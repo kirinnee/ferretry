@@ -62,9 +62,18 @@ describe('nameDoomed', () => {
     ]);
   });
 
-  test('names a root alone when its tree cannot be read', async () => {
+  test('throws when the tree of a root that runs cannot be read: what it started would stay unnamed', async () => {
     const { host } = machine({ 10: 1 }, { unreadable: true });
-    expect(await nameDoomed(host, [10])).toEqual([{ pid: 10, start: 1, root: 10 }]);
+    await expect(nameDoomed(host, [10])).rejects.toThrow(
+      'could not read what process 10 started, so it was not stopped',
+    );
+  });
+
+  test('names a root alone when it ended before its tree was read', async () => {
+    const { host, live } = machine({ 10: 1 }, { unreadable: true });
+    const tree = host.tree.bind(host);
+    const ended = { ...host, tree: async (root: number) => (live.delete(root), await tree(root)) };
+    expect(await nameDoomed(ended, [10])).toEqual([{ pid: 10, start: 1, root: 10 }]);
   });
 });
 

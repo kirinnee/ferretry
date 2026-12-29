@@ -23,7 +23,11 @@ function largest(character: string) {
       topic: 'A1',
       title: 'T',
       type: 'long-form',
-      overview: Array.from({ length: 3 }, (_, at) => ({ label: `Line ${String(at)}`, text: fill(90) })),
+      overview: Array.from({ length: 3 }, (_, at) => ({
+        label: `Line ${String(at)}`,
+        text: fill(240),
+        more: fill(1_000),
+      })),
       now: `${fill(1_190)}\n\n${fill(1_190)}`,
       tabs: [{ id: 'one', title: 'One', body: fill(size) }],
       sections,

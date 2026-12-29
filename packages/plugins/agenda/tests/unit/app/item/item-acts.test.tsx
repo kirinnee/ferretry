@@ -2,7 +2,7 @@
  * THE BUTTON OF AN ACT ON AN ITEM'S PAGE: one act at the bottom, several each in its own tab with a list that ticks itself. The press goes to the question itself
  * under the version that was read, waits for the machine, and is never kept to be sent later.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   ensureDom,
   interact,
@@ -12,8 +12,19 @@ import {
   ShellContext,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { forgetStoodPress, publishRequestFeed, RequestButtons, type RequestCard, STOOD_STILL } from '@ferretry/app';
-import { useEffect } from 'react';
+import {
+  COMING_DRAWING_ATTRIBUTE,
+  DRAWING_PLACE_ATTRIBUTE,
+  END_LOOKS,
+  END_STAYS_MS,
+  forgetStoodPress,
+  publishRequestFeed,
+  RequestButtons,
+  type RequestCard,
+  STOOD_STILL,
+  viewerClock,
+} from '@ferretry/app';
+import { type ReactNode, useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
 import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -38,21 +49,26 @@ const settle = async (): Promise<void> => {
 
 /** The half second in which a button that has just become the yes stays off, ended by a test instead of by the clock. */
 const halves = new Map<unknown, () => void>();
+/** The moment the end of a text with a drawing has to stay in sight, ended the same way. */
+const stays = new Map<unknown, () => void>();
 beforeEach(() => {
   const { setTimeout: later, clearTimeout: drop } = globalThis;
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
     const handle = later(run, ms, ...(rest as []));
     if (ms === 500) halves.set(handle, run);
+    if (ms === END_STAYS_MS / END_LOOKS) stays.set(handle, run);
     return handle;
   }) as unknown as typeof setTimeout;
   globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
     halves.delete(handle);
+    stays.delete(handle);
     drop(handle);
   }) as typeof clearTimeout;
   // `parkLongWaits` (above) keeps the real setTimeout and gives it back after each row; given back here, its parked one would stay for the files after this one.
   giveBack = () => {
     globalThis.clearTimeout = drop;
     halves.clear();
+    stays.clear();
   };
 });
 let giveBack = (): void => undefined;
@@ -115,6 +131,8 @@ const open = async (
   hung: readonly unknown[],
   options: {
     readonly says?: Partial<SpecSeen>;
+    /** What stands in the text the Board shows. */
+    readonly text?: ReactNode;
     readonly action?: object;
     /** What the question of an act says to look at first; `fails`: it cannot be read. */
     readonly note?: string;
@@ -125,6 +143,8 @@ const open = async (
     readonly boxes?: boolean;
     readonly talk?: object;
     readonly onItem?: (row: { readonly id: string }) => void;
+    /** The machine refuses this device every answer. */
+    readonly mayNot?: boolean;
   } = {},
 ) => {
   const world = askWorld();
@@ -199,7 +219,12 @@ const open = async (
           ...options.says,
         });
     }, []);
-    return slot?.kind === 'documents' ? null : <div data-board-view="">The spec of {slot?.task}</div>;
+    return slot?.kind === 'documents' ? null : (
+      <div data-board-view="">
+        The spec of {slot?.task}
+        {options.text}
+      </div>
+    );
   };
   /** Conversation's view, as far as this file asks: the words, and whether a merge box may stand in them. */
   const Prose = ({ text, mergeCards }: { readonly text: string; readonly mergeCards?: boolean }) => (
@@ -232,7 +257,17 @@ const open = async (
   } as never;
   const view = await mount(
     <ShellContext.Provider value={shell}>
-      <WithViewPlace place={{ daemon: table.runtime.connection.daemonId, machine: 'studio', online: true } as never}>
+      <WithViewPlace
+        place={
+          {
+            daemon: table.runtime.connection.daemonId,
+            machine: 'studio',
+            online: true,
+            authorityOf: () =>
+              options.mayNot === true ? { kind: 'refused', refusal: 'device-not-granted' } : { kind: 'open' },
+          } as never
+        }
+      >
         <RouterProvider>
           <AskPage ask="A9" onBack={() => {}} onItem={options.onItem} runtime={table.runtime} />
         </RouterProvider>
@@ -362,6 +397,71 @@ describe('one act: the bottom button', () => {
     await page.ripen();
     expect([yes()?.textContent, yes()?.disabled, sheet.scrollTop]).toEqual(['Read to the end first', true, 0]);
   });
+  it('a drawing on its way holds the end back, and the end it pushed out of sight was only a blink', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')], {
+      text: (
+        <div {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
+          <figure {...{ [COMING_DRAWING_ATTRIBUTE]: '' }} />
+        </div>
+      ),
+    });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const look = async (inSight: boolean) =>
+      await interact(() => {
+        far = !inSight;
+        for (const tell of [...watched]) tell();
+      });
+    /** So many looks go by; answers whether anything still looks. */
+    const pass = async (looksGone: number) => {
+      for (let gone = 0; gone < looksGone; gone += 1)
+        await interact(() => {
+          for (const [handle, run] of [...stays]) {
+            clearTimeout(handle as never);
+            run();
+          }
+        });
+      await page.ripen();
+      return stays.size > 0;
+    };
+    await look(true);
+    expect(await pass(2 * END_LOOKS)).toBe(true);
+    expect(says(), 'the drawing is not there yet').toBe('Read to the end first');
+    // It comes, and pushes the end down.
+    await interact(() => page.find(`[${COMING_DRAWING_ATTRIBUTE}]`)?.removeAttribute(COMING_DRAWING_ATTRIBUTE));
+    expect(await pass(END_LOOKS - 1), 'the end stays for a whole new moment').toBe(true);
+    await look(false);
+    expect(await pass(END_LOOKS), 'nothing looks any more').toBe(false);
+    expect(says()).toBe('Read to the end first');
+    await look(true);
+    expect(says(), 'not at the first sight of it').toBe('Read to the end first');
+    await pass(END_LOOKS - 1);
+    expect(says()).toBe('Read to the end first');
+    await pass(1);
+    expect(says()).toBe('Approve the spec');
+  });
+  it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
+    far = true;
+    const before = await open(['F1'], [act('F1')], { says: { read: true } });
+    await click(before.root, '[data-answer="act:read"]');
+    await before.ripen();
+    const yes = before.find('[data-answer="act:yes"]');
+    expect([yes?.textContent, yes?.disabled]).toEqual(['Approve the spec', false]);
+    await mounted?.unmount();
+    const ends: string[] = [];
+    const now = await open(['F1'], [act('F1')], { says: { read: false, onEnd: () => void ends.push('end') } });
+    await click(now.root, '[data-answer="act:read"]');
+    await now.ripen();
+    expect([now.find('[data-answer="act:yes"]')?.textContent, ends.length]).toEqual(['Read to the end first', 0]);
+    await interact(() => {
+      far = false;
+      for (const tell of [...watched]) tell();
+    });
+    await now.ripen();
+    expect([now.find('[data-answer="act:yes"]')?.textContent, ends.length]).toEqual(['Approve the spec', 1]);
+  });
   it('the Board has not heard yet which question asks: the yes stands here all the same, and nothing leads away', async () => {
     const page = await open(['F1'], [act('F1')], { says: { asks: undefined } });
     await click(page.root, '[data-answer="act:read"]');
@@ -459,6 +559,25 @@ describe('several acts: each in its own tab', () => {
     await page.tab('The work of F1');
     expect(page.find('[data-act="F1"]')?.textContent).toBe('✓ Approved');
   });
+  it('a device that may not answer reads each and has no button, alone or among several', async () => {
+    const several = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })], { mayNot: true });
+    await several.tab('The work of F1');
+    expect(several.root.querySelectorAll('[data-act-yes], [data-act-no]')).toHaveLength(0);
+    expect(several.find('[data-board-view]')?.textContent).toContain('The spec of F1');
+    await several.tab('The work of F2');
+    expect(several.find('[data-act-rests="F2"]')).not.toBeNull();
+    expect(several.find('[data-act-show]')).toBeNull();
+    await mounted?.unmount();
+    const alone = await open(['F1'], [act('F1')], { mayNot: true });
+    expect([...alone.root.querySelectorAll('[data-answer]')].map(each => each.getAttribute('data-answer'))).toEqual([
+      'act:read',
+    ]);
+    await click(alone.root, '[data-answer="act:read"]');
+    await alone.ripen();
+    expect(alone.root.querySelectorAll('[data-answer]')).toHaveLength(0);
+    expect(alone.find('[data-ask-may-not]')).not.toBeNull();
+    expect([...several.pressed, ...alone.pressed]).toEqual([]);
+  });
   it('No, and the button that rests, stand in the tab too', async () => {
     const page = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })]);
     await page.tab('The work of F1');
@@ -525,15 +644,30 @@ describe('a Request on an item', () => {
   let answered: string[] = [];
   /** A test holds the answer back: what a merge does for seconds. */
   let slow: (() => void)[] | undefined;
+  /** The card goes while its yes is on its way. */
+  let only: 'yes' | undefined;
   let daemon = '';
+  /** The page's clock, which a test moves on. */
+  let ahead = 0;
+  let clock: { mockRestore(): void } | undefined;
+  /** The card's own watch over where its buttons stand, and the slow reads: nothing a row expects hangs on them, and a full server would let them tick. */
+  let watch: { mockRestore(): void } | undefined;
   beforeEach(() => {
+    const later = globalThis.setTimeout;
+    watch = spyOn(globalThis, 'setInterval').mockImplementation((() => later(() => undefined, 0)) as never);
+    const real = performance.now.bind(performance);
+    ahead = 0;
+    clock = spyOn(performance, 'now').mockImplementation(() => real() + ahead);
     answered = [];
     slow = undefined;
+    only = undefined;
     STOOD_STILL.ms = 0;
     forgetStoodPress();
   });
   afterEach(() => {
     STOOD_STILL.ms = 500;
+    clock?.mockRestore();
+    watch?.mockRestore();
     publishRequestFeed(daemon, undefined);
   });
   const card = (ask: string): RequestCard => ({
@@ -553,7 +687,7 @@ describe('a Request on an item', () => {
             data-allow={ask}
             onClick={() => {
               answered.push(ask);
-              if (slow === undefined) onDone();
+              if (slow === undefined) onDone(only);
               else slow.push(onDone);
             }}
             type="button"
@@ -620,6 +754,22 @@ describe('a Request on an item', () => {
     expect(other.find('[data-answer]')?.textContent).toContain('Got it');
   });
 
+  it('a merge that was on its way when its card went is his Got it only if the record says yes: with a no, or no end at all, the item stays', async () => {
+    only = 'yes';
+    const page = await show([waits('A12')]);
+    await click(page.root, '[data-dock-request] [data-allow]');
+    await page.stands([waits('A12')]);
+    expect(page.pressed).toEqual([]);
+    await page.stands([over('A12', 'no')]);
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-answer]')?.textContent).toContain('Got it');
+    await leave();
+    const merged = await show([waits('A12')]);
+    await click(merged.root, '[data-dock-request] [data-allow]');
+    await merged.stands([over('A12')]);
+    expect(merged.pressed).toHaveLength(1);
+  });
+
   it('the ferret wrote the item again before the page read it, or another Request ran out after his press: no Got it goes out by itself', async () => {
     const page = await show([waits('A12')]);
     await click(page.root, '[data-dock-request] [data-allow]');
@@ -648,6 +798,51 @@ describe('a Request on an item', () => {
     expect([answered, two.pressed]).toEqual([['A12', 'A12', 'A12'], []]);
   });
 
+  it('the words changed right before his press, also while the finger was down: the answer goes, the item stays for him; once they stood a while, one press is for both', async () => {
+    const page = await show([waits('A12')]);
+    await page.stands([waits('A12')], { etag: 'A9.v2' });
+    await click(page.root, '[data-dock-request] [data-allow]');
+    expect(answered).toEqual(['A12']);
+    await page.stands([over('A12')], { etag: 'A9.v2' });
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-answer]')?.textContent).toContain('Got it');
+    await leave();
+    const read = await show([waits('A12')]);
+    await read.stands([waits('A12')], { etag: 'A9.v2' });
+    ahead += 5_000;
+    await click(read.root, '[data-dock-request] [data-allow]');
+    await read.stands([over('A12')], { etag: 'A9.v2' });
+    expect(read.pressed).toHaveLength(1);
+  });
+
+  it('a press that did not go through right after the words changed settles nothing: the next one counts by its own time', async () => {
+    slow = [];
+    const page = await show([waits('A12')]);
+    await page.stands([waits('A12')], { etag: 'A9.v2' });
+    // The passkey was put off: the press came to nothing, and the card stands as it was.
+    await click(page.root, '[data-dock-request] [data-allow]');
+    ahead += 5_000;
+    await click(page.root, '[data-dock-request] [data-allow]');
+    expect(slow).toHaveLength(2);
+    await interact(() => slow?.at(-1)?.());
+    await page.stands([over('A12')], { etag: 'A9.v2' });
+    expect(page.pressed).toHaveLength(1);
+  });
+
+  it('words that came while the page was in the background begin to count when he is back', async () => {
+    const page = await show([waits('A12')]);
+    let sight = 'hidden';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => sight });
+    await page.stands([waits('A12')], { etag: 'A9.v2' });
+    ahead += 5_000;
+    sight = 'visible';
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    await click(page.root, '[data-dock-request] [data-allow]');
+    Reflect.deleteProperty(document, 'visibilityState');
+    await page.stands([over('A12')], { etag: 'A9.v2' });
+    expect([answered, page.pressed]).toEqual([['A12'], []]);
+  });
+
   it('one alone: its card stands under "Now", its own buttons at the bottom, no Got it beside them, no tab of its own', async () => {
     const page = await show([waits('A12')]);
     expect(page.find('[data-item-request="A12"] [data-card-words]')).not.toBeNull();
@@ -672,12 +867,16 @@ describe('a Request on an item', () => {
     page.silently([over('A12', 'no')]);
     await page.list([]);
     await settle();
-    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Not allowed · you · 3:14 PM');
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe(
+      `Not allowed · you · ${viewerClock('2026-12-09T23:14:00.000Z')}`,
+    );
   });
 
   it('over: one line from the record in place of the card, and no button', async () => {
     const page = await show([over('A12')]);
-    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Allowed · you · 3:14 PM');
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe(
+      `Allowed · you · ${viewerClock('2026-12-09T23:14:00.000Z')}`,
+    );
     expect(page.find('[data-allow]')).toBeNull();
     expect(page.find('[data-dock-request] button')).toBeNull();
   });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { type AsksApiV2, oneOffHash, oneOffTopicKey } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, oneOffHash, oneOffTopicKey, requestSaid } from '@ferretry/core-asks/contract/v2';
 import { oneOffAsksRig } from '../../../../../../../scripts/test-support/one-off-asks.ts';
 import { InputRequestFiles, InputSetFiles, InputSignInFiles } from '../../../../contract/index.ts';
 import { InputAsksAdapter, inputRaiseKey, openInputCard } from '../../../../daemon/adapters/inputs/asks.ts';
@@ -39,6 +39,7 @@ async function fixture() {
     agendaItemId: AgendaId,
     state: InputRequest['state'] = 'pending',
     requestId = ID,
+    expiresAt = UNTIL,
   ) => {
     const request = {
       id: requestId,
@@ -50,7 +51,7 @@ async function fixture() {
       sensitivity: 'code',
       submit: 'offer-owner',
       raisedAt: AT,
-      expiresAt: UNTIL,
+      expiresAt,
       state,
     } as InputRequest;
     await records.publish(
@@ -63,7 +64,7 @@ async function fixture() {
         sensitivity: 'code',
         type: state === 'pending' ? INPUT_JOURNAL_EVENT_TYPES.requested : INPUT_JOURNAL_EVENT_TYPES.delivered,
         state,
-        expiresAt: UNTIL,
+        expiresAt,
         at: AT,
       },
       request,
@@ -88,6 +89,71 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       const id = successful(await adapter.raise('f1', card({ title: SIGN_IN_TITLE, ask: 'Sign in' })));
       const item = await asks.show(id as never);
       expect([item?.title, item?.why, item?.howToResolve]).toEqual([SIGN_IN_TITLE, 'Sign-in', undefined]);
+    } finally {
+      await f.rig.dispose();
+    }
+  });
+
+  test('a card says how its request ended: a value that was given, none in time, or taken back; also after a restart', async () => {
+    const past = '2026-12-17T00:00:00.000Z';
+    for (const [state, expiresAt, reason, said] of [
+      ['delivered', UNTIL, 'approved', 'answered'],
+      ['expired', past, 'expired', 'late'],
+      ['pending', past, 'expired', 'late'],
+      ['cancelled', UNTIL, 'withdrawn', 'other'],
+      ['refused', UNTIL, 'withdrawn', 'other'],
+    ] as const)
+      for (const restarts of [false, true]) {
+        const f = await fixture();
+        try {
+          const first = f.connect();
+          const id = successful(await first.adapter.raise('f1', card()));
+          await f.persist(first.records, id, state, ID, expiresAt);
+          if (restarts) await f.connect().adapter.sweep();
+          else await first.adapter.close('f1', id, 'It ended.');
+          const over = await first.asks.show(id as never);
+          expect([state, restarts, over?.state, over?.closeReason]).toEqual([state, restarts, 'dismissed', reason]);
+          const { raiser = '', raiseKey, closeReason, answer } = over as NonNullable<typeof over>;
+          expect(requestSaid({ raiser, raiseKey, closeReason, answer: answer as undefined })).toBe(said);
+        } finally {
+          await f.rig.dispose();
+        }
+      }
+  });
+
+  test('a code that did not go through: the card of the first one was answered, and the new one waits', async () => {
+    const f = await fixture();
+    try {
+      const { adapter, asks, records } = f.connect();
+      const first = successful(await adapter.raise('f1', card()));
+      await f.persist(records, first, 'delivered');
+      await adapter.close('f1', first, 'Sent.');
+      const second = successful(await adapter.raise('f1', card({ generation: 1 })));
+      expect((await asks.show(first as never))?.closeReason).toBe('approved');
+      expect((await asks.show(second as never))?.state).toBe('open');
+    } finally {
+      await f.rig.dispose();
+    }
+  });
+
+  test('only the last card of a request says that the value was given: one that gave way to it was taken back', async () => {
+    const f = await fixture();
+    try {
+      const { adapter, asks, records } = f.connect();
+      const first = successful(await adapter.raise('f1', card()));
+      await f.persist(records, first);
+      const second = successful(await adapter.raise('f1', card({ generation: 1 })));
+      await f.persist(records, second, 'delivered');
+      const reasons = async () => [
+        (await asks.show(first as never))?.closeReason,
+        (await asks.show(second as never))?.closeReason,
+      ];
+      await adapter.close('f1', second, 'Sent.');
+      expect(await reasons()).toEqual(['withdrawn', 'approved']);
+      // The first one still open beside it (its close was lost): the next pass takes it back too, never as given.
+      await f.reopen(first);
+      await adapter.sweep();
+      expect(await reasons()).toEqual(['withdrawn', 'approved']);
     } finally {
       await f.rig.dispose();
     }

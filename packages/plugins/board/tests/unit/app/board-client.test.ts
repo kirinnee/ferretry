@@ -50,6 +50,37 @@ const page = (ids: string[], extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+describe('an answer this app cannot read', () => {
+  const odd = { card: { laneId: 'a-lane-of-tomorrow' }, tasks: 7, projects: 7, ids: 7, events: 7 };
+  const port = clientBoardPort(
+    clientOf({
+      'GET /v1/board/find': odd,
+      'GET /v1/board/counts': odd,
+      'GET /v1/board/ids': odd,
+      'GET /v1/board/projects': odd,
+      'GET /v1/board/tasks/:taskId': odd,
+      'GET /v1/board/tasks/:taskId/history': odd,
+    }),
+  );
+  const reads: readonly (readonly [string, () => Promise<unknown>])[] = [
+    ['a page of tasks', () => port.find(laptop, query, lane)],
+    ['changed tasks', () => port.changes(laptop, query, 1)],
+    ['counts', () => port.counts(laptop, query)],
+    ['a history', () => port.history(laptop, 'F1' as never)],
+    ['a task', () => port.card(laptop, 'F1' as never)],
+    ['a list of tasks', () => port.ids(laptop)],
+    ['projects', () => port.projects(laptop)],
+  ];
+  it.each(reads)('is one sentence that names %s, not the raw list of what did not fit', async (what, ask) => {
+    const failure = await ask().then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    expect(failure).toBeInstanceOf(BoardReadError);
+    expect((failure as Error).message).toBe(`the daemon answered with ${what} this app cannot read`);
+  });
+});
+
 describe('the board read', () => {
   it('has no read that answers the whole board', () => {
     expect(Object.keys(clientBoardPort(clientOf({})))).not.toContain('board');

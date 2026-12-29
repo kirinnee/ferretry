@@ -143,6 +143,13 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     refusedEvent: 'step-up.failed',
     detail: { action: 'step-up' },
   },
+  // A yes WITHOUT a passkey, inside the minute of one (point 170): said as it was, never as a passkey that passed.
+  {
+    method: 'POST',
+    path: '/v1/step-up/minute',
+    event: 'step-up.minute',
+    detail: { action: 'confirmed-within-the-minute' },
+  },
   {
     method: 'POST',
     path: '/v1/unlock',

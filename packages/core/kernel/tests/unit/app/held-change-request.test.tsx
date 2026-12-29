@@ -4,9 +4,16 @@
  * `POST /v1/config/discard` — and says so when the change moved.
  */
 import { describe, expect, it } from 'bun:test';
-import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
+import {
+  NOT_HERE_WORDS,
+  RequestBody,
+  type RequestCard,
+  type RequestKind,
+  requestOpens,
+  useRequestKinds,
+} from '@ferretry/app';
 import { WaitsForYourOk } from '@ferretry/app/ui';
-import { interact, mount, must, ShellContext } from '@ferretry/app/testing';
+import { interact, mount, must, ShellContext, unseenFoot, WithViewPlace } from '@ferretry/app/testing';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
 import {
@@ -24,8 +31,9 @@ import {
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
+import { CANNOT_ALLOW_WORDS } from '../../../app/config-files/cannot-allow.ts';
 import type { KernelClient } from '../../../app/lib/client.ts';
-import { recordingClient } from '../../support/app-client.ts';
+import { recordingClient, Refusal } from '../../support/app-client.ts';
 
 const pending = {
   path: 'voice.yaml',
@@ -34,6 +42,10 @@ const pending = {
   ask: 'A7',
   madeByLine: 'Made by the ferret :wren (named by its session credential).',
 };
+
+/** The machine wants the passkey for this act: no minute runs, or the act always asks. */
+const wantsPasskey = () =>
+  new Refusal(403, 'grant_step_up_required', 'step up', { code: 'grant_step_up_required', demand: {} });
 
 const status = (held: readonly object[]) => ({ directory: '/h/config', files: [], issues: [], pending: held });
 
@@ -109,6 +121,20 @@ describe('the card of one held change', () => {
     await bare.unmount();
   });
 
+  it('is not allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
+    const foot = async (change: ConfigPending) => {
+      const w = card(route => (route === 'GET /v1/config/status' ? status([change]) : {}));
+      const [listed] = await heldChangeKind(w.client, 'seen-m').list();
+      return await unseenFoot(must(listed, 'a card'));
+    };
+    expect(await foot({ ...pending, alone: true })).toEqual({ look: true, atOnce: ['No'], other: [] });
+    // A No that may drop more than the card names waits for the end too, also where nothing can be allowed.
+    expect(await foot(pending)).toEqual({ look: true, atOnce: [], other: [] });
+    const refused = { ...pending, changes: [`a change: ${CANNOT_ALLOW_WORDS}`] };
+    expect(await foot(refused)).toEqual({ look: true, atOnce: [], other: [] });
+    expect(await foot({ ...refused, alone: true })).toEqual({ look: false, atOnce: ['No'], other: [] });
+  });
+
   it('the Requests list hands each held file only its own warnings', async () => {
     const warn = (path: string) => ({ severity: 'warning', path, message: `warning of ${path}`, fix: 'f' });
     const w = card(route =>
@@ -177,11 +203,41 @@ describe('the card of one held change', () => {
     expect(heldChangeCard(recordingClient(() => ({})).client, pending).leaveAfterMs).toBeGreaterThan(0);
   });
 
-  it('Allow asks for the passkey of this file first, and only then confirms', async () => {
+  it("may be drawn whole in the asking ferret's chat: it says so, names the ferret by its session id, and holds no field", () => {
+    const client = recordingClient(() => ({})).client;
+    const named = heldChangeCard(client, { ...pending, ferret: 'f-wren' });
+    expect(named.anywhere).toBe(true);
+    expect(named.from).toBe('f-wren');
+    // A change nobody's ferret made (the person's own save) belongs to no chat.
+    expect(heldChangeCard(client, { ...pending, etag: 'etag-2' }).from).toBeUndefined();
+  });
+
+  it('Allow is tried first: inside the minute the machine takes it and no passkey is asked', async () => {
+    const asked: string[] = [];
+    const w = card(() => ({ path: 'voice.yaml', confirmed: true }), pending, {
+      askPasskey: async path => {
+        asked.push(path);
+        return true;
+      },
+    });
+    const view = await mount(w.element);
+    await press(view.container, '[data-held-change-allow]');
+    expect(asked).toEqual([]);
+    expect(w.calls.map(call => call.route)).toEqual(['POST /v1/config/confirm']);
+    expect(w.done).toEqual(['done']);
+    await view.unmount();
+  });
+
+  it('a refusal that wants the passkey opens it once for this file and sends the same Allow once more', async () => {
     const order: string[] = [];
+    let first = true;
     const w = card(
       route => {
         order.push(route);
+        if (first) {
+          first = false;
+          return wantsPasskey();
+        }
         return { path: 'voice.yaml', confirmed: true };
       },
       pending,
@@ -194,20 +250,51 @@ describe('the card of one held change', () => {
     );
     const view = await mount(w.element);
     await press(view.container, '[data-held-change-allow]');
-    expect(order).toEqual(['passkey voice.yaml', 'POST /v1/config/confirm']);
+    expect(order).toEqual(['POST /v1/config/confirm', 'passkey voice.yaml', 'POST /v1/config/confirm']);
     expect(w.done).toEqual(['done']);
     await view.unmount();
   });
 
-  it('a dismissed passkey sends nothing, says that the change still waits, and Allow can be pressed again', async () => {
-    const w = card(() => ({ path: 'voice.yaml', confirmed: true }), pending, { askPasskey: async () => false });
+  it('a dismissed passkey sends nothing more, says that the change still waits, and Allow can be pressed again', async () => {
+    const w = card(() => wantsPasskey(), pending, { askPasskey: async () => false });
     const view = await mount(w.element);
     await press(view.container, '[data-held-change-allow]');
-    expect(w.calls).toEqual([]);
+    expect(w.calls.map(call => call.route)).toEqual(['POST /v1/config/confirm']);
     expect(view.container.querySelector('[data-held-change-failed]')?.textContent).toBe(NOT_CONFIRMED);
     expect(view.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled).toBe(false);
     expect(w.done).not.toContain('done');
     await view.unmount();
+  });
+
+  it('any other refusal opens no prompt and says its reason; a second demand for the passkey after it was given is not asked again', async () => {
+    const asked: string[] = [];
+    const reasoned = card(
+      () => ({ path: 'voice.yaml', confirmed: false, reason: 'The file changed since.' }),
+      pending,
+      {
+        askPasskey: async path => {
+          asked.push(path);
+          return true;
+        },
+      },
+    );
+    const one = await mount(reasoned.element);
+    await press(one.container, '[data-held-change-allow]');
+    expect(asked).toEqual([]);
+    expect(one.container.querySelector('[data-held-change-failed]')?.textContent).toBe('The file changed since.');
+    await one.unmount();
+    const twice = card(() => wantsPasskey(), pending, {
+      askPasskey: async path => {
+        asked.push(path);
+        return true;
+      },
+    });
+    const two = await mount(twice.element);
+    await press(two.container, '[data-held-change-allow]');
+    expect(asked).toEqual(['voice.yaml']);
+    expect(twice.calls.map(call => call.route)).toEqual(['POST /v1/config/confirm', 'POST /v1/config/confirm']);
+    expect(two.container.querySelector('[data-held-change-failed]')?.textContent).toBe(NOT_CONFIRMED);
+    await two.unmount();
   });
 
   it('Refuse asks for no passkey', async () => {
@@ -561,6 +648,45 @@ describe('the background source', () => {
     await view.unmount();
     expect(seen).toHaveLength(1);
   });
+
+  it('on a device that may not answer the card says so in the place of what it asks for', async () => {
+    let seen: readonly RequestKind[] = [];
+    function Probe() {
+      seen = useRequestKinds('daemon-1');
+      return null;
+    }
+    const asked: string[] = [];
+    const place = {
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return { kind: 'refused', refusal: 'device-not-granted' };
+      },
+    };
+    const limited = card(route => (route === 'GET /v1/config/status' ? status([pending]) : {}));
+    const view = await mount(
+      <WithViewPlace place={place as never}>
+        <HeldChangeSource client={limited.client} daemon="daemon-1" />
+        <Probe />
+      </WithViewPlace>,
+    );
+    const [held] = (await seen[0]?.list()) ?? [];
+    expect(new Set(asked)).toEqual(new Set(['POST /v1/config/confirm']));
+    expect(held?.notHere).toBe(true);
+    const drawn = await mount(
+      <RequestBody
+        card={held as RequestCard}
+        live
+        onDone={() => undefined}
+        onRefresh={() => undefined}
+        surface="window"
+      />,
+    );
+    expect(drawn.container.textContent).toContain(NOT_HERE_WORDS);
+    expect(drawn.container.textContent).toContain('raises the limit from 5 to 50');
+    expect(drawn.container.querySelector('[data-held-change-allow], [data-held-change-refuse]')).toBeNull();
+    await drawn.unmount();
+    await view.unmount();
+  });
 });
 
 describe('what the pages hear of the files that wait', () => {
@@ -683,9 +809,13 @@ describe('Allow from a paired device', () => {
       }),
     };
     const shell = { runtime } as unknown as ComponentProps<typeof ShellContext.Provider>['value'];
-    const w = card(route =>
-      route === 'GET /v1/config/status' ? status([pending]) : { path: 'voice.yaml', confirmed: true },
-    );
+    // The machine wants the passkey for the first try of the Allow and takes the second, once the shell proved it.
+    let tries = 0;
+    const w = card(route => {
+      if (route === 'GET /v1/config/status') return status([pending]);
+      tries += 1;
+      return tries === 1 ? wantsPasskey() : { path: 'voice.yaml', confirmed: true };
+    });
     let kinds: readonly RequestKind[] = [];
     function Probe() {
       kinds = useRequestKinds('daemon-1');
@@ -711,11 +841,11 @@ describe('Allow from a paired device', () => {
     expect(asked).toEqual([
       [{ daemonId: 'daemon-1' }, { actId: 'loosen-config', act: 'put the change to voice.yaml into effect' }],
     ]);
-    expect(sent).toEqual(['POST /v1/config/confirm']);
+    expect(sent).toEqual(['POST /v1/config/confirm', 'POST /v1/config/confirm']);
     expect(said).toBeUndefined();
   });
 
-  it('sends nothing when the prompt is dismissed or breaks', async () => {
+  it('sends no second Allow when the prompt is dismissed or breaks', async () => {
     for (const answer of [
       async () => false,
       async () => {
@@ -723,7 +853,7 @@ describe('Allow from a paired device', () => {
       },
     ]) {
       const { sent, said } = await allowThrough(answer);
-      expect(sent).toEqual([]);
+      expect(sent).toEqual(['POST /v1/config/confirm']);
       expect(said).toBe(NOT_CONFIRMED);
     }
   });

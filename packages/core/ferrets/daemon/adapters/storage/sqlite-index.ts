@@ -1,6 +1,6 @@
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import type { IndexWrite } from '../../lib/index-writes.ts';
-import type { SessionIndex } from '../../lib/ports.ts';
+import type { SessionIndex, SessionRefresh } from '../../lib/ports.ts';
 import { parseSessionId, type SessionId } from '../../lib/session-id.ts';
 import type { EventPointer, IndexedSession, JournalFingerprint, RebuildPlan } from '../../lib/storage-types.ts';
 
@@ -125,6 +125,29 @@ function eventFromRow(row: EventRow): EventPointer {
   };
 }
 
+/** The row's values, in the order of {@link SESSION_COLUMNS}. */
+function rowValues(session: IndexedSession): readonly (string | number | null)[] {
+  return [
+    session.id,
+    session.status ?? null,
+    session.createdAt ?? null,
+    session.updatedAt ?? null,
+    session.lastSequence,
+    session.journalLine,
+    session.journal?.device ?? null,
+    session.journal?.inode ?? null,
+    session.journal?.size ?? null,
+    session.journal?.modifiedAtMs ?? null,
+    session.journalVersion ?? null,
+    session.journalEnd ?? null,
+  ];
+}
+
+function sameRow(left: IndexedSession, right: IndexedSession): boolean {
+  const values = rowValues(right);
+  return rowValues(left).every((value, at) => value === values[at]);
+}
+
 function upsertSession(database: SqliteHandle, session: IndexedSession): void {
   database.run(
     `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -140,20 +163,7 @@ function upsertSession(database: SqliteHandle, session: IndexedSession): void {
          journal_mtime_ms = excluded.journal_mtime_ms,
          journal_version = excluded.journal_version,
          journal_end = excluded.journal_end`,
-    [
-      session.id,
-      session.status ?? null,
-      session.createdAt ?? null,
-      session.updatedAt ?? null,
-      session.lastSequence,
-      session.journalLine,
-      session.journal?.device ?? null,
-      session.journal?.inode ?? null,
-      session.journal?.size ?? null,
-      session.journal?.modifiedAtMs ?? null,
-      session.journalVersion ?? null,
-      session.journalEnd ?? null,
-    ],
+    rowValues(session),
   );
 }
 
@@ -233,7 +243,8 @@ function applyIndexWrite(database: SqliteHandle, write: IndexWrite): void {
 /**
  * The session index over the kernel's SQLite handle on `index.sqlite`.
  *
- * Every write runs in its own transaction, so a conflict rolls the whole write back exactly as the file did.
+ * Every write runs in its own transaction, so a conflict rolls the whole write back exactly as the file did. The regular
+ * check's `refreshChanged` is one write of many rows: all of those that changed, or none of them.
  */
 export class StateSqliteIndex implements SessionIndex {
   constructor(private readonly database: SqliteHandle) {
@@ -264,6 +275,20 @@ export class StateSqliteIndex implements SessionIndex {
     this.#write({ kind: 'refresh-session', session });
   }
 
+  /** Compared with the file and written in the same transaction; one that finds nothing to write only read. */
+  refreshChanged(rows: readonly SessionRefresh[]): readonly SessionId[] {
+    const written: SessionId[] = [];
+    this.database.transaction(() => {
+      for (const { session, seen } of rows) {
+        const stored = this.findSession(session.id);
+        if (stored === undefined || seen === undefined || !sameRow(stored, seen) || sameRow(stored, session)) continue;
+        upsertSession(this.database, session);
+        written.push(session.id);
+      }
+    });
+    return written;
+  }
+
   /**
    * Upserts the metadata row and inserts the supplied tail pointers in one transaction, preserving pointers already
    * stored. Any conflict rolls back the metadata together with every new pointer.
@@ -284,6 +309,11 @@ export class StateSqliteIndex implements SessionIndex {
          ORDER BY COALESCE(updated_at, created_at, id) DESC, id ASC`,
       )
       .map(sessionFromRow);
+  }
+
+  /** This index keeps no copy: its listing is the file's. */
+  storedSessions(): readonly IndexedSession[] {
+    return this.listSessions();
   }
 
   eventPointers(id: SessionId, afterSequence: number, limit: number): readonly EventPointer[] {

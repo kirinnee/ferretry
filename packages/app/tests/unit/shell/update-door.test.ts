@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { describeStop, waysOfDoor } from '../../../src/shell/machine-stop.ts';
 import { UpdateDoorStore } from '../../../src/shell/update-door.ts';
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { sendsToTerminal, updateNowWords } from '../../../src/shell/update-now.tsx';
 
 const door = (over: object = {}): object => ({
@@ -63,6 +64,8 @@ describe('one press on a machine that is behind', () => {
     const { store, world, look, waiting } = page(door({ last: { ok: false, ended: 'yesterday' } }));
     await settle();
     expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
+    // Before the press the person reads which ferrets go on and which lose their turn.
+    expect(updateNowWords(store.view())).toEndWith(RESTART_AND_FERRETS);
     await store.press();
     expect(store.view()).toMatchObject({ phase: 'updating', down: false });
     world.answer = GONE;

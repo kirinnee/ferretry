@@ -414,6 +414,8 @@ export interface HeldRequests {
     readonly ownSave?: boolean;
     /** The ferret that made it, by callsign (or its short id): one small line of the window says "Asked by <name>". */
     readonly ferretName?: string;
+    /** The session id of that ferret, so its chat can draw the card where it asked. */
+    readonly ferret?: string;
     /** A ferret's edit that the person's own save also went over: the window says both. */
     readonly alsoOwnSave?: boolean;
     /** Part of the edit came from outside Ferretry's agent door (a hand edit, an earlier change nobody claimed): the window says so in its small line. */
@@ -1005,6 +1007,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       return {
         ...(author.ferret === undefined && author.withOwnSave === true ? { ownSave: true } : {}),
         ...(author.ferret === undefined ? {} : { ferretName: callsignOf(author.ferret) ?? shortId(author.ferret) }),
+        ...(author.ferret === undefined ? {} : { ferret: author.ferret }),
         ...(author.ferret !== undefined && author.withOwnSave === true ? { alsoOwnSave: true } : {}),
         ...(author.earlierUnknown === true || author.laterUnclaimed === true ? { alsoOutside: true } : {}),
         ...(isAlone(edit) ? { alone: true } : {}),

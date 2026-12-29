@@ -41,6 +41,7 @@ import {
 } from '../../../contract/index.ts';
 import { type QuickChange, quickStart, quickStartRefusal } from '../work/quick-path.ts';
 import { triageFirstHold } from '../work/triage-first.ts';
+import { broughtBack } from '../work/bring-back.ts';
 import { stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
   type BoardCaller,
@@ -717,6 +718,11 @@ const applyOne = (
           dropped: { reason: action.reason, at: context.now },
         }),
       };
+    case 'bring-back': {
+      requireStanding('bring-back', context.standing, task);
+      const back = broughtBack(task, action.reason, context.index);
+      return { task: withEvent(back.task, back.move, context) };
+    }
     case 'clarify': {
       requireStanding('clarify', context.standing, task);
       const clarification: BoardClarification = {

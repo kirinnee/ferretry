@@ -33,7 +33,7 @@ describe('a yes that can last, one of three items', () => {
     [390, 844],
     [1280, 900],
   ] as const)
-    it(`shows all four answers at ${width} px without a scroll, No beside Allow once`, () =>
+    it(`shows all four answers at ${width} px without a scroll, No beside the plain yes`, () =>
       scene.open({ width, height, scheme: 'dark' }, async (page, run) => {
         // From the Inbox, where the item has the whole screen; over its ferret's chat it stands under the chat's head, and a row counts the answers below.
         await run.goto('/d/ws/agenda?asks=3&cards=gh-while');
@@ -45,14 +45,17 @@ describe('a yes that can last, one of three items', () => {
         const seen = await page.evaluate(() => ({
           answers: [...document.querySelectorAll<HTMLElement>('[data-answer]')].map(each => {
             const { top, bottom, height: tall } = each.getBoundingClientRect();
-            return { label: each.querySelector('.fy-ask-choice__label')?.textContent ?? '', top, bottom, tall };
+            return { label: each.querySelector('.fy-dock-answer__label')?.textContent ?? '', top, bottom, tall };
           }),
-          box: document.querySelector('[data-ask-reply]')?.getBoundingClientRect().top ?? 0,
+          // They stand at the bottom, right on the message box, whatever the length of the text over them.
+          text: document.querySelector('.fy-ask-sheet')?.getBoundingClientRect().bottom ?? 9_999,
+          screen: window.innerHeight,
         }));
-        expect(seen.answers.map(each => each.label)).toEqual(['Allow once', 'No', 'For 1 hour', 'For today']);
-        expect(seen.answers[1]?.top, 'No stands beside Allow once').toBe(seen.answers[0]?.top ?? -1);
+        expect(seen.answers.map(each => each.label)).toEqual(['Allow this command', 'No', 'For 1 hour', 'For today']);
+        expect(seen.answers[1]?.top, 'No stands beside the plain yes').toBe(seen.answers[0]?.top ?? -1);
         for (const each of seen.answers) {
-          expect(each.bottom, `${each.label} is above the message box`).toBeLessThanOrEqual(seen.box);
+          expect(each.top, `${each.label} is under the text`).toBeGreaterThanOrEqual(seen.text - 1);
+          expect(each.bottom, `${each.label} is on the screen`).toBeLessThanOrEqual(seen.screen);
           expect(each.tall, `${each.label} is a finger high`).toBeGreaterThanOrEqual(width === 390 ? 44 : 32);
         }
         expect(run.errors).toEqual([]);
@@ -70,7 +73,7 @@ describe('the cards of an agenda item', () => {
             await page.waitForSelector(
               kind === 'notice' || kind === 'notice-todo'
                 ? '[data-ask-part="about"]'
-                : '[data-ask-part], [data-ask-answer]',
+                : '[data-item-card], [data-now-part], [data-ask-part], [data-ask-answer]',
               {
                 timeout: kind === 'notice' || kind === 'notice-todo' ? 20_000 : 60_000,
               },
@@ -78,7 +81,9 @@ describe('the cards of an agenda item', () => {
             await settled(page, { within: 30_000 });
             await run.shot(page, `${kind}-${width}-${scheme}`);
             const facts = await page.evaluate(() => {
-              const cards = [...document.querySelectorAll<HTMLElement>('[data-seg], [data-ask-part="yours"]')];
+              const cards = [
+                ...document.querySelectorAll<HTMLElement>('[data-item-card], [data-seg], [data-ask-part="yours"]'),
+              ];
               const edges = cards.map(each => {
                 const style = getComputedStyle(each);
                 return {
@@ -103,13 +108,11 @@ describe('the cards of an agenda item', () => {
                   ?.getAttribute('data-ask-part'),
               };
             });
-            // An item that asks nothing is its words alone, on the sheet: no card at all.
-            if (kind === 'said' || kind === 'item-got-it')
-              expect(
-                await page.locator('[data-ask-part="now"], [data-ask-part="about"], [data-ask-part="where"]').count(),
-                'its words',
-              ).toBeGreaterThan(0);
-            else expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
+            expect(
+              await page.locator('[data-item-card]').count(),
+              'three cards over the tabs at the most',
+            ).toBeLessThan(4);
+            expect(facts.edges.length, 'there are cards').toBeGreaterThan(0);
             for (const edge of facts.edges) {
               expect(edge.left, `${edge.name}: a border all round, no stripe`).toBe(edge.right);
               expect(edge.ground, `${edge.name}: its own ground`).not.toBe('rgba(0, 0, 0, 0)');
@@ -153,15 +156,40 @@ describe('the cards of an agenda item', () => {
                 const box = first?.getBoundingClientRect();
                 return {
                   there: first !== null,
-                  inCard: first?.closest('[data-seg]') !== null && first !== null,
+                  inCard:
+                    document.querySelector(
+                      '[data-item-card] :is([data-answer], input, textarea), [data-seg] :is([data-answer], input, textarea)',
+                    ) !== null,
                   top: box?.top ?? null,
                   view: window.innerHeight,
-                  needCard: document.querySelector('[data-seg="need"]') !== null,
-                  cardWords: [...document.querySelectorAll<HTMLElement>('[data-seg]')].map(
-                    each => each.innerText.length,
-                  ),
+                  needCard: document.querySelector('[data-item-card][data-tone="need"]') !== null,
                 };
               });
+              const look = await page.evaluate(() => {
+                const shown = (selector: string): HTMLElement[] =>
+                  [...document.querySelectorAll<HTMLElement>(selector)].filter(
+                    each => each.getClientRects().length > 0,
+                  );
+                const clear = 'rgba(0, 0, 0, 0)';
+                return {
+                  cut: shown('[data-item-card] p').filter(
+                    each => each.scrollWidth > each.clientWidth + 1 || each.textContent?.endsWith('…') === true,
+                  ).length,
+                  numbers: shown('.fy-ask-sheet *').filter(
+                    each => each.childElementCount === 0 && each.textContent === '^A1',
+                  ).length,
+                  boxInBox: shown('.fy-item__answer .fy-cl__list').filter(
+                    list => getComputedStyle(list.closest('.fy-item__answer') ?? list).backgroundColor !== clear,
+                  ).length,
+                  noMark: shown('.fy-ask-sheet .fy-cl__tick').filter(
+                    tick => getComputedStyle(tick).borderTopColor === clear,
+                  ).length,
+                };
+              });
+              expect(look.cut, 'no card is cut').toBe(0);
+              expect(look.numbers, 'the number of the item stands once').toBe(1);
+              expect(look.boxInBox, 'the list of choices stands in no second box').toBe(0);
+              expect(look.noMark, 'every choice of the form shows an empty ring or box').toBe(0);
               // A form stands in its own part; a choice's buttons and a Got it stand on the message box or in their own small frame.
               if (kind === 'item-form') expect(found.there, 'the questions are there, under the cards').toBe(true);
               expect(found.inCard, 'no field and no button inside a top card').toBe(false);
@@ -189,7 +217,7 @@ describe('the cards of an agenda item', () => {
             }
             const air = await page.evaluate(() => {
               const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
-              const firstCard = document.querySelector<HTMLElement>('[data-seg], .fy-your-answer');
+              const firstCard = document.querySelector<HTMLElement>('[data-item-card], [data-seg], .fy-your-answer');
               const gaps = [...document.querySelectorAll<HTMLElement>('.fy-ask-part[data-seg]')].map(card => {
                 const label = card.querySelector<HTMLElement>('.fy-ask-part__label');
                 const body = card.querySelector<HTMLElement>('.fy-ask-part__prose, .fy-ask-need__body');
@@ -203,7 +231,7 @@ describe('the cards of an agenda item', () => {
               });
               const after = document.querySelector<HTMLElement>('[data-agenda-after]');
               const context = document.querySelector<HTMLElement>(
-                '[data-ask-part="background"] p, [data-ask-part="about"] p',
+                '[data-item-card] p, .fy-now-text p, [data-ask-part="about"] p',
               );
               return {
                 top:

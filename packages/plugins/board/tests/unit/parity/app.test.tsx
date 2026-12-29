@@ -165,6 +165,7 @@ describe('the app half the shell builds', () => {
       'item-work',
       'topic-health',
       'topic-tasks',
+      'who-has-it',
     ]);
     expect(manifest.ui?.panels?.find(entry => entry.id === 'cards-of-ferret')).toMatchObject({ slot: 'ferret.side' });
     const root = await draw<PanelProps>(

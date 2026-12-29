@@ -68,8 +68,8 @@ export function NeedLine({
   readonly why?: ReactNode;
   /** Never folded away on a busy day: a device the person may not know. */
   readonly keep?: boolean;
-  /** The button (or two) that settles it. */
-  readonly children: ReactNode;
+  /** The button (or two) that settles it; absent where something else on the page does. */
+  readonly children?: ReactNode;
 }) {
   const { ref, hidden } = useNeedLine(tone, keep);
   // After every render: the button may have become busy or disabled.
@@ -88,7 +88,7 @@ export function NeedLine({
         <span className="fy-need__title">{title}</span>
         {why === undefined ? null : <span className="fy-need__why">{why}</span>}
       </span>
-      <span className="fy-need__act">{children}</span>
+      {children === undefined ? null : <span className="fy-need__act">{children}</span>}
     </div>
   );
 }

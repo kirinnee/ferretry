@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { addRequestOf, heldAddWords, heldRelockWords, packageNames, shellLine } from '../../../app/lib/shells-model.ts';
-import { shellLoosens } from '../../../contract/index.ts';
+import {
+  addRequestOf,
+  heldAddWords,
+  heldRelockWords,
+  makingWords,
+  packageNames,
+  shellLine,
+} from '../../../app/lib/shells-model.ts';
+import { type ShellSummary, shellLoosens } from '../../../contract/index.ts';
 
 describe('the Shells tab model', () => {
   it('splits package names on spaces and commas', () => {
@@ -27,6 +34,31 @@ describe('the Shells tab model', () => {
     expect(
       shellLine({ name: 'web', kind: 'packages', locked: false, floating: false, build: 'not-built', usedBy: [] }),
     ).toBe('Package list · not locked · used by nothing yet');
+  });
+
+  it('says that the newer lock is being made again, in words of ours, and nothing when it is not', () => {
+    const base: ShellSummary = {
+      name: 'web',
+      kind: 'packages',
+      locked: true,
+      floating: false,
+      build: 'built',
+      usedBy: [],
+    };
+    expect(makingWords(base)).toBeUndefined();
+    expect(makingWords({ ...base, making: 'failed' })).toBe(
+      'The newer version of this shell could not be fetched yet. It is being made again.',
+    );
+    expect(makingWords({ ...base, making: 'cannot-build' })).toBe(
+      'The newer version of this shell could not be built yet. It is being made again.',
+    );
+    expect(makingWords({ ...base, gaveUp: true })).toBe(
+      'The newer version of this shell could not be built, and nothing tries again by itself. The old version is used. Look at the packages in its file; changing the file tries again.',
+    );
+    expect(makingWords({ ...base, locked: false, gaveUp: true })).toBe(
+      'The newer version of this shell could not be built, and nothing tries again by itself. Look at the packages in its file; changing the file tries again.',
+    );
+    expect(makingWords({ ...base, making: 'not-made' })).toBe('The newer version of this shell is being made again.');
   });
 });
 

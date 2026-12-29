@@ -33,6 +33,8 @@ export const closedWord = (ask: {
   // It only told, so there was nothing to acknowledge.
   if (ask.state === 'answered' && ask.told === true) return 'Seen';
   if (ask.state === 'answered') return ask.type === 'notice' ? 'Acknowledged' : 'Answered';
+  // The value it asked for was given: nothing was allowed by it.
+  if (ask.type === 'input' && ask.closeReason === 'approved') return 'Answered';
   if (ask.closeReason !== undefined) return BY_REASON[ask.closeReason] ?? 'Closed';
   // Dismissed with no reason read yet (a row, before the full item): plain Closed, true in every case.
   return 'Closed';

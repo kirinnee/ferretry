@@ -23,7 +23,7 @@ import type { VaultClient } from '../shell.tsx';
 
 const LIST_ALL_ROUTE = 'GET /v1/input-requests';
 const LIST_ROUTE = 'GET /v1/ferrets/:ferretId/input-requests';
-const DELIVER_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver';
+export const DELIVER_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver';
 const SHOT_ROUTE = 'GET /v1/ferrets/:ferretId/input-requests/:requestId/shot';
 const CANCEL_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel';
 const SAVE_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/save';

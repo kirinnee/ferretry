@@ -32,6 +32,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import {
   CONVERSATION_MODES_SLOT,
+  CONVERSATION_RESTING_SLOT,
   ConversationPort,
   MODES_FILE_FORMAT,
   ModesFileSchema,
@@ -40,6 +41,7 @@ import {
   TurnEnded,
 } from '@ferretry/plugin-conversation/contract';
 import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
+import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import { DesignPartsState, DesignsDbFile } from './contract/designs-db.ts';
@@ -169,7 +171,8 @@ export default definePlugin({
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning. Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
-  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
+  // Runtimes (optional): the name of the runtime a start from a task's page takes. Off: the page lets a person choose.
+  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort, runtimes: RuntimesPort },
   provides: { board: BoardPort },
 
   actions: {
@@ -338,6 +341,15 @@ export default definePlugin({
         audit: { record: TASK_ACTED_AUDIT },
         guard: taskText,
         naturallyIdempotent: KEYED,
+      }),
+      // What a start would meet now: who has the task, or that nobody does. The page's button is drawn from it.
+      route('GET /v1/board/tasks/:taskId/start', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
       }),
       ...taskRoute('POST /v1/board/tasks/:taskId/start', {
         minimum: 'operator',
@@ -1161,6 +1173,15 @@ export default definePlugin({
           { flag: '--reason <why>', help: 'why it is dropped; the history keeps this' },
         ],
       }),
+      verb('task bring-back', {
+        summary: 'bring a dropped task back where it was (yours alone, no ferret can)',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--reason <why>', help: 'why it is back; the history keeps this' },
+        ],
+      }),
       verb('task clarify', {
         summary: 'add a clarification to a task',
         args: [
@@ -1358,6 +1379,8 @@ export default definePlugin({
       panel(DECISION_ACTION_SLOT, { id: 'decision-action', order: 10 }),
       // The spec and the cards of an item's `from-work` tab (`app/views/item-work.tsx`); the slot is written as the Agenda names it.
       panel('agenda.item-work', { id: 'item-work', order: 10 }),
+      // Over the box of an item whose own ferret does not run: who has its task now (`app/views/who-has-it.tsx`).
+      panel(CONVERSATION_RESTING_SLOT, { id: 'who-has-it', order: 10 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [

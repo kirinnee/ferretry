@@ -19,10 +19,12 @@ import type { DesignHeard, DesignStore, DesignTold } from './lib/work/design-por
 import { namePages, parseDesignEntry } from './lib/work/design-rules.ts';
 import { DesignService } from './lib/work/design-service.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
+import { noteOf, withYesNote } from './lib/work/owner-note.ts';
 import type { SpecService } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts, WorkService } from './lib/work/stage-service.ts';
 import type { SpecApplied } from './spec-wiring.ts';
 import type { TellLead } from './tell-lead.ts';
+import type { YesStarts } from './yes-starts.ts';
 
 export const DESIGNS_DB_WORKER_URL = new URL('./adapters/store/designs-db.worker.ts', import.meta.url);
 
@@ -49,6 +51,8 @@ export interface DesignWiringPorts {
   readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
+  /** Starts a ferret on a task nobody leads, whose spec is next. */
+  readonly yesStarts?: YesStarts;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly warn: (message: string) => void;
   readonly mint: () => string;
@@ -64,7 +68,7 @@ const sendIdOf = (told: DesignTold): string => {
   if (told.verb === 'comments') return `design-comments-${told.task.id}-${told.requestId ?? ''}`;
   return answered?.[1] === undefined
     ? `design-${told.verb}-${told.task.id}-v${String(told.version)}`
-    : `design-answer-${answered[1]}`;
+    : `design-${told.verb === 'park' ? 'park-' : ''}answer-${answered[1]}`;
 };
 
 const sentence = (words: string): string => (/[.!?…]$/u.test(words) ? words : `${words}.`);
@@ -73,17 +77,19 @@ const sentence = (words: string): string => (/[.!?…]$/u.test(words) ? words : 
 export const designLine = (told: DesignTold): string => {
   const comments = told.comments ?? [];
   const said = told.verb === 'comments' ? commentsHead(told) : answerLine(told);
+  // Last, after the comments, and never cut for them.
+  const note = withYesNote('', told.note, `version ${String(told.version)}`);
   const left = told.open ?? 0;
   const open =
     left === 0
       ? ''
       : ` ${left === 1 ? 'A comment they sent before still waits' : `${String(left)} comments they sent before still wait`} for your answer: fy task comments ${told.task.id}`;
-  if (comments.length === 0) return `${said}${open}`;
+  if (comments.length === 0) return `${said}${open}${note}`;
   const head =
     told.verb === 'comments'
       ? said
       : `${said} ${comments.length === 1 ? 'They wrote a comment' : `They wrote ${String(comments.length)} comments`} on its pages.${open}`;
-  return `${head}\n${commentLines(told.task.id, comments, MAX_HELD_LINE - head.length - 1)}`;
+  return `${head}\n${commentLines(told.task.id, comments, MAX_HELD_LINE - head.length - note.length - 1)}${note}`;
 };
 
 const commentsHead = ({ task, version, comments = [] }: DesignTold): string =>
@@ -128,6 +134,16 @@ export function designWiring(wiring: DesignWiringPorts) {
       );
       return 'noted';
     };
+    // A design that is the result, one that came later, and a task that could not go on have nothing to start.
+    const goesOn =
+      event.verb === 'approve' &&
+      event.later !== true &&
+      event.holds === undefined &&
+      event.task.work.kind !== 'find-out';
+    // A ferret that is started for it reads the note in its brief: it is not said to that one a second time.
+    const { note: _note, ...bare } = event;
+    const started = designLine(bare);
+    if (goesOn && (await wiring.yesStarts?.(event.task, line, sendId, started)) === true) return 'told';
     if (wiring.tell === undefined || !FerretIdSchema.safeParse(lead).success) return await kept('');
     try {
       const said = {
@@ -135,17 +151,20 @@ export function designWiring(wiring: DesignWiringPorts) {
         version: event.version,
         line,
         sendId,
-        boardStarts: false,
+        // The design of a job that only finds out is its result: the task is done with the yes.
+        nothingToDo: event.verb === 'approve' && event.task.work.kind === 'find-out',
         // A comment asks for something to change, so it waits and is sent as such an answer does.
         verb: event.verb === 'comments' ? ('change' as const) : event.verb,
+        ...(event.answeredAt === undefined ? {} : { answeredAt: event.answeredAt }),
         ...(event.verb === 'comments'
           ? {
               joins: `The owner also wrote comments on the design of ${formatTaskRef(event.task)}: fy task comments ${event.task.id}`,
             }
           : {}),
       };
-      if ((await wiring.lines.judge(said)) !== 'tell') return 'waits';
-      await wiring.tell(lead, line, sendId);
+      const hears = await wiring.lines.judge(said);
+      if (hears === undefined) return 'waits';
+      await wiring.tell(hears, line, sendId);
       return 'told';
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
@@ -196,6 +215,9 @@ export function designWiring(wiring: DesignWiringPorts) {
   return {
     service,
     comments,
+    /** The answers of a design's question that take the owner's words along: "Not now" writes nothing on the task, so it has no place for them. */
+    wordsWith: (entry: string): readonly string[] =>
+      parseDesignEntry(entry) === undefined ? [] : [SPEC_APPROVE, SPEC_CHANGE],
     /** An answer to a design's item; `undefined` for any other entry. `committed`: Asks has recorded it, so now it is written. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<SpecApplied | undefined> => {
       const design = parseDesignEntry(entry);
@@ -216,9 +238,17 @@ export function designWiring(wiring: DesignWiringPorts) {
             : refused('that version of the design does not wait for a yes any more, so nothing was moved', 'gone');
         }
         const at = answer.answerId;
-        if (choice === SPEC_APPROVE) await service.approve(id, { version }, OWNER, `board.design-approve.${at}`);
+        const note = noteOf(text);
+        if (choice === SPEC_APPROVE)
+          await service.approve(
+            id,
+            { version, ...(note === undefined ? {} : { note }) },
+            OWNER,
+            `board.design-approve.${at}`,
+            answer.at,
+          );
         else if (choice === SPEC_CHANGE)
-          await service.change(id, version, text ?? '', OWNER, `board.design-change.${at}`);
+          await service.change(id, version, text ?? '', OWNER, `board.design-change.${at}`, answer.at);
         else await service.park(id, version, OWNER, `board.design-park.${at}`);
         return 'applied';
       } catch (error) {

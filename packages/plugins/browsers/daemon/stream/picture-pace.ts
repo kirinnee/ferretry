@@ -23,11 +23,15 @@ export const SLOW_PICTURE_MS = 200;
 export const HELD_BEHIND_MS = 200;
 /** How long the way must have been quiet before a viewer that fell behind goes back to its pace. */
 export const BEHIND_HOLD_MS = 2_000;
+/** How long it must have been quiet before crisp pictures in motion are asked for again: longer, so a way that is just too narrow does not flicker between the two. */
+export const CRISP_HOLD_MS = 10_000;
 
 /** What the client message asks for, bounded: the mode and the pictures a second (a missing or odd number is 15). */
 export interface PictureWish {
   readonly mode: PictureMode;
   readonly fps: number;
+  /** Every picture at the full pixels of the screen, also while the page moves. */
+  readonly crisp?: true;
 }
 
 /**
@@ -37,7 +41,7 @@ export interface PictureWish {
 export const pictureWishOfMessage = (bytes: Uint8Array): PictureWish | 'dropped' | undefined => {
   // Pointer and key messages are longer than this and are never parsed twice.
   if (bytes.byteLength > 64) return undefined;
-  let value: { readonly picture?: unknown; readonly fps?: unknown } | null;
+  let value: { readonly picture?: unknown; readonly fps?: unknown; readonly crisp?: unknown } | null;
   try {
     value = JSON.parse(new TextDecoder().decode(bytes)) as typeof value;
   } catch {
@@ -50,6 +54,7 @@ export const pictureWishOfMessage = (bytes: Uint8Array): PictureWish | 'dropped'
   return {
     mode: value.picture,
     fps: Math.min(MAX_PICTURES_A_SECOND, Math.max(MIN_PICTURES_A_SECOND, asked)),
+    ...(value.crisp === true ? { crisp: true } : {}),
   };
 };
 
@@ -75,6 +80,11 @@ export class PicturePace {
     if (this.wish === undefined) return ORDINARY_PICTURE_MS;
     const own = Math.ceil(1000 / this.wish.fps);
     return this.wish.mode !== 'save' && this.isBehind(now) ? Math.max(own, SLOW_PICTURE_MS) : own;
+  }
+
+  /** Whether this viewer wishes crisp pictures in motion: it asked, and its way has taken every picture for a while. */
+  crisp(now: number): boolean {
+    return this.wish?.crisp === true && (this.behindAt === undefined || now - this.behindAt >= CRISP_HOLD_MS);
   }
 
   /** The time between pictures this viewer wishes the page's own cast to keep: its own interval, or the ordinary one when it never asked. */

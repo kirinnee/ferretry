@@ -319,6 +319,25 @@ export const AgendaReplyInputSchema = z.strictObject({
 export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
 
 /**
+ * ONE MORE LINE of the owner on an item they answered a moment ago, at the same door as the answer. It is no answer (the item is closed by then, and
+ * no round is named): it follows the answer to the item's ferret, on the same road, so the two arrive in the order they were written.
+ */
+export const AgendaMoreSchema = z.strictObject({ more: beside });
+export type AgendaMore = z.infer<typeof AgendaMoreSchema>;
+
+/** What the answer door takes: a reply, or one more line. Told apart by the line's own key, so a wrong reply is refused with the reply's own words. */
+export const AgendaAnswerBodySchema: z.ZodType<AgendaReplyInput | AgendaMore> = z
+  .custom<unknown>()
+  .transform((value, context) => {
+    const line = typeof value === 'object' && value !== null && 'more' in value;
+    const parsed = line ? AgendaMoreSchema.safeParse(value) : AgendaReplyInputSchema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    for (const issue of parsed.error.issues)
+      context.addIssue({ code: 'custom', message: issue.message, path: [...issue.path] });
+    return z.NEVER;
+  });
+
+/**
  * What a fixed daemon part raises when work has stopped and only the owner can unblock it (Warden, the board, logins, detected prompts,
  * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on no
  * topic. One per problem: a raise with a problem key an open Request already holds joins it.
@@ -539,6 +558,8 @@ export interface AgendaRead {
   readonly closedAs?: AgendaClosedAs;
   /** How many entries its talk has (`GET /v1/agendas/:id/talk`): the number on "History". Absent: nothing was said before. */
   readonly talk?: number;
+  /** The answers of the current round that take the owner's typed words along, said by the part of the program that asks. Absent: it says of none. */
+  readonly wordsWith?: readonly string[];
   /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */
   readonly answeredInChat?: boolean;
 }

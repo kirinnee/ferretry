@@ -10,14 +10,16 @@
  * (`useRegisterRequestKind`), which mounts once per paired machine and unmounts with it. Nothing is persisted, and a card
  * carries facts and prompts only, never a value the owner types.
  */
-import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { controlState, useViewPlace } from './view-place.tsx';
 
 /** Where a card is drawn: the Requests window, the chat of the ferret that asks, an item of the agenda, a list. */
 export type RequestSurface = 'window' | 'chat' | 'item' | 'list';
 
 /** What a card hands its own drawing: it is finished (sent, refused or cancelled), or wants the list read again. */
 export interface RequestCardHooks {
-  readonly onDone: () => void;
+  /** `yes`: the press was a yes whose answer had not come back when the card went (a merge): it is done only if the machine's record says yes. */
+  readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
   /**
    * Puts the WHOLE batch off as the window's own "Later" does, so a card that sends the person to a page (Open) leaves that page in
@@ -58,6 +60,8 @@ export interface RequestCard {
    * (a press in the last seconds); on their other devices it waits in the list.
    */
   readonly own?: true;
+  /** This device may not answer it (its access is limited), so its window never opens by itself here: it waits in the lists, and a press on it shows it. */
+  readonly notHere?: true;
   /** What the card is about, as a version (an etag): the half second of dead buttons starts again when it changes. Absent: the key says it. */
   readonly version?: string;
   /** The heading words. */
@@ -78,6 +82,8 @@ export interface RequestKind {
   readonly list: () => Promise<readonly RequestCard[]>;
   /** Calls `changed` whenever the cards may have changed; the returned function stops it. */
   readonly subscribe?: (changed: () => void) => () => void;
+  /** Stands for kinds whose part of the app is closed on this machine: it lists none, and no page may say then that nothing waits. */
+  readonly closed?: true;
 }
 
 const kinds = new Map<string, Map<string, RequestKind>>();
@@ -103,9 +109,21 @@ function registerRequestKind(daemon: string, id: string, kind: RequestKind): () 
   };
 }
 
-/** For a background view: registers the kind while it is mounted. `kind` should be stable between renders. */
-export function useRegisterRequestKind(daemon: string, id: string, kind: RequestKind): void {
-  useEffect(() => registerRequestKind(daemon, id, kind), [daemon, id, kind]);
+/** The kind on a device that may not answer it: every card says so, and the machine is asked nothing more for it. */
+const elsewhere = (kind: RequestKind): RequestKind => ({
+  ...kind,
+  list: async () => (await kind.list()).map(card => ({ ...card, notHere: true as const })),
+});
+
+/**
+ * For a background view: registers the kind while it is mounted. `kind` should be stable between renders. `press`: the route its answers go to. Where
+ * the machine said that this device may not have it, no window opens by itself and the card says so in the place of its answers (`RequestAnswer`).
+ */
+export function useRegisterRequestKind(daemon: string, id: string, kind: RequestKind, press?: string): void {
+  const place = useViewPlace();
+  const refused = press !== undefined && place !== null && !controlState(place.authorityOf(press)).shown;
+  const given = useMemo(() => (refused ? elsewhere(kind) : kind), [kind, refused]);
+  useEffect(() => registerRequestKind(daemon, id, given), [daemon, id, given]);
 }
 
 /** The kinds registered on `daemon`, re-read when one registers or leaves. */
@@ -169,6 +187,7 @@ const feedListeners = new Set<() => void>();
 export function publishRequestFeed(daemon: string, feed: RequestFeed | undefined): void {
   if (feed === undefined) feeds.delete(daemon);
   else feeds.set(daemon, feed);
+  if (feed !== undefined) endAnswered(daemon, feed.cards);
   for (const listener of [...feedListeners]) listener();
 }
 
@@ -200,11 +219,15 @@ export const COMING_MS = 3_000;
 /** The pages that have said their card for an ask is COMING (not read yet), per machine and ask, each with its timer. */
 const coming = new Map<string, Map<string, Set<{ timer: ReturnType<typeof setTimeout> | undefined }>>>();
 
+/** The requests answered on a page that the list still holds, per machine and ask ({@link holdAnsweredRequest}). */
+const answered = new Map<
+  string,
+  Map<string, { readonly version: string; readonly timer: ReturnType<typeof setTimeout> }>
+>();
+
 const announceDrawn = (daemon: string): void => {
-  const asks = drawn.get(daemon);
-  const soon = coming.get(daemon);
-  // On the screen = held by a card that has read, or coming from a page that is about to draw it.
-  const now = new Set([...(asks === undefined ? [] : asks.keys()), ...(soon === undefined ? [] : soon.keys())]);
+  // On the screen = held by a card that has read, coming from a page that is about to draw it, or just answered on one.
+  const now = new Set([drawn, coming, answered].flatMap(places => [...(places.get(daemon)?.keys() ?? [])]));
   const before = drawnSnapshots.get(daemon) ?? NOT_DRAWN;
   // The snapshot keeps its identity while the set of asks does not change (a second place holding one is not a change).
   if (before.size === now.size && [...now].every(ask => before.has(ask))) return;
@@ -240,6 +263,43 @@ export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => 
     announceDrawn(daemon);
     for (const listener of [...titleListeners]) listener();
   };
+}
+
+/** What a card is about, as one word: another request, or another version of it, is another thing to press. */
+export const requestVersion = (card: RequestCard): string => `${card.key}@${card.version ?? ''}`;
+
+const lists = (cards: readonly RequestCard[], ask: string, version: string): boolean =>
+  cards.some(card => card.pending && card.ask === ask && requestVersion(card) === version);
+
+/** Forgets the answered ones the list holds no more, or holds as another version. */
+function endAnswered(daemon: string, cards: readonly RequestCard[]): void {
+  for (const [ask, one] of [...(answered.get(daemon) ?? [])])
+    if (!lists(cards, ask, one.version)) letGoAnswered(daemon, ask);
+}
+
+function letGoAnswered(daemon: string, ask: string): void {
+  const one = answered.get(daemon)?.get(ask);
+  if (one === undefined) return;
+  clearTimeout(one.timer);
+  answered.get(daemon)?.delete(ask);
+  announceDrawn(daemon);
+}
+
+/**
+ * "THIS REQUEST WAS JUST ANSWERED ON A PAGE": the list was read before the press and still holds it, so without this the window would take it as a
+ * request that stands on no page, and open with the very card just answered. Not a hold of the card: an item goes to the next one with the press,
+ * and its card is gone. It ends when the list lets the request go or holds another version of it, when somebody opens the request, and after `ms` in
+ * any case: an answer that did not count is never hidden.
+ */
+export function holdAnsweredRequest(daemon: string, card: RequestCard, ms: number): void {
+  const { ask } = card;
+  const version = requestVersion(card);
+  if (ask === undefined || !lists(feeds.get(daemon)?.cards ?? [], ask, version)) return;
+  const asks = answered.get(daemon) ?? new Map();
+  answered.set(daemon, asks);
+  clearTimeout(asks.get(ask)?.timer);
+  asks.set(ask, { version, timer: setTimeout(() => letGoAnswered(daemon, ask), ms) });
+  announceDrawn(daemon);
 }
 
 /** Ends every `coming` of `ask` on `daemon` (timers stopped); the caller announces. */
@@ -377,6 +437,7 @@ export function openRequest(askRef: AskRef): void {
     }
     return;
   }
+  letGoAnswered(askRef.daemon, askRef.ask);
   wanted.set(askRef.daemon, askRef.ask);
   for (const listener of [...openListeners]) listener(askRef.daemon);
 }

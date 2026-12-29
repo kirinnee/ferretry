@@ -52,11 +52,13 @@ import {
   publishRequestCards,
   publishRequestFeed,
   noteRequestPress,
+  openRequest,
   RequestBody,
   useAnswersSince,
   useLockedDaemons,
   useRequestKinds,
   useRequestsOnScreen,
+  useRequestsMustWait,
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -64,13 +66,30 @@ import { listKind } from './kind-reads.ts';
 import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
+import { quietThePage, takesText } from './page-tap-guard.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
+/** How long a card that left the list, with no press of this person behind it, stays before it gives way (it was answered elsewhere). */
+const ANSWERED_ELSEWHERE_MS = 1_500;
 
 /** The bar's words for one request: its title without the ask's number ("^A237 · "), which a person does not need to read. */
 const barWords = (title: string | undefined): string =>
   title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
+
+/**
+ * A card a page took from the open window and lost again this soon rests (`POPUP.backAgainMs`), and then the window comes again: words that came in may have
+ * pushed it out of sight for good, and a request must not be left behind there: only Later puts one off. Each time in a row it rests longer, for the window's own
+ * coming and going may be what moves the page, and the two would take it from each other in every frame. The line at the top stands for it all the while.
+ * Shorter than a page may say that a card is only coming.
+ */
+const TAKEN_BACK_MS = 2_000;
+const LONGEST_REST_MS = 300_000;
+/** Whether no window comes for a card now: put off with Later, or it rests. */
+const isAside = (
+  now: { readonly dismissed: ReadonlySet<string>; readonly resting: ReadonlyMap<string, unknown> },
+  key: string,
+): boolean => now.dismissed.has(key) || now.resting.has(key);
 
 /** How long a window the person is on waits before it looks again whether it may leave. */
 const HELD_LOOK_MS = 1_000;
@@ -144,12 +163,21 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     reported: new Set<RequestKind>(),
     // The asks whose own card is on the page now (Vault's card host, the item's page): the window never draws those twice.
     onScreen: new Set<string>() as ReadonlySet<string>,
+    // By ask: when a page took its card from the open window, and the card's key (see TAKEN_BACK_MS).
+    takenAt: new Map<string, { readonly key: string; readonly at: number }>(),
+    // By key: how often in a row a page lost it again at once, and the cards that rest for it now, each with the timer that ends it.
+    lostTimes: new Map<string, number>(),
+    resting: new Map<string, ReturnType<typeof setTimeout>>(),
+    /** The card the person opened from the line at the top: a page that takes it brings it into view, or the press would only blink. */
+    fromBar: undefined as string | undefined,
     alive: true,
     // The card the window last showed: it stays while a page starts to draw a different request.
     shownKey: undefined as string | undefined,
     // The card on screen that left the list before its own answer (the daemon tells the list BEFORE it answers a Send): the window
     // keeps it, as last read, until its answer comes or the owner closes it, and no other card takes its place.
     leftKey: undefined as string | undefined,
+    // The card a button of which was pressed in this window (not a Details toggle): only its answer can be on its way from HERE.
+    pressedKey: undefined as string | undefined,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
     // The person's own changes that were made HERE (they pressed on this device just before): only these open at once; on their other
@@ -189,7 +217,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       cards: list,
       currentKey: now.currentKey,
       settled: now.settledKey !== undefined && now.settledKey === now.currentKey,
-      dismissed: now.dismissed,
+      dismissed: new Set([...now.dismissed, ...now.resting.keys()]),
       pinnedAsk: pinned,
     });
     // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
@@ -352,9 +380,36 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const onScreen = useRequestsOnScreen(daemon);
   useEffect(() => {
     const now = live.current;
+    const shown = now.shownKey === undefined ? undefined : now.kept;
+    if (shown?.ask !== undefined && shown.key === now.shownKey && onScreen.has(shown.ask)) {
+      now.takenAt.set(shown.ask, { key: shown.key, at: Date.now() });
+      if (now.fromBar === shown.key) openRequest({ daemon, ask: shown.ask });
+      now.fromBar = undefined;
+    }
+    for (const [ask, { key, at }] of [...now.takenAt]) {
+      if (onScreen.has(ask)) continue;
+      now.takenAt.delete(ask);
+      if (Date.now() - at >= TAKEN_BACK_MS) {
+        now.lostTimes.delete(key);
+        continue;
+      }
+      const times = now.lostTimes.get(key) ?? 0;
+      now.lostTimes.set(key, times + 1);
+      clearTimeout(now.resting.get(key));
+      now.resting.set(
+        key,
+        setTimeout(
+          () => {
+            now.resting.delete(key);
+            publish();
+          },
+          Math.min(POPUP.backAgainMs * 8 ** times, LONGEST_REST_MS),
+        ),
+      );
+    }
     now.onScreen = onScreen;
     publish();
-  }, [onScreen, publish]);
+  }, [daemon, onScreen, publish]);
 
   // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
@@ -383,6 +438,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     });
     return () => {
       now.alive = false;
+      for (const timer of now.resting.values()) clearTimeout(timer);
+      now.resting.clear();
       unsubscribe();
       publishRequestCards(daemon, []);
       publishRequestFeed(daemon, undefined);
@@ -415,7 +472,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const settled = card !== undefined && settledKey === card.key;
   // A tap on a locked machine has no card to show yet: the notice alone is drawn, so the tap is never met by nothing.
   const noticeOnly = card === undefined && locked && tappedWait !== undefined;
-  // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing; one the person put off (Later) never again.
+  // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing, and never over a page that must be finished first (a new device's
+  // passkey); one the person put off (Later) never again.
+  const mustWait = useRequestsMustWait();
   const paused = useTypingPause(card !== undefined && card.pending);
   const madeHere = (each: RequestCard): boolean => {
     if (each.own !== true || live.current.ownHere.has(each.key)) return true;
@@ -427,7 +486,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     card === undefined ||
     card.key === askedKey ||
     card.key === live.current.shownKey ||
-    (paused && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
+    (paused && !mustWait && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
@@ -438,6 +497,15 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   useEffect(() => {
     live.current.shownKey = open ? currentKey : undefined;
   }, [open, currentKey]);
+  // The window went (a press, Later, or by itself): the page under it takes no tap for half a second, so a second tap meant for Allow never
+  // lands on a button of the page.
+  const wasOpen = useRef(false);
+  /** Where the answers of the card stand: at the foot of the window, once it is drawn. */
+  const [answersAt, setAnswersAt] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (wasOpen.current && !open) quietThePage();
+    wasOpen.current = open;
+  }, [open]);
 
   // The one plain signal that a modal is up (read by the parts of the app that must not move the screen under it).
   useEffect(() => (open ? holdModalSignal() : undefined), [open]);
@@ -472,7 +540,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const waiting =
     card === undefined
       ? []
-      : orderCards(cards).filter(each => each.key !== card.key && !live.current.dismissed.has(each.key));
+      : orderCards(cards).filter(each => each.key !== card.key && !isAside(live.current, each.key));
   const next = (): void => {
     // The window goes: a second tap of the same finger must not count on a card that stood under it.
     noteRequestPress();
@@ -514,7 +582,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const fire = (): void => {
       // Looked at again as it fires: a card or a tap that came in this very moment must never be closed for the done one.
       const now = live.current;
-      const waits = orderCards(now.cards).some(each => each.key !== leaveKey && !now.dismissed.has(each.key));
+      const waits = orderCards(now.cards).some(
+        each => each.key !== leaveKey && each.notHere !== true && !isAside(now, each.key),
+      );
       if (now.currentKey !== leaveKey || now.settledKey !== leaveKey || now.pinnedAsk !== undefined || waits) return;
       // It stays while the person is on it: the pointer over it, a control reached by keyboard, or Details opened. Looked at again a moment later.
       const modal = document.querySelector('[data-requests-modal]');
@@ -527,6 +597,38 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       document.removeEventListener('pointermove', onMove, true);
     };
   }, [leaveKey, leaveAfter]);
+  // A card that left the list while NOBODY pressed in this window was answered elsewhere (an answer from here has a press behind it): after a
+  // moment it gives way, the next card comes by the usual rules (with its own half second), or the window closes when none waits.
+  const goneKey =
+    open && card !== undefined && settledKey !== card.key && !cards.some(each => each.key === card.key)
+      ? card.key
+      : undefined;
+  // No answer was pressed HERE for it: nothing can come for it any more, so its buttons go dead at once and the window says so; it goes a
+  // moment later unless half-written words stand in it or another dialog (the passkey's) is open over it. A card an answer was pressed on
+  // here keeps its place as last read until that answer comes, however long it takes.
+  const answeredElsewhere = goneKey !== undefined && live.current.pressedKey !== goneKey;
+  useEffect(() => {
+    if (goneKey === undefined) return;
+    const fire = (): void => {
+      const now = live.current;
+      if (now.currentKey !== goneKey || now.settledKey === goneKey) return;
+      if (now.pressedKey === goneKey) return;
+      const modal = document.querySelector('[data-requests-modal]');
+      // Only a field that takes text holds words (a tick box always has a value).
+      const words = [
+        ...(modal?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? []),
+      ].some(field => takesText(field) && field.value.trim() !== '');
+      const another = document.querySelectorAll('[role="dialog"]').length > 1;
+      if (words || another) {
+        timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);
+        return;
+      }
+      now.leftKey = undefined;
+      leave.current();
+    };
+    let timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);
+    return () => clearTimeout(timer);
+  }, [goneKey]);
   const later = (): void => {
     const now = live.current;
     for (const each of now.cards) now.dismissed.add(each.key);
@@ -562,6 +664,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const target = barCards[0];
     if (target === undefined) return;
     now.dismissed.delete(target.key);
+    clearTimeout(now.resting.get(target.key));
+    now.resting.delete(target.key);
+    now.fromBar = target.key;
     remember();
     now.leftKey = undefined;
     now.kept = undefined;
@@ -604,21 +709,30 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         closeLabel="Later"
         footer={
           card === undefined ? undefined : (
-            <div className="flex w-full items-center justify-between gap-3">
-              <p className="m-0 text-meta text-muted" data-requests-more="">
-                {live.current.passed + waiting.length === 0
-                  ? ''
-                  : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
-              </p>
-              {settled ? (
-                <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
-                  {waiting.length === 0 ? 'Close' : 'Next'}
-                </button>
-              ) : (
-                <button className="kt-btn" data-requests-later="" onClick={later} type="button">
-                  Later
-                </button>
-              )}
+            <div className="flex w-full min-w-0 flex-col gap-3">
+              {/* The card's own row of answers (`RequestButtons`), under the part that scrolls: No is in reach however long the request is. */}
+              <div
+                className="max-h-[40dvh] min-w-0 overflow-y-auto empty:hidden"
+                data-requests-answers=""
+                inert={answeredElsewhere}
+                ref={setAnswersAt}
+              />
+              <div className="flex w-full items-center justify-between gap-3">
+                <p className="m-0 text-meta text-muted" data-requests-more="">
+                  {live.current.passed + waiting.length === 0
+                    ? ''
+                    : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
+                </p>
+                {settled ? (
+                  <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
+                    {waiting.length === 0 ? 'Close' : 'Next'}
+                  </button>
+                ) : (
+                  <button className="kt-btn" data-requests-later="" onClick={later} type="button">
+                    Later
+                  </button>
+                )}
+              </div>
             </div>
           )
         }
@@ -641,17 +755,39 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
               this machine’s page.
             </p>
           ) : null}
+          {answeredElsewhere ? (
+            <p
+              className="m-0 mb-3 text-ui font-semibold leading-base text-muted"
+              data-requests-elsewhere=""
+              role="status"
+            >
+              Answered or closed elsewhere.
+            </p>
+          ) : null}
           {card === undefined ? null : (
-            <RequestBody
-              card={card}
-              key={card.key}
-              live={cardLive}
-              stillMs={POPUP.liveAfterMs}
-              onDone={() => settle(card.key)}
-              onLater={later}
-              onRefresh={relist}
-              surface="window"
-            />
+            <div data-requests-card-box="" inert={answeredElsewhere}>
+              <RequestBody
+                buttonsAt={answersAt}
+                card={card}
+                key={card.key}
+                live={cardLive}
+                stillMs={POPUP.liveAfterMs}
+                onPress={button => {
+                  // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
+                  if (button.tagName !== 'BUTTON') return;
+                  if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
+                  live.current.pressedKey = card.key;
+                }}
+                onDone={() => settle(card.key)}
+                onLater={later}
+                onRefresh={() => {
+                  // The card came back from a press that did not go through (refused, or the passkey was dismissed): nothing is on its way.
+                  if (live.current.pressedKey === card.key) live.current.pressedKey = undefined;
+                  relist();
+                }}
+                surface="window"
+              />
+            </div>
           )}
         </div>
       </Dialog>

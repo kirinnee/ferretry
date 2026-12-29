@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import { ReadToEnd } from '../../../src/ui/read-to-end.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
 
@@ -47,6 +48,179 @@ describe('a text that is allowed only after its end was in sight', () => {
     await interact(() => box.dispatchEvent(new Event('scroll')));
     expect(heard.at(-1)).toBe(true);
     await view.unmount();
+  });
+
+  it('a text that fits its own box is not read while its end is below the edge of the part that scrolls, or of the window', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(
+      <div data-around="" style={{ overflowY: 'auto' }}>
+        <ReadToEnd text="short" onRead={isRead => heard.push(isRead)} />
+      </div>,
+    );
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    const around = must(view.container.querySelector<HTMLElement>('[data-around]'), 'the part that scrolls');
+    const end = must(view.container.querySelector<HTMLElement>('[data-read-end]'), 'the end');
+    const stands = (element: HTMLElement, top: number, bottom: number): void => {
+      element.getBoundingClientRect = () => new DOMRect(0, top, 300, bottom - top);
+    };
+    const finds = document.elementFromPoint;
+    document.elementFromPoint = () => end;
+    measure(box, { client: 120, scroll: 120, top: 0 });
+    stands(around, 100, 400);
+    stands(box, 330, 450);
+    stands(end, 448, 449);
+    const scrolled = async (): Promise<void> => {
+      await interact(() => around.dispatchEvent(new Event('scroll')));
+    };
+    await scrolled();
+    expect(heard.at(-1)).toBe(false);
+    // Inside that part, but the part itself reaches below the window.
+    stands(around, 100, window.innerHeight + 400);
+    stands(end, window.innerHeight + 99, window.innerHeight + 100);
+    await scrolled();
+    expect(heard.at(-1)).toBe(false);
+    stands(box, 200, 320);
+    stands(end, 318, 319);
+    await scrolled();
+    expect(heard.at(-1)).toBe(true);
+    // Seen once, it stays read when it goes out of sight again.
+    stands(end, 900, 901);
+    await scrolled();
+    expect(heard.at(-1)).toBe(true);
+    document.elementFromPoint = finds;
+    await view.unmount();
+  });
+
+  describe('the end has to STAY in sight', () => {
+    const STAYS = 500;
+    let clock: ReturnType<typeof installManualClock>;
+    beforeEach(() => {
+      clock = installManualClock();
+    });
+    afterEach(() => clock.restore());
+    const waits = (ms: number) => interact(() => clock.advance(ms));
+    const open = async () => {
+      const heard: boolean[] = [];
+      const waiting: boolean[] = [];
+      const view = await mount(
+        <div data-around="">
+          <ReadToEnd
+            onRead={isRead => heard.push(isRead)}
+            onStays={stays => waiting.push(stays)}
+            page
+            staysMs={STAYS}
+            text="a long command"
+          />
+          <div data-foot="" />
+        </div>,
+      );
+      const find = (what: string) => must(view.container.querySelector<HTMLElement>(what), what);
+      const box = find('[data-read-to-end]');
+      const end = find('[data-read-end]');
+      /** What stands over the end of the text, by what the browser finds there. */
+      const over = { hit: end as Element | null };
+      const finds = document.elementFromPoint;
+      document.elementFromPoint = () => over.hit;
+      const stands = async (top: number, width = 300): Promise<void> => {
+        end.getBoundingClientRect = () => new DOMRect(0, top, width, 1);
+        await interact(() => box.dispatchEvent(new Event('scroll')));
+      };
+      measure(box, { client: 120, scroll: 120, top: 0 });
+      const close = async (): Promise<void> => {
+        document.elementFromPoint = finds;
+        await view.unmount();
+      };
+      return { heard, waiting, box, end, over, stands, find, close };
+    };
+
+    it('a short text comes free by itself, with no event at all', async () => {
+      const { heard, waiting, stands, close } = await open();
+      await stands(100);
+      expect([heard.at(-1), waiting.at(-1)]).toEqual([false, true]);
+      await waits(STAYS * 2);
+      expect([heard.at(-1), waiting.at(-1)]).toEqual([true, false]);
+      await close();
+    });
+
+    it('one look is not enough: it takes the whole time', async () => {
+      const { heard, stands, close } = await open();
+      await stands(100);
+      await waits(STAYS - 1);
+      expect(heard).not.toContain(true);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('a page that is busy earns nothing: only the clock counts, never a scroll', async () => {
+      const { heard, stands, close } = await open();
+      for (let events = 0; events < 12; events += 1) await stands(100);
+      expect(heard).not.toContain(true);
+      await waits(STAYS + 1);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('a break begins the time anew', async () => {
+      const { heard, stands, close } = await open();
+      await stands(100);
+      await stands(window.innerHeight + 90);
+      await waits(STAYS * 2);
+      expect(heard).not.toContain(true);
+      await stands(100);
+      expect(heard).not.toContain(true);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('with another part over it the time does not run; once that part is gone the text comes free by itself', async () => {
+      const { heard, over, end, stands, find, close } = await open();
+      await stands(100);
+      over.hit = find('[data-foot]');
+      await waits(STAYS * 2);
+      expect(heard).not.toContain(true);
+      // A dialog that switched the whole page off, and a place that is not on the screen.
+      over.hit = document.body;
+      await waits(STAYS * 2);
+      over.hit = null;
+      await waits(STAYS * 2);
+      expect(heard).not.toContain(true);
+      // What holds the text is no cover.
+      over.hit = find('[data-around]');
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      expect(end.isConnected).toBe(true);
+      await close();
+    });
+
+    it('a page in the background earns no time', async () => {
+      const { heard, stands, close } = await open();
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      try {
+        await stands(100);
+        await waits(STAYS * 2);
+        expect(heard).not.toContain(true);
+      } finally {
+        Reflect.deleteProperty(document, 'visibilityState');
+      }
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('content that grows after it was read has to stay in sight anew', async () => {
+      const { heard, box, stands, close } = await open();
+      await stands(100);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      measure(box, { client: 400, scroll: 400, top: 0 });
+      await stands(100);
+      expect(heard.at(-1)).toBe(false);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
   });
 
   it('belongs to one text: another text in the same box is not read until its own end was in sight', async () => {

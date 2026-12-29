@@ -21,6 +21,7 @@ import {
 import { passkeyWindowCommand, stillClosedSentence } from './passkey-panel.ts';
 import {
   fetchPasskeys,
+  minuteConfirm,
   passkeyRegistrationOptions,
   registerPasskey,
   reportPasskeyFailure,
@@ -33,6 +34,17 @@ import {
 import { PasskeyCeremonies, type StepUpSubject } from './step-up-gate.ts';
 
 const browserCeremonies = new PasskeyCeremonies();
+/**
+ * When THIS page last saw a passkey pass on each machine (the page's own clock, only a hint of whether to ask for the minute's yes).
+ * The minute's yes is asked only after a passkey this page itself saw, and within the longest time the setting allows
+ * (an hour): a slow answer must never put the passkey sheet later than the press, because Safari may then refuse the sheet.
+ */
+const passkeySeenAt = new Map<string, number>();
+const LONGEST_MINUTE_MS = 60 * 60_000;
+const seenPasskey = (daemonId: string, now: number): boolean => {
+  const at = passkeySeenAt.get(daemonId);
+  return at !== undefined && now >= at && now - at < LONGEST_MINUTE_MS;
+};
 // Registration has one challenge slot per device: reserve before asking options, through submit.
 const registrations = new PasskeyCeremonies();
 
@@ -47,6 +59,19 @@ export const stepUpCeremony =
   (deps: StepUpCeremonyDependencies) =>
   async (daemon: DaemonConnection, act?: StepUpAct, subject?: StepUpSubject): Promise<void> => {
     const client = await deps.client(daemon);
+    // THE MINUTE: this ceremony runs only after the person pressed the dialog that shows the act and what it is bound to, so inside
+    // the minute of a recent passkey that press is the yes and no passkey sheet is raised. The daemon decides (refused outside the
+    // minute, and for every act that always asks), and a refusal falls through to the passkey below.
+    if (
+      act !== undefined &&
+      subject !== undefined &&
+      seenPasskey(daemon.daemonId, Date.now()) &&
+      (await minuteConfirm(client, deps.origin, act, subject).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return;
     // A device with no passkey yet adds its first one here, in the same press, then confirms with it. The daemon
     // decides whether that is allowed (only inside an open window): a refusal is the sentence shown, never a bypass.
     const options = await stepUpOptions(client, deps.origin, act, subject).catch(async (reason: unknown) => {
@@ -61,6 +86,7 @@ export const stepUpCeremony =
       daemon.daemonId,
     );
     await submitStepUp(client, assertion);
+    passkeySeenAt.set(daemon.daemonId, Date.now());
   };
 
 /**
@@ -88,6 +114,7 @@ export const unlockCeremony =
       daemon.daemonId,
     );
     await submitUnlock(client, assertion);
+    passkeySeenAt.set(daemon.daemonId, Date.now());
   };
 
 /** Whether this device can only get in by adding its first passkey — which its window lets it do now. */

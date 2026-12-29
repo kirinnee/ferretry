@@ -3,9 +3,9 @@
  * stands under "Now" and its buttons at the bottom of the item. SEVERAL, or one beside a document to approve: each in its own tab with its buttons in the card, and a
  * line in "To do" that ticks itself. Nothing here says what a yes does: the card does.
  */
+import { viewerClock } from '@ferretry/app';
 import type { ShownRequest } from '@ferretry/core-asks/contract/v2';
 import { type ReactNode, useEffect, useRef } from 'react';
-import { pacificClock } from '../../../lib/ask-time.ts';
 import { requestEnd } from '../../../lib/item-requests.ts';
 import { RequestHere, RequestLine, useRequestFeed } from '../../../shell.ts';
 import './item-acts.css';
@@ -26,10 +26,10 @@ export function RequestOnItem({
   /** Its own page. */
   readonly onOpen?: ((id: ShownRequest['id']) => void) | undefined;
   readonly onPressed?: ((request: string) => void) | undefined;
-  readonly onAnswered?: ((request: string) => void) | undefined;
+  readonly onAnswered?: ((request: string, only?: 'yes') => void) | undefined;
   readonly onStands?: ((stands: boolean) => void) | undefined;
 }): ReactNode {
-  const end = requestEnd(request, pacificClock);
+  const end = requestEnd(request, viewerClock);
   return (
     <div className="fy-act" data-item-request={request.id} data-item-request-state={request.state}>
       <RequestHere
@@ -38,7 +38,7 @@ export function RequestOnItem({
         daemon={daemon}
         key={request.id}
         onPage={onOpen === undefined ? undefined : () => onOpen(request.id)}
-        onAnswered={() => onAnswered?.(request.id)}
+        onAnswered={only => onAnswered?.(request.id, only)}
         onPressed={() => onPressed?.(request.id)}
         onStands={onStands}
         over={end === undefined ? undefined : <RequestLine {...end} />}
@@ -69,7 +69,7 @@ export function RequestsTodo({
     <section aria-label="Requests" className="fy-act__todo" data-requests-todo="">
       <ul className="fy-item__stepList">
         {requests.map((request, at) => {
-          const end = requestEnd(request, pacificClock);
+          const end = requestEnd(request, viewerClock);
           const yes = request.ended?.said === 'yes';
           return (
             <li

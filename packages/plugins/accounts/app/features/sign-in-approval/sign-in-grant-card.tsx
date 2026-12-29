@@ -9,6 +9,7 @@
  * - The yes sends what the card SHOWED. A card that moved since answers `changed`: nothing is granted and the card is
  *   read again, never granted on.
  */
+import { RequestButtons } from '@ferretry/app';
 import { ActionRow, Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { SignInGrantAnswer, SignInGrantCard } from '../../../contract/routes/index.ts';
@@ -25,6 +26,7 @@ import {
   stepWords,
 } from '../../lib/sign-in-grant-card.ts';
 import { ShieldCheck } from '../../shell.tsx';
+import { AnswerNotice, AnswerTaken } from './answer-taken.tsx';
 
 export interface SignInGrantCardProps {
   readonly card: SignInGrantCard;
@@ -50,11 +52,13 @@ export function SignInGrantCardView({
 }: SignInGrantCardProps) {
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** What came of the answer that was taken: from then on the card has nothing to press. */
+  const [taken, setTaken] = useState<string | null>(null);
   const passkey = card.strength === 'passkey';
   const cannotAsk = passkey && askPasskey === undefined;
 
   const answer = async (yes: boolean): Promise<void> => {
-    if (sending !== null) return;
+    if (sending !== null || taken !== null) return;
     setSending(yes ? 'yes' : 'no');
     setNotice(null);
     try {
@@ -64,8 +68,10 @@ export function SignInGrantCardView({
         return;
       }
       const outcome = answerOutcome(await onAnswer(yes));
-      if (outcome.done) onDone();
-      else {
+      if (outcome.done) {
+        setTaken(outcome.words);
+        onDone();
+      } else {
         setNotice(outcome.words);
         onRefresh();
       }
@@ -122,44 +128,50 @@ export function SignInGrantCardView({
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-sign-in-grant-scope="">
         {grantScope(card, ferretName)}
       </p>
-      {passkey ? (
+      {passkey && taken === null ? (
         <p className="m-0 flex items-start gap-1.5 text-meta text-muted" data-sign-in-grant-passkey="">
           <ShieldCheck size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
           {cannotAsk ? PASSKEY_MISSING_WORDS : PASSKEY_WORDS}
         </p>
       ) : null}
-      {notice === null ? null : (
-        <p className="m-0 text-ui text-err" data-sign-in-grant-notice="" role="alert">
-          {notice}
-        </p>
+      {taken === null ? (
+        <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
+          {look => (
+            <ActionRow
+              secondary={
+                <Button
+                  busy={sending === 'no'}
+                  busyLabel="Sending…"
+                  data-sign-in-grant-no=""
+                  data-request-at-once=""
+                  disabled={sending === 'yes'}
+                  onClick={() => void answer(false)}
+                  type="button"
+                >
+                  {GRANT_NO}
+                </Button>
+              }
+              primary={
+                look ?? (
+                  <Button
+                    busy={sending === 'yes'}
+                    busyLabel={passkey ? 'Confirming…' : 'Sending…'}
+                    data-sign-in-grant-yes=""
+                    disabled={cannotAsk || sending === 'no'}
+                    onClick={() => void answer(true)}
+                    type="button"
+                    variant="primary"
+                  >
+                    {GRANT_YES}
+                  </Button>
+                )
+              }
+            />
+          )}
+        </RequestButtons>
+      ) : (
+        <AnswerTaken words={taken} />
       )}
-      <ActionRow
-        secondary={
-          <Button
-            busy={sending === 'no'}
-            busyLabel="Sending…"
-            data-sign-in-grant-no=""
-            disabled={sending === 'yes'}
-            onClick={() => void answer(false)}
-            type="button"
-          >
-            {GRANT_NO}
-          </Button>
-        }
-        primary={
-          <Button
-            busy={sending === 'yes'}
-            busyLabel={passkey ? 'Confirming…' : 'Sending…'}
-            data-sign-in-grant-yes=""
-            disabled={cannotAsk || sending === 'no'}
-            onClick={() => void answer(true)}
-            type="button"
-            variant="primary"
-          >
-            {GRANT_YES}
-          </Button>
-        }
-      />
     </div>
   );
 }

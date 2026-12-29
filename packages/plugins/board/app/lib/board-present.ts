@@ -47,7 +47,6 @@ export type BoardIconName =
 export interface BoardSegment {
   /** Stable per kind, so a test and a style can name one. */
   readonly key:
-    | 'ref'
     | 'kind'
     | 'stage'
     | `badge-${Exclude<WorkBadge, 'blocked'>}`
@@ -227,19 +226,9 @@ export interface SegmentContext {
   readonly machine: string | null;
 }
 
-/** The meta line of a task, in priority order: when the row is too narrow the task drops whole items from the right. */
+/** The meta line of a task, in priority order: when the row is too narrow the task drops whole items from the right. Its number is not one of them: every face draws that beside the title. */
 export const taskSegments = (task: TaskView, context: SegmentContext): readonly BoardSegment[] => {
-  const segments: BoardSegment[] = [
-    {
-      key: 'ref',
-      text: formatTaskRef({ id: task.id }),
-      icon: null,
-      tone: 'quiet',
-      title: `${task.kind} ${formatTaskRef({ id: task.id })}`,
-      optional: false,
-    },
-    activitySegment(task, context.category, context.now),
-  ];
+  const segments: BoardSegment[] = [activitySegment(task, context.category, context.now)];
   // A Work task says what it IS and where it stands; then the badges it wears, so a narrow row drops the rest first.
   const work = task.work;
   const worn: BoardSegment[] = [];
@@ -279,8 +268,8 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
   // In a lane waiting to be tested the activity only repeats the lane, so whether there are test steps comes first
   // there: a narrow column drops items from the right, and this is the one the lead needs to see.
   const test = testSegment(task, context.category);
-  if (test !== null) segments.splice(context.category === 'verify' ? 1 : 2, 0, test);
-  segments.splice(1, 0, ...worn);
+  if (test !== null) segments.splice(context.category === 'verify' ? 0 : 1, 0, test);
+  segments.unshift(...worn);
   const pr = prSegment(livePrs(task));
   if (pr !== null) segments.push(pr);
   if (task.blockedBy.length > 0) {

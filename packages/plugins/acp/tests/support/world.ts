@@ -200,6 +200,8 @@ export async function world(
   held?: AcpDeps['held'],
   /** The word of whoever keeps a ferret's work: absent, nothing is said and nothing is held. */
   rule?: AcpDeps['rule'],
+  /** Terminals' end of all an agent started: absent, a stop ends the agent and its process group alone. */
+  ends?: AcpDeps['ends'],
 ): Promise<World> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-acp-'));
   const lines: string[] = [];
@@ -261,6 +263,7 @@ export async function world(
     ...(place === undefined ? {} : { place }),
     ...(held === undefined ? {} : { held }),
     ...(rule === undefined ? {} : { rule }),
+    ...(ends === undefined ? {} : { ends }),
   };
   const runner = new AcpRunner(deps);
   runner.trust(TRUSTED);

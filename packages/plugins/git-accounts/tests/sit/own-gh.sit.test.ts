@@ -3,18 +3,19 @@
  * the reason is said where the person and the ferret look. The download itself is the nightly row's (`tests/realworld/own-gh.realworld.test.ts`).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { COMPUTER_HAS_GH, linkedMachine } from '../support/linked-machine.ts';
+import { COMPUTER_HAS_GH, linkedMachine, NO_GH_HERE } from '../support/linked-machine.ts';
 
 setDefaultTimeout(240_000);
-let machine: Awaited<ReturnType<typeof linkedMachine>>;
-beforeAll(async () => {
-  machine = await linkedMachine();
-});
-afterAll(async () => {
-  await machine?.daemon.stop();
-});
 
-describe.skipIf(COMPUTER_HAS_GH)('a computer without gh', () => {
+describe('a computer without gh', () => {
+  let machine: Awaited<ReturnType<typeof linkedMachine>>;
+  beforeAll(async () => {
+    machine = await linkedMachine(NO_GH_HERE);
+  });
+  afterAll(async () => {
+    await machine?.daemon.stop();
+  });
+
   it('fetches nothing before a project is linked, and says when it will', async () => {
     expect(await machine.program()).toEqual({ state: 'none' });
     expect((await machine.gh('--version')).refused).toContain('once a project is linked to a GitHub account');
@@ -41,6 +42,14 @@ describe.skipIf(COMPUTER_HAS_GH)('a computer without gh', () => {
 });
 
 describe.skipIf(!COMPUTER_HAS_GH)('a computer with a gh of its own', () => {
+  let machine: Awaited<ReturnType<typeof linkedMachine>>;
+  beforeAll(async () => {
+    machine = await linkedMachine();
+  });
+  afterAll(async () => {
+    await machine?.daemon.stop();
+  });
+
   it('runs that one and fetches nothing, linked or not', async () => {
     expect(await machine.program()).toEqual({ state: 'here' });
     await machine.link();

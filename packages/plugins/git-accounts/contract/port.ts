@@ -153,6 +153,11 @@ export interface GitAccountsApi {
    */
   mergedByPerson(merged: MergedByPerson): Promise<void>;
   /**
+   * GitHub says it is merged and no press here did it: an open question about it closes as no longer needed (never as the person's yes), and the
+   * ferret that asked hears so, once. After {@link mergedByPerson} it does nothing. Never rejects.
+   */
+  mergedAtGithub(merged: Omit<MergedByPerson, 'ferret'>): Promise<void>;
+  /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.
    */
@@ -167,6 +172,12 @@ export interface GitAccountsApi {
   agentSocket(account: GitAccountId, project: string): Promise<string | undefined>;
   /** A `known_hosts` file pinning GitHub's published host keys (`GITHUB_HOST_KEYS`), for `UserKnownHostsFile`. */
   knownHostsFile(): Promise<string>;
+  /**
+   * Additive (Loops' watches that start without a yes): what the person chose, in the GitHub table, for ferrets READING repositories (the row `read`, the one
+   * that also lets `gh pr checks` go) at THIS moment, read from the file in effect and never cached: `on` (no question), `ask`, `off`, or `unknown` when it cannot be
+   * read. Names no repository and holds no value that is secret. Never throws.
+   */
+  lookSetting?(): Promise<'on' | 'ask' | 'off' | 'unknown'>;
 }
 export const GitAccountsPort = definePort<GitAccountsApi>('git-accounts');
 

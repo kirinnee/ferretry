@@ -9,6 +9,7 @@ import type { FrameClock, FrameTimer } from './contracts.ts';
 import { type PictureLayout, pictureLayoutOf } from '../../contract/wire/picture-layout.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
 import { type BrowserKeyInput, keyIdentity, keyReleaseSequence, normalizeBrowserInput } from './input.ts';
+import { joinedInput } from './joined-input.ts';
 import { HELD_BEHIND_MS, ORDINARY_PICTURE_MS, PicturePace, pictureWishOfMessage } from './picture-pace.ts';
 import {
   type BrowserViewerHost,
@@ -82,6 +83,8 @@ export class BrowserViewerStream {
   private closed = false;
   private queuedInputBytes = 0;
   private serial: Promise<void> = Promise.resolve();
+  /** The last input admitted, while it waits for the one in hand: what follows it may be joined to it. */
+  private waiting?: { input: BrowserInputEvent; readonly page: string; readonly layout: PictureLayout | undefined };
   private readonly pressedKeys = new Map<string, BrowserKeyInput>();
   private pendingFrame?: Uint8Array;
   /** What the delivery guard stamped when the pending frame arrived. */
@@ -100,6 +103,7 @@ export class BrowserViewerStream {
   private heldSince?: number;
   /** The pace the host was last told (the ordinary one before any wish: the page's cast starts there). */
   private toldCastMs = ORDINARY_PICTURE_MS;
+  private toldCrisp = false;
   private readonly maxInputMessageBytes: number;
   private readonly maxQueuedInputBytes: number;
   private readonly maxBufferedBytes: number;
@@ -211,11 +215,19 @@ export class BrowserViewerStream {
       if (decoded.type === 'keyDown') this.pressedKeys.set(identity, decoded);
       else this.pressedKeys.delete(identity);
     }
+    const entry = { input: decoded, page, layout };
+    const joined = this.waiting === undefined ? undefined : joinedInput(this.waiting, entry);
+    if (this.waiting !== undefined && joined !== undefined) {
+      this.waiting.input = joined;
+      return;
+    }
+    this.waiting = entry;
     this.queuedInputBytes += bytes.byteLength;
     this.serial = this.serial
       .then(async () => {
+        if (this.waiting === entry) this.waiting = undefined;
         if (this.closed) return;
-        await this.host.dispatchHumanInput(this.sessionId, decoded, this.attachment.viewerId, page, layout);
+        await this.host.dispatchHumanInput(this.sessionId, entry.input, this.attachment.viewerId, page, layout);
       })
       .catch((error: unknown) => {
         if (error instanceof ViewerInputRefused) this.finish(VIEWER_CLOSE_POLICY, 'browser input not permitted');
@@ -400,12 +412,14 @@ export class BrowserViewerStream {
     if (chunks.length > 0) this.deliveredFrame = envelope;
   }
 
-  /** Tells the host the time between pictures this viewer wishes the page's cast to keep, only when it is another than the last told. */
+  /** Tells the host the time between pictures this viewer wishes the page's cast to keep, and whether crisp in motion, only when either is another than the last told. */
   private tellPace(): void {
     const castMs = this.pace.castMs(this.clock.now());
-    if (castMs === this.toldCastMs) return;
+    const crisp = this.pace.crisp(this.clock.now());
+    if (castMs === this.toldCastMs && crisp === this.toldCrisp) return;
     this.toldCastMs = castMs;
-    this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, castMs);
+    this.toldCrisp = crisp;
+    this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, castMs, crisp);
   }
 
   private scheduleRecovery(delayMs = this.recoveryPollMs): void {

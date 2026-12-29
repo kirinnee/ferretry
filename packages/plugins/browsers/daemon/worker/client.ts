@@ -184,6 +184,8 @@ interface CastJoin {
   readonly stopped: (() => void) | undefined;
   /** The time between pictures this viewer wishes the cast to keep; nothing until it says (it is counted at the ordinary pace). */
   castMs?: number | undefined;
+  /** Whether it wishes crisp pictures while the page moves. */
+  crisp?: boolean | undefined;
 }
 
 interface PageCast {
@@ -659,7 +661,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
       await start;
       cast.landed = true;
       // A cast that has just started (or started again) is held to the pace the page already has.
-      if (this.frameIntervalMs === undefined) this.tellWorkerPace(pageId, cast.pace.current());
+      if (this.frameIntervalMs === undefined) this.tellWorkerPace(pageId, cast.pace.current(), cast.pace.crisp());
     } catch (error) {
       // Left meanwhile, or left and came back: this join is over, and a newer one has a start of its own still to come.
       if (cast.listeners.get(listener) !== join) throw error;
@@ -683,17 +685,23 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const cast = this.casts.get(pageId);
     if (cast === undefined || !cast.listeners.delete(listener)) return;
     // A viewer that leaves takes its wish along.
-    cast.pace.want([...cast.listeners.values()].map(join => join.castMs));
+    cast.pace.want([...cast.listeners.values()]);
     await this.leave(pageId, cast);
   }
 
   /** One viewer's wish for the time between pictures: the page's cast follows the quickest of its viewers. A viewer that is not in the cast says nothing to it. */
-  setScreencastPace(pageId: string, listener: (frame: BrowserScreencastFrame) => void, castMs: number): void {
+  setScreencastPace(
+    pageId: string,
+    listener: (frame: BrowserScreencastFrame) => void,
+    castMs: number,
+    crisp: boolean,
+  ): void {
     const cast = this.casts.get(pageId);
     const join = cast?.listeners.get(listener);
     if (cast === undefined || join === undefined) return;
     join.castMs = castMs;
-    cast.pace.want([...cast.listeners.values()].map(each => each.castMs));
+    join.crisp = crisp;
+    cast.pace.want([...cast.listeners.values()]);
   }
 
   private tellStopped(join: CastJoin): void {
@@ -705,8 +713,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
   }
 
   /** Tells the worker the time between pictures this page's cast wants, so Chrome itself is held to it. Best effort: an older worker, or a closed one, answers with nothing that matters. */
-  private tellWorkerPace(pageId: string, castMs: number): void {
-    void this.request('screencastPace', { pageId, castMs }).catch(() => undefined);
+  private tellWorkerPace(pageId: string, castMs: number, crisp: boolean): void {
+    void this.request('screencastPace', { pageId, castMs, crisp }).catch(() => undefined);
   }
 
   /** Ends the page's stream if its last viewer is gone. */
@@ -915,10 +923,10 @@ export class BrowserWorkerClient implements BrowserAutomation {
         },
       },
     );
-    const pace = new CastPace(this.clock, castMs => {
+    const pace = new CastPace(this.clock, (castMs, crisp) => {
       if (this.frameIntervalMs !== undefined) return;
       governor.setMinInterval(castMs);
-      this.tellWorkerPace(pageId, castMs);
+      this.tellWorkerPace(pageId, castMs, crisp);
     });
     const cast: PageCast = {
       listeners,

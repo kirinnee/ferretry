@@ -115,6 +115,7 @@ export default implementDaemon(manifest, {
       asks: ctx.needs.asks,
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
+      runtimes: () => ctx.uses.runtimes.current(),
       conversation: () => ctx.uses.conversation.current(),
       // `card.moving`: takers say yes or no to a task changing lanes, asked by the service at its one write, whatever
       // moved the task; the first no wins, with its reason.
@@ -138,7 +139,7 @@ export default implementDaemon(manifest, {
     const { service } = world;
     // An owner's answer to an ask the board raised (a spec's yes, a topic's word) reaches the board BEFORE Asks marks it answered;
     // a refusal leaves the ask open.
-    ctx.needs.asks.registerSource({ apply: world.applyAnswer });
+    ctx.needs.asks.registerSource({ apply: world.applyAnswer, wordsWith: world.wordsWith });
 
     // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
     kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));
@@ -154,6 +155,7 @@ export default implementDaemon(manifest, {
         await service.act(id, request, caller, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
+      startState: world.startState,
     };
 
     const api: BoardApi = {
@@ -290,6 +292,13 @@ export default implementDaemon(manifest, {
       schedule: { onceAfterStart: true },
       run: async () => {
         await world.loopsStand();
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-dropped-asks',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.droppedAsks();
       },
     });
     kernel.jobs.add({

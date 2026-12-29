@@ -6,6 +6,7 @@ import {
   ARCHIVE_ANSWER_TIMEOUT_MS,
   ARCHIVE_KEEPS_DEADLINE_MS,
   buildArchive,
+  type DeleteBrake,
   evictArchived,
   ferretArchivable,
   hiddenFromLiveList,
@@ -102,6 +103,8 @@ function mount(
   } = {},
 ) {
   const built = buildArchive({
+    warning: () => async after => after !== undefined,
+    kept: async () => new Set(),
     storage: w.storage,
     lineage: w.lineage.lineage,
     archived: w.lineage.archived,
@@ -519,8 +522,12 @@ describe('the ferret kind the retention runner drives', () => {
   const kindOver = (
     lineage: ReturnType<typeof memoryLineage>,
     archiveOne: (id: string) => Promise<boolean> = async () => true,
+    kept: () => Promise<ReadonlySet<string>> = async () => new Set(),
+    warning: DeleteBrake = () => async after => after !== undefined,
   ) =>
     ferretArchivable({
+      warning,
+      kept,
       lineage: lineage.lineage,
       archiveOne,
       remove: async id => ({ done: false, why: 'refused', sentence: `not under test: ${id}` }),
@@ -552,6 +559,70 @@ describe('the ferret kind the retention runner drives', () => {
     const kind = kindOver(lineage);
     const due = await kind.due('delete', iso(T0 - 72 * HOUR) as never, 10);
     expect(due.map(each => each.id)).toEqual(['half-1', 'arch-1']);
+  });
+
+  test('a ferret the owner keeps is not due for deletion, hides none behind it, and still stands on the list of the notice', async () => {
+    const lineage = memoryLineage();
+    for (const [at, id] of ['kept-1', 'kept-2', 'goes-1', 'goes-2'].entries()) {
+      lineage.ended(id, T0 - (200 - at) * HOUR);
+      lineage.index.setArchived(fid(id), true);
+    }
+    let listed: Parameters<DeleteBrake>[0] | undefined;
+    const kind = kindOver(
+      lineage,
+      undefined,
+      async () => new Set(['kept-1', 'kept-2']),
+      due => {
+        listed = due;
+        return async () => true;
+      },
+    );
+    const cutoff = iso(T0 - 72 * HOUR) as never;
+    expect((await kind.due('delete', cutoff, 1)).map(each => each.id)).toEqual(['goes-1']);
+    expect((await kind.due('delete', cutoff, 10)).map(each => each.id)).toEqual(['goes-1', 'goes-2']);
+    expect((await listed?.('delete', cutoff, 10))?.map(each => each.id)).toEqual([
+      'kept-1',
+      'kept-2',
+      'goes-1',
+      'goes-2',
+    ]);
+  });
+
+  test('a lineage that cannot be read is an error for the brake, never "nothing is due"; one whose deletion has begun is not on its list', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('half-1', T0 - 100 * HOUR);
+    lineage.index.setPurge(fid('half-1'), 'started');
+    let listed: Parameters<DeleteBrake>[0] | undefined;
+    const take: DeleteBrake = due => {
+      listed = due;
+      return async () => true;
+    };
+    const cutoff = iso(T0) as never;
+    kindOver(lineage, undefined, undefined, take);
+    expect(await listed?.('delete', cutoff, 10)).toEqual([]);
+    const broken = {
+      ...lineage,
+      lineage: {
+        ...lineage.lineage,
+        store: { ...lineage.lineage.store, dueDelete: async () => ({ ok: false }) as never },
+      },
+    };
+    const kind = kindOver(broken as typeof lineage, undefined, undefined, take);
+    expect(await kind.due('delete', cutoff, 10)).toEqual([]);
+    await expect(listed?.('delete', cutoff, 10)).rejects.toThrow('cannot be read');
+  });
+
+  test('a purge that has begun is finished also for a kept one; what is kept cannot be read, nothing is due', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('half-1', T0 - 100 * HOUR);
+    lineage.index.setPurge(fid('half-1'), 'started');
+    const cutoff = iso(T0 - 72 * HOUR) as never;
+    const kept = kindOver(lineage, undefined, async () => new Set(['half-1']));
+    expect((await kept.due('delete', cutoff, 10)).map(each => each.id)).toEqual(['half-1']);
+    const unread = kindOver(lineage, undefined, async () => {
+      throw new Error('kept-ferrets.json cannot be read');
+    });
+    await expect(unread.due('delete', cutoff, 10)).rejects.toThrow('cannot be read');
   });
 
   test('archive answers gone, done, or in_use with a reason', async () => {

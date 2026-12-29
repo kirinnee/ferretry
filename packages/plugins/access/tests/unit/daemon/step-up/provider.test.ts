@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { StepUpSubject } from '@ferretry/core-gate/contract';
+import { STEP_UP_ACTS, type StepUpSubject } from '@ferretry/core-gate/contract';
 import {
   ChallengeLedger,
   StepUpRegistry,
@@ -65,6 +65,21 @@ describe('stepUpProvider (followups row 27)', () => {
     // Act / Assert
     should(witness.claimFresh(phone, undefined, undefined, NOW)).be.true();
     should(witness.claimFresh(phone, undefined, undefined, NOW)).be.false();
+  });
+
+  it('point 170: the minute flag survives the provider and the service, so a confirm rides the minute and a direct save never does', () => {
+    // Arrange — a true passkey a moment ago, and no fresh proof left (it was a minute ago, spent or not asked)
+    const { clock, registry, witness } = chain();
+    registry.touchMinute(phone, clock.now);
+    clock.now += 1_000;
+
+    // Act / Assert — the claim says it is the person's own press (minute): covered; without it: not
+    should(witness.claimFresh(phone, STEP_UP_ACTS.loosenConfig, undefined, undefined, undefined, true)).be.true();
+    should(witness.claimFresh(phone, STEP_UP_ACTS.loosenConfig, undefined, undefined, undefined, false)).be.false();
+    should(witness.claimFresh(phone, STEP_UP_ACTS.loosenConfig)).be.false();
+    // an act-less claim rides only when it says so too
+    should(witness.claimFresh(phone, undefined, undefined, undefined, undefined, true)).be.true();
+    should(witness.claimFresh(phone)).be.false();
   });
 
   it('should refuse every claim while no step-up service is open (row 27)', () => {

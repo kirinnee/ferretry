@@ -164,6 +164,8 @@ const waits = async (): Promise<readonly string[]> =>
 const itemUrl = (id: string): string =>
   `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${TALK_FERRET}/${id}`;
 
+const taskUrl = (id: string): string => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/task/${id}`;
+
 let topic = '';
 const itemOf = (title: string, tasks: readonly string[], now: string) => ({
   topic,
@@ -277,6 +279,13 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   await until('one act', async () => (await actsOn(item)).length === 1);
   const [phone, desk] = windows.map(each => each.page);
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  // Its task's own page, opened and left: that is no reading, so the item asks for the end all the same.
+  await desk.goto(taskUrl(id));
+  const own = desk.locator('.fy-work-approve button');
+  // Its words come once the whole text stands there.
+  await own.filter({ hasText: 'Read to the end first' }).waitFor({ timeout: 90_000 });
+  expect(await own.isDisabled()).toBe(true);
+  await shot(desk, '7-task-unread');
   for (const page of [desk, phone]) {
     await page.goto(itemUrl(item));
     const read = page.locator('[data-answer="act:read"]');
@@ -298,6 +307,9 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   await shot(desk, '7-task-beside');
   // The chat under it offers no Got it: that would put the item away with its yes unanswered.
   expect(await desk.getByRole('button', { name: 'Got it' }).count()).toBe(0);
+  // It was read to its end on the item: the task's own page says so, and its yes stands open at once.
+  expect([(await own.innerText()).trim(), await own.isDisabled()]).toEqual(['Approve version 1', false]);
+  expect(await desk.getByText('You read this version here before.').isVisible()).toBe(true);
   await desk.goto(itemUrl(item));
   // Words to the item: it rests at once on every window, and a yes is refused by the machine too.
   const read = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };

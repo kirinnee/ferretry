@@ -142,6 +142,14 @@ for (const [width, height] of [
       expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
       for (const b of m.buttons) expect(b.h).toBeGreaterThanOrEqual(44);
       expect(m.fontPx).toBeGreaterThanOrEqual(15);
+      // The badge on one of them pushes no word down: the middle of all the words is one line, also where one label takes two lines.
+      const words = await tab.evaluate(() =>
+        [...document.querySelectorAll('.fy-dock-answer__label')].map(each => {
+          const { top, height } = each.getBoundingClientRect();
+          return top + height / 2;
+        }),
+      );
+      expect(Math.max(...words) - Math.min(...words)).toBeLessThanOrEqual(1);
       expect(m.contrast).toBeGreaterThanOrEqual(4.5);
       // PLAIN in Paint too: no brush marks, 12 px corners, no inner shade.
       expect(m.plain).toEqual({ image: 'none', radius: '12px', shadow: 'none' });

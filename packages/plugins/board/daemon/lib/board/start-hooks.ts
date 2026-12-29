@@ -61,7 +61,7 @@ export async function ferretStartedTask(ports: FerretStartedPorts, started: Ferr
         diagnostics.warn(`stopping ${started.ferret}: ${reason}`);
         await ferrets.stop(started.ferret, 'now', reason);
       };
-      const handed = await tasks.startOn(started.parent, started.card as TaskId);
+      const handed = await tasks.startOn(started.parent, started.card as TaskId, true, started.ferret);
       if (handed.delegation === undefined)
         return await stop(handed.refusal ?? `task ${started.card} cannot be handed over`);
       const taken = await tasks.takeOver(handed.delegation, started.ferret, stop);

@@ -704,7 +704,7 @@ unset key
 
 - **Mid-turn is not a reason to refuse.** The daemon knows which ferrets are mid-turn
   (`turnState: working`) and the app and `fy` say so in one line, but an update asked for `now` goes
-  ahead: ferrets keep running through the restart (below). **Update when idle** (`when: 'when-idle'`,
+  ahead: most ferrets go on through the restart, and the line says which do not (below). **Update when idle** (`when: 'when-idle'`,
   `--when-idle`) is still there for whoever would rather wait for every turn to end.
   `--when-idle` fails closed: if the daemon is up but how many ferrets are mid-turn cannot be read, `fy daemon
 restart` and `fy update` refuse with one sentence and change nothing (run again, or leave the flag out); a
@@ -723,7 +723,10 @@ restart` and `fy update` refuse with one sentence and change nothing (run again,
 ## Ferrets keep running
 
 **A daemon restart — an update, `fy daemon restart`, or the service manager bringing a crashed daemon
-back — no longer interrupts a ferret mid-turn.** "Update now" goes ahead with one line saying so.
+back — does not interrupt a Claude Code or Codex ferret mid-turn, nor any agent in a terminal window, nor (on Linux) an Antigravity one
+spoken to directly.** The other agents spoken to directly (Kiro, OpenCode, Copilot, dsh, Ferretry Free and Strict) are children of the
+daemon: they lose the turn they are in, their chat says so, and the conversation stays. "Update now" goes ahead with one sentence saying
+which is which (`RESTART_AND_FERRETS` in `packages/std`).
 
 What survives the restart, and why:
 

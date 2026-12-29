@@ -306,6 +306,8 @@ summarises the contracts above and owns none of them: when one of them moves, co
 When a setting reaches a running ferret — live, on restart, or only for new ferrets — and how every launch
 argv is built (one builder for start, Restart CLI, migrate and revive; a revive never replays):
 [docs/launch-settings.md](docs/launch-settings.md).
+How a ferret's commands find a project's own tools (its `.envrc`, only with the person's yes, only where nothing asks):
+[docs/project-tools.md](docs/project-tools.md).
 
 Ferrets are **limited by default** so the daemon stays reachable: each launches in its own memory-capped
 slice sized from what the USER may really spend (not the RAM), with a fixed 4 GiB kept for the daemon, lowest

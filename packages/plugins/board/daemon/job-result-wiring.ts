@@ -90,8 +90,8 @@ export const ownItems =
           premise,
           whereWeAre,
           ...(read.page === undefined ? [context] : [read.page.need ?? '']),
-          // What stands over the tabs is said to the owner too: the first of these lines is the premise.
-          ...(read.page?.overview ?? []).slice(1).map(line => line.text),
+          // What stands over the tabs is said to the owner too; the premise and where it stands are often two of these cards.
+          ...(read.page?.overview ?? []).flatMap(({ text }) => (text === premise || text === whereWeAre ? [] : [text])),
         ].join('\n'),
         ...answeredCommit(read.agenda.rounds.at(-1)),
         offersCommit: offersCommit(
@@ -186,7 +186,7 @@ export function resultWiring(needs: ResultNeeds) {
       known: async entry => (await needs.asks.state(entry)) !== 'none',
       raise: async (entry, record, task) =>
         await needs.asks.raise(entry, {
-          task: record.task,
+          task,
           topic: await needs.topicOf(task),
           about: record.answer === undefined ? 'Done' : 'Answer',
           ...resultWords(record),

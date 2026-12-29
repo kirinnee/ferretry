@@ -16,6 +16,8 @@ import { ApiError } from '@ferretry/kernel/contract';
 import {
   emptyStats,
   MAX_WATCHES,
+  SELF_START_DAYS,
+  SELF_START_LIMIT,
   stopWatch,
   type WatchApproveRequest,
   type WatchRow,
@@ -23,7 +25,18 @@ import {
   windowState,
 } from '../../../contract/index.ts';
 import { callerKey, type LoopCaller } from '../caller.ts';
-import { type Asker, approvalHolds, bindingDigest, mayApprove } from './approval.ts';
+import { BARRED } from '../../../contract/watch-wire.ts';
+import {
+  type Asker,
+  approvalHolds,
+  bindingDigest,
+  endsWithin,
+  GH_HINT,
+  mayApprove,
+  mayStartAlone,
+  namesGh,
+} from './approval.ts';
+import type { WatchSpec } from '../../../contract/index.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
 import { DAY_MS } from './step.ts';
@@ -47,6 +60,16 @@ export interface WatchServiceDeps {
   >;
   /** The folder a lead's probes run in, or `undefined` when it cannot be read: part of what an approval is bound to. */
   readonly folderOf: (lead: FerretId) => string | undefined;
+  /**
+   * Whether this ferret's own mode runs any command unasked, read NOW: `free` only when its runtime's agent permissions are `skip` (no
+   * question, no sandbox). Auto, every other mode and a mode that cannot be read are `ask`: the watch then asks the owner once.
+   */
+  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<'free' | 'ask' | 'unknown'>;
+  /**
+   * Whether this task is the ferret's own (the Board's rule for who may move it: the task's owner or its assignee). A ferret starts a watch alone only on
+   * a task that is its own: another ferret's task, or the owner's, asks. A Board that cannot be read is no.
+   */
+  readonly taskIsOwnedBy: (task: string, ferret: FerretId) => Promise<boolean>;
   /** Kills the probe in flight for a stopped watch. */
   readonly abort: (task: string) => void;
   /** Told once a watch was stored as started (never for a refused or replayed start). */
@@ -82,27 +105,108 @@ export class WatchService {
     const lead = await this.deps.resolveFerret(spec.wake);
     if (lead.kind === 'ambiguous') throw new ApiError(409, lead.message, 'ambiguous');
     if (lead.kind === 'unknown') throw new ApiError(404, `no ferret answers to "${spec.wake}"`, 'not-found');
+    // A target that can NEVER be read is refused here, in one sentence, and nobody is asked: a yes to it would never work.
+    if (spec.probe.kind === 'github') {
+      const never = await this.deps.github?.refusal?.(spec.probe.target, lead.id).catch(() => undefined);
+      if (never !== undefined) throw new ApiError(409, never, 'unreadable');
+    }
     const now = this.deps.clock.now();
     const startedAt = this.deps.clock.nowMs();
     // This start's generation is the one the store will give it (the row is never deleted, so the counter only goes up). If another
     // start slips in between, the stored approval simply does not match the stored generation and the watch waits for the owner.
-    const generation = ((await this.deps.store.get(task))?.generation ?? 0) + 1;
+    const earlier = await this.deps.store.get(task);
+    const generation = (earlier?.generation ?? 0) + 1;
     const folder = this.deps.folderOf(lead.id);
     const approving = folder !== undefined && mayApprove(asker, spec).allowed;
+    // No person said yes, but the ferret may start this one for itself: ONLY under the rules of {@link alone}, and it is the same approval (the same
+    // binding digest), so a spawn still goes through `approvedWatch` and nowhere else.
+    const aloneAllowed =
+      !approving &&
+      earlier?.approvedBy !== BARRED &&
+      folder !== undefined &&
+      caller.kind === 'ferret' &&
+      caller.ferret === lead.id &&
+      (await this.alone(lead.id, task, spec));
+    const approved = approving || aloneAllowed;
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
       spec,
       stats: emptyStats(now),
       lead: lead.id,
       creator: callerKey(caller),
-      approvedDigest: approving ? bindingDigest({ spec, lead: lead.id, folder, startedAt, generation }) : null,
-      approvedBy: approving ? 'owner' : null,
+      approvedDigest: approved ? bindingDigest({ spec, lead: lead.id, folder, startedAt, generation }) : null,
+      approvedBy: approving ? 'owner' : aloneAllowed ? 'self' : null,
       startedAt,
     });
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
     this.deps.started(task);
     this.deps.changed?.(task);
     return await this.read(task);
+  }
+
+  /**
+   * THE RULES OF A START WITHOUT A YES (point 176), the part that does not depend on who asks: the lead's own mode runs any command unasked, the watch has an end within
+   * {@link SELF_START_DAYS} days, and the lead holds fewer than {@link SELF_START_LIMIT} watches it started alone. The caller checks that the starter IS
+   * the lead. A sixth watch, a longer or open end, Auto, a mode that cannot be read: the owner is asked once, as for any watch.
+   */
+  private async alone(lead: FerretId, task: string, spec: WatchSpec): Promise<boolean> {
+    if (!(await this.deps.taskIsOwnedBy(task, lead).catch(() => false))) return false;
+    if (!mayStartAlone(spec)) return false;
+    if (!endsWithin(spec, this.deps.clock.nowMs(), SELF_START_DAYS)) return false;
+    if ((await this.deps.store.countSelf(lead)) >= SELF_START_LIMIT) return false;
+    // A github probe is a read the PERSON's setting allows and that needs no sandbox: the lead's own mode is not the question there, but the repository must be the project's own.
+    if (spec.probe.kind === 'github' && !(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
+      return false;
+    return (await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const)) === 'free';
+  }
+
+  /**
+   * An older watch that is still waiting for a yes starts by itself under the same rules, when its starter was the lead and nothing was refused: the
+   * Owner items call this before they raise a question, and an open question closes when the watch runs. `true`: it was approved by this call.
+   */
+  async startAlone(task: string): Promise<boolean> {
+    const row = await this.deps.store.get(task);
+    // `approvedBy` is empty only for a watch nobody has turned away: a yes that was taken back, or a stop or a refused question by a person, bars it for good.
+    if (
+      row === undefined ||
+      row.state !== 'active' ||
+      row.approvedDigest !== null ||
+      row.approvedBy !== null ||
+      row.creator !== row.lead
+    )
+      return false;
+    const folder = this.deps.folderOf(row.lead as FerretId);
+    if (folder === undefined) return false;
+    if (!(await this.alone(row.lead as FerretId, task, row.spec))) return false;
+    const digest = bindingDigest({
+      spec: row.spec,
+      lead: row.lead,
+      folder,
+      startedAt: row.startedAt,
+      generation: row.generation,
+    });
+    if (
+      (await this.deps.store.approve(
+        'self',
+        `self:${task}:${String(row.generation)}`,
+        task,
+        digest,
+        row.generation,
+      )) === 'stale'
+    )
+      return false;
+    // True only when the row, read again, STANDS approved by this call.
+    const now = await this.deps.store.get(task);
+    if (now?.approvedDigest !== digest || now.approvedBy !== 'self') return false;
+    this.deps.changed?.(task);
+    return true;
+  }
+
+  /** A person turned the question of this waiting watch away: a start without a yes is closed to it until a person says yes. */
+  async turnedAway(task: string): Promise<void> {
+    const row = await this.deps.store.get(task);
+    if (row?.state === 'active' && row.approvedDigest === null && row.approvedBy === null)
+      await this.deps.store.bar(task, row.generation);
   }
 
   async approve(asker: Asker, requestId: string, task: string, request: WatchApproveRequest): Promise<WatchRow> {
@@ -145,9 +249,11 @@ export class WatchService {
       const now = this.deps.clock.now();
       const stopped = stopWatch(row.stats, now);
       // How it ended goes with the stop (E14): the board finishes the watch task, and the lead is told unless the lead stopped it.
-      const facts = endFacts(row.spec, now, stopped);
+      const facts = endFacts(row.spec, now, stopped, row.approvedBy === 'self');
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: who !== row.lead, at: now };
-      const done = await this.deps.store.finish(task, row, 'stopped', stopped, end);
+      // A PERSON's stop is the last word: the ferret's next start of this task asks once (a stop by the ferret itself marks nothing). The mark is written in the same
+      // write as the stop, so no start slips in between.
+      const done = await this.deps.store.finish(task, row, 'stopped', stopped, end, caller.kind === 'owner');
       this.deps.abort(task);
       if (done === 'done') break;
     }
@@ -204,7 +310,20 @@ export class WatchService {
       folder: binding.folder,
       lead: row.lead,
       creator: row.creator,
+      alone: row.approvedBy === 'self',
+      generation: row.generation,
+      command: row.spec.probe.target,
+      github: row.spec.probe.kind === 'github',
+      everySec: row.spec.everySec,
+      until: row.spec.window === 'forever' ? undefined : row.spec.window.until,
     };
+  }
+
+  /** Every ACTIVE watch whose lead started it for itself and that stands approved now: the quiet line is raised for each. */
+  async startedAlone() {
+    return (await this.deps.store.active(RECENT_WATCHES))
+      .map(row => this.factsOf(row))
+      .filter(facts => facts.alone && facts.approval === 'approved');
   }
 
   /**
@@ -253,7 +372,12 @@ export class WatchService {
       spec: row.spec,
       stats: row.stats,
       brokenReported: row.brokenReported,
-      window: windowState(row.spec, this.deps.clock.now(), row.stats),
+      window: ((report: ReturnType<typeof windowState>) => ({
+        ...report,
+        canProve: report.canProve && row.approvedBy !== 'self',
+      }))(windowState(row.spec, this.deps.clock.now(), row.stats)),
+      ...(row.approvedBy === 'self' ? { startedAlone: true } : {}),
+      ...(row.state === 'active' && row.approvedDigest === null && namesGh(row.spec) ? { note: GH_HINT } : {}),
       messagesToday: (await this.deps.store.messages(task, this.deps.clock.nowMs() - DAY_MS)).told,
       recent: [...(await this.deps.store.recent(task, RECENT))],
     };

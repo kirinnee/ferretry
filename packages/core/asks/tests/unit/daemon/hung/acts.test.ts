@@ -125,11 +125,12 @@ describe('which question is an act, and whose word that is', () => {
     ] as const)
       expect(hungThingOf({ raiser, raiseKey })).toBeUndefined();
   });
-  test('a question that is no yes to a thing cannot be put on an item', async () => {
-    await write(['F1']);
-    expect((await refusal(ask('F1', 1, WREN, 'board.autonomy:T1')))?.message).toContain('its raise key says to what');
-    // The very same question with no item named is taken, as before.
-    expect(await refusal(ask('F1', 1, null, 'board.autonomy:T1'))).toBeUndefined();
+  test('a question that is no yes to a thing never stands on an item: it is a row of its own, in its ferret’s list', async () => {
+    const shows = await write(['F1']);
+    const question = await ask('F1', 1, WREN, 'board.unreviewed:F1:v1');
+    expect(await acts(shows)).toEqual([]);
+    const list = await rig.service().find('agenda', { in: `ferret:${WREN}`, state: ['open'] });
+    expect(list.rows.map(each => each.id).sort()).toEqual([shows, question].sort());
   });
   test('the item of another ferret that names the task gets no button', async () => {
     const other = await write(['F1'], {}, 'f-finch');

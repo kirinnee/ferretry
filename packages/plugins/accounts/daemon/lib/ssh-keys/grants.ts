@@ -162,7 +162,7 @@ export class SshGrants {
     const consumed = await this.deps.asks.closeIfRevision(
       ask,
       revision,
-      yes ? 'withdrawn' : 'dismissed',
+      yes ? 'approved' : 'refused',
       yes ? 'Answered: you said yes.' : 'Answered: you said no.',
     );
     if (!consumed) return (await this.deps.asks.read(ask)) === undefined ? 'no-card' : 'changed';
