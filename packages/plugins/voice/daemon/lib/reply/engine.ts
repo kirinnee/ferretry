@@ -567,7 +567,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         audioSeconds: Math.round((spoken.samples.length / 16_000) * 100) / 100,
         speed,
       });
-      return spoken;
+      return { ...spoken, engine: loaded.kind, pace: speed };
     } finally {
       this.touch();
     }
