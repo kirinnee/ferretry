@@ -2,6 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { inspectedAround } from '../../../daemon/worker/capture/around.ts';
 import { BrowserCapture, PAGE_SCAN_MS, PAGES_SCANNED_AT_ONCE } from '../../../daemon/worker/capture/index.ts';
+import { LONE_TARGET, loneBrowser } from '../../support/lone-page.ts';
+
+const alone = loneBrowser();
 
 /**
  * Every page of a context is scanned for sensitive fields before anything of it leaves: a few pages side by side, each on a deadline of its
@@ -39,6 +42,7 @@ function browser(count: number) {
     pages: () => [...pages],
     on: () => undefined,
     newCDPSession: async (page: Page) => sessions.get(page),
+    browser: () => alone,
   } as unknown as BrowserContext;
 
   const snapshotOf = ({ field, holds = SECRET, text, plain = '' }: Shown) => ({
@@ -88,6 +92,7 @@ function browser(count: number) {
       if (method === 'Animation.getPlaybackRate') return { playbackRate: 1 };
       if (method === 'DOM.resolveNode') return { object: { objectId: 'node' } };
       if (method === 'Runtime.callFunctionOn') return { result: { objectId: 'covers', value: true } };
+      if (method === 'Target.getTargetInfo') return LONE_TARGET;
       if (method !== 'Page.captureScreenshot') return {};
       pictures.push(tab);
       return { data: JSON.stringify(now) };

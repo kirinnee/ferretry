@@ -195,7 +195,8 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
         );
       if (late === true) page.frames = () => [page.mainFrame()];
       // The page's own list is whole when it names every frame that is there, and only then.
-      const frames = await page.locator('iframe').count();
+      const inEach = await Promise.all(page.frames().map(async each => await each.locator('iframe').count()));
+      const frames = inEach.reduce((sum, count) => sum + count, 0);
       expect(await capture.of(page).isFrameListWhole(), `${name}: its list`).toBe(page.frames().length === frames + 1);
       during = { page, go, back };
       const pictures = {

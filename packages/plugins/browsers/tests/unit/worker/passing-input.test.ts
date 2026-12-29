@@ -4,6 +4,9 @@ import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import type { BrowserInputEvent } from '../../../contract/wire/browser.ts';
 import { BrowserCapture, LOOK_AGAIN_MS } from '../../../daemon/worker/capture/index.ts';
 import { PASSING_RUN_MS, PassingRuns, passesOver } from '../../../daemon/worker/passing-input.ts';
+import { LONE_TARGET, loneBrowser } from '../../support/lone-page.ts';
+
+const alone = loneBrowser();
 
 const mouse = (type: string, buttons?: number): BrowserInputEvent =>
   ({ kind: 'mouse', type, x: 1, y: 1, ...(buttons === undefined ? {} : { buttons }) }) as BrowserInputEvent;
@@ -39,6 +42,7 @@ function screen() {
   const session = {
     on: (name: string, listener: (event: unknown) => void) => heard.set(name, listener),
     send: async (method: string) => {
+      if (method === 'Target.getTargetInfo') return LONE_TARGET;
       if (method !== 'DOM.performSearch') return {};
       await looking();
       return { searchId: 'one', resultCount: 0 };
@@ -48,6 +52,7 @@ function screen() {
     pages: () => [page],
     on: () => undefined,
     newCDPSession: async () => session,
+    browser: () => alone,
   } as unknown as BrowserContext;
   Object.assign(page, { context: () => context, frames: () => [], isClosed: () => false, on: () => undefined });
   const capture = new BrowserCapture(

@@ -167,6 +167,7 @@ export class BrowserCapture {
           held: () => this.protectedContexts.has(context),
         },
         () => this.contextChanged(context),
+        this.wait,
       );
       this.fields.set(page, fields);
     }

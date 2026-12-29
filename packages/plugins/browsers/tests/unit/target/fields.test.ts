@@ -12,6 +12,7 @@ import {
   originOfUrl,
   documentOrigin,
   PLAYWRIGHT_REACHED_VERSION,
+  isPlaywrightAttachedTo,
   playwrightFrameIdOf,
   playwrightNodeOf,
   refindInputFields,
@@ -1289,6 +1290,15 @@ describe('playwrightFrameIdOf', () => {
     should(playwrightFrameIdOf(over({ _id: 'F1' }))).equal('F1');
     for (const frame of [null, {}, over(undefined), over({ _id: 7 })])
       should(playwrightFrameIdOf(frame)).equal(undefined);
+  });
+});
+
+describe('isPlaywrightAttachedTo', () => {
+  it('should say so only of a frame Playwright holds a session of', () => {
+    const over = (server: unknown) => ({ _connection: { toImpl: () => server } });
+    should(isPlaywrightAttachedTo(over({ delegate: { _sessions: new Map([['F1', {}]]) } }), 'F1')).be.true();
+    for (const page of [null, {}, over({}), over({ delegate: { _sessions: new Map() } })])
+      should(isPlaywrightAttachedTo(page, 'F1')).be.false();
   });
 });
 

@@ -1,12 +1,17 @@
 import { EventEmitter } from 'node:events';
-import type { CDPSession, Page } from 'playwright-core';
-import { playwrightFrameIdOf } from '../../target/lib/fields.ts';
+import type { Browser, CDPSession, Page } from 'playwright-core';
+import { isPlaywrightAttachedTo, playwrightFrameIdOf } from '../../target/lib/fields.ts';
 
 /** Why nothing of a page is shown when a part of it is out of reach. */
 export const FRAME_UNREAD =
   'withheld: a frame of this page could not be checked for sensitive fields; try again, and load the page again if it stays so';
-/** Scripts beside a page: they show no document. */
-const SCRIPTS = /work(er|let)/u;
+
+/**
+ * A frame that changes its process while it comes is lost to Playwright more often when somebody else attaches to it just then (measured on a
+ * starved machine). So it is left to Playwright first, and one Playwright has not taken by then is attached to without it.
+ */
+export const LEFT_TO_PLAYWRIGHT_MS = 500;
+const STEP_MS = 25;
 
 type Send = (method: string, params?: object) => Promise<unknown>;
 interface Asked {
@@ -14,7 +19,7 @@ interface Asked {
   readonly fail: (error: Error) => void;
 }
 
-/** The session of one frame that Chrome runs in a process of its own, spoken to through the session it hangs on. */
+/** The session of one frame that Chrome runs in a process of its own, spoken to through the browser's session. */
 class FrameSession extends EventEmitter {
   private readonly asked = new Map<number, Asked>();
   private last = 0;
@@ -72,67 +77,86 @@ class FrameSession extends EventEmitter {
   }
 }
 
-/** One session and the frames that hang on it, kept as Chrome tells of them. */
-class Branch {
-  private readonly below = new Map<string, { readonly session: FrameSession; readonly branch: Branch }>();
-  private listens = false;
-  private listed: Promise<unknown> | undefined;
-  private isListed = false;
+/**
+ * The frames of one browser that run in a process of their own. Chrome is only ever ASKED which there are, and a session is opened to one that
+ * is there: a standing order to attach to those that come would change how everybody else meets a new frame.
+ */
+class BrowserFrames {
+  private readonly open = new Map<string, FrameSession>();
+  private readonly held = new Map<string, Promise<FrameSession | undefined>>();
 
-  constructor(
-    private readonly session: CDPSession,
-    private readonly changed: () => void,
-  ) {}
-
-  /** Itself, then every frame below it. */
-  async all(): Promise<CDPSession[]> {
-    this.listen();
-    this.listed ??= this.session.send('Target.setAutoAttach', {
-      autoAttach: true,
-      waitForDebuggerOnStart: false,
-      flatten: false,
+  constructor(private readonly session: CDPSession) {
+    session.on('Target.receivedMessageFromTarget', ({ sessionId, message }) =>
+      this.open.get(sessionId)?.heard(message),
+    );
+    session.on('Target.detachedFromTarget', ({ sessionId }) => this.lost(sessionId));
+    session.on('close', () => {
+      for (const sessionId of [...this.open.keys()]) this.lost(sessionId);
     });
-    const listed = this.listed;
-    try {
-      await listed;
-    } catch (error) {
-      if (this.listed === listed) this.listed = undefined;
-      throw error;
-    }
-    this.isListed = true;
-    const below = await Promise.all([...this.below.values()].map(async ({ branch }) => await branch.all()));
-    return [this.session, ...below.flat()];
   }
 
-  private listen(): void {
-    if (this.listens) return;
-    this.listens = true;
-    this.session.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
-      if (SCRIPTS.test(targetInfo.type)) {
-        this.session.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
-        return;
-      }
+  /**
+   * One session for each frame below this page or frame, those nearest to it first. One that went meanwhile has none. An older Chrome names no
+   * parent: there the page's own list (`listed`) says which are its frames, and one missing from it is out of reach.
+   */
+  async below(
+    target: string,
+    listed: ReadonlySet<string | undefined>,
+    settled: (targetId: string) => Promise<void>,
+  ): Promise<CDPSession[]> {
+    const { targetInfos } = await this.session.send('Target.getTargets');
+    const frames = targetInfos.filter(info => info.type === 'iframe');
+    const found = [target];
+    for (const above of found)
+      for (const { targetId, parentId } of frames)
+        if (!found.includes(targetId) && (parentId === undefined ? listed.has(targetId) : parentId === above))
+          found.push(targetId);
+    const sessions = await Promise.all(found.slice(1).map(async each => await this.sessionOf(each, settled)));
+    return sessions.filter(each => each !== undefined) as unknown as CDPSession[];
+  }
+
+  private sessionOf(targetId: string, settled: (targetId: string) => Promise<void>): Promise<FrameSession | undefined> {
+    const held = this.held.get(targetId) ?? this.attach(targetId, settled);
+    this.held.set(targetId, held);
+    return held;
+  }
+
+  private async attach(
+    targetId: string,
+    settled: (targetId: string) => Promise<void>,
+  ): Promise<FrameSession | undefined> {
+    try {
+      await settled(targetId);
+      const { sessionId } = await this.session.send('Target.attachToTarget', { targetId, flatten: false });
       const session = new FrameSession(this.session.send.bind(this.session) as Send, sessionId);
-      session.on('DOM.documentUpdated', this.changed);
-      this.below.set(sessionId, { session, branch: new Branch(session as unknown as CDPSession, this.changed) });
-      if (this.isListed) this.changed();
-    });
-    this.session.on('Target.receivedMessageFromTarget', ({ sessionId, message }) =>
-      this.below.get(sessionId)?.session.heard(message),
-    );
-    this.session.on('Target.detachedFromTarget', ({ sessionId }) => this.lost(sessionId));
-    this.session.on('close', () => {
-      for (const sessionId of [...this.below.keys()]) this.lost(sessionId);
-    });
+      this.open.set(sessionId, session);
+      session.on('close', () => this.held.delete(targetId));
+      return session;
+    } catch {
+      this.held.delete(targetId);
+      return undefined;
+    }
   }
 
   private lost(sessionId: string): void {
-    const child = this.below.get(sessionId);
-    if (child === undefined) return;
-    this.below.delete(sessionId);
-    child.session.end();
-    this.changed();
+    const session = this.open.get(sessionId);
+    this.open.delete(sessionId);
+    session?.end();
   }
+}
+
+const browsers = new WeakMap<Browser, Promise<BrowserFrames>>();
+function framesOf(page: Page): Promise<BrowserFrames> {
+  const browser = page.context().browser();
+  if (browser === null) throw new Error(FRAME_UNREAD);
+  let frames = browsers.get(browser);
+  if (frames === undefined) {
+    frames = browser.newBrowserCDPSession().then(session => new BrowserFrames(session));
+    browsers.set(browser, frames);
+    // A browser that could not be asked is asked again by the next read.
+    frames.catch(() => browsers.delete(browser));
+  }
+  return frames;
 }
 
 /**
@@ -140,20 +164,40 @@ class Branch {
  * shown of a page is decided from this one.
  */
 export class PageFrames {
-  private branch: { readonly session: CDPSession; readonly tree: Branch } | undefined;
+  private readonly heard = new WeakSet<CDPSession>();
+  private target: Promise<string> | undefined;
 
   constructor(
     private readonly page: Page,
     private readonly session: () => Promise<CDPSession>,
-    /** A frame in a process of its own came, went, or shows another document. */
+    /** A frame in a process of its own went, or shows another document. */
     private readonly changed: () => void,
+    private readonly wait: (milliseconds: number) => Promise<void>,
   ) {}
 
   /** The page's own session first, then one for each frame that runs in a process of its own, however deep. */
   async sessions(): Promise<CDPSession[]> {
     const session = await this.session();
-    if (this.branch?.session !== session) this.branch = { session, tree: new Branch(session, this.changed) };
-    return await this.branch.tree.all();
+    this.target ??= session.send('Target.getTargetInfo').then(({ targetInfo }) => targetInfo.targetId);
+    const target = this.target;
+    target.catch(() => {
+      if (this.target === target) this.target = undefined;
+    });
+    const below = await (await framesOf(this.page)).below(
+      await target,
+      new Set(this.page.frames().map(playwrightFrameIdOf)),
+      async frameId => {
+        for (let left = LEFT_TO_PLAYWRIGHT_MS; left > 0 && !isPlaywrightAttachedTo(this.page, frameId); left -= STEP_MS)
+          await this.wait(STEP_MS);
+      },
+    );
+    for (const frame of below) {
+      if (this.heard.has(frame)) continue;
+      this.heard.add(frame);
+      frame.on('DOM.documentUpdated', this.changed);
+      frame.on('close', this.changed);
+    }
+    return [session, ...below];
   }
 
   /** The number of every frame these sessions reach. */

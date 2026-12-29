@@ -600,6 +600,15 @@ export function playwrightFrameIdOf(frame: unknown): string | undefined {
   return typeof id === 'string' ? id : undefined;
 }
 
+/** Whether Playwright is attached to the frame with this number, in a process of its own; reached as in {@link playwrightNodeOf}. */
+export function isPlaywrightAttachedTo(page: unknown, frameId: string): boolean {
+  const client = page as { readonly _connection?: { toImpl?: (object: unknown) => unknown } } | null;
+  const server = client?._connection?.toImpl?.(page) as
+    | { readonly delegate?: { readonly _sessions?: { has?(id: string): unknown } } }
+    | undefined;
+  return server?.delegate?._sessions?.has?.(frameId) === true;
+}
+
 interface Box {
   readonly x: number;
   readonly y: number;

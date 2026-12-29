@@ -133,6 +133,7 @@ export const DURING: Readonly<Record<string, Case>> = {
   'a frame of another site moves': framed('localhost'),
   'a frame of another site moves, having come late': { ...framed('localhost'), late: true },
   'a frame in a frame of another site moves, having come late': { ...framed('localhost', 'middle'), late: true },
+  'a frame of another site in one of the same site moves': framed('127.0.0.1', 'outer'),
   'a field in a frame is shown for a moment': {
     ...framed('127.0.0.1', 'hidden'),
     go: "f.contentWindow.f.style.display=''",
@@ -184,6 +185,7 @@ export const DURING: Readonly<Record<string, Case>> = {
 const INNER: Readonly<Record<string, string>> = {
   inner: CODE,
   middle: framed('127.0.0.1').body.replace('left:30px;top:40px', 'left:0;top:0'),
+  outer: framed('localhost').body.replace('left:30px;top:40px', 'left:0;top:0'),
   hidden: CODE.replace('style="', 'style="display:none;'),
   empty: CODE.replace(VALUE, '').replace('style="', 'style="display:none;'),
 };

@@ -25,6 +25,8 @@ interface FrameElement {
 const HINTS = new Set(['current-password', 'new-password', 'one-time-code']);
 const SENSITIVE =
   '[type="password" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i]';
+/** What a page without either of them answers with one search. */
+const SENSITIVE_OR_FRAME = `${SENSITIVE}, ${[...FRAMES].join(', ').toLowerCase()}`;
 const MAX_NODES = 200_000;
 const MAX_RECTS = 2048;
 
@@ -44,9 +46,10 @@ export class CaptureFields {
     session: () => Promise<CDPSession>,
     private readonly contextValues: CaptureValues,
     private readonly protection: { mark(): void; held(): boolean },
-    framesChanged: () => void = () => undefined,
+    framesChanged: () => void,
+    wait: (milliseconds: number) => Promise<void>,
   ) {
-    this.frames = new PageFrames(page, session, framesChanged);
+    this.frames = new PageFrames(page, session, framesChanged, wait);
   }
 
   isFrameListWhole(): Promise<boolean> {
@@ -86,32 +89,26 @@ export class CaptureFields {
   async sensitiveNode(): Promise<boolean> {
     if (this.hasKnownNodes()) return true;
     const sessions = await this.frameSessions();
+    const elements: FrameElement[] = [];
     for (const session of sessions) {
       if (!this.searchable.has(session)) {
         await session.send('DOM.enable');
         this.searchable.add(session);
       }
-      if (await this.search(session, SENSITIVE, async found => found.count > 0)) return true;
+      const nodeIds = await this.elementsOf(session, SENSITIVE_OR_FRAME, async ({ searchId, count }) => {
+        if (count === 0) return [];
+        if (await this.elementsOf(session, SENSITIVE, async found => found.count > 0)) return undefined;
+        return (await session.send('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: count })).nodeIds;
+      });
+      if (nodeIds === undefined) return true;
+      elements.push(...nodeIds.map(nodeId => ({ session, node: { nodeId } })));
     }
-    const elements = (
-      await Promise.all(
-        sessions.map(
-          async session =>
-            await this.search(session, [...FRAMES].join(', '), async ({ searchId, count }) => {
-              if (count === 0) return [];
-              const found = { searchId, fromIndex: 0, toIndex: count };
-              const { nodeIds } = await session.send('DOM.getSearchResults', found);
-              return nodeIds.map(nodeId => ({ session, node: { nodeId } }));
-            }),
-        ),
-      )
-    ).flat();
     if (elements.length > 0) await this.allRead(await this.frames.reached(sessions), elements);
     return false;
   }
 
   /** Chromium's selector search includes closed shadow roots without serializing the entire DOM/layout. */
-  private async search<T>(
+  private async elementsOf<T>(
     session: CDPSession,
     query: string,
     use: (found: { readonly searchId: string; readonly count: number }) => Promise<T>,
