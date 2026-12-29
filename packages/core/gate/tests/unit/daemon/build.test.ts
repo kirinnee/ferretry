@@ -111,7 +111,12 @@ describe('config writes in the built daemon', () => {
     const built = boot({
       secrets: seeded,
       config: DEFAULT_GATE_CONFIG,
-      writeOutcome: { kind: 'held', etag: 'e3', id: 'h1', sentences: ['security unlockValidityHours loosened'] },
+      writeOutcome: {
+        kind: 'held',
+        etag: 'e3',
+        id: 'h1',
+        sentences: ['An unlock with a passkey lasts longer: 12 hours, not 8'],
+      },
     });
     await built.jobs.get('gate.tokens')?.();
     const response = await dispatch(built, 'PATCH /v1/security', { bearer: ADMIN, body: { unlockValidityHours: 4 } });
@@ -157,8 +162,8 @@ describe('config writes in the built daemon', () => {
       judge?: (s: readonly string[]) => boolean;
     };
     expect(options.refuseIfHeld).toBe(true);
-    expect(options.judge?.(['security unlockOnOpen loosened from true to false'])).toBe(true);
-    expect(options.judge?.(['security idleExpiryDays loosened from 10 to 20'])).toBe(false);
+    expect(options.judge?.(['Devices no longer need a passkey to open this computer'])).toBe(true);
+    expect(options.judge?.(['A device nobody uses stays paired for longer: 20 days, not 10'])).toBe(false);
     expect(built.half.provides.gate.policy()?.security.unlockOnOpen).toBe(false);
     expect(openBus().outcome).toBe('admitted');
   });
@@ -186,7 +191,7 @@ describe('config writes in the built daemon', () => {
     });
     expect(response.status).toBe(200);
     const judge = (built.configWrites[0]!.options as { judge?: (s: readonly string[]) => boolean }).judge;
-    const raised = ['security unlockValidityHours loosened from 8 to 12'];
+    const raised = ['An unlock with a passkey lasts longer: 12 hours, not 8'];
     // While the device still holds the right the kernel's turn is told yes for that one setting; once it is gone, no.
     expect(judge?.(raised)).toBe(true);
     devices.narrow(holder('phone'), { ...FULL_DEVICE_GRANTS, pairing: { use: true, configure: false } });

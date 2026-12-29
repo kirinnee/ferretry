@@ -836,7 +836,7 @@ describe('a grant narrowed over a gate.yaml that does not check on disk', () => 
     expect(m.inEffect()?.grants.terminal.use).toBe(false);
     expect(m.inEffect()?.warden.remote).toBe(false);
     // What waits is named now: before the patch the broken file hid it.
-    expect(m.files.held().map(edit => edit.sentences)).toEqual([['a remote warden is now honoured']]);
+    expect(m.files.held().map(edit => edit.sentences)).toEqual([['A Warden on another computer may reach this one']]);
   });
 
   test('the host admin at the machine: the same', async () => {
