@@ -24,6 +24,7 @@
  */
 
 import type { CellGrid, Redaction, RedactionScope, SavedRedaction } from '@ferretry/kernel/contract';
+import { encodedValuesIn } from './encoded-values.ts';
 import { coverageOf, mergeRanges, type TextRange } from './policy.ts';
 import {
   maskSourcesOf,
@@ -55,11 +56,9 @@ export class VaultRedaction implements Redaction {
           scrub.holdsEncodedValue(bytes, minimumValueLength, wideOnly),
         secretNamesIn: async bytes => {
           const { transient, matchers } = current();
-          const haystack = Buffer.from(bytes);
+          // As a file is judged: a value of this read is found in the spellings the matchers below find the vault's in.
           const names = new Set<string>(
-            [...transient]
-              .filter(([, value]) => value !== '' && haystack.includes(Buffer.from(value)))
-              .map(([name]) => name),
+            [...transient].filter(([, value]) => encodedValuesIn(bytes, [value])).map(([name]) => name),
           );
           for (const matcher of matchers) for (const name of await matcher.namesIn(bytes)) names.add(name);
           return [...names];

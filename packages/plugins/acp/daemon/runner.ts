@@ -1367,7 +1367,7 @@ export class AcpRunner implements Runner, AcpApi {
     await this.#held.ready(ferret);
     const live = this.#byFerret.get(ferret as FerretId);
     const name = live?.transcript ?? (await this.deps.transcripts.latest(ferret as FerretId));
-    return name === undefined ? [] : await this.deps.transcripts.records(name, limit);
+    return name === undefined ? [] : await this.deps.transcripts.shown(name, limit);
   }
 
   /**
