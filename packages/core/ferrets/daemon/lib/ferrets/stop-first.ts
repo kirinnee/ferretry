@@ -27,6 +27,8 @@ export class CalledOffByStop extends Error {
  *  - a typing that has begun is let finish: never half a message;
  *  - a typing that asks while a stop is waiting or running does not start. That holds for a message meant for the harness's
  *    own queue too; one already on its way there (some seconds at most) is let finish.
+ *
+ * A ferret's FIRST task does not come through here: a stop waits for it as it always did.
  */
 export class StopFirst {
   /** Stops asked for and not over yet, per ferret. */

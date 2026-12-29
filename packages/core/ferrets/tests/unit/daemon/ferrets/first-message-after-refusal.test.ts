@@ -121,28 +121,25 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Also check the readme.');
   });
 
-  test('a stop pressed while the first task still waits for a screen: nothing is typed; a Resume is then an ordinary one, as after any stop by hand', async () => {
+  test('a stop pressed while the first task still waits for a screen lets it be typed first: no word of it is lost', async () => {
     const w = await world();
     const looking = Promise.withResolvers<void>();
+    const screen = Promise.withResolvers<void>();
     const deliver = w.runner.deliver.bind(w.runner);
-    w.runner.deliver = async () => {
+    w.runner.deliver = async (...delivery) => {
       looking.resolve();
-      return await new Promise(() => {});
+      await screen.promise;
+      return await deliver(...delivery);
     };
     const started = w.service.start({ folder: '/work', by: 'owner', prompt: TASK }, PERSON_ORIGIN);
     await looking.promise;
-    await w.service.stop(ID, 'now');
-    expect((await started).ok).toBe(false);
+    const stopped = w.service.stop(ID, 'now');
+    screen.resolve();
+    expect((await started).ok).toBe(true);
+    await stopped;
+    expect(typed(w)).toEqual([first(w)]);
     expect(w.registry.get(ID)?.state).toBe('stopped');
     expect(w.registry.get(ID)?.cause?.kind).toBe('stopped');
-
-    w.runner.deliver = deliver;
-    expect(typed(w)).toEqual([]);
-    // The rule that was there: who stops a ferret before it ran has taken its task back, and says anew what it shall do.
-    expect((await resume(w, 'Do this instead.')).ok).toBe(true);
-    expect(typed(w)).toHaveLength(1);
-    expect(typed(w)[0]).toContain(turnFile(w, ID, 2));
-    expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Do this instead.');
   });
 
   test('a stop pressed while the task is typed: the message behind it is not typed, and its sender is told', async () => {

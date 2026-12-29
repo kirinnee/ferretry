@@ -3444,8 +3444,8 @@ export class FerretsService
     if (handle === undefined) return notTyped;
     let admission: SessionEffectAdmission | undefined;
     try {
-      await this.stopFirst.deliver(
-        runner,
+      // Not through `stopFirst`: a stop still waits for the first task. Called off, its words would stand nowhere on the page.
+      await runner.deliver(
         handle,
         {
           text: turn.instruction,
