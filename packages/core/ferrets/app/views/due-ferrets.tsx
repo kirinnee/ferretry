@@ -65,7 +65,7 @@ function Row({
         aria-label={ferret.kept ? `${name} is kept. Press to let it go.` : `Keep ${name}`}
         aria-pressed={ferret.kept}
         // One width for both words, so no line of the list jumps under the finger.
-        className="min-w-20 shrink-0 justify-center"
+        className="w-20 shrink-0 justify-center"
         disabled={busy}
         onClick={() => press(!ferret.kept)}
         size="sm"
