@@ -25,6 +25,7 @@ import {
   must,
   ShellContext,
 } from '@ferretry/app/testing';
+import { forgetKeysAndPresses, POPUP } from '../../../app/features/requests/popup-guards.ts';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
 import {
   askFromUrl,
@@ -145,18 +146,26 @@ const openBar = async (): Promise<void> => {
   await settle();
 };
 const bar = (): Element | null => document.body.querySelector('[data-requests-bar]');
-const notNow = (): Element | null => document.body.querySelector('[aria-label="Not now"]');
+const notNow = (): Element | null => document.body.querySelector('[aria-label="Later"]');
 const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').length;
 
 // The slow reads and the waits for them run on a clock the test moves: no real time is spent.
 let clock: ManualClock;
+// The rows below the first describe are about the press-only way of opening a window; "somebody types without a pause" is that way, and
+// no card is dead for a moment. The describe at the end of this file is the window that comes by itself.
+const POPUP_AT_START = { ...POPUP };
 beforeEach(() => {
+  POPUP.pauseMs = Number.POSITIVE_INFINITY;
+  POPUP.liveAfterMs = 0;
+  forgetKeysAndPresses();
   window.sessionStorage.clear();
   const date = Date.now;
   clock = installManualClock();
   Date.now = date; // the suite sets the system time itself (`setSystemTime`), which a card's freshness reads
 });
 afterEach(() => {
+  Object.assign(POPUP, POPUP_AT_START);
+  forgetKeysAndPresses();
   window.sessionStorage.clear();
   setSystemTime();
   clock.restore();
@@ -192,7 +201,7 @@ describe('the Requests modal', () => {
       await openBar();
       expect(shown()).toBe('c');
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
-      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('2 more waiting');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 of 3');
       expect(document.documentElement.getAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe('open');
 
       await click(document.body.querySelector('[data-fake-done]'));
@@ -207,7 +216,8 @@ describe('the Requests modal', () => {
       await click(document.body.querySelector('[data-requests-next]'));
       await settle();
       expect(shown()).toBe('a');
-      expect(document.body.querySelector('[data-requests-more]')).toBeNull();
+      // The last card still says where it stands in the batch.
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('3 of 3');
 
       await click(document.body.querySelector('[data-fake-done]'));
       await click(document.body.querySelector('[data-requests-next]'));
@@ -237,6 +247,109 @@ describe('the Requests modal', () => {
       await settle();
       expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
       expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('does not leave while Details is open, and leaves once it is closed', async () => {
+    setSystemTime(new Date(NOW));
+    const world = rig([
+      card('a', {
+        leaveAfterMs: 3_000,
+        render: ({ onDone }) => (
+          <div data-fake-card="a">
+            <button data-fake-done="" onClick={onDone} type="button">
+              done
+            </button>
+            <details data-fake-details="">
+              <summary>Details</summary>
+              the whole text
+            </details>
+          </div>
+        ),
+      }),
+    ]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await openBar();
+      const details = must(document.body.querySelector<HTMLDetailsElement>('[data-fake-details]'), 'details');
+      await interact(() => {
+        details.open = true;
+      });
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await interact(() => clock.advance(10_000));
+      expect(shown()).toBe('a');
+      await interact(() => {
+        details.open = false;
+      });
+      await interact(() => clock.advance(4_000));
+      await settle();
+      expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('holds the window only for a mouse that MOVED over it after the answer, never for one that only lies there or a finger', async () => {
+    setSystemTime(new Date(NOW));
+    const realMatches = Element.prototype.matches;
+    try {
+      for (const [pointerType, leaves] of [
+        ['mouse', false],
+        ['touch', true],
+        [undefined, true],
+      ] as const) {
+        // The page says :hover is on the window (a mouse lies over it, or a finger's last touch left it there).
+        Element.prototype.matches = function (this: Element, selector: string): boolean {
+          return selector === ':hover' ? this.hasAttribute('data-requests-modal') : realMatches.call(this, selector);
+        } as never;
+        const world = rig([card('a', { leaveAfterMs: 3_000 })]);
+        const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+        try {
+          await settle();
+          await openBar();
+          await click(document.body.querySelector('[data-fake-done]'));
+          world.drop('a');
+          await settle();
+          if (pointerType !== undefined) {
+            const move = new Event('pointermove', { bubbles: true });
+            Object.defineProperty(move, 'pointerType', { value: pointerType });
+            await interact(() =>
+              must(document.body.querySelector('[data-requests-modal]'), 'the window').dispatchEvent(move),
+            );
+          }
+          await interact(() => clock.advance(10_000));
+          await settle();
+          expect(document.body.querySelector('[data-requests-modal]') === null).toBe(leaves);
+        } finally {
+          await mounted.unmount();
+        }
+      }
+    } finally {
+      Element.prototype.matches = realMatches;
+    }
+  });
+
+  it('counts only what still waits: one Request says no count, also after Later and when it is opened again', async () => {
+    setSystemTime(new Date(NOW));
+    POPUP.pauseMs = 0;
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      const words = (): string => document.body.querySelector('[data-requests-more]')?.textContent ?? '';
+      expect(shown()).toBe('a');
+      expect(words()).toBe('');
+      await click(document.body.querySelector('[data-requests-later]'));
+      await settle();
+      expect(shown()).toBeNull();
+      await openBar();
+      expect(shown()).toBe('a');
+      expect(words()).toBe('');
     } finally {
       await mounted.unmount();
     }
@@ -529,7 +642,7 @@ describe('the Requests modal', () => {
       await settle();
       await openBar();
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
-      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 of 2');
     } finally {
       away();
       await mounted.unmount();
@@ -1102,6 +1215,11 @@ describe('the modal’s rules', () => {
     expect(chooseCard({ ...base, cards: [two], currentKey: 'a', settled: true })).toBe('a');
     expect(chooseCard({ ...base, cards: [two], currentKey: 'a' })).toBe('b');
     expect(chooseCard({ ...base, cards: [one, two], currentKey: 'b', pinnedAsk: 'A1' })).toBe('a');
+    // A card with no ask of its own is named by its key.
+    const { ask: _none, ...nameless } = card('config-held:usage.yaml@e3');
+    expect(chooseCard({ ...base, cards: [nameless, one], currentKey: 'a', pinnedAsk: nameless.key })).toBe(
+      nameless.key,
+    );
     expect(chooseCard({ ...base, cards: [one], currentKey: undefined, dismissed: new Set(['a']) })).toBeUndefined();
   });
 });
@@ -1457,6 +1575,21 @@ describe('a kind that registers after the modal has mounted', () => {
     }
   });
 
+  it('a Request decided a moment ago elsewhere opens nothing: a late press on "Decide" shows no window', async () => {
+    const world = rig([]);
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const vault = await mount(<Registrar daemon="m" id="v" kind={world.kind} />);
+    try {
+      await settle();
+      await interact(() => tappedAsks.want('m', 'A3'));
+      await settle();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await vault.unmount();
+      await host.unmount();
+    }
+  });
+
   it('gives a tap up at the deadline when a kind never answers, and shows the queue order', async () => {
     const before = TAP_WAIT.ms;
     TAP_WAIT.ms = 40;
@@ -1524,13 +1657,13 @@ describe('each kind on its own', () => {
       await settle();
       await openBar();
       expect(shown()).toBe('c');
-      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 of 2');
       // Vault cannot be read now, and the sibling gains a card: the code is still the one in hand, nothing is dropped.
       vault.state.fail = true;
       await interact(() => other.raise(card('b')));
       await settle();
       expect(shown()).toBe('c');
-      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('2 more waiting');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 of 3');
     } finally {
       await mounted.unmount();
     }
@@ -1719,6 +1852,137 @@ describe('a wake-up that comes after the first read found nothing', () => {
       await interact(() => wake?.());
       await settle();
       expect(drawn()).toBe(true);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the window that comes by itself', () => {
+  const field = (): HTMLInputElement => {
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.focus();
+    return input;
+  };
+  const busy = (ms: number): void => {
+    const until = Date.now() + ms;
+    while (Date.now() < until) continue;
+  };
+  const inertNow = (): boolean => document.body.querySelector('[data-requests-modal]')?.hasAttribute('inert') === true;
+
+  it('opens at once for a request when nobody is typing, leaves the page live and takes no cursor', async () => {
+    POPUP.pauseMs = 0;
+    const input = field();
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('a');
+      expect(bar()).toBeNull();
+      // The cursor stays in the field the person was in, and the page behind is not made inert.
+      expect(document.activeElement).toBe(input);
+      expect(document.body.querySelector('[data-variant]')?.getAttribute('data-modal')).toBe('false');
+      expect([...document.body.children].some(node => node.hasAttribute('inert'))).toBe(false);
+    } finally {
+      await mounted.unmount();
+      input.remove();
+    }
+  });
+
+  it('waits for a pause in typing, and then opens', async () => {
+    POPUP.pauseMs = 40;
+    const world = rig([]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await interact(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })));
+      await interact(() => world.raise(card('a')));
+      await settle();
+      expect(shown()).toBeNull();
+      // The quiet line says so meanwhile, and nothing covers the page.
+      expect(bar()).not.toBeNull();
+      busy(60);
+      await interact(() => clock.advance(500));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('takes no press for half a second after a card is drawn, and the half second starts again for the next card and for a new version', async () => {
+    POPUP.pauseMs = 0;
+    POPUP.liveAfterMs = 500;
+    const world = rig([card('a', { version: 'one' })]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('a');
+      expect(inertNow()).toBe(true);
+      await interact(() => clock.advance(499));
+      expect(inertNow()).toBe(true);
+      await interact(() => clock.advance(2));
+      expect(inertNow()).toBe(false);
+      // The same request with another text under the finger is a new card: dead again.
+      await interact(() => world.replace('a', card('a', { version: 'two' })));
+      await settle();
+      expect(inertNow()).toBe(true);
+      await interact(() => clock.advance(501));
+      expect(inertNow()).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('counts "1 of 3", then "2 of 3" after one is passed, and Later puts every waiting card off', async () => {
+    POPUP.pauseMs = 0;
+    const world = rig([card('a'), card('b'), card('c')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      const words = (): string => document.body.querySelector('[data-requests-more]')?.textContent ?? '';
+      expect(words()).toBe('1 of 3');
+      await click(document.body.querySelector('[data-fake-done]'));
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      expect(words()).toBe('2 of 3');
+      // One answered on another device meanwhile leaves the sum: never "3 of 2".
+      await interact(() => world.drop('c'));
+      await settle();
+      expect(words()).toBe('2 of 2');
+      await click(document.body.querySelector('[data-requests-later]'));
+      await settle();
+      expect(shown()).toBeNull();
+      // Later is for all of them and a new card still comes.
+      await interact(() => world.raise(card('d')));
+      await settle();
+      expect(shown()).toBe('d');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('opens a person’s own change only where they pressed: nowhere else, not even as a line', async () => {
+    POPUP.pauseMs = 0;
+    const away = rig([card('a', { own: true })]);
+    const there = await mount(<Machine daemon="m" kind={away.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBeNull();
+      expect(bar()).toBeNull();
+    } finally {
+      await there.unmount();
+    }
+    // On the device where they pressed a moment ago, it is at once in front of them.
+    const here = rig([]);
+    const mounted = await mount(<Machine daemon="m" kind={here.kind} />);
+    try {
+      await settle();
+      await interact(() => window.dispatchEvent(new Event('pointerdown')));
+      await interact(() => here.raise(card('b', { own: true })));
+      await settle();
+      expect(shown()).toBe('b');
     } finally {
       await mounted.unmount();
     }

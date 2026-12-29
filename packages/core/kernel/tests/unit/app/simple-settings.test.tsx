@@ -1,9 +1,10 @@
 /**
  * Settings › General › Simple mode, drawn over a scripted daemon: the switch reads `plugins.yaml`, turning it on writes
- * the one key at once, turning it off is held for the owner (the tab offers Confirm), and a refusal is said in words.
+ * the one key at once, turning it off is held for the owner (the tab draws one line and Decide, which opens the Requests window), and a refusal is said in words.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { interact, mount, must, noteClientDaemon } from '@ferretry/app/testing';
 import { createElement } from 'react';
 import { SimpleSettings, SimpleSettingsView } from '../../../app/simple-settings.tsx';
 import { recordingClient } from '../../support/app-client.ts';
@@ -19,7 +20,6 @@ function daemon(
   initial: string,
   options: {
     readonly unreadable?: boolean;
-    readonly confirmFails?: boolean;
     readonly planFails?: boolean;
     readonly putFails?: boolean;
     /** Somebody else's change is already waiting in the file, so every save of it is held whole. */
@@ -73,7 +73,6 @@ function daemon(
             stays: [{ id: 'conversation', title: 'Conversation' }],
           };
     if (route === 'POST /v1/config/confirm') {
-      if (options.confirmFails === true) return { path: 'plugins.yaml', confirmed: false };
       text = held ?? text;
       held = undefined;
       return { path: 'plugins.yaml', confirmed: true };
@@ -144,41 +143,45 @@ describe('Settings › General › Simple mode', () => {
     await second.unmount();
   });
 
-  it('turning it ON while another change waits is held too: no "restart" panel, the held panel says so', async () => {
+  it('turning it ON while another change waits is held too: no "restart" panel, the shared line says it waits', async () => {
     const { client } = daemon('plugins:\n  voice: off\n', { waiting: true });
+    noteClientDaemon(client, 'm');
     const view = await mount(createElement(SimpleSettings, { client }));
     await settle();
     await press(the(view.container, '[role="switch"]'));
     await press(dialogButton('Turn on simple mode'));
-    expect(the(view.container, '[data-simple-mode-held]').textContent).toContain('Waiting for you');
+    await interact(() => publishHeldFiles('m', new Map([['plugins.yaml', 'A3']])));
+    expect(the(view.container, '[data-held-decide]').textContent).toContain('Waiting for your OK');
     expect(view.container.querySelector('[data-simple-mode-restart]')).toBeNull();
     expect(the(view.container, '[role="switch"]').getAttribute('aria-checked')).toBe('false');
+    await interact(() => publishHeldFiles('m', new Map()));
     await view.unmount();
   });
 
-  it('turning it off is held: the tab says so and Confirm applies it', async () => {
+  it('turning it off is held: the tab says so, Decide opens the window, and it never confirms by itself', async () => {
     const { client, calls } = daemon('simple: on\n');
+    noteClientDaemon(client, 'm');
     const view = await mount(createElement(SimpleSettings, { client }));
     await settle();
     await press(the(view.container, '[role="switch"]'));
-    expect(the(view.container, '[data-simple-mode-held]').textContent).toContain('turns simple mode off');
+    await interact(() => publishHeldFiles('m', new Map([['plugins.yaml', 'A3']])));
+    expect(the(view.container, '[data-held-decide]').textContent).toContain('Waiting for your OK');
     expect(the(view.container, '[role="switch"]').getAttribute('aria-checked')).toBe('true');
-    await press(the(view.container, '[data-simple-mode-held] button'));
-    expect(calls.some(call => call.route === 'POST /v1/config/confirm')).toBe(true);
     expect(view.container.querySelector('[data-simple-mode-held]')).toBeNull();
+    await press(the(view.container, '[data-held-decide-button]'));
+    expect(requestOpens.take('m')).toBe('A3');
+    expect(calls.some(call => call.route === 'POST /v1/config/confirm')).toBe(false);
+    // The window's Allow happens elsewhere: the machine writes the file and no longer lists it.
+    await client.call('POST /v1/config/confirm', { body: { path: 'plugins.yaml', etag: 'hold1' } });
+    await interact(() => publishHeldFiles('m', new Map()));
+    await settle();
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
     expect(the(view.container, '[role="switch"]').getAttribute('aria-checked')).toBe('false');
     expect(view.container.querySelector('[data-simple-mode-restart]')).not.toBeNull();
     await view.unmount();
   });
 
-  it('says why when a held edit could not be confirmed, and when the file cannot be read', async () => {
-    const stuck = daemon('simple: on\n', { confirmFails: true });
-    const view = await mount(createElement(SimpleSettings, { client: stuck.client }));
-    await settle();
-    await press(the(view.container, '[role="switch"]'));
-    await press(the(view.container, '[data-simple-mode-held] button'));
-    expect(the(view.container, '[role="alert"]').textContent).toContain('no longer the one waiting');
-    await view.unmount();
+  it('says why the file cannot be read', async () => {
     const broken = daemon('plugins: {}\n', { unreadable: true });
     const second = await mount(createElement(SimpleSettings, { client: broken.client }));
     await settle();
@@ -212,10 +215,9 @@ describe('Settings › General › Simple mode', () => {
         on: true,
         busy: false,
         problem: 'nope',
-        held: ['a', 'b'],
+        waits: createElement('p', null, 'a; b'),
         restart: true,
         onToggle: () => undefined,
-        onConfirm: () => undefined,
       }),
     );
     expect(plain.container.textContent).toContain('a; b');
@@ -231,7 +233,6 @@ describe('Settings › General › Simple mode', () => {
           restart: true,
           plan: { goesOff, stays: [{ id: 'c', title: 'C' }] },
           onToggle: () => undefined,
-          onConfirm: () => undefined,
         }),
       );
       expect(the(document.body, '[data-simple-mode-plan]').textContent).toContain(words);

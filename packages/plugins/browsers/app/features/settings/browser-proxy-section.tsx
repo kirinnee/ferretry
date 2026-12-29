@@ -326,7 +326,7 @@ export function BrowserProxySection({
     !typed && saved === null
       ? 'Type a proxy address to test it.'
       : typed && notInEffect(filed).length > 0
-        ? 'A new sign-in is tried after it is saved and confirmed.'
+        ? 'A new sign-in is tried after it is saved and allowed.'
         : `Tries one request through the proxy from ${machineInSentence(machineName)}.`;
   const now =
     saved === null
@@ -471,11 +471,6 @@ export function BrowserProxySection({
       />
       {saveOutcome?.kind === 'refused' ? (
         <SetupNote live tone="warn" name="browser-proxy-save-refusal">
-          {saveOutcome.sentence}
-        </SetupNote>
-      ) : null}
-      {saveOutcome?.kind === 'pending' ? (
-        <SetupNote live tone="warn" name="browser-proxy-held">
           {saveOutcome.sentence}
         </SetupNote>
       ) : null}

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { holdRequestOnScreen, isRequestOnScreen } from '@ferretry/app';
+import { holdRequestOnScreen, isRequestOnScreen, requestOpens } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -336,12 +336,15 @@ describe('answering an ask', () => {
     expect(labels(root)).toEqual(['Red', 'Blue']);
   });
 
-  it('offers a held change only Open in Settings, never Allow or Refuse, and keeps Skip, Later and Not needed', async () => {
+  it('offers a held change only Decide, which opens its Request over the page, never Allow or Refuse, and keeps Skip, Later and Not needed', async () => {
     const options = [{ label: 'Allow' }, { label: 'Refuse' }];
-    const held = await open(
-      setup({ type: 'choice', options, raiser: 'kernel', raiseKey: 'config-held:0a1b2c' } as never),
-    );
-    expect(labels(held)).toEqual(['Open in Settings']);
+    const table = setup({ type: 'choice', options, raiser: 'kernel', raiseKey: 'config-held:0a1b2c' } as never);
+    const held = await open(table);
+    expect(labels(held)).toEqual(['Decide']);
+    const at = window.location.href;
+    await click(held, { text: 'Decide' });
+    expect(requestOpens.take(table.runtime.connection.daemonId)).toBe('A1');
+    expect(window.location.href).toBe(at);
     await click(held, '[data-ask-more]');
     const menu = [...document.body.querySelectorAll('[role="menu"] button')].map(b => b.textContent);
     expect(menu).toEqual(expect.arrayContaining(['Skip', 'Later: 1 hour', 'Not needed']));
@@ -1046,7 +1049,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     world.daemon.agendas.A9 = SPEC_ROUND;
     const root = await open(tableOf(world), 'A9');
     expect(root.querySelector('[data-agenda-after]')).toBeNull();
-    expect(labels(root)).toEqual(['Open in Settings']);
+    expect(labels(root)).toEqual(['Decide']);
     const board = await open(setup(), 'A9');
     expect(board.querySelector('[data-ask-part="after"] .fy-ask-part__label')?.textContent).toBe(
       'What happens after your answer',

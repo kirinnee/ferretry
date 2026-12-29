@@ -249,7 +249,7 @@ describe('Settings › Browser › Identities', () => {
     await view.unmount();
   });
 
-  it('a per-identity proxy that loosens shows as waiting for the owner, and the held identity is listed as such', async () => {
+  it('a per-identity proxy that loosens waits, and the identity it names is listed as not in use yet', async () => {
     const { calls, view } = await tab({
       put: { path: 'browsers.yaml', etag: 'etag-2', outcome: 'pending' },
       readsBackWhatWasWritten: true,
@@ -262,12 +262,9 @@ describe('Settings › Browser › Identities', () => {
     await click(view.container.querySelector('[data-browser-identity-submit]'), 'Add identity');
     const sent = (body(calls, CONFIG_PUT) as { text: string }).text;
     expect(sent).toContain('url: http://docs-proxy.example.test:8080');
-    expect(view.container.querySelector('[data-setup-note="browser-identities-held"]')?.textContent).toBe(
-      IDENTITY_WAITS_WORDS,
-    );
     // Read back from the file on disk: the identity is there, marked as waiting, with its proxy by name only.
     const held = view.container.querySelector('[data-browser-identity="docs"][data-browser-identity-waits]');
-    expect(held?.textContent).toContain('Waits for you');
+    expect(held?.textContent).toContain(IDENTITY_WAITS_WORDS);
     expect(held?.textContent).toContain('Via docs-proxy.example.test:8080');
     await view.unmount();
   });

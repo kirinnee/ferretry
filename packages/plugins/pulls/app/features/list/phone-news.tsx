@@ -3,8 +3,8 @@
  * repositories. They used to stand under the PR list; they are settings, so they stand here. Every change is one PATCH of
  * what changed; the reading is taken again afterwards. A change the daemon holds for the owner is shown as it worded it.
  */
-import { useAction } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { daemonOfClient, useAction } from '@ferretry/app';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import type { WatchEvent, WatchPatch } from '../../../contract/index.ts';
 import { type PullsClient, pullsApi, reasonOf } from '../../lib/client.ts';
 import { EVENT_ORDER, EVENT_WORDS } from './model.ts';
@@ -29,7 +29,6 @@ export function ProjectPhoneNews({ client, project }: { readonly client: PullsCl
       </p>
     );
   const problem = save.error === undefined ? undefined : reasonOf(save.error);
-  const held = save.answer?.held ?? [];
   const change = (patch: WatchPatch): void => void save.run(patch).then(answer => answer !== undefined && refresh());
   return (
     <div className="grid gap-xs" data-pulls-news={project}>
@@ -61,11 +60,7 @@ export function ProjectPhoneNews({ client, project }: { readonly client: PullsCl
           Could not change this: {problem}
         </p>
       )}
-      {held.length > 0 && (
-        <p className="m-0 text-meta text-warn" role="status">
-          Waiting for you to confirm on the machine: {held.join(' ')}
-        </p>
-      )}
+      <WaitsForYourOk daemon={daemonOfClient(client)} file="pulls.yaml" onAnswered={refresh} />
     </div>
   );
 }

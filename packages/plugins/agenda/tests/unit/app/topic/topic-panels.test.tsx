@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { requestOpens } from '@ferretry/app';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
@@ -75,7 +76,7 @@ describe('Decisions', () => {
     expect(first.querySelector('button[data-recommended] .fy-topic__answer-label')?.textContent).toBe('Yes');
   });
 
-  it('draws a held change with one Open in Settings and no answers, and keeps the answers of any other agenda', async () => {
+  it('draws a held change with one Decide, which opens its Request, and no answers, and keeps the answers of any other agenda', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2), summary(3)] });
     world.agendas = { A2: openAgenda(2), A3: openAgenda(3) };
@@ -89,7 +90,9 @@ describe('Decisions', () => {
           each.querySelector('.fy-topic__answer-label')?.textContent ??
           each.textContent,
       ),
-    ).toEqual(['Open in Settings']);
+    ).toEqual(['Decide']);
+    await click(held, '[data-open-held]');
+    expect(requestOpens.take(world.runtime.connection.daemonId)).toBe('A2');
     expect(held.querySelector('[data-why]')).toBeNull();
     const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
     expect(
