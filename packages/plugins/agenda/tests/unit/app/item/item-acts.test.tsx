@@ -442,6 +442,30 @@ describe('one act: the bottom button', () => {
     await pass(1);
     expect(says()).toBe('Approve the spec');
   });
+  it('the end in sight is not enough while the last line before it is not: it is asked until it is', async () => {
+    far = true;
+    const page = await open(['F1'], [act('F1')]);
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
+    const text = page.root.querySelector('.fy-act__end')?.previousElementSibling;
+    if (text == null) throw new Error('no text before the end');
+    // It has a size, and none of its lines is on the screen.
+    text.getBoundingClientRect = () =>
+      ({ width: 300, height: 900, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
+    await interact(() => {
+      far = false;
+      for (const tell of [...watched]) tell();
+    });
+    await page.ripen();
+    expect(says()).toBe('Read to the end first');
+    text.getBoundingClientRect = () => new DOMRect();
+    await interact(() => {
+      for (const run of [...stays.values()]) run();
+    });
+    await page.ripen();
+    expect(says()).toBe('Approve the spec');
+  });
   it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
     far = true;
     const before = await open(['F1'], [act('F1')], { says: { read: true } });
