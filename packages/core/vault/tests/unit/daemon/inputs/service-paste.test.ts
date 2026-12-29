@@ -1,6 +1,11 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { InputRaise, InputTarget, InputTargetFacts } from '../../../../contract/index.ts';
+import {
+  type InputRaise,
+  InputRequestSchema,
+  type InputTarget,
+  type InputTargetFacts,
+} from '../../../../contract/index.ts';
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
 import { terminal } from './grant-fixtures.ts';
 import { AGENT, COPY_VALUE, OWNER, PASTE_RAISE, PAGE_LOGIN, refusal, SUDO_RAISE, world } from './world.ts';
@@ -152,6 +157,30 @@ describe('raising a paste', () => {
     should(browser.cards[0]?.ask)
       .containEql('into a field on github.com. It is sealed:vercel, ')
       .and.containEql(' characters, from https://vercel.com.');
+  });
+
+  it('should say whose field a copy goes into, once, with what is known of the copy on a line of its own', async () => {
+    const page = githubPageFacts();
+    if (page.kind !== 'page') throw new Error('a page');
+    // As long as a host may be: every sentence still fits what the app reads, or the whole card would be lost.
+    const site = `${'a-long-name.'.repeat(19)}pay.example`;
+    const facts = { ...page, fields: page.fields.map(field => ({ ...field, frameOrigin: `http://${site}` })) };
+    const w = world({ withSealed: true, facts });
+    w.copy({ from: { kind: 'browser', origin: 'https://vercel.com' }, exposure: { transcript: 'found' } });
+    await w.service.raise(SESSION_ID, {
+      target: { kind: 'page', key: 'app' },
+      prompt: 'paste the token',
+      fields: [{ id: 'pass', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } }],
+      submit: 'owner-default',
+      source: { kind: 'sealed', name: 'vercel' },
+    });
+    const request = await w.pending();
+
+    should(w.cards[0]?.ask).containEql(`into a field on ${site}, in a frame inside the page github.com. It is `);
+    should(request.risk?.reason).containEql('pay.example, not to the page github.com around it.');
+    should(request.risks?.map(risk => risk.reason)).have.length(1);
+    should(request.risks?.[0]?.reason).startWith('The ferret saw this value before it was sealed');
+    should(InputRequestSchema.safeParse(request).success).equal(true);
   });
 
   it('should flag a copy the ferret had already seen, whatever else the terminal says', async () => {
