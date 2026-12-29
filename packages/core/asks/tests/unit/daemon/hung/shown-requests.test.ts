@@ -1,0 +1,190 @@
+/**
+ * A REQUEST ON AN ITEM, over the real store: an item of a ferret shows a Request of its own by its number (`from-request`). The Request stays what it is, in
+ * its own list and with its own answer; the item only counts it, takes no Got it while it waits, and goes back to its ferret when it is over.
+ */
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { Instant } from '@ferretry/std';
+import { type AskId, requestSaid } from '../../../../contract/v2/index.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+const WREN = 'f-wren';
+const now = (): Instant => '2026-12-28T20:00:00.000Z' as Instant;
+let rig: AsksRig;
+let topics: TopicsService;
+beforeEach(async () => {
+  rig = await asksRig({ now });
+  topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now },
+    publish: { changed: payload => rig.service().changed(payload) },
+    activity: () => 'unavailable',
+    isLeadOf: async (lead, ferret) => rig.leads.get(ferret) === lead,
+  });
+});
+afterEach(async () => await rig.dispose());
+const meta = (by?: string) => ({ requestId: crypto.randomUUID(), ...(by === undefined ? {} : { by }) });
+
+let nth = 0;
+/** A command that stands at Ask me: `ferret` waits for the yes to it. */
+const request = async (ferret = WREN, raiseKey?: string): Promise<AskId> => {
+  nth += 1;
+  return (await rig.service().raise(
+    'git-accounts',
+    {
+      kind: 'choice',
+      title: `Push the garden, number ${String(nth)}`,
+      why: 'It goes to everybody.',
+      about: { kind: 'ferret', ref: ferret },
+      raisedBy: 'daemon',
+      options: [{ label: 'Allow once' }, { label: 'No' }],
+    } as never,
+    { requestId: crypto.randomUUID(), raiseKey: raiseKey ?? `gh-ask:ab${String(nth)}:1` } as never,
+  )) as AskId;
+};
+const answer = async (id: AskId, choice: string) =>
+  await rig.service().answer('host', id, { effect: 'choose', choice, version: 1 } as never, {
+    requestId: crypto.randomUUID(),
+    by: 'device:phone',
+  });
+const item = (requests: readonly string[], over: Record<string, unknown> = {}) => ({
+  title: 'The garden can go out',
+  type: 'got-it',
+  overview: [{ label: 'You wanted', text: 'The garden for everybody' }],
+  now: 'All of it is checked.\n\nAllow the push.',
+  after: 'Then it is out.',
+  tabs: requests.map((ref, at) => ({ id: `r${String(at)}`, 'from-request': ref })),
+  ...over,
+});
+const write = async (requests: readonly string[], over: Record<string, unknown> = {}, by = WREN): Promise<AskId> =>
+  (await topics.createItem('asks', { item: item(requests, over) } as never, meta(by), { near: false, topicsOff: true }))
+    .id;
+const read = async (id: AskId, inChat = false) => await topics.readAgenda(id, { existing: false, inChat });
+const gotIt = async (id: AskId) =>
+  await topics.answerAgenda(
+    'asks',
+    id,
+    { etag: (await read(id))?.etag, reply: { type: 'got-it' } } as never,
+    meta('device:phone'),
+  );
+const row = async (id: AskId) =>
+  (await rig.service().find('agenda', { state: ['open', 'answered'] })).rows.find(each => each.id === id);
+const inbox = async () => (await rig.service().find('agenda', { in: 'me' })).rows.map(each => each.id);
+const refusal = async (work: Promise<unknown>) =>
+  await work.then(
+    () => undefined,
+    (error: unknown) => error as { code?: string; message: string },
+  );
+
+describe('which Request an item may show', () => {
+  test('its ferret writes "waiting" and the item holds the number of the one that waits', async () => {
+    const asked = await request();
+    const host = await write(['waiting']);
+    expect((await read(host))?.requests).toEqual([{ id: asked, state: 'open' }]);
+    expect((await read(host))?.agenda.context).toContain(`See ^${asked}`);
+  });
+  test('none waits, or several: one sentence that says what to write', async () => {
+    expect((await refusal(write(['waiting'])))?.message).toContain('no Request of yours waits');
+    const [first, second] = [await request(), await request()];
+    const said = (await refusal(write(['waiting'])))?.message;
+    expect([said?.includes(first), said?.includes(second)]).toEqual([true, true]);
+  });
+  test("its own and its helper's; another ferret's, a plain item and a number nobody has are refused with one and the same sentence", async () => {
+    rig.leads.set('f-helper', WREN);
+    const [own, helpers, others] = [await request(), await request('f-helper'), await request('f-finch')];
+    const plain = await write([], { tabs: 'not-needed' });
+    expect(await refusal(write([own, helpers]))).toBeUndefined();
+    const said = async (ref: string) => (await refusal(write([ref], { title: `Try ${ref}` })))?.message;
+    expect((await said(others))?.replace(others, 'X')).toBe((await said('A999'))?.replace('A999', 'X') as string);
+    expect(await said(plain)).toContain('no Request of yours');
+    expect((await refusal(write([await request('f-lone'), 'waiting'], {}, 'f-lone')))?.message).toContain('one tab');
+  });
+});
+
+describe('while it waits', () => {
+  test('it stays a row of its own; the item counts it, takes no Got it, and is not answered in a chat outside the app', async () => {
+    const asked = await request();
+    const host = await write([asked]);
+    expect(await inbox()).toEqual(expect.arrayContaining([asked, host]));
+    expect((await row(host))?.acts).toBe(1);
+    expect(await refusal(gotIt(host))).toMatchObject({ code: 'acts_wait' });
+    const outside = await read(host, true);
+    expect([outside?.answeredInChat, outside?.requests]).toEqual([false, undefined]);
+  });
+  test('a word to the item puts no Request to rest, and the item that closes leaves it as it was', async () => {
+    const asked = await request();
+    const host = await write([asked]);
+    await topics.answerAgenda(
+      'asks',
+      host,
+      { etag: (await read(host))?.etag, reply: { type: 'words', text: 'Why now?' } } as never,
+      meta('device:phone'),
+    );
+    expect(await inbox()).toContain(asked);
+    expect((await read(host))?.requests).toEqual([{ id: asked, state: 'open' }]);
+  });
+});
+
+describe('when it is over', () => {
+  test('answered in its own window: the item says how and counts nothing, and stays with him until he read it: its Got it is free again', async () => {
+    const asked = await request();
+    const host = await write([asked]);
+    await answer(asked, 'Allow once');
+    expect((await read(host))?.requests).toMatchObject([{ id: asked, state: 'ended', ended: { said: 'yes' } }]);
+    expect(await row(host)).toMatchObject({ waiting: 'owner' });
+    expect((await row(host))?.acts).toBeUndefined();
+    expect(await refusal(gotIt(host))).toBeUndefined();
+    expect(await inbox()).not.toContain(host);
+  });
+  test('it ran out, or was taken back: nobody read the item, so it still waits for him', async () => {
+    for (const [reason, said] of [
+      ['expired', 'late'],
+      ['withdrawn', 'other'],
+      ['superseded', 'other'],
+    ] as const) {
+      const asked = await request();
+      const host = await write([asked], { title: `The garden, ${reason}` });
+      await rig
+        .service()
+        .close('git-accounts', asked, { reason } as never, { requestId: crypto.randomUUID() } as never);
+      expect((await read(host))?.requests).toMatchObject([{ state: 'ended', ended: { said } }]);
+      expect(await inbox()).toContain(host);
+      expect((await row(host))?.acts).toBeUndefined();
+    }
+  });
+  test('one of two: the item still waits for him; a rewrite may go on showing the one that is over', async () => {
+    const [first, second] = [await request(), await request()];
+    const host = await write([first, second]);
+    await answer(first, 'No');
+    expect((await read(host))?.requests).toMatchObject([
+      { id: first, state: 'ended', ended: { said: 'no' } },
+      { id: second, state: 'open' },
+    ]);
+    expect(await row(host)).toMatchObject({ waiting: 'owner', acts: 1 });
+    await topics.replaceItem(
+      'asks',
+      host,
+      { etag: (await read(host))?.etag, item: item([first, second], { now: 'One is left.\n\nAllow it.' }) } as never,
+      meta(WREN),
+    );
+    expect((await row(host))?.acts).toBe(1);
+  });
+  test('how it ended comes from the record alone', () => {
+    const of = (answer: object | undefined, more: object = {}) =>
+      requestSaid({ raiser: 'git-accounts', raiseKey: 'gh-ask:ab:1', answer, ...more });
+    expect(of({ effect: 'choose', choice: 'Allow once' })).toBe('yes');
+    expect(of({ effect: 'choose', choice: 'No' })).toBe('no');
+    expect(of(undefined, { closeReason: 'approved' })).toBe('yes');
+    expect(of(undefined, { closeReason: 'expired' })).toBe('late');
+    expect(of(undefined, { closeReason: 'superseded' })).toBe('other');
+    expect(of({ effect: 'reject', text: 'expired: deny was used' })).toBe('late');
+    expect(of({ effect: 'choose', choice: 'allow' }, { raiser: 'kernel', yes: ['allow'] })).toBe('yes');
+    // A choice nobody named as the yes is never "Allowed".
+    for (const choice of ['stop', 'cancel', 'No, and tell it why', 'whatever'])
+      for (const more of [{ raiser: 'kernel' }, { raiser: 'kernel', yes: ['allow'] }])
+        expect(of({ effect: 'choose', choice }, more)).toBe('answered');
+    expect(of({ effect: 'choose', choice: 'keep' }, { raiser: 'kernel', yes: ['allow'] })).toBe('no');
+    expect(of({ effect: 'needs-info', text: 'why?' })).toBe('other');
+  });
+});

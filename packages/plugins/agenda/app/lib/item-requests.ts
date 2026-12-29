@@ -1,0 +1,77 @@
+/**
+ * THE REQUESTS AN ITEM SHOWS (owner, 28 Dec 2026: "all requests can be cards and be embeded in agenda ... the bottom bottoms can be linked to the request
+ * directly"). The machine says which and how each stands (`AgendaRead.requests`): numbers, never words. The card itself is the one every place draws
+ * (`RequestHere` in the shell), found by its number. PURE.
+ */
+import { isOwner, SAID_WORDS, type ShownRequest } from '@ferretry/core-asks/contract/v2';
+import type { AgendaRound } from './agenda-round.ts';
+import type { ItemActs } from './item-acts.ts';
+
+export interface ItemRequests {
+  /** In the item's own order, over ones too. */
+  readonly each: readonly ShownRequest[];
+  /**
+   * The one whose own buttons ARE the bottom buttons: the item has exactly one, shows no document to approve and asks nothing itself. It goes by what the item
+   * HAS, not by what still waits, so a button never jumps to the bottom under a finger when another one is done.
+   */
+  readonly bottom: ShownRequest | undefined;
+  readonly waits: boolean;
+}
+
+const NONE: ItemRequests = { each: [], bottom: undefined, waits: false };
+
+export function itemRequestsOf(read: AgendaRound | undefined, acts: Pick<ItemActs, 'each'>): ItemRequests {
+  const each = read?.requests;
+  if (read === undefined || !Array.isArray(each) || each.length === 0) return NONE;
+  const alone = each.length === 1 && acts.each.length === 0 && read.action.type === 'got-it';
+  return { each, bottom: alone ? each[0] : undefined, waits: each.some(one => one.state === 'open') };
+}
+
+/** What he pressed on the item itself: by Request, the version of the item's words at the FIRST press on it; and which of them the machine has taken. */
+export interface AnsweredHere {
+  readonly pressed: ReadonlyMap<string, string>;
+  readonly taken: readonly string[];
+}
+export const NOTHING_HERE: AnsweredHere = { pressed: new Map(), taken: [] };
+
+/** The answer to a press can take seconds and the words can change meanwhile, so the press is what is noted; a second press on the same one moves nothing. */
+export const pressedHere = (before: AnsweredHere, etag: string, request: string): AnsweredHere =>
+  before.pressed.has(request) ? before : { ...before, pressed: new Map([...before.pressed, [request, etag]]) };
+
+export const answeredHere = (before: AnsweredHere, request: string): AnsweredHere => ({
+  ...before,
+  taken: [...before.taken, request],
+});
+
+/**
+ * Whether his press on a Request was the item's Got it too: nothing waits here, the words are still the ones that stood there at the press, and what ended
+ * LAST is what he answered here. A ferret that wrote the item again, or another Request that ran out later, leaves the Got it to him.
+ */
+export const readWithRequest = (
+  here: AnsweredHere,
+  read: Pick<AgendaRound, 'etag'> | undefined,
+  { each, waits }: ItemRequests,
+): boolean => {
+  if (read === undefined || waits || each.length === 0) return false;
+  const mine = (one: ShownRequest): boolean =>
+    here.taken.includes(one.id) && here.pressed.get(one.id) === read.etag && requestEndedByPerson(one);
+  const last = each.reduce((latest, one) => ((one.ended?.at ?? '') > latest ? (one.ended?.at ?? '') : latest), '');
+  return each.every(one => one.ended?.at !== last || mine(one));
+};
+const requestEndedByPerson = ({ ended }: ShownRequest): boolean =>
+  ended?.said === 'yes' || ended?.said === 'no' || ended?.said === 'answered';
+
+/** How a Request ended, for the one quiet line: what, who and when. `undefined` while it waits. */
+export const requestEnd = (
+  request: ShownRequest,
+  clock: (at: string) => string,
+): { readonly words: string; readonly who?: string; readonly when?: string } | undefined => {
+  if (request.ended === undefined) return undefined;
+  const { said, at, by } = request.ended;
+  const pressed = requestEndedByPerson(request);
+  return {
+    words: SAID_WORDS[said],
+    ...(pressed && by !== undefined ? { who: isOwner(by) ? 'you' : 'another ferret' } : {}),
+    ...(at === '' ? {} : { when: clock(at) }),
+  };
+};

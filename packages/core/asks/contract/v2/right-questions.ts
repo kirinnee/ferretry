@@ -71,6 +71,12 @@ interface Asked {
 const rightOf = (question: Asked): RightQuestion | undefined =>
   RIGHT_QUESTIONS.find(each => each.raiser === question.raiser && question.raiseKey?.startsWith(each.key) === true);
 
+/** The choices of such a question that give nothing; `undefined`: it is no such question. */
+export const rightNo = (question: {
+  readonly raiser: string;
+  readonly raiseKey: string | null | undefined;
+}): readonly string[] | undefined => rightOf(question)?.no;
+
 /**
  * Whether a yes to it gives a right, whatever is answered. Two uses: it is always sent with its version, so that every page can name it; and it is
  * answered only where its whole item is read, never on the chat's message box.

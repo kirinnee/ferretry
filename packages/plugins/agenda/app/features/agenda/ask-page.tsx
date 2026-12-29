@@ -109,6 +109,8 @@ import {
   useReferenceProofs,
   useOpenBeside,
   requestSidePanel,
+  STOOD_STILL,
+  useLiveAfter,
   composeAttachmentReferences,
   useAttachmentReferences,
   useReferenceSurface,
@@ -133,6 +135,15 @@ import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { useItemActs } from '../../hooks/use-item-acts.ts';
 import { actsWait, itemActTab } from '../../lib/item-acts.ts';
 import { bottomAct } from './item/item-acts.tsx';
+import {
+  type AnsweredHere,
+  answeredHere,
+  itemRequestsOf,
+  NOTHING_HERE,
+  pressedHere,
+  readWithRequest,
+} from '../../lib/item-requests.ts';
+import { ReadWithIt, RequestOnItem } from './item/item-requests.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { AnswersBelow } from './answers-below.tsx';
@@ -607,6 +618,19 @@ export function AskPage({
           },
           each => itemTab !== '' && itemActTab(round.round, each) === itemTab,
         );
+  /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, only while that tab is open: what is pressed was in front of him. */
+  const requests = itemRequestsOf(round.kind === 'ready' ? round.round : undefined, acts);
+  const [requestPlace, setRequestPlace] = useState<HTMLElement | null>(null);
+  const [requestStands, setRequestStands] = useState(false);
+  const onNow = itemTab === '' || itemTab === NOW_TAB;
+  /** A Request was answered on this very item, so its words were in front of him: when nothing waits here any more, the item is read as well (one press, not two). */
+  const [pressedOn, setPressedOn] = useState<AnsweredHere>(NOTHING_HERE);
+  const requestPressed = (request: string): void => {
+    if (round.kind === 'ready') setPressedOn(before => pressedHere(before, round.round.etag, request));
+  };
+  const requestAnswered = (request: string): void => setPressedOn(before => answeredHere(before, request));
+  /** The last Request is over: Got it comes to the place where its buttons were, and takes no press of the same double tap. */
+  const gotItLive = useLiveAfter(requests.waits ? undefined : id, STOOD_STILL.ms);
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
   const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
   /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
@@ -938,7 +962,31 @@ export function AskPage({
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
   // A "Got it" is no answer to something that waits for a yes: while one does, the item has no button of its own. Nor has a question that rests.
-  const actFirst = readyRound?.rests === true || (readyRound?.action.type === 'got-it' && actsWait(acts));
+  const actFirst =
+    readyRound?.rests === true || (readyRound?.action.type === 'got-it' && (actsWait(acts) || requests.waits));
+  const requestFoot =
+    requests.bottom === undefined ? null : (
+      <div className="fy-dock-request" data-dock-request="">
+        <div ref={setRequestPlace} />
+        {requestStands && !onNow ? (
+          <Button data-request-back="" onClick={() => goTo(NOW_TAB)} type="button" variant="primary">
+            See the request
+          </Button>
+        ) : null}
+      </div>
+    );
+  const readHere =
+    open &&
+    readWithRequest(pressedOn, readyRound, requests) &&
+    readyRound?.action.type === 'got-it' &&
+    itemPage?.type === 'got-it' &&
+    !actFirst;
+  const readWithIt = (): void => {
+    setPressedOn(NOTHING_HERE);
+    // Words or files wait in the box: he is not done with the item, so its Got it stays his own press.
+    if (readyRound !== undefined && words() === '' && heldBack() === undefined)
+      void choose(readyRound, { type: 'got-it' });
+  };
   const choices: readonly AskChoice[] = heldChange
     ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => openRequest({ daemon, ask: subject.id }) }]
     : readyRound !== undefined && open
@@ -953,7 +1001,9 @@ export function AskPage({
             } else if (reply.type !== 'later') void choose(readyRound, reply);
             else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
           }).map(choice =>
-            planOn?.canApprove === false && choice.key === PLAN_YES ? { ...choice, held: true } : choice,
+            (planOn?.canApprove === false && choice.key === PLAN_YES) || (requests.each.length > 0 && !gotItLive)
+              ? { ...choice, held: true }
+              : choice,
           )
       : inWords !== undefined && !ownBox
         ? []
@@ -1738,6 +1788,7 @@ export function AskPage({
       inert={fresh}
       onKeyDown={onKeyDown}
     >
+      <ReadWithIt read={readWithIt} when={readHere} />
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
       <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
         <AskHead
@@ -1905,6 +1956,9 @@ export function AskPage({
                       )
                     }
                     acts={acts}
+                    onRequestAnswered={requestAnswered}
+                    onRequestPressed={requestPressed}
+                    requests={requests}
                     onGo={goTo}
                     onRefresh={() => setRoundTurn(turn => turn + 1)}
                     todo={steps === undefined ? undefined : itemAskOf('answers')}
@@ -1916,10 +1970,21 @@ export function AskPage({
                   >
                     <AgendaRoundRest
                       about={whyCards}
-                      whereWhole={(planOn !== undefined && open) || actsWait(acts)}
+                      whereWhole={(planOn !== undefined && open) || actsWait(acts) || requests.waits}
                       answers={
                         <>
                           {itemAskOf('need')}
+                          {requests.bottom === undefined ? null : (
+                            <RequestOnItem
+                              buttonsAt={onNow ? requestPlace : null}
+                              daemon={daemon}
+                              onOpen={onItem === undefined ? undefined : asked => onItem({ ...subject, id: asked })}
+                              onAnswered={requestAnswered}
+                              onPressed={requestPressed}
+                              onStands={setRequestStands}
+                              request={requests.bottom}
+                            />
+                          )}
                           {steps === undefined ? null : (
                             <button
                               className="fy-ask-need__below"
@@ -2016,6 +2081,7 @@ export function AskPage({
           {belowLine}
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
+          {requestFoot}
           {onBox ? (
             <DockAnswers
               choices={choices}
@@ -2032,6 +2098,7 @@ export function AskPage({
           {belowLine}
           {askedLine}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
+          {requestFoot}
         </div>
       )}
     </section>

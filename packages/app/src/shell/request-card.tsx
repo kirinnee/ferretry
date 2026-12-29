@@ -1,0 +1,405 @@
+/**
+ * THE ONE CARD OF A REQUEST, wherever it stands (owner, 28 Dec 2026: "all requests can be cards and be embeded in agenda and chat. the bottom
+ * bottoms can be linked to the request directly"). A kind draws its card ONCE (`RequestCard.render`), with its own words, its own rules and its own
+ * answer door; the window, the chat, an item and a list all draw that same card through this file. Nobody writes a second press.
+ *
+ * - BY ITS NUMBER, FROM THE MACHINE. {@link RequestHere} is given a machine and an ask id and finds the card in what the Requests window read
+ *   (`useRequestFeed`). No word a ferret wrote makes a card, and a number that is no waiting Request draws none.
+ * - WHOLE ONLY WHERE THE KIND SAID SO (`RequestCard.anywhere`). Else, and for a kind without a card, it says "Open the request": never silence,
+ *   never a field or a code outside the window.
+ * - NO PRESS BY CHANCE. A card that just came, or shows another version, takes no press for half a second, and every button must have stood still that
+ *   long, on top of everything (`use-stood-still.ts`): a chat grows, and a card grows in the window too when something it reads comes in.
+ * - THE BUTTONS MAY STAND ELSEWHERE. A kind wraps its row of answers in {@link RequestButtons}; a page that gives a place (`buttonsAt`: the bottom of an
+ *   item) gets that very row there, with the card's own state and its own call. It is one row in one card, drawn in another place.
+ * - IN FRONT OF THE PERSON = NO WINDOW OVER IT (`useRequestOnScreen`), only while the card is really in sight: another tab, another page or an app
+ *   in the background, and the window comes as ever.
+ */
+import {
+  createContext,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Button } from '../ui/primitives.tsx';
+import { usePageCovered } from './overlay-layers.tsx';
+import { useLockedDaemons } from './passkey-mount.tsx';
+import {
+  openRequest,
+  type RequestCard,
+  type RequestSurface,
+  useRequestFeed,
+  useRequestOnScreen,
+} from './request-kinds.ts';
+import { STOOD_STILL, useStoodStill } from './use-stood-still.ts';
+
+/** False for `afterMs` after `key` appears (a card and its version), true after: the card takes no press until then. */
+export function useLiveAfter(key: string | undefined, afterMs: number): boolean {
+  const [liveKey, setLiveKey] = useState<string | undefined>();
+  useEffect(() => {
+    if (key === undefined) return undefined;
+    const timer = setTimeout(() => setLiveKey(key), afterMs);
+    return () => clearTimeout(timer);
+  }, [key, afterMs]);
+  return key !== undefined && liveKey === key;
+}
+
+/** What a card is about, as one word: another request, or another version of it, is another thing to press. */
+export const requestVersion = (card: RequestCard): string => `${card.key}@${card.version ?? ''}`;
+
+// ─── the row of answers ───────────────────────────────────────────────────────────────────────────────────────────
+
+interface Row {
+  /** `undefined`: in the card. `null`: a place outside it that is not on the page yet. */
+  readonly at: HTMLElement | null | undefined;
+  readonly live: boolean;
+  readonly box: RefObject<HTMLDivElement | null>;
+}
+const RowPlace = createContext<Row | undefined>(undefined);
+
+/** A kind's row of answers: in the card, or where the page that draws the card asked for it. Every press that answers belongs in here. */
+export function RequestButtons({ children }: { readonly children: ReactNode }) {
+  const row = useContext(RowPlace);
+  if (row?.at === undefined) return children;
+  if (row.at === null) return null;
+  return createPortal(
+    <div data-request-buttons="" inert={!row.live} ref={row.box}>
+      {children}
+    </div>,
+    row.at,
+  );
+}
+
+// ─── the card ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const PRESSED = 'button, a, summary, [role="button"], input, select, textarea';
+const TOO_SOON_MS = 4_000;
+export const TOO_SOON_WORDS = 'It had just moved or changed, so nothing was sent. Press again.';
+
+/** The card's own drawing with the guards around it. The window hands in `live` and `stillMs` (its own count); elsewhere they are counted here. */
+export function RequestBody({
+  card,
+  surface,
+  live: given,
+  stillMs,
+  buttonsAt,
+  onPress,
+  onDone,
+  onRefresh,
+  onLater,
+}: {
+  readonly card: RequestCard;
+  readonly surface: RequestSurface;
+  readonly live?: boolean;
+  readonly stillMs?: number;
+  readonly buttonsAt?: HTMLElement | null | undefined;
+  /** A press on one of its buttons counted, before anything came of it. */
+  readonly onPress?: (() => void) | undefined;
+  readonly onDone: () => void;
+  readonly onRefresh: () => void;
+  readonly onLater?: (() => void) | undefined;
+}) {
+  const what = requestVersion(card);
+  const counted = useLiveAfter(given === undefined ? what : undefined, STOOD_STILL.ms);
+  const live = given ?? counted;
+  const body = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const buttons = useRef(function* (): Iterable<Element> {
+    for (const box of [body.current, row.current]) if (box !== null) yield* box.querySelectorAll(PRESSED);
+  });
+  const stood = useStoodStill(buttons, what, stillMs);
+  const [soon, setSoon] = useState(0);
+  useEffect(() => {
+    if (soon === 0) return undefined;
+    const timer = setTimeout(() => setSoon(0), TOO_SOON_MS);
+    return () => clearTimeout(timer);
+  }, [soon]);
+  const counts = useRef(onPress);
+  counts.current = onPress;
+  // A press in the row of answers comes by here too, wherever that row is drawn: it is the card's own child.
+  const guard = useCallback(
+    (event: MouseEvent): void => {
+      const button = event.target instanceof Element ? event.target.closest('button, [role="button"]') : null;
+      // A dialog or a menu the card opened has its own place, and is not watched here.
+      const mine =
+        button !== null && (body.current?.contains(button) === true || row.current?.contains(button) === true);
+      if (!mine) return;
+      if (stood.may(button)) {
+        setSoon(0);
+        stood.pressed();
+        counts.current?.();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setSoon(last => last + 1);
+    },
+    [stood],
+  );
+  const place = useMemo<Row>(() => ({ at: buttonsAt, live, box: row }), [buttonsAt, live]);
+  return (
+    <div data-request-body={card.key} data-request-surface={surface} onClickCapture={guard}>
+      <div inert={!live} ref={body}>
+        <RowPlace.Provider value={place}>
+          {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
+        </RowPlace.Provider>
+      </div>
+      {soon === 0 ? null : (
+        <p className="m-0 mt-2 text-cell text-warn" data-request-too-soon="" role="status">
+          {TOO_SOON_WORDS}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** How much of the card, or of the screen, must be the card for it to stand in front of the person. */
+const IN_FRONT = 0.4;
+
+/** Whether the element is in front of the person now: the page in front, no sheet over it, the element in sight. In doubt: no. */
+function useInFront(box: RefObject<HTMLElement | null>, wanted: boolean): boolean {
+  const covered = usePageCovered();
+  const [sight, setSight] = useState(false);
+  const [awake, setAwake] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    const look = (): void => setAwake(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, []);
+  useEffect(() => {
+    const element = box.current;
+    if (!wanted || element === null || typeof IntersectionObserver === 'undefined') {
+      setSight(false);
+      return undefined;
+    }
+    const watch = new IntersectionObserver(
+      seen => {
+        const last = seen.at(-1);
+        if (last === undefined) return;
+        const screen = last.rootBounds?.height ?? window.innerHeight;
+        setSight(
+          last.isIntersecting &&
+            (last.intersectionRatio >= IN_FRONT || last.intersectionRect.height >= screen * IN_FRONT),
+        );
+      },
+      { threshold: [0, 0.1, 0.2, 0.3, IN_FRONT, 0.6, 0.8, 1] },
+    );
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [box, wanted]);
+  return sight && awake && !covered;
+}
+
+/**
+ * In ms; an object so a test can shorten it. `gone`: how long a card the machine lists no more stands without a press before the way to the request takes
+ * its place (its own answer is on its way). `done`: how long an answered card may still be listed before it comes back, for then the answer did not count. `read`: how
+ * long "Reading" stands before the way to the request does: a machine that is away or one kind that never answers must not hold a person.
+ */
+export const REQUEST_WAITS = { gone: 5_000, done: 5_000, read: 5_000 };
+
+/** True once `waits` has been true for `ms` without a break. */
+function useTooLong(waits: boolean, ms: number): boolean {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waits) {
+      setLate(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setLate(true), ms);
+    return () => clearTimeout(timer);
+  }, [waits, ms]);
+  return waits && late;
+}
+
+/** The answered card has left the machine's list: the same card listed again is asked again. */
+const LEFT = 'left';
+
+const LINE = 'm-0 min-w-0 break-words text-ui leading-base text-muted';
+
+export interface RequestHereProps {
+  readonly daemon: string;
+  /** The Request, by its number (`A12`), never by its words. */
+  readonly ask: string;
+  readonly surface: Exclude<RequestSurface, 'window'>;
+  /** Where the card's own row of answers stands: `undefined` in the card, `null` while that place is not on the page yet. */
+  readonly buttonsAt?: HTMLElement | null | undefined;
+  /** The machine's record says it is over (`RequestLine`): drawn in place of the card, whatever the card last was. */
+  readonly over?: ReactNode;
+  /** Its own page, for a Request that no kind has a card for. */
+  readonly onPage?: (() => void) | undefined;
+  /** A press on this very card counted. Its answer can take seconds (a merge), so what stood around it is noted now and not at `onAnswered`. */
+  readonly onPressed?: (() => void) | undefined;
+  /** It was answered HERE, by a press on this very card. */
+  readonly onAnswered?: (() => void) | undefined;
+  /** Told whether a card with answers stands here now, so a page knows whether its own buttons may. */
+  readonly onStands?: ((stands: boolean) => void) | undefined;
+}
+
+/** One Request, drawn here by its number: its card, or the way to it, or the line that says how it ended. */
+export function RequestHere({
+  daemon,
+  ask,
+  surface,
+  buttonsAt,
+  over,
+  onPage,
+  onPressed,
+  onAnswered,
+  onStands,
+}: RequestHereProps) {
+  const feed = useRequestFeed(daemon);
+  const locked = useLockedDaemons().includes(daemon);
+  const listed = feed?.cards.find(card => card.ask === ask && card.pending);
+  // The machine tells its list before it answers a press, so the card stands as it was last read until the record says how it ended.
+  const [kept, setKept] = useState<RequestCard | undefined>(listed);
+  if (listed !== undefined && listed !== kept) setKept(listed);
+  const [doneFor, setDoneFor] = useState<string | undefined>();
+  // The version that stood here first: when another one takes its place, the person is told.
+  const first = useRef<{ readonly ask: string; readonly version: string } | undefined>(undefined);
+  const card = kept?.ask === ask ? (listed ?? kept) : listed;
+  const done = card !== undefined && doneFor === requestVersion(card);
+  const whole = card?.anywhere === true;
+  const stands = over === undefined && listed !== undefined && whole && !done;
+  const version = card === undefined ? undefined : requestVersion(card);
+  if (version !== undefined && first.current?.ask !== ask) first.current = { ask, version };
+  const changed = version !== undefined && first.current?.version !== version;
+  /** The machine lists it no more and has not said yet how it ended: nothing can be pressed, and soon the way to it stands in its place. */
+  const left = card !== undefined && listed === undefined;
+  const gone = useTooLong(left, REQUEST_WAITS.gone);
+  // Answered here, and the machine still asks: the answer did not count, so the card is back. Once it has left the list, a new coming is a new asking.
+  const asksOn = useTooLong(done && listed !== undefined, REQUEST_WAITS.done);
+  useEffect(() => {
+    if (asksOn || (done && left)) setDoneFor(asksOn ? undefined : LEFT);
+  }, [asksOn, done, left]);
+  const settled = done || (doneFor === LEFT && left);
+  useEffect(() => {
+    if (doneFor === LEFT && listed !== undefined) setDoneFor(undefined);
+  }, [doneFor, listed]);
+  const reading = card === undefined && (feed === undefined || feed.reading > 0);
+  const readTooLong = useTooLong(reading && over === undefined, REQUEST_WAITS.read);
+  const box = useRef<HTMLElement>(null);
+  const front = useInFront(box, stands);
+  useRequestOnScreen(
+    daemon,
+    stands && front ? ask : undefined,
+    () => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
+    card?.title,
+  );
+  // Its buttons stand away from the card: they come only once the card itself was in front of the person, this very version of it.
+  const [seenFor, setSeenFor] = useState<string | undefined>();
+  useEffect(() => {
+    if (front && version !== undefined) setSeenFor(version);
+  }, [front, version]);
+  const seen = seenFor !== undefined && seenFor === version;
+  const told = useRef(onStands);
+  told.current = onStands;
+  useEffect(() => {
+    told.current?.(stands);
+    return () => told.current?.(false);
+  }, [stands]);
+  const refresh = useCallback((): void => feed?.read(), [feed]);
+
+  if (over !== undefined) return over;
+  if (settled) return <RequestLine words="Answered." />;
+  // Not listed and no word of the machine's record: a read may have failed, so nothing is said of its end. The way to it stands here.
+  if (card === undefined || !whole || gone) {
+    if (reading && !readTooLong)
+      return (
+        <p className={LINE} data-request-here="reading" role="status">
+          Reading the request…
+        </p>
+      );
+    // No card in hand: its own page where there is one, for the window would open on nothing.
+    const go = listed === undefined && onPage !== undefined ? onPage : () => openRequest({ daemon, ask });
+    return (
+      <section className="flex min-w-0 flex-col items-start gap-2" data-request-here="way" data-request-ask={ask}>
+        {card === undefined ? null : (
+          <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
+        )}
+        <Button data-request-open="" onClick={go} type="button" variant="primary">
+          Open the request
+        </Button>
+      </section>
+    );
+  }
+  return (
+    <section
+      aria-label={card.title}
+      className="kt-panel flex min-w-0 flex-col gap-3 p-3"
+      data-request-ask={ask}
+      data-request-here="card"
+      data-request-left={left ? '' : undefined}
+      ref={box}
+    >
+      <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
+      {locked ? (
+        <p className="m-0 text-ui leading-base text-warn" data-request-locked="" role="status">
+          This machine is locked, so what you see here may be out of date. Press Unlock at the top of this machine’s
+          page.
+        </p>
+      ) : null}
+      {changed ? (
+        <p className="m-0 text-ui leading-base text-warn" data-request-changed="" role="status">
+          The request changed. This is the new one.
+        </p>
+      ) : null}
+      {buttonsAt && !seen && !left
+        ? createPortal(
+            <Button
+              data-request-look=""
+              onClick={() => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })}
+              type="button"
+              variant="primary"
+            >
+              See the request
+            </Button>,
+            buttonsAt,
+          )
+        : null}
+      <RequestBody
+        buttonsAt={buttonsAt === undefined ? undefined : seen ? buttonsAt : null}
+        card={card}
+        // Another version is another card: what was read of the old one does not count for the new.
+        key={version}
+        {...(left ? { live: false } : {})}
+        onPress={onPressed}
+        onDone={() => {
+          setDoneFor(requestVersion(card));
+          onAnswered?.();
+          refresh();
+        }}
+        onRefresh={refresh}
+        surface={surface}
+      />
+    </section>
+  );
+}
+
+/** How a Request ended, in one quiet line from the machine's record. Never a button, and nothing the card had masked. */
+export function RequestLine({
+  title,
+  words,
+  who,
+  when,
+}: {
+  /** What was asked; left out where the line stands right under it. */
+  readonly title?: string | undefined;
+  /** `Allowed`, `No`, `Nobody answered in time`. */
+  readonly words: string;
+  readonly who?: string | undefined;
+  /** The moment, already in the person's own clock. */
+  readonly when?: string | undefined;
+}) {
+  return (
+    <p className={LINE} data-request-here="over">
+      {title === undefined ? null : <span className="text-fg-soft">{title} · </span>}
+      {[words, who, when].filter(each => each !== undefined).join(' · ')}
+    </p>
+  );
+}

@@ -12,6 +12,7 @@
 import {
   type BackgroundViewProps,
   Markdown,
+  RequestButtons,
   type RequestCard,
   type RequestKind,
   ShownWhole,
@@ -22,7 +23,7 @@ import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-as
 import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
-import { type AnswerBody, askAnswers } from '../../lib/ask-answer.ts';
+import { type AnswerBody, askAnswers, ferretOf } from '../../lib/ask-answer.ts';
 import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/ask-find.ts';
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
 import { daemonId } from '../../lib/machine.ts';
@@ -180,38 +181,40 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
           {READ_FIRST_WORDS}
         </p>
       ) : null}
-      <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-        {answers.map(answer => {
-          const gives = NO_LABELS.includes(answer.label);
-          const tone = answerTone(right, answer.label);
-          return (
-            <li className="min-w-0" key={answer.key}>
-              <Button
-                busy={sending === answer.key}
-                busyLabel="Sending…"
-                className="min-h-[44px] w-full justify-start text-left"
-                data-right-question-answer={answer.label}
-                data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
-                data-right-question-tone={tone}
-                disabled={sending !== null || (!gives && !allowed)}
-                onClick={() => void press(answer.key, () => give(ask, answer.body('')))}
-                type="button"
-                variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
-              >
-                {answer.label}
-              </Button>
-              {details.get(answer.label) === undefined ? null : (
-                <p
-                  className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
-                  data-right-question-reach=""
+      <RequestButtons>
+        <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
+          {answers.map(answer => {
+            const gives = NO_LABELS.includes(answer.label);
+            const tone = answerTone(right, answer.label);
+            return (
+              <li className="min-w-0" key={answer.key}>
+                <Button
+                  busy={sending === answer.key}
+                  busyLabel="Sending…"
+                  className="min-h-[44px] w-full justify-start text-left"
+                  data-right-question-answer={answer.label}
+                  data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
+                  data-right-question-tone={tone}
+                  disabled={sending !== null || (!gives && !allowed)}
+                  onClick={() => void press(answer.key, () => give(ask, answer.body('')))}
+                  type="button"
+                  variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
                 >
-                  {details.get(answer.label)}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                  {answer.label}
+                </Button>
+                {details.get(answer.label) === undefined ? null : (
+                  <p
+                    className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
+                    data-right-question-reach=""
+                  >
+                    {details.get(answer.label)}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </RequestButtons>
       {notice === null ? null : (
         <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
           {notice}
@@ -249,6 +252,9 @@ export function rightQuestionKind(
             key: ask.id,
             ask: ask.id,
             pending: true,
+            // Words and buttons alone: no field, no value and no code, so it may stand whole in a chat and on an item too.
+            anywhere: true,
+            ...(ferretOf(ask) === undefined ? {} : { from: ferretOf(ask) as string }),
             rank: RIGHT_RANK,
             raisedAt: ask.at,
             // The version of the words this card shows: a rewritten question is a new card, and its half second of dead buttons starts again.

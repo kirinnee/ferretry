@@ -71,8 +71,9 @@ export const actName = (act: Pick<ItemAct, 'title' | 'thing'>): string =>
   act.title.replace(/^Approve the (?:spec|design): /u, '').trim() || act.thing;
 
 /** The same for a tab, cut at a word: the row of tabs is short. */
-export const actTabName = (act: Pick<ItemAct, 'title' | 'thing'>): string => {
-  const name = actName(act);
+export const actTabName = (act: Pick<ItemAct, 'title' | 'thing'>): string => tabName(actName(act));
+
+export const tabName = (name: string): string => {
   if (name.length <= TAB_LETTERS) return name;
   const cut = name.slice(0, TAB_LETTERS);
   return `${cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut}…`;

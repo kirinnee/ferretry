@@ -17,8 +17,10 @@ import { itemPageOf, partShown, taskOfItem, tickItem, topicOf } from '../../../l
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
-import { actTabName, itemActTab, type ItemAct } from '../../../lib/item-acts.ts';
+import { actTabName, itemActTab, type ItemAct, tabName } from '../../../lib/item-acts.ts';
 import { AskedElsewhere } from './asked-elsewhere.tsx';
+import type { ItemRequests } from '../../../lib/item-requests.ts';
+import { RequestOnItem, RequestsTodo, useRequestNames } from './item-requests.tsx';
 import { ActFoot, ActNote, ActSeen, ActTextEnd, ActsTodo, actsLeft } from './item-acts.tsx';
 import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps, TODO_TAB } from './item-parts.tsx';
 
@@ -40,6 +42,10 @@ export interface ItemRoundProps {
   /** What is approved on this item (`use-item-acts.ts`), and the way to one of its tabs. */
   readonly acts?: ActsOnPage | undefined;
   readonly onGo?: ((tab: string) => void) | undefined;
+  /** The Requests it shows (`lib/item-requests.ts`). */
+  readonly requests?: ItemRequests | undefined;
+  readonly onRequestPressed?: ((request: string) => void) | undefined;
+  readonly onRequestAnswered?: ((request: string) => void) | undefined;
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages for the item's answers (`ItemPartsProps.onActions`). */
@@ -167,6 +173,9 @@ function Parts({
   onActions,
   onItem,
   acts,
+  requests,
+  onRequestPressed,
+  onRequestAnswered,
   onGo,
   renderTopicTab,
   topicPages,
@@ -181,7 +190,15 @@ function Parts({
 }) {
   useRoundRefresh(runtime, onRefresh);
   const several = acts?.several === true ? acts : undefined;
-  const left = several === undefined ? 0 : actsLeft(several);
+  // One Request alone stands under "Now" (the page draws it there); every other stands in its own tab and in the list.
+  const inTabs = requests === undefined || requests.bottom !== undefined ? [] : requests.each;
+  const daemon = runtime.connection.daemonId;
+  const nameOf = useRequestNames(daemon);
+  const left = (several === undefined ? 0 : actsLeft(several)) + inTabs.filter(each => each.state === 'open').length;
+  const openRequestTab = (request: string): void => {
+    const tab = itemPageOf(read)?.tabs.find(each => each.kind === 'request' && each.request === request);
+    if (tab !== undefined) onGo?.(tab.id);
+  };
   const openAct = (act: ItemAct): void => {
     const tab = itemActTab(read, act);
     if (tab !== undefined) onGo?.(tab);
@@ -195,6 +212,23 @@ function Parts({
       onOpen={onOpen}
       overPlan={overPlan}
       plan={plan}
+      renderRequest={
+        inTabs.length === 0
+          ? undefined
+          : request => {
+              const one = inTabs.find(each => each.id === request);
+              return one === undefined ? null : (
+                <RequestOnItem
+                  daemon={daemon}
+                  onAnswered={onRequestAnswered}
+                  onPressed={onRequestPressed}
+                  onOpen={onItem === undefined ? undefined : id => onItem({ id } as AskRow)}
+                  request={one}
+                />
+              );
+            }
+      }
+      requestName={request => tabName(nameOf(request, inTabs.findIndex(each => each.id === request) + 1))}
       renderAct={(tab, seen) => {
         const act = acts?.each.find(each => each.kind === tab.work && each.thing === tab.task);
         if (act === undefined || acts === undefined) return null;
@@ -221,11 +255,12 @@ function Parts({
       }}
       task={taskOfItem(read, plan?.plan.task)}
       todo={
-        several === undefined ? (
+        several === undefined && inTabs.length === 0 ? (
           todo
         ) : (
           <>
-            <ActsTodo acts={several} onOpen={openAct} />
+            {several === undefined ? null : <ActsTodo acts={several} onOpen={openAct} />}
+            {inTabs.length === 0 ? null : <RequestsTodo daemon={daemon} onOpen={openRequestTab} requests={inTabs} />}
             {todo}
           </>
         )
@@ -234,7 +269,7 @@ function Parts({
       underNow={
         left === 0 ? null : (
           <button className="fy-ask-need__below" data-acts-to-list="" onClick={() => onGo?.(TODO_TAB)} type="button">
-            {`To do: ${left} to read and approve`} →
+            {`To do: ${left} to read and ${inTabs.length === 0 ? 'approve' : 'answer'}`} →
           </button>
         )
       }

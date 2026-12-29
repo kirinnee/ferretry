@@ -20,8 +20,8 @@ import {
   StoredRequestSchema,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
-import { actsRead } from '../hung/reads.ts';
-import { type HeldDb, planHeld, planItemOf, planRests } from '../hung/statements.ts';
+import { actsRead, shownRead } from '../hung/reads.ts';
+import { type HeldDb, planHeld, planItemOf, planRests, planShown, type ShownDb } from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
 import {
@@ -186,13 +186,17 @@ export async function readAgenda(
       : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),
     ...(closedAs === undefined ? {} : { closedAs }),
     ...snapshot.acts,
+    // Over the MCP server nothing of a Request goes out, not even that one is shown here.
+    ...(options.inChat === true ? {} : snapshot.shown),
     ...(options.inChat === true
       ? {
           answeredInChat: answeredInChat({
             raisedBy: row.raised_by,
             raiser: row.raiser,
             raiseKey: row.raise_key,
-            acts: snapshot.acts.hung?.filter(act => act.state !== 'ended').length,
+            acts:
+              (snapshot.acts.hung?.filter(act => act.state !== 'ended').length ?? 0) +
+              (snapshot.shown.requests?.filter(each => each.state === 'open').length ?? 0),
           }),
         }
       : {}),
@@ -336,18 +340,20 @@ async function snapshotOf(
       /** What the row says of the version it replaced ({@link previousOf}). */
       readonly previous: ReturnType<typeof previousOf>;
       readonly acts: ReturnType<typeof actsRead>;
+      readonly shown: ReturnType<typeof shownRead>;
       readonly listing: readonly (readonly unknown[])[] | undefined;
     }
   | undefined
 > {
   // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
-  const [rows, objects, stamps, held, on, rests, ...pages] = (await ctx.deps.store.together([
+  const [rows, objects, stamps, held, on, rests, shown, ...pages] = (await ctx.deps.store.together([
     planAskRow(id),
     planObject(id),
     planPreviousStamp(id),
     planHeld(id, HUNG_ACTS_READ + 1),
     planItemOf(id),
     planRests(id),
+    planShown(id),
     ...(listing ? listPlans(id) : []),
   ])) as [
     readonly AskDb[],
@@ -356,6 +362,7 @@ async function snapshotOf(
     readonly HeldDb[],
     readonly { id: number }[],
     readonly unknown[],
+    readonly ShownDb[],
     ...(readonly unknown[])[],
   ];
   const row = rows[0];
@@ -367,6 +374,7 @@ async function snapshotOf(
     object,
     previous: previousOf(idText(id), stamps),
     acts: actsRead(held, on, rests.length > 0),
+    shown: shownRead(shown),
     listing: listing ? pages : undefined,
   };
 }
