@@ -19,7 +19,6 @@ import { useSpecState } from '../hooks/use-spec-state.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import { browserKeeper, noteEnd, noteRead, type ReadNote, type SpecRead } from '../lib/item-work-read.ts';
-import { useHostPlace } from '../hooks/use-host-place.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
@@ -134,7 +133,7 @@ export interface SpecDocumentProps {
    * The host stands its own buttons at the foot of the text, in sight while it is read: it is given the empty place for them while the version on
    * screen waits for a yes, and `null` when the place goes. Nothing of this view is put in it.
    */
-  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
+  readonly answers?: boolean | undefined;
   /** Drawn after the text, from what is known of its versions and its yes. */
   readonly after?: (view: SpecView) => ReactNode;
 }
@@ -147,7 +146,7 @@ export function SpecDocument({
   stamp = '',
   approve: who = 'here',
   onSpec,
-  onActions,
+  answers,
   after,
 }: SpecDocumentProps): ReactNode {
   const now = useNow();
@@ -232,7 +231,6 @@ export function SpecDocument({
         asks,
       });
   }, [task.id, version, newest, canApprove, written, whole, wasRead, asks]);
-  const hostPlace = useHostPlace(onActions);
   if (spec === undefined || shown === null || view === null) return null;
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.
   const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
@@ -244,19 +242,16 @@ export function SpecDocument({
     return answer;
   };
   const approved = view.state === 'approved' || view.state === 'needs-no-yes';
-  // One line stays at the foot: where a newer version came, the line that says so.
-  const hosts = who === 'host' && onActions !== undefined && !approved && !newer;
-  // Its own yes stands at the foot too, where one arrives when the text was read.
+  // The host's buttons stand under this view: here only what their yes starts.
+  const hosts = who === 'host' && answers === true && !approved && !newer;
+  // Its own yes stands at the foot, where one arrives when the text was read.
   const own = who === 'here' && !newer && view.canApprove && view.version === shown.version;
   return (
-    <div className="fy-item-work" data-foot={hosts || own ? '' : undefined} data-item-work="spec" data-task={task.id}>
+    <div className="fy-item-work" data-foot={own ? '' : undefined} data-item-work="spec" data-task={task.id}>
       <WorkDocument
         actions={
           hosts ? (
-            <div className="fy-work-doc__yes">
-              <YesStartsLine machine={machine} store={store} task={task} />
-              <div className="fy-work-doc__host" ref={hostPlace} />
-            </div>
+            <YesStartsLine machine={machine} store={store} task={task} />
           ) : own ? (
             <div className="fy-work-doc__yes" ref={foot}>
               {settled ? (
@@ -273,8 +268,8 @@ export function SpecDocument({
             </div>
           ) : undefined
         }
-        foot={hosts || own}
-        footAlways={hosts || own}
+        foot={own}
+        footAlways={own}
         headRef={versionLine}
         pages={[
           {

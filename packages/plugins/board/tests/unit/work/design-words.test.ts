@@ -42,9 +42,16 @@ const item = (over: Partial<DesignItem['body']> = {}, more: Partial<DesignItem> 
 });
 
 describe('the item about a design', () => {
+  test('a name too long for the first line is left out of it, never cut', () => {
+    const long = { ...task, title: 'a long name '.repeat(20) } as Task;
+    expect(designItemWords(item({}, { task: long })).premise).toBe(
+      'The design for a task waits for your yes: 2 pages.',
+    );
+  });
+
   test('says the version, how many pages, and lists them with their links', () => {
     const words = designItemWords(item());
-    expect(words.premise).toBe('The design for “Water the garden” waits for your yes: 2 pages.');
+    expect(words.premise).toBe('The design for the task “Water the garden” waits for your yes: 2 pages.');
     expect(words.tabs).toHaveLength(1);
     // Not `design`, `plan` or `spec`: the Agenda would take the list for the text the yes is for.
     expect(words.tabs[0]).toMatchObject({ id: 'pages', title: 'Its pages' });
@@ -116,6 +123,11 @@ describe('the line its ferret gets', () => {
     [{ verb: 'park', later: true }, 'the version before it counts'],
   ] as const)('%p', (over, words) => {
     expect(told(over as Partial<DesignTold>)).toContain(words);
+  });
+  test('what the owner wrote with the yes stands whole at its end, after the rule that the yes is to what was shown', () => {
+    expect(told({ note: 'Embedded.\nNot live.' })).toEndWith(
+      'The yes is to version 3 as they saw it, so where their words ask for more than it holds, write a new version and ask again before you do that part.\n> Embedded.\n> Not live.',
+    );
   });
 });
 

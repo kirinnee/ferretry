@@ -70,7 +70,12 @@ const draw = async (
   const round = roundOf(action, says);
   mounted = await mountShell(
     <MergeCardsHere when={cards}>
-      <AgendaRoundRest id="A9" round={round} words={roundWords(round, undefined)} {...more} />
+      <AgendaRoundRest
+        id="A9"
+        round={round}
+        words={roundWords(round, undefined, { cards: [], told: round.agenda.whereWeAre, inTitle: false }, false)}
+        {...more}
+      />
     </MergeCardsHere>,
   );
 

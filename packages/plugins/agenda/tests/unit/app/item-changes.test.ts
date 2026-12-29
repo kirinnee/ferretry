@@ -55,7 +55,7 @@ describe('what changed on an item, in the words of the page', () => {
     const a = doc(choice(OPTS, 'south-quay'), {}, { basis: 'old', around: 'same' });
     const b = doc(choice(OPTS, 'south-quay'), {}, { basis: 'new', around: 'same' });
     expect(itemChanges(a, b)).toEqual([
-      { key: 'now', label: 'Now', before: 'same\n\nHere\n\nBased on: old', after: 'same\n\nHere\n\nBased on: new' },
+      { key: 'now', label: 'Now', before: 'same\n\nBased on: old', after: 'same\n\nBased on: new' },
     ]);
   });
 
@@ -107,11 +107,14 @@ describe('what changed on an item names the first part as the page does, and mis
     ...extra,
   });
 
+  /** Where it stands is a card too, and did not change. */
+  const HERE = '\n\n**Where we are** Here';
+
   it('shows the line over the tabs by its own label, "My idea" for the ferret’s own, never "You wanted" for one', () => {
     const a = plain({ premise: 'Old.' }, { page: page({ idea: true }) });
     const b = plain({ premise: 'New.' }, { page: page({ idea: true }) });
     expect(itemChanges(a, b)).toEqual([
-      { key: 'overview', label: 'Over the tabs', before: '**My idea** Old.', after: '**My idea** New.' },
+      { key: 'overview', label: 'Over the tabs', before: `**My idea** Old.${HERE}`, after: `**My idea** New.${HERE}` },
     ]);
   });
 
@@ -127,8 +130,8 @@ describe('what changed on an item names the first part as the page does, and mis
       {
         key: 'overview',
         label: 'Over the tabs',
-        before: '**My idea** You asked for it.',
-        after: '**You wanted** You asked for it.',
+        before: `**My idea** You asked for it.${HERE}`,
+        after: `**Context** You asked for it.${HERE}`,
       },
     ]);
   });

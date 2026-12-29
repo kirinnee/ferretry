@@ -10,7 +10,7 @@ export interface UpdatesNeed {
 /** The old panel's rule for silence, kept: it spoke only for a daemon that is behind a release it knows. */
 export function updatesNeed(view: DaemonUpdateView): UpdatesNeed | undefined {
   if (view.previewBehind === true)
-    return { title: 'A newer version is there', why: 'One press puts it in. Your ferrets go on running.' };
+    return { title: 'A newer version is there', why: 'One press puts it in. Most ferrets go on running.' };
   const latest = knownLatestRelease(view.check);
   if (behindSentence(view) === undefined || latest === undefined) return undefined;
   const offer = updateOffer(view);

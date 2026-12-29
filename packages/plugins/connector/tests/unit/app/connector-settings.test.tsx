@@ -259,7 +259,45 @@ describe('Settings › MCP server', () => {
     expect(root.querySelector('[data-setup-note="connector-failed"]')).toBeNull();
     await click(root, '[data-confirm-to-see] button');
     expect(root.querySelector('[data-connector-url]')).not.toBeNull();
-    expect(quiets).toEqual([undefined, false]);
+    // The page's own look never opens the passkey prompt, whatever is tapped meanwhile.
+    expect(quiets).toEqual([true, false]);
+  });
+
+  it('a list that stands when the time of the passkey is over says that it may be old, and never asks by itself', async () => {
+    clock = installManualClock();
+    let over = false;
+    const quiets: unknown[] = [];
+    mounted = await mountSettled(
+      <ConnectorSettings
+        client={
+          {
+            call: async (_route: string, init?: { quiet?: boolean }) => {
+              quiets.push(init?.quiet);
+              if (over && init?.quiet !== false)
+                throw refusal(403, 'grant_step_up_required', 'needs a passkey confirmation');
+              return over ? { ...ON, pending: [pendingView()] } : ON;
+            },
+          } as never
+        }
+        now={NOW}
+        focus={null}
+        pollMs={5}
+      />,
+    );
+    const root = mounted.container;
+    expect(root.querySelector('[data-confirm-to-see]')).toBeNull();
+    over = true;
+    await wait(clock as ManualClock, 40);
+    expect(root.querySelector('[data-connector-url]')).not.toBeNull();
+    expect(text(root, '[data-confirm-to-see] p')).toBe(
+      'What you see here may be old. This machine wants your passkey before it looks again.',
+    );
+    expect(quiets.every(quiet => quiet === true)).toBe(true);
+    // The press shows what came meanwhile: an app that waits for a yes.
+    expect(root.querySelector('[data-connector-empty="pending"]')).not.toBeNull();
+    await click(root, '[data-confirm-to-see] button');
+    expect(root.querySelector('[data-connector-empty="pending"]')).toBeNull();
+    expect(root.querySelector('[data-confirm-to-see]')).toBeNull();
   });
 
   it('says so when the machine does not answer, and keeps what it showed through a failed poll', async () => {

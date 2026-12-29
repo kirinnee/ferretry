@@ -217,3 +217,30 @@ it('a machine that asks for the passkey first: it says so with the way to it, an
   expect(root.querySelector('[data-search-provider="serper"]')).not.toBeNull();
   expect(quiets).toEqual([true, false]);
 });
+
+it('a list that stands stays when the read after a save asks for the passkey, and says that it may be old', async () => {
+  let reads = 0;
+  const client = {
+    call: async (route: string, init?: { quiet?: boolean }) => {
+      if (route !== 'GET /v1/web-search') return TESTED;
+      reads += 1;
+      if (reads > 1 && init?.quiet !== false)
+        throw Object.assign(new Error('needs a passkey confirmation'), { status: 403, code: 'grant_step_up_required' });
+      return view(['serper']);
+    },
+  };
+  mounted = await mount(<SearchSettings client={client as never} />);
+  await settle();
+  const root = mounted.container;
+  const test = [...root.querySelectorAll('button')].find(button => button.textContent?.includes('Test'));
+  await interact(() => must(test, 'Test').click());
+  await settle();
+  expect(reads).toBe(2);
+  expect(root.querySelector('[data-search-provider="serper"]')).not.toBeNull();
+  expect(root.querySelector('[data-confirm-to-see] p')?.textContent).toBe(
+    'What you see here may be old. This machine wants your passkey before it looks again.',
+  );
+  await interact(() => must(root.querySelector<HTMLButtonElement>('[data-confirm-to-see] button'), 'the way').click());
+  await settle();
+  expect(root.querySelector('[data-confirm-to-see]')).toBeNull();
+});

@@ -27,6 +27,7 @@ import {
   useViewPlace,
 } from '@ferretry/app';
 import { ActionRow, Loading, WaitsForYourOk } from '@ferretry/app/ui';
+import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useConfigChanges } from '../config-files/use-config-changes.ts';
 import type { KernelClient } from '../lib/client.ts';
@@ -122,7 +123,7 @@ export function PluginsSettingsView({
         >
           <p className="m-0 text-ui font-semibold text-fg">Restart to apply</p>
           <p className="m-0 text-cell leading-base text-fg">{restartWords(banner, titleOf)}</p>
-          <p className="m-0 text-meta leading-base text-muted">Running ferrets keep running through the restart.</p>
+          <p className="m-0 text-meta leading-base text-muted">{RESTART_AND_FERRETS}</p>
           {restartProblem === undefined ? null : (
             <p role="alert" className="m-0 text-meta font-semibold text-err">
               {restartProblem}

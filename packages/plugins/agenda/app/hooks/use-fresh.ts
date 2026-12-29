@@ -1,6 +1,7 @@
 /**
  * TOO NEW TO TOUCH: after a press the next item stands under the same thumb in the same frame, so for half a second it takes no touch.
- * The second tap of a double tap is not an answer to the item that came (the deck does the same for its cards).
+ * The second tap of a double tap is not an answer to the item that came (the deck does the same for its cards), nor is a tap that was meant for the chat
+ * an answer to the item that opened over it by itself.
  */
 
 import { useCallback, useEffect, useState } from 'react';
