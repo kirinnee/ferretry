@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { type AskId, requestSaid } from '../../../../contract/v2/index.ts';
+import { type AskId, nameTheFerret, requestSaid } from '../../../../contract/v2/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -192,5 +192,17 @@ describe('when it is over', () => {
         expect(of({ effect: 'choose', choice }, more)).toBe('answered');
     expect(of({ effect: 'choose', choice: 'keep' }, { raiser: 'kernel', yes: ['allow'] })).toBe('no');
     expect(of({ effect: 'needs-info', text: 'why?' })).toBe('other');
+  });
+
+  test('a stored title that names no ferret takes the name the page knows, and nothing else changes', () => {
+    expect(nameTheFerret('A ferret needs a password', 'Khyree')).toBe('Khyree needs a password');
+    expect(nameTheFerret('A ferret signs in', 'Khyree')).toBe('Khyree signs in');
+    expect(nameTheFerret('A ferret wants to paste a sealed value', ' Tal ')).toBe('Tal wants to paste a sealed value');
+    // Without a name the words stay as the locked phone reads them; a title that is not of that shape is left alone.
+    expect(nameTheFerret('A ferret needs a password', undefined)).toBe('A ferret needs a password');
+    expect(nameTheFerret('A ferret needs a password', '  ')).toBe('A ferret needs a password');
+    expect(nameTheFerret('Tal needs a password', 'Khyree')).toBe('Tal needs a password');
+    expect(nameTheFerret('Is a ferret needs a thing', 'Khyree')).toBe('Is a ferret needs a thing');
+    expect(nameTheFerret('A ferret farm needs a password', 'Khyree')).toBe('A ferret farm needs a password');
   });
 });
