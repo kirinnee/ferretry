@@ -386,3 +386,19 @@ describe('what is told and checked about a watch that began on its own', () => {
     expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
   });
 });
+
+describe('a github watch with no reader to ask', () => {
+  test('is told so at the start and nothing is stored', async () => {
+    const r = await rig();
+    let said = '';
+    try {
+      await r.service.start(FERRET, 'q1', 'F1', {
+        spec: spec({ probe: PR, rules: [{ kind: 'contains', text: 'state: passed' }], window: { until: until(2) } }),
+      });
+    } catch (error) {
+      said = (error as Error).message;
+    }
+    expect(said).toContain('pulls checks reader');
+    expect(await r.store.get('F1')).toBeUndefined();
+  });
+});

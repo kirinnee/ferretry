@@ -5,7 +5,9 @@ const LEAD = 'fy-lead' as never;
 const SHA = 'abcdef0123456789abcdef0123456789abcdef01';
 const check = (status: string, name = 'build') => ({ name, status });
 
-const rig = (over: { setting?: string; project?: string; runs?: unknown; throwsRuns?: boolean } = {}) => {
+const rig = (
+  over: { setting?: string; project?: string; runs?: unknown; throwsRuns?: boolean; throwsBoard?: boolean } = {},
+) => {
   const asked: unknown[] = [];
   const reader = githubReader({
     pulls: () =>
@@ -17,7 +19,13 @@ const rig = (over: { setting?: string; project?: string; runs?: unknown; throwsR
           return over.runs ?? { kind: 'read', sha: SHA, checks: [check('passed')] };
         },
       }) as never,
-    board: () => ({ projectOf: async () => over.project ?? 'p1' }) as never,
+    board: () =>
+      ({
+        projectOf: async () => {
+          if (over.throwsBoard === true) throw new Error('board gone');
+          return over.project ?? 'p1';
+        },
+      }) as never,
   });
   return { reader, asked };
 };
@@ -88,6 +96,10 @@ describe('the checks of a pull request, read through Pulls', () => {
 
   test('a lead with no project reads nothing', async () => {
     expect((await read(rig({ project: 'unfiled' }))).ok).toBe(false);
+  });
+
+  test('a Board that cannot say which project the lead is on reads nothing', async () => {
+    expect((await read(rig({ throwsBoard: true }))).ok).toBe(false);
   });
 
   test('own: only when the whole read answers', async () => {

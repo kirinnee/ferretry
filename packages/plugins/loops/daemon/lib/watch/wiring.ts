@@ -13,7 +13,6 @@ import type { BoardApi, TaskId } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
-import type { WatchSpec } from '../../../contract/index.ts';
 import { githubReader } from './github-reader.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
