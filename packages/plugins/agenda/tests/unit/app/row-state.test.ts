@@ -56,6 +56,24 @@ describe('what a row’s menu may offer', () => {
     });
   });
 
+  it('is nothing at all on a device that may not answer', () => {
+    const none = { later: false, back: false, notNeeded: false, putAway: false };
+    for (const over of [
+      {},
+      { waiting: 'snoozed' },
+      { type: 'notice', raiser: 'accounts', request: 'own', putAway: true },
+    ] as const)
+      expect(rowActs(row(1, over), false), JSON.stringify(over)).toEqual(none);
+  });
+
+  it('is Later and Bring back for what Loops asks about a task; its card has its own Not needed', () => {
+    const watch = { raiser: 'loops', about: { kind: 'task', ref: 'F12' }, from: undefined } as const;
+    const acts = { later: true, back: false, notNeeded: false, putAway: false };
+    expect(rowActs(row(1, watch))).toEqual(acts);
+    expect(rowActs(row(1, { ...watch, waiting: 'snoozed' }))).toEqual({ ...acts, back: true });
+    expect(rowActs(row(1, { ...watch, from: 'nova' })), 'a ferret’s own').toEqual({ ...acts, later: false });
+  });
+
   it('is Later, Bring back and, where the machine says so, Put away for a Request of any kind; never Not needed', () => {
     const asked = { type: 'notice', raiser: 'accounts', request: 'own' } as const;
     const acts = { later: true, back: false, notNeeded: false, putAway: false };

@@ -44,6 +44,7 @@ function world(answer: () => Response) {
   return {
     seen,
     heard,
+    settled: () => service.settled(),
     ask: (file: Partial<GitFileRef> = {}) => service.picture('github-1' as never, { ...FILE, ...file }),
   };
 }
@@ -102,6 +103,7 @@ describe('a picture', () => {
     expect(await world(() => new Response('{}', { status: 404 })).ask()).toEqual({ kind: 'absent' });
     const refused = world(() => new Response('{}', { status: 401 }));
     await expect(refused.ask()).rejects.toMatchObject({ status: 403 });
+    await refused.settled();
     expect(refused.heard).toEqual([true]);
     await expect(world(() => new Response('{}', { status: 500 })).ask()).rejects.toMatchObject({ status: 502 });
     const moved = world(() => new Response(null, { status: 302, headers: { location: 'https://evil.example/x.png' } }));

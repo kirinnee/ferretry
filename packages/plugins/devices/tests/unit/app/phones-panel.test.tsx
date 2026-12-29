@@ -2,7 +2,14 @@
  * THE PHONE TAB, mounted: the list, an open phone as an instance tab, the controls per kind, take over and hand back, the
  * pointer and keys going up the stream only while a person holds the phone, and the plain sentence when the grant is missing.
  */
-import { ensureDom, interact, mount, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  interact,
+  mount,
+  settleUntil,
+  WorkspaceInstances,
+  WorkspaceInstancesProvider,
+} from '@ferretry/app/testing';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { encodePictureChunks, type PhoneView } from '../../../contract/index.ts';
@@ -169,17 +176,23 @@ describe('PhonesPanel', () => {
           <PhonesPanel client={fake.client} pollMs={20} {...(intent === undefined ? {} : { intent })} />
         </WorkspaceInstancesProvider>
       );
+      // Waits for the lists themselves, never for a time: on a busy computer the next one comes late. The second one asked for means the first is drawn.
+      const nextList = async (): Promise<void> => {
+        const asked = () => fake.calls.filter(call => call.route === 'GET /v1/devices').length;
+        const before = asked();
+        await settleUntil(() => asked() >= before + 2, 'the next list of phones', interact);
+      };
       const page = await mount(scene());
       await settle();
       // It came a moment ago: the list on screen does not have it yet, the next one does.
       fake.phones.push(phoneView('emu-1'));
       await page.render(scene(asks('w1/emu-1')));
-      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      await nextList();
       expect(opens(fake)).toEqual(['emu-1']);
       await page.render(scene({ ...asks('w1/emu-2'), id: 2 }));
-      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      await nextList();
       fake.phones.push(phoneView('emu-2'));
-      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      await nextList();
       expect(opens(fake)).toEqual(['emu-1']);
       await page.unmount();
     });

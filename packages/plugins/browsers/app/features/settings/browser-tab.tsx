@@ -47,6 +47,9 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
   const place = useViewPlace();
   const machineName = place?.machine ?? UNNAMED_MACHINE;
   const [reading, setReading] = useState<Reading>({ kind: 'reading' });
+  /** How often "Confirm it’s you to see this" was pressed: one press reads both parts that wait for the passkey. */
+  const [presses, setPresses] = useState(0);
+  const confirm = useCallback(() => setPresses(count => count + 1), []);
   // What this browser may change on the machine: read once, over the half's own client, for both forms.
   const authority = useChangeAuthority(client);
   const load = useCallback((): (() => void) => {
@@ -88,6 +91,8 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
       <BrowserStateLine
         client={client}
         online={place?.online ?? true}
+        presses={presses}
+        onConfirm={confirm}
         savedProxy={reading.kind === 'shown' && reading.document.config.proxy !== undefined}
       />
       {/* Every section below saves into this one file, so what waits is said once, here. */}
@@ -112,7 +117,14 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
             stealth={stealthInEffect(reading.document)}
             save={(stealth: StealthSwitch) => save({ stealth })}
           />
-          <BrowserIdentitiesSection client={client} document={reading.document} authority={authority} save={save} />
+          <BrowserIdentitiesSection
+            client={client}
+            document={reading.document}
+            authority={authority}
+            save={save}
+            presses={presses}
+            onConfirm={confirm}
+          />
           <BrowserProxySection
             client={client}
             machineName={machineName}

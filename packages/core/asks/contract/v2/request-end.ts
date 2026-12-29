@@ -35,6 +35,15 @@ interface Given {
   readonly text?: string | undefined;
 }
 
+/** The Vault's ask for a value (its `inputRaiseKey`): it is closed with `approved` once the value was given, which allows nothing. */
+const asksForValue = ({
+  raiser,
+  raiseKey,
+}: {
+  readonly raiser: string;
+  readonly raiseKey: string | null | undefined;
+}) => raiser === 'vault' && raiseKey?.startsWith('vault.input:') === true;
+
 /** A choice that gives nothing, where the Request itself names neither its yes nor its no. */
 const PLAIN_NO: ReadonlySet<string> = new Set(['no', 'deny', 'reject', 'not-now', 'keep']);
 
@@ -47,7 +56,7 @@ export function requestSaid(ended: {
   readonly answer: Given | undefined;
 }): RequestSaid {
   const { answer, yes = [] } = ended;
-  if (ended.closeReason === 'approved') return 'yes';
+  if (ended.closeReason === 'approved') return asksForValue(ended) ? 'answered' : 'yes';
   if (ended.closeReason === 'refused') return 'no';
   if (ended.closeReason === 'expired') return 'late';
   if (answer === undefined || answer.effect === 'dismiss') return 'other';

@@ -52,10 +52,11 @@ export type ProxiesChange =
   | { readonly remove: string }
   | { readonly machine: { readonly via: string; readonly onDown: 'stop' | 'direct' } };
 
-export async function readProxies(client: CallClient): Promise<ProxiesDocument> {
+/** `press`: the person pressed for this read, so it may show the passkey prompt. */
+export async function readProxies(client: CallClient, press?: { readonly quiet: false }): Promise<ProxiesDocument> {
   const [status, file] = await Promise.all([
-    client.call('GET /v1/proxies').then(answer => ProxiesStatusSchema.parse(answer)),
-    client.call('GET /v1/config/file', { query: { path: FILE } }).then(answer => FileView.parse(answer)),
+    client.call('GET /v1/proxies', press).then(answer => ProxiesStatusSchema.parse(answer)),
+    client.call('GET /v1/config/file', { query: { path: FILE }, ...press }).then(answer => FileView.parse(answer)),
   ]);
   return {
     status,

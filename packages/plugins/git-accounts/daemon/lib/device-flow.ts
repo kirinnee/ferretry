@@ -22,6 +22,7 @@ import {
 } from '../../contract/index.ts';
 import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
+import type { Credential } from './credential.ts';
 
 const SLOW_DOWN_SECONDS = 5;
 const MAX_LIVE_FLOWS = 8;
@@ -38,6 +39,10 @@ const DeviceCodeAnswer = z.object({
 const TokenAnswer = z.object({
   access_token: z.string().min(1).max(1024).optional(),
   scope: z.string().max(500).optional(),
+  /** "Expiring access tokens" (an app's setting): the key's life in seconds and the key that renews it. Both are kept; neither is ever shown. */
+  expires_in: z.number().int().positive().optional(),
+  refresh_token: z.string().min(1).max(1024).optional(),
+  refresh_token_expires_in: z.number().int().positive().optional(),
   error: z.string().max(100).optional(),
   interval: z.number().int().min(1).max(MAX_INTERVAL).optional(),
 });
@@ -194,7 +199,7 @@ export class DeviceFlows {
         GIT_ACCOUNT_CODES.providerRefused,
       );
     const answer = parsed.data;
-    if (answer.access_token !== undefined) return await this.#finish(flow, answer.access_token, answer.scope);
+    if (answer.access_token !== undefined) return await this.#finish(flow, answer.access_token, answer);
     switch (answer.error) {
       case 'authorization_pending':
         flow.nextPollMs = this.deps.nowMs() + flow.interval * 1000;
@@ -212,7 +217,7 @@ export class DeviceFlows {
     }
   }
 
-  async #finish(flow: Flow, token: string, scope: string | undefined): Promise<GitDeviceFlowStatus> {
+  async #finish(flow: Flow, token: string, given: z.infer<typeof TokenAnswer>): Promise<GitDeviceFlowStatus> {
     const who = await this.deps.http.request({ method: 'GET', url: flow.forge.userUrl, bearer: token });
     const user = who.status === 200 ? flow.forge.parseUser(who.body) : undefined;
     if (user === undefined)
@@ -229,7 +234,7 @@ export class DeviceFlows {
         signedInAs: user.login,
       });
     const id = gitAccountIdOf(flow.forge.provider, user.hostUserId);
-    const scopes = (scope ?? '')
+    const scopes = (given.scope ?? '')
       .split(/[,\s]+/u)
       .map(item => item.trim())
       .filter(item => item !== '');
@@ -245,10 +250,25 @@ export class DeviceFlows {
         scopes,
         connectedBy: 'device',
       },
-      token,
+      this.#credentialOf(token, given),
     );
     flow.connected = id;
     return this.#settle(flow, { status: 'done', accountId: id, login: user.login });
+  }
+
+  /** The key and, when GitHub gave them, the renewal key and the instants both end: kept together, never one without the other. */
+  #credentialOf(token: string, given: z.infer<typeof TokenAnswer>): Credential {
+    const now = this.deps.nowMs();
+    return {
+      access: token,
+      ...(given.refresh_token === undefined ? {} : { refresh: given.refresh_token }),
+      ...(given.expires_in === undefined
+        ? {}
+        : { accessEndsAt: now + given.expires_in * 1000, lifeMs: given.expires_in * 1000 }),
+      ...(given.refresh_token_expires_in === undefined
+        ? {}
+        : { refreshEndsAt: now + given.refresh_token_expires_in * 1000 }),
+    };
   }
 
   #prune(): void {

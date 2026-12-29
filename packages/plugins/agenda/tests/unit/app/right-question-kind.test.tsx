@@ -5,10 +5,20 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
-import { installManualClock, interact, mount, type Mounted, ShellContext, unseenFoot } from '@ferretry/app/testing';
+import {
+  installManualClock,
+  interact,
+  mount,
+  type Mounted,
+  ShellContext,
+  unseenFoot,
+  WithViewPlace,
+} from '@ferretry/app/testing';
+import { NOT_HERE_WORDS, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
 import {
   MOST_CARDS,
   RightQuestionCard,
+  rightQuestionHost,
   rightQuestionKind,
 } from '../../../app/features/requests/right-question-kind.tsx';
 import { unfenced } from '../../../app/features/requests/allowed-text.tsx';
@@ -267,14 +277,17 @@ async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T
   }
 }
 
-/** Every other row sees a text that fits its box. */
+/** Every other row sees a text that fits its box, and that comes free at once. */
 let restoreSizes: (() => void) | undefined;
+const still = STOOD_STILL.ms;
 beforeEach(async () => {
+  STOOD_STILL.ms = 0;
   // The page exists only once something was mounted: a file run alone has none before its first row.
   await (await mount(<span />)).unmount();
   restoreSizes = boxSizes(100);
 });
 afterEach(() => {
+  STOOD_STILL.ms = still;
   restoreSizes?.();
 });
 
@@ -286,6 +299,30 @@ const allowing = (container: Element) =>
 
 describe('what is allowed is shown whole before it can be allowed', () => {
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
+
+  it('in the window too the end has to stay in sight; while it only has to stay, nothing says to scroll', async () => {
+    STOOD_STILL.ms = still;
+    const clock = installManualClock();
+    try {
+      mounted = await mount(
+        <RightQuestionCard
+          ask={WHOLE.A4 as AskFull}
+          daemon="made-up"
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[]}
+        />,
+      );
+      const off = () => allowing(mounted?.container as Element).map(button => button.disabled);
+      expect(off()).not.toContain(false);
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+      await interact(() => clock.advance(still));
+      expect(off()).not.toContain(true);
+    } finally {
+      clock.restore();
+    }
+  });
 
   it('a text longer than its box keeps every button that allows off until its end was in sight; No is never off', async () => {
     await withBoxSizes(600, async () => {
@@ -855,6 +892,66 @@ describe('the words are drawn as words', () => {
     expect(box.querySelector('[data-right-question-tab="The command"] pre')?.textContent).toBe(
       'gh pr close 12 --comment "**done**"',
     );
+  });
+});
+
+describe('a device whose access is limited', () => {
+  /** The cards of a machine where this device has the right to answer, or not. */
+  const listed = async (authority: object): Promise<readonly RequestCard[]> => {
+    let kinds: readonly RequestKind[] = [];
+    const Seen = () => {
+      kinds = useRequestKinds('made-up');
+      return null;
+    };
+    const Host = rightQuestionHost({});
+    const asked: string[] = [];
+    const place = {
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return authority;
+      },
+    };
+    mounted = await mount(
+      <WithViewPlace place={place as never}>
+        <Host client={scripted([MERGE, GH]).client as never} daemon="made-up" />
+        <Seen />
+      </WithViewPlace>,
+    );
+    // The right that counts is the one of the route a press goes to.
+    expect(new Set(asked)).toEqual(new Set(['POST /v1/ferrets/:ferretId/agenda']));
+    const cards = (await kinds[0]?.list()) ?? [];
+    await mounted.unmount();
+    return cards;
+  };
+
+  it('reads the whole question and gets no button at all, one line in their place, and the window never opens for it', async () => {
+    const cards = await listed({ kind: 'refused', refusal: 'not-granted' });
+    expect(cards.map(card => [card.ask, card.notHere])).toEqual([
+      ['A3', true],
+      ['A4', true],
+    ]);
+    const command = cards.find(card => card.ask === 'A4');
+    mounted = await mount(<>{command?.render({ onDone: never, onRefresh: never })}</>);
+    const said = mounted.container.textContent ?? '';
+    expect(said).toContain('In acme/web, as @made-up.');
+    expect(said).toContain(NOT_HERE_WORDS);
+    expect(mounted.container.querySelector('button')).toBeNull();
+    await mounted.unmount();
+    // A merge: no box of Pull requests with a Merge of its own either, and its words stand.
+    mounted = await mount(<>{cards.find(card => card.ask === 'A3')?.render({ onDone: never, onRefresh: never })}</>);
+    expect(mounted.container.textContent).toContain('Merge pull request 12 into main.');
+    expect(mounted.container.querySelector('button, [data-right-question-merge]')).toBeNull();
+  });
+
+  it('any other device has its buttons, one that is locked too: the unlock comes with the press', async () => {
+    for (const authority of [{ kind: 'open' }, { kind: 'locked' }]) {
+      const cards = await listed(authority);
+      expect(cards.map(card => card.notHere)).toEqual([undefined, undefined]);
+      mounted = await mount(<>{cards.find(card => card.ask === 'A4')?.render({ onDone: never, onRefresh: never })}</>);
+      expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(3);
+      expect(mounted.container.textContent).not.toContain(NOT_HERE_WORDS);
+      await mounted.unmount();
+    }
   });
 });
 

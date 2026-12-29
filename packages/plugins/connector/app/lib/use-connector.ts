@@ -16,12 +16,16 @@ import {
   revokeGrant,
   switchConnector,
 } from './client.ts';
+import { isStepUpRefusal } from '@ferretry/app/ui';
 import { actFailureSentence, CONNECTOR_POLL_MS, isOutdatedMachine } from './words.ts';
 
 type ConnectorRead =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly status: ConnectorStatus }
+  /** `old`: the machine wants the passkey before it says more, so the status is from before. */
+  | { readonly kind: 'ready'; readonly status: ConnectorStatus; readonly old?: true }
   | { readonly kind: 'outdated' }
+  /** The machine wants the passkey before it says anything here. */
+  | { readonly kind: 'confirm' }
   | { readonly kind: 'failed' };
 
 export interface Connector {
@@ -30,6 +34,8 @@ export interface Connector {
   readonly busy: string | null;
   readonly switching: boolean;
   readonly failure: string | null;
+  /** "Confirm it’s you to see this": reads again, as the person's own read. */
+  readonly confirm: () => Promise<void>;
   readonly switchTo: (enabled: boolean) => Promise<void>;
   readonly approve: (id: string) => Promise<void>;
   readonly deny: (id: string) => Promise<void>;
@@ -43,16 +49,24 @@ export function useConnector(client: ConnectorClient, pollMs: number = CONNECTOR
   const [failure, setFailure] = useState<string | null>(null);
   const live = useRef(true);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    try {
-      const status = await readConnector(client);
-      if (live.current) setRead({ kind: 'ready', status });
-    } catch (error) {
-      if (!live.current) return;
-      if (isOutdatedMachine(error)) setRead({ kind: 'outdated' });
-      else setRead(held => (held.kind === 'ready' ? held : { kind: 'failed' }));
-    }
-  }, [client]);
+  const refresh = useCallback(
+    async (call?: { readonly quiet: boolean }): Promise<void> => {
+      try {
+        const status = await readConnector(client, call);
+        if (live.current) setRead({ kind: 'ready', status });
+      } catch (error) {
+        if (!live.current) return;
+        if (isOutdatedMachine(error)) setRead({ kind: 'outdated' });
+        else {
+          const refused = isStepUpRefusal(error);
+          setRead(held =>
+            held.kind !== 'ready' ? { kind: refused ? 'confirm' : 'failed' } : refused ? { ...held, old: true } : held,
+          );
+        }
+      }
+    },
+    [client],
+  );
 
   useEffect(() => {
     live.current = true;
@@ -60,7 +74,8 @@ export function useConnector(client: ConnectorClient, pollMs: number = CONNECTOR
     const tick = async (): Promise<void> => {
       timer = undefined;
       if (!live.current || document.visibilityState === 'hidden') return;
-      await refresh();
+      // Every two seconds, whatever the person does meanwhile: a tap near such a read must not open the passkey prompt.
+      await refresh({ quiet: true });
       if (live.current) timer = setTimeout(() => void tick(), pollMs);
     };
     const wake = (): void => {
@@ -114,6 +129,7 @@ export function useConnector(client: ConnectorClient, pollMs: number = CONNECTOR
     busy,
     switching,
     failure,
+    confirm: async () => await refresh({ quiet: false }),
     switchTo,
     approve: async id => void (await act(id, () => approveSignIn(client, id))),
     deny: async id => void (await act(id, () => denySignIn(client, id))),

@@ -49,7 +49,8 @@ describe('the Asks instructions', () => {
   });
 
   test('everything for the owner is rewritten from scratch, but for their own orders', () => {
-    expect(WRITING).toContain('as if it were written today');
-    expect(WRITING).toContain('One exception: the orders of the owner keep their exact words');
+    expect(WRITING).toContain('as if written today');
+    expect(WRITING).toContain("One exception: the owner's orders stay, word for word, until done");
+    expect(WRITING, 'one name for one thing').toContain('Durian Markdown (= dh.md = dmd)');
   });
 });

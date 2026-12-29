@@ -53,6 +53,15 @@ describe('who stopped a ferret, as far as an answer of the owner’s needs to kn
     expect(stopOf({ ended: 'closed', causes: read(STARTED) })).toMatchObject({ code: 'closed' });
   });
 
+  test('a terminal closed by hand is named by the start before it and says when it was closed', () => {
+    const endedAt = '2026-12-20T12:00:00.000Z';
+    expect(stopOf({ ended: 'closed', causes: read(STARTED), endedAt })).toMatchObject({ at: AT, closedAt: endedAt });
+    expect(stopOf({ ended: 'stopped', causes: read(OWNER_STOP), endedAt })).toMatchObject({
+      code: 'your-stop',
+      at: AT,
+    });
+  });
+
   test('every way a ferret can end has a word', () => {
     const ways: Record<FerretEndCause['kind'], StoppedLead['ended']> = {
       completed: 'completed',

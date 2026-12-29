@@ -8,7 +8,15 @@
  * otherwise held, and the screen says so. Reordering is plain buttons, so it works by keyboard and by touch.
  */
 import { daemonOfClient, SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
-import { SecretInput, SelectBox, useSecretField, WaitsForYourOk } from '@ferretry/app/ui';
+import {
+  ConfirmToLookAgain,
+  ConfirmToSee,
+  isStepUpRefusal,
+  SecretInput,
+  SelectBox,
+  useSecretField,
+  WaitsForYourOk,
+} from '@ferretry/app/ui';
 import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
@@ -203,9 +211,11 @@ const ordinal = (n: number): string =>
 
 export function SearchSettings({ client }: { readonly client: Client }) {
   const api = useMemo(() => endpointsClient(SearchEndpoints, client), [client]);
-  const read = useRead(call => api.view({ ...call, quiet: true }), [api]);
+  const read = useRead(call => api.view({ quiet: true, ...call }), [api]);
   const view = read.value ?? null;
-  const failure = read.error === undefined ? null : reason(read.error);
+  /** The machine wants the passkey first: no failure, and a list that stands (with a key half typed in it) stays and says that it may be old. */
+  const toConfirm = isStepUpRefusal(read.error);
+  const failure = read.error === undefined || toConfirm ? null : reason(read.error);
   const [picked, setPicked] = useState<SearchProviderId | null>(null);
   const [capDraft, setCapDraft] = useState<string | null>(null);
   /** The work of the press being started: handed over here because the hook keeps its arguments in state, and a key's work holds the key. */
@@ -220,6 +230,14 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   const error = action.error === undefined ? null : reason(action.error);
   const addKey = useSecretField(typed => typed.trim().length);
 
+  const confirm = () => void read.reload();
+  if (toConfirm && view === null)
+    return (
+      <ConfirmToSee
+        line="This machine wants your passkey before it shows which search keys it holds."
+        onConfirm={confirm}
+      />
+    );
   if (failure !== null)
     return (
       <p role="status" className="m-0 text-cell text-muted">
@@ -294,6 +312,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
 
   return (
     <div className="min-w-0" data-testid="search-settings">
+      {toConfirm ? <ConfirmToLookAgain onConfirm={confirm} /> : null}
       <SettingGroup label="Web search">
         <SettingRow
           name="What web search is"

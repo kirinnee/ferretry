@@ -460,6 +460,36 @@ describe('the gh that gets a token is the real one, never a file in the state ho
 });
 
 describe("Ferretry's gh runs as the account the folder is linked to", () => {
+  test('a gh that met a refused sign-in says the sentence of Ferretry, never "gh auth login", and keeps its exit code', async () => {
+    const { root } = projectFolder();
+    const world = await boot({
+      projects: [linked(root)],
+      spawn: () => ({
+        exitCode: 1,
+        signal: null,
+        stdout: '',
+        stderr: 'HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login\n',
+      }),
+    });
+    const answer = await world.gh(['pr', 'list'], root);
+    expect(answer.status).toBe(200);
+    const said = answer.json<{ exitCode: number; stderr: string }>();
+    expect(said.exitCode).toBe(1);
+    expect(said.stderr).toContain('GitHub no longer accepts the sign-in of @');
+    expect(said.stderr).toContain('Sign it in again in Settings');
+    expect(said.stderr).not.toContain('gh auth login');
+  });
+
+  test('a gh that failed for another reason keeps its own words', async () => {
+    const { root } = projectFolder();
+    const world = await boot({
+      projects: [linked(root)],
+      spawn: () => ({ exitCode: 1, signal: null, stdout: '', stderr: 'no pull requests match your search' }),
+    });
+    const answer = await world.gh(['pr', 'list'], root);
+    expect(answer.json<{ stderr: string }>().stderr).toBe('no pull requests match your search');
+  });
+
   test('a person in a linked folder: the repository comes from the project record, the token is only in the child', async () => {
     const { root, recorder } = projectFolder();
     const world = await boot({

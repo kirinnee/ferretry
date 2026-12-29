@@ -10,7 +10,8 @@
  * (`useRegisterRequestKind`), which mounts once per paired machine and unmounts with it. Nothing is persisted, and a card
  * carries facts and prompts only, never a value the owner types.
  */
-import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { controlState, useViewPlace } from './view-place.tsx';
 
 /** Where a card is drawn: the Requests window, the chat of the ferret that asks, an item of the agenda, a list. */
 export type RequestSurface = 'window' | 'chat' | 'item' | 'list';
@@ -59,6 +60,8 @@ export interface RequestCard {
    * (a press in the last seconds); on their other devices it waits in the list.
    */
   readonly own?: true;
+  /** This device may not answer it (its access is limited), so its window never opens by itself here: it waits in the lists, and a press on it shows it. */
+  readonly notHere?: true;
   /** What the card is about, as a version (an etag): the half second of dead buttons starts again when it changes. Absent: the key says it. */
   readonly version?: string;
   /** The heading words. */
@@ -106,9 +109,21 @@ function registerRequestKind(daemon: string, id: string, kind: RequestKind): () 
   };
 }
 
-/** For a background view: registers the kind while it is mounted. `kind` should be stable between renders. */
-export function useRegisterRequestKind(daemon: string, id: string, kind: RequestKind): void {
-  useEffect(() => registerRequestKind(daemon, id, kind), [daemon, id, kind]);
+/** The kind on a device that may not answer it: every card says so, and the machine is asked nothing more for it. */
+const elsewhere = (kind: RequestKind): RequestKind => ({
+  ...kind,
+  list: async () => (await kind.list()).map(card => ({ ...card, notHere: true as const })),
+});
+
+/**
+ * For a background view: registers the kind while it is mounted. `kind` should be stable between renders. `press`: the route its answers go to. Where
+ * the machine said that this device may not have it, no window opens by itself and the card says so in the place of its answers (`RequestAnswer`).
+ */
+export function useRegisterRequestKind(daemon: string, id: string, kind: RequestKind, press?: string): void {
+  const place = useViewPlace();
+  const refused = press !== undefined && place !== null && !controlState(place.authorityOf(press)).shown;
+  const given = useMemo(() => (refused ? elsewhere(kind) : kind), [kind, refused]);
+  useEffect(() => registerRequestKind(daemon, id, given), [daemon, id, given]);
 }
 
 /** The kinds registered on `daemon`, re-read when one registers or leaves. */

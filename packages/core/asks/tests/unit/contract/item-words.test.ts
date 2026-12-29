@@ -13,11 +13,14 @@ describe('the words of an item', () => {
     });
   });
 
-  test('one of before: every part stands in Now, in one order, and what is needed is its own', () => {
+  test('one of before: what it is about and where it stands are its cards, the rest stands in Now, and what is needed is its own', () => {
     const page = { leftOut: ['tabs'], need: 'Pick a colour.', basis: 'It was measured.', around: 'The fence is new.' };
     expect(itemWords({ premise: 'A calm gate.', whereWeAre: 'It is bare.', page })).toEqual({
-      overview: [{ label: 'You wanted', text: 'A calm gate.' }],
-      now: 'The fence is new.\n\nIt is bare.\n\nBased on: It was measured.\n\nPick a colour.',
+      overview: [
+        { label: 'Context', text: 'A calm gate.' },
+        { label: 'Where we are', text: 'It is bare.' },
+      ],
+      now: 'The fence is new.\n\nBased on: It was measured.\n\nPick a colour.',
       need: 'Pick a colour.',
     });
     expect(itemWords({ premise: 'x', whereWeAre: 'y', page: { ...page, idea: true } }).overview[0]?.label).toBe(
@@ -39,7 +42,7 @@ describe('the words of an item', () => {
   test('a need that was left out is none, whatever the last paragraph says', () => {
     const page = { leftOut: ['need', 'tabs'], basis: 'It was measured.' };
     const words = itemWords({ premise: 'A gate.', whereWeAre: 'It is bare.', page });
-    expect(words.now).toBe('It is bare.\n\nBased on: It was measured.');
+    expect(words.now).toBe('Based on: It was measured.');
     expect(words.need).toBeUndefined();
   });
 
@@ -52,18 +55,39 @@ describe('the words of an item', () => {
     });
   });
 
-  test('a long wish is one line over the tabs and stands whole in Now', () => {
-    const premise = `${'The gate keeps the dog in. '.repeat(6)}End.`;
-    const { overview, now } = itemWords({ premise, whereWeAre: 'Bare.', page: { leftOut: [] } });
-    expect(overview[0]?.text.length).toBeLessThanOrEqual(MAX_OVERVIEW_TEXT);
-    expect(overview[0]?.text).toEndWith('…');
-    expect(now).toBe(`${premise}\n\nBare.`);
+  test('no card is ever cut: a part that is too long for one, or no plain paragraph, stands whole in Now', () => {
+    const long = `${'The gate keeps the dog in. '.repeat(12)}End.`;
+    expect(long.length).toBeGreaterThan(MAX_OVERVIEW_TEXT);
+    const bare = { label: 'Where we are', text: 'Bare.' };
+    const words = itemWords({ premise: long, whereWeAre: 'Bare.\n\nThe paint is dry.', page: { leftOut: [] } });
+    expect(words).toEqual({ overview: [bare], now: `${long}\n\nThe paint is dry.` });
+    for (const premise of [long, '- one\n- two', 'Two lines\nof text.'])
+      expect(itemWords({ premise, whereWeAre: 'Bare.', page: { leftOut: [] } })).toEqual({
+        overview: [bare],
+        now: premise,
+      });
   });
 
-  test('one with no page (a part of the program raised it): what it is about, and all its words', () => {
+  test('the words of a person are no words of a card: they are its more, whole', () => {
+    const quoted = 'make the gate nice, please\nand the fence';
+    const premise = `The spec for the task Gate.\n\n${quoted.replace(/^/gmu, '> ')}`;
+    expect(itemWords({ premise, whereWeAre: '', context: '' }).overview).toEqual([
+      { label: 'Context', text: 'The spec for the task Gate.', more: quoted },
+    ]);
+    // With nothing said beside them they are no card: they stand in Now as they were written.
+    expect(itemWords({ premise: '> make it nice', whereWeAre: '', context: '' })).toEqual({
+      overview: [],
+      now: '> make it nice',
+    });
+  });
+
+  test('one with no page (a part of the program raised it): its cards, and the rest of its words', () => {
     expect(itemWords({ premise: 'A login is full.', whereWeAre: 'It waits.', context: 'Until nine.' })).toEqual({
-      overview: [{ label: 'About', text: 'A login is full.' }],
-      now: 'It waits.\n\nUntil nine.',
+      overview: [
+        { label: 'Context', text: 'A login is full.' },
+        { label: 'Where we are', text: 'It waits.' },
+      ],
+      now: 'Until nine.',
     });
   });
 

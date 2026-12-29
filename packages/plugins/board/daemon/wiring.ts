@@ -18,6 +18,7 @@ import {
   type BoardProjectId,
   type BoardFileSchema,
   BoardChanged,
+  formatTaskRef,
   type Task,
   type TaskId,
   type TaskView,
@@ -105,6 +106,7 @@ import { waitingOn } from './lib/work/dependencies.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { AnswerService } from './lib/work/answer-service.ts';
 import { DroppedAsks } from './adapters/dropped-asks.ts';
+import { backSentence } from './lib/work/bring-back.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
@@ -237,6 +239,8 @@ export interface BoardWorld {
   readonly watchEnabled: () => boolean;
   /** The owner's answer to an ask the board raised (a spec's yes, a topic's word): applied once by its answer id, however often it arrives. */
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
+  /** The answers of the question under a raise key that take the owner's words along. */
+  readonly wordsWith: (raiseKey: string) => readonly string[];
   /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
   readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
   /** Once after a start: a task whose loop stands still (Loops is off), or goes on again, says so, and its holder is told. */
@@ -422,6 +426,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unseen,
   );
   const threads = new AsksThreads(asks);
+  let backAgain: (task: Task) => Promise<void> = async () => undefined;
   const droppedAsks = new DroppedAsks(asks, async id => await store.get(id), diagnostics.warn);
   const service = new BoardService({
     store,
@@ -436,6 +441,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unseen,
     answered: async task => await answers.judgeAgain(task),
     dropped: async task => await droppedAsks.over(task),
+    broughtBack: async task => await backAgain(task),
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
@@ -591,6 +597,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   ): Promise<'stopped' | undefined> => await messages.send(ferret, message, `board-${key}`, about);
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
     await tellOutcome(ferret, message, key, about);
+  };
+  // A person brought a dropped task back: its open question is asked anew, and the ferret that has it hears where it stands.
+  backAgain = async task => {
+    try {
+      const failed = await designs.service.back(task.id, { kind: 'owner' });
+      const asked = await specs.service.arrived(task.id, { kind: 'owner' });
+      const words = backSentence(task, [failed, asked].filter(Boolean).join(' ') || undefined);
+      await tellFerret(effectiveAssignee(task), words, `back.${task.id}.${String(task.history.at(-1)?.seq ?? 0)}`);
+    } catch (error) {
+      diagnostics.warn(`${formatTaskRef(task)} is back, but its question was not asked again: ${String(error)}`);
+    }
   };
   // Work nobody else has looked at and no review can run for: the owner's one item about it.
   const unreviewed = unreviewedWiring({
@@ -1043,6 +1060,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     parents,
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     applyAnswer,
+    wordsWith: raiseKey => [specs, designs].flatMap(part => part.wordsWith(entryOfKey(raiseKey))),
     drainAnswers: async signal => await drainWithoutHalting(signal),
     droppedAsks: async () => await droppedAsks.look(),
     loopsStand: async () =>

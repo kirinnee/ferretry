@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   AGENDA_SWITCH,
+  plainReading,
+  pressedLine,
   pressMode,
   ModeSwitchError,
   ModeSwitchService,
@@ -197,6 +199,47 @@ describe('one press of the switch in the app', () => {
   const thrown = (reason: unknown) => () => {
     throw reason;
   };
+
+  test('a name that is said of several has its own verb, in every sentence', async () => {
+    const many = async (write: () => unknown, read: () => unknown) =>
+      (await pressMode('Passive lessons', true, { are: true, write: async () => write(), read: async () => read() }))
+        .says;
+    expect(await many(thrown(failed(403, 'no')), () => null)).toBe('Passive lessons were not switched: no');
+    expect(
+      await many(
+        () => null,
+        () => plainReading('Passive lessons', false, true),
+      ),
+    ).toBe('Passive lessons were not switched. Try again.');
+    expect(
+      await many(
+        () => null,
+        () => plainReading('Passive lessons', true, true),
+      ),
+    ).toBe('Passive lessons are on.');
+    expect(
+      await many(
+        () => null,
+        () => null,
+      ),
+    ).toBe('It is not sure whether Passive lessons were switched. Look again before you press it.');
+    expect(plainReading('Pack mode', false).note).toBe('Pack mode is off.');
+  });
+
+  test('the line on the page goes on after the ferret’s name', () => {
+    expect(pressedLine({ kind: 'switched', enabled: true, says: 'Work is on.' })).toEqual({
+      kind: 'answer',
+      says: ': Work is on.',
+    });
+    expect(pressedLine({ kind: 'refused', says: 'Work was not switched.' })).toEqual({
+      kind: 'refused',
+      says: '’s Work was not switched.',
+    });
+    expect(pressedLine({ kind: 'unsure', says: 'It is not sure.' })).toEqual({
+      kind: 'refused',
+      says: ': It is not sure.',
+    });
+  });
 
   test('an answer it can read is said in the daemon’s words, with no second look', async () => {
     expect(await press(() => on)).toEqual({ kind: 'switched', enabled: true, says: on.note, looks: 0 });

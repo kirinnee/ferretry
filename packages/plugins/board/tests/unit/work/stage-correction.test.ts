@@ -694,7 +694,7 @@ describe('dropped', () => {
   test('a drop nobody can read any more stays too', async () => {
     const w = world({ stage: 'dropped' }, { ...drop('ferret'), history: drop('ferret').history.slice(0, 1) });
     expect(await w.no('spec')).toContain(
-      'no ferret is known to have dropped &F1. It does not come back: make a new task',
+      'no ferret is known to have dropped &F1. Only the owner brings it back, on its page or with fy task bring-back F1',
     );
   });
 

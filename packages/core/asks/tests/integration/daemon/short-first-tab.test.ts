@@ -157,3 +157,22 @@ test('what the routes answer, of an item and of a Request, is what the contract 
   expect(asked).toMatchObject({ agenda: { premise }, request: { place: 'request', yes: ['allow'], default: 'deny' } });
   expect(asked.page).toBeUndefined();
 });
+
+test('an item with no cards, and one whose card holds the words of a person, are made and read back by a ferret and by the owner', async () => {
+  const w = await world();
+  const { overview, ...bare } = itemOf(60);
+  const more = { ...bare, overview: overview.map(card => ({ ...card, more: 'water them at noon' })) };
+  for (const [who, name] of [
+    [ferret, 'a ferret'],
+    [human, 'the owner'],
+  ] as const)
+    for (const [item, stored] of [
+      [{ ...bare, title: `No cards, by ${name}` }, []],
+      [{ ...more, title: `With more, by ${name}` }, more.overview],
+    ] as const) {
+      const made = await w.ask('POST', '/v1/agendas', who, { item, newItem: { reason: 'another question' } });
+      expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
+      const read = await w.read((bodyOf(made) as { id: string }).id);
+      expect((read.page as { overview?: unknown }).overview).toEqual(stored);
+    }
+});

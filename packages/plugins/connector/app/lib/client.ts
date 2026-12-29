@@ -21,8 +21,11 @@ const DENY_ROUTE = 'POST /v1/connector/requests/:id/deny' as const;
 const REVOKE_ROUTE = 'POST /v1/connector/grants/:id/revoke' as const;
 
 /** Whether the connector is on, where Claude reaches it, who waits for the owner, and who is connected. */
-export const readConnector = async (client: ConnectorClient): Promise<ConnectorStatus> =>
-  ConnectorStatusSchema.parse(await client.call(READ_ROUTE));
+export const readConnector = async (
+  client: ConnectorClient,
+  /** `true`: the page's own look, which never shows the passkey prompt. `false`: the person pressed for this read, so it may. */
+  call?: { readonly quiet: boolean },
+): Promise<ConnectorStatus> => ConnectorStatusSchema.parse(await client.call(READ_ROUTE, call));
 
 /** Switches the connector on or off; the answer is the status read after the change (never guessed here). */
 export const switchConnector = async (client: ConnectorClient, enabled: boolean): Promise<ConnectorStatus> =>

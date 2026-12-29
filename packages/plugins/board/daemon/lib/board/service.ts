@@ -145,6 +145,8 @@ export interface BoardServiceDependencies {
   readonly answered?: (task: Task) => Promise<unknown>;
   /** Told of a dropped task, after every write of it: what still asks for a yes to it is taken back (`DroppedAsks`). Never rejects. */
   readonly dropped?: (task: Task) => Promise<unknown>;
+  /** Told of a dropped task a person brought back, once: what waited for a yes is asked again, and its ferret hears it. Never rejects. */
+  readonly broughtBack?: (task: Task) => Promise<unknown>;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
@@ -763,7 +765,9 @@ export class BoardService {
     // An assign is judged inside the write: a helper that is the task's assignee may hand it down (`decide`).
     // A drop and an assign are judged inside the write (`decide`): a helper that leads a subtree may plan it.
     // A holder-only action is judged in the write against the task's current holder (`decide`).
-    if (!subFerretMay(request) && !holderOnly(request) && request.action !== 'assign' && request.action !== 'drop') {
+    // A bring back is a person's: no lead can do it for a helper either, so the refusal names the owner (`decide`).
+    const judged = request.action === 'assign' || request.action === 'drop' || request.action === 'bring-back';
+    if (!subFerretMay(request) && !holderOnly(request) && !judged) {
       await this.refuseSubFerret(caller, subFerretDoing(request));
     }
     if (request.action === 'focus' && caller.kind !== 'ferret') {
@@ -816,6 +820,7 @@ export class BoardService {
     }
     if (outcome.task !== null) {
       await this.afterWrite(caller, outcome.task, [...new Set([task.projectId, outcome.task.projectId])]);
+      if (request.action === 'bring-back') await this.ports.broughtBack?.(outcome.task);
     }
     return await this.view(id);
   }
@@ -1026,7 +1031,8 @@ export class BoardService {
       task,
       caller,
       request.action === 'assign' ? request.assignee : undefined,
-      namedByAction(request),
+      // Its waits may lead through tasks that are over: the whole way is read, or a loop would go unseen.
+      request.action === 'bring-back' ? [task.id] : namedByAction(request),
       readsOpenBoard(request),
     );
     const plans = request.action === 'drop' || (request.action === 'assign' && context.handsDown !== true);
@@ -1066,6 +1072,7 @@ export class BoardService {
         claimedFrom !== undefined &&
         request.action !== 'claim' &&
         request.action !== 'assign' &&
+        request.action !== 'bring-back' &&
         error instanceof BoardError &&
         error.code === 'forbidden'
       ) {
