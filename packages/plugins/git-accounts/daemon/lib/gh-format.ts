@@ -45,3 +45,6 @@ export function ghHelpArgs(args: readonly string[]): readonly string[] | undefin
   }
   return ['help', ...words];
 }
+
+/** What `gh` prints when GitHub answered 401 for the token it was given (and nothing else: `gh auth login` also follows an unknown host). */
+export const GH_REFUSED_SIGN_IN = /HTTP 401\b|Bad credentials/iu;

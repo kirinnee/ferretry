@@ -557,6 +557,8 @@ describe('removing an account', () => {
     expect(removed.textContent).toContain('Removed @octo-fake');
     expect(removed.textContent).toContain('Ferretry laptop');
     expect(removed.textContent).toContain('github.com/settings/applications');
+    // Revoking on GitHub ends the sign-in on EVERY computer: the page says so, or a person ends their other computers by surprise.
+    expect(removed.textContent).toContain('on EVERY computer you use with this GitHub account');
     expect(accounts.map(each => each.id)).toEqual([hubot.id]);
     expect(root.querySelector(`[data-account="${octo.id}"]`)).toBeNull();
     expect(calls.find(c => c.route === 'DELETE /v1/git-accounts/:id')?.init?.params).toEqual({ id: octo.id });
