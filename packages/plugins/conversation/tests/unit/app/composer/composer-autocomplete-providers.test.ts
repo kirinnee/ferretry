@@ -491,18 +491,19 @@ describe('composer reference families', () => {
     expect(result.notice).toBe('Not read for this ferret: board offline. A reference can still be typed.');
   });
 
-  it('teaches the tiers when the reader over-types @', async () => {
-    const provider = createReferencesProvider(optionsOf({}));
-    const result = provider.initialCandidates?.(referenceContext(5, ''));
-    expect(result).toMatchObject({ candidates: [], contextLabel: '@@@@@ has no reference family' });
-    expect(result?.notice).toContain('use %');
+  it('has a family for every rung up to seven, and the menu is never asked about an eighth', async () => {
+    const provider = createReferencesProvider(optionsOf({ '#': [], '+': [], '%terminal': [] }));
+    for (const tier of [5, 6, 7]) {
+      const result = await provider.candidates(referenceContext(tier, ''));
+      expect(result.contextLabel, String(tier)).not.toContain('no reference family');
+    }
   });
 
   it('reports a family not read yet as unknown rather than as an empty fact', async () => {
     const provider = createReferencesProvider(optionsOf({ '^': AGENDA }));
     expect(provider.initialCandidates?.(referenceContext(3, ''))).toBeUndefined();
     await provider.candidates(referenceContext(3, ''));
-    expect(provider.initialCandidates?.(referenceContext(3, ''))).toMatchObject({ contextLabel: 'Asks' });
+    expect(provider.initialCandidates?.(referenceContext(3, ''))).toMatchObject({ contextLabel: 'Agenda' });
   });
 
   it('opens each family from its own sigil, from the very same read as the ladder', async () => {
@@ -572,7 +573,7 @@ describe('composer reference families', () => {
   it('names the task menus the "Include agent tasks" switch applies to', () => {
     expect(isTaskMenuLabel('Tasks')).toBe(true);
     expect(isTaskMenuLabel('& tasks')).toBe(true);
-    expect(isTaskMenuLabel('Asks')).toBe(false);
+    expect(isTaskMenuLabel('Agenda')).toBe(false);
     expect(isTaskMenuLabel(undefined)).toBe(false);
   });
 });
@@ -610,10 +611,11 @@ describe('composer ferret surfaces', () => {
     const provider = createSurfacesProvider(options);
     await provider.candidates(context('%', ''));
     await provider.candidates(context('%', 'sh'));
-    expect(options.calls).toHaveLength(2);
+    // One read per `%` catalog the contract lists: terminals, pages and phones.
+    expect(options.calls).toHaveLength(3);
     provider.reset?.();
     await provider.candidates(context('%', ''));
-    expect(options.calls).toHaveLength(4);
+    expect(options.calls).toHaveLength(6);
   });
 
   it('surfaces a failure to the caller when no surface could be read', async () => {

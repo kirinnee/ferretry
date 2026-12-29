@@ -204,8 +204,9 @@ describe('every composer carries both menus, after +', () => {
     expect(triggers).toEqual(['/', '$', '@', ':', '^', '&', '+', '#', '~', '%']);
   });
 
-  test('the ladder is untouched: still four rungs, none for topics or loops', () => {
-    expect(COMPOSER_REFERENCE_TIERS.map(tier => tier.trigger)).toEqual(['@', '@@', '@@@', '@@@@']);
+  test('the ladder has a rung for topics (five @) and none for loops', () => {
+    expect(COMPOSER_REFERENCE_TIERS.map(tier => tier.trigger).slice(0, 5)).toEqual(['@', '@@', '@@@', '@@@@', '@@@@@']);
+    expect(COMPOSER_REFERENCE_TIERS.flatMap(tier => tier.kinds)).not.toContain('loop');
   });
 });
 

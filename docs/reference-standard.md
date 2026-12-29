@@ -225,7 +225,7 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
 
 - `#F12`, `!A3` and `?A3` — the older sigils. Plain words everywhere; use `&F12` and `^A3`.
 - A bare path (`src/api.ts`) — a path is only a reference with `@` in front of it.
-- `@@`, `@@@`, `@@@@` — those are composer **triggers** (section 5), not authored syntax.
+- `@@` to `@@@@@@@` — those are composer **triggers** (section 5), not authored syntax.
 - `/plugin:skill`, `$apps/web:deploy` — a harness may accept these invocation forms; the reference
   grammar does not, because `:` and `/` are its own token boundaries.
 - `$HOME`, `$PATH` — skill names are lowercase, so a shell variable is never read as a skill.
@@ -253,7 +253,8 @@ never rewritten.
 
 **A proved reference has an icon before it**, in every text it is a link in. One table says which
 (`packages/app/src/references/reference-kinds.ts`) and one component draws it for both readers
-(`packages/app/src/references/reference-link.tsx`), so one thing never has two icons.
+(`packages/app/src/references/reference-link.tsx`), so one thing never has two icons. The same table holds the `@` ladder (section 5): a `step` (1 to 7) and the word of the `many` for each kind that is on it, and the
+ladder's icon row, routing, footer hint and this document's matrix all read those two columns — there is no second list of rungs.
 
 | Kind                | Icon               | Drawn          | Written                    |
 | ------------------- | ------------------ | -------------- | -------------------------- |
@@ -319,25 +320,29 @@ new tab.
 Triggers are how a picker is opened. They are not authored syntax: what the picker inserts is always
 one of the tokens in section 2.
 
-| Trigger | Menu                | Inserts                             |
-| ------- | ------------------- | ----------------------------------- |
-| `@`     | Files               | `@path`                             |
-| `@@`    | Fleet agents        | `:name`                             |
-| `@@@`   | The agenda          | `^AN`                               |
-| `@@@@`  | Tasks               | `&FN`                               |
-| `:`     | Fleet agents        | `:name`                             |
-| `^`     | The agenda          | `^AN`                               |
-| `&`     | Tasks               | `&FN`                               |
-| `$`     | Skills              | `/name` on Claude, `$name` on Codex |
-| `/`     | Commands and skills | `/name` on Claude, `$name` on Codex |
-| `%`     | Live surfaces       | `%terminal:<key>`                   |
-| `+`     | Projects            | `+handle`                           |
-| `#`     | Topics              | `#T12`                              |
-| `~`     | Loops               | `~L4`                               |
+| Trigger   | Menu                                    | Inserts                                             |
+| --------- | --------------------------------------- | --------------------------------------------------- |
+| `@`       | Files                                   | `@path`                                             |
+| `@@`      | Fleet agents                            | `:name`                                             |
+| `@@@`     | The agenda                              | `^AN`                                               |
+| `@@@@`    | Tasks                                   | `&FN`                                               |
+| `@@@@@`   | Topics                                  | `#T12`                                              |
+| `@@@@@@`  | Projects                                | `+handle`                                           |
+| `@@@@@@@` | Open here (terminals, pages and phones) | `%terminal:<key>`, `%browser:<key>`, `%phone:<key>` |
+| `:`       | Fleet agents                            | `:name`                                             |
+| `^`       | The agenda                              | `^AN`                                               |
+| `&`       | Tasks                                   | `&FN`                                               |
+| `$`       | Skills                                  | `/name` on Claude, `$name` on Codex                 |
+| `/`       | Commands and skills                     | `/name` on Claude, `$name` on Codex                 |
+| `%`       | Open here                               | `%terminal:<key>`, `%browser:<key>`, `%phone:<key>` |
+| `+`       | Projects                                | `+handle`                                           |
+| `#`       | Topics                                  | `#T12`                                              |
+| `~`       | Loops                                   | `~L4`                                               |
 
-Every family is reachable two ways, and both ways read one source. The repeated-`@` ladder is the
-DISCOVERABLE one — a single sigil, repeated, teaches four families from a legend — and the direct
-sigil is what you use once you know, because it is the first character of the token itself.
+Every family but loops is reachable two ways, and both ways read one source. The repeated-`@` ladder is the
+DISCOVERABLE one — a single sigil, repeated, teaches seven families from a row of icons — and the direct
+sign is what you use once you know, because it is the first character of the token itself. Loops (`~`) are the one
+family with its own sign only.
 
 **Tasks have a menu** (owner decision, 2026-10-30, which REVERSES the 2026-10-16 decision that no menu
 offers tasks): `@@@@` is the fourth rung of the ladder and `&` is its direct sigil. Both insert
@@ -349,24 +354,48 @@ The picker inserts what the harness invokes, which is why `$` can insert `/name`
 harness ignores is a broken offer. That is not the same as rewriting an authored reference, which
 never happens.
 
-There is deliberately no fifth `@@@@@` tier: Pins are a top link strip, not a reference tier
-(handover #63), and they are readable composer text rather than a second reference grammar. Template
-libraries are not an `@` tier either, and no build of this app has ever had one.
+### The ladder has seven rungs (owner decision, 2026-12-26)
+
+The owner asked that topics, projects and surfaces get the `@` ladder too — "they are official sigils now" — which REVERSES the earlier
+rule that there is no fifth `@@@@@` tier. The ladder is now `@` files, `@@` ferrets, `@@@` agenda, `@@@@` tasks, `@@@@@` topics,
+`@@@@@@` projects and `@@@@@@@` **Open here**: terminals, pages (browser) and phones in ONE list. **Loops are not on the ladder**; they open
+only by their own sign `~`. The direct signs (`#` topics, `+` projects, `%` surfaces, `~` loops) stay exactly as they are.
+
+- **One table.** The rungs are the `step` and `many` columns of `REFERENCE_KINDS` (section 4); the engine, the icon row, the footer hint and
+  the settings copy read them. Several kinds may share a rung: the "Open here" list takes every `%` kind a catalog provides (terminal,
+  browser and phone read from the table, with no change when the phone catalog is listed by the daemon's contract).
+- **Same sources.** Step 5 reads the `#` catalog and step 6 the `+` catalog, through the same provider as the direct signs, so for one
+  query the two menus list the same rows. Step 7 is the `%` list. The menu opens at `@@@@@`, `@@@@@@` and `@@@@@@@` exactly as `@@` to
+  `@@@@` do: with no word typed, and **with the first row preselected** (the direct signs keep opening with no row chosen).
+- **No eighth rung.** Eight or more `@` in a row is plain text and opens nothing.
+- **"Open suggestions with"** (below): the new rungs follow the ladder rule, as `@@` to `@@@@` do.
+- **Pins are not a rung.** They are a top link strip (handover #63), readable composer text rather than a second reference grammar, and
+  template libraries are not an `@` tier either: no build of this app has ever had one.
+
+### The ladder's row of icons
+
+Every ladder menu (an `@` run, and the menu of any direct sign that has a rung: `:`, `^`, `&`, `#`, `+`, `%`) ends in a **row of seven icon
+buttons**, one per rung, each the kind's icon over the number of `@` that reaches it; the rung being typed has the soft ground. `~` opens no
+row. A press **changes the step and keeps every word typed**: with the caret after `@@@har`, the topics icon rewrites the run to `@@@@@`
+and the menu lists topics matching "har"; on a direct sign it swaps the sign for the run (`#har` → `@@@@@@@har`). The caret and the text
+after it stay. Each icon is a real button, hidden from a screen reader except as that button, with its word as its accessible name and its
+tooltip ("Topics, 5 times @"; "Files, 1 time @"), at least 44 px on a phone, reachable by keyboard; it does not take the arrow keys of the
+list. A footer hint "type @ again for <next>" is shown only while an `@` run is typed and only up to the last rung.
 
 `!` opens the agenda and nothing else. It was once a shell-command mode, that was removed on purpose,
 and this is not that decision being reversed: no trigger in this document can run anything.
 
-### `+` is a direct sigil with no ladder rung
+### `+` is a direct sign, and the sixth rung
 
-`+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — a project has no `@` rung, so a mode that offered only the ladder would leave projects unfindable. No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by any of its newest four old handles and inserts the current one; an **archived** project is offered only when its handle is typed exactly. The legend that teaches the ladder also names `+ projects`; it is not a tier, and there is still no fifth `@@@@@`.
+`+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** (it did before it had a rung, and that did not change). No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by any of its newest four old handles and inserts the current one; an **archived** project is offered only when its handle is typed exactly. `@@@@@@` lists the same rows.
 
-### `#` and `~` are direct signs with no ladder rung
+### `#` is a direct sign and the fifth rung; `~` has no rung
 
-`#` opens the topics menu and `~` the loops menu, each after one more character that is a letter (`#top`, `~lo`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — as `+` does, because neither has an `@` rung (loops will never have one). No row is preselected. A topic row shows its title, `#T12` and its state; a loop row its name, `~L4` and its state. The icon and the word of each row are the kind's in the one table (`REFERENCE_KINDS`: topic is layers, loop is repeat). An **archived** topic and a **done** loop are offered only when their number is typed exactly (`#t9`, `~l2`). The topics are the machine's, provided by Agenda; the loops are the machine's, provided by Loops, the ferret's own first. A menu nobody provides is empty, never an error. `#T12` and `~L4` stay what section 2 says; the menus only insert them.
+`#` opens the topics menu and `~` the loops menu, each after one more character that is a letter (`#top`, `~lo`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — as `+` does. `#` has a rung (`@@@@@` lists the same topics); loops will never have one, so the teaching that goes with the ladder names `~ loops` as the sign that has none. No row is preselected. A topic row shows its title, `#T12` and its state; a loop row its name, `~L4` and its state. The icon and the word of each row are the kind's in the one table (`REFERENCE_KINDS`: topic is layers, loop is repeat). An **archived** topic and a **done** loop are offered only when their number is typed exactly (`#t9`, `~l2`). The topics are the machine's, provided by Agenda; the loops are the machine's, provided by Loops, the ferret's own first. A menu nobody provides is empty, never an error. `#T12` and `~L4` stay what section 2 says; the menus only insert them.
 
 ### The Enter rule
 
-**Enter always sends unless the reader chose a row.** So none of these ever opens a menu that could catch Enter: `#5259` or any number after `#` or `~` (a digit never starts a topic or loop word), `+1`, `100%`, `# Title` (a space after the sign), a bare `#`, `~` or `+`, and a sign inside a word (`a#b`, `a~b`, `C++x`). The rule is tested for each of these on a computer and on a phone-width box, and `#` and `~` open with no row selected like every direct sigil.
+**Enter always sends unless the reader chose a row** — the `@` run is the one place a first row is chosen for the reader, because a run of `@` is never prose. So none of these ever opens a menu that could catch Enter: `#5259` or any number after `#` or `~` (a digit never starts a topic or loop word), `+1`, `100%`, `# Title` (a space after the sign), a bare `#`, `~` or `+`, and a sign inside a word (`a#b`, `a~b`, `C++x`). The rule is tested for each of these on a computer and on a phone-width box, and `#` and `~` open with no row selected like every direct sigil.
 
 ### The direct sigils are harder to open than `@`, `/` and `%`
 
@@ -396,14 +425,14 @@ composition ends: a candidate window and a suggestion list must not fight over t
 
 Settings › Behaviour › **Open suggestions with** is a device-local choice (`suggestionKeys`):
 
-| Choice               | Opens a menu                                                       |
-| -------------------- | ------------------------------------------------------------------ |
-| `@ ladder` (default) | `@` files, `@@` agents, `@@@` agenda items; `:` and `!` stay prose |
-| `Symbols`            | `@` files, `:` agents, `!` agenda items; no `@@` tiers             |
-| `Both`               | every row of the matrix above                                      |
+| Choice               | Opens a menu                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `@ ladder` (default) | `@` files, then `@@` to `@@@@@@@` (ferrets, agenda, tasks, topics, projects, open here); `:` and `!` stay prose |
+| `Symbols`            | `@` files, `:` agents, `!` agenda items; no `@@` to `@@@@@@@` tiers                                             |
+| `Both`               | every row of the matrix above                                                                                   |
 
 A separate switch, `skillSuggestions` (on by default), governs `$` only. `/` and `%` open in every
-mode, so a skill and a live terminal always have a way in.
+mode, so a skill and a live terminal always have a way in; so do `#`, `+` and `~`, which no mode takes away.
 
 **A key that opens no menu suppresses the MENU, never the grammar.** An authored reference still parses,
 still proves and still links, "Add to chat" still inserts one, and a skill may still be written

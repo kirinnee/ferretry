@@ -26,10 +26,18 @@ import {
   RecordedHarnessSchema,
   type RecordedFamily,
 } from '@ferretry/core-ferrets/contract';
-import { formatReference, parseReferenceToken, REFERENCE_KINDS, type Reference } from '@ferretry/app';
+import {
+  formatReference,
+  parseReferenceToken,
+  REFERENCE_KINDS,
+  type Reference,
+  type ReferenceKindName,
+  type SurfaceKind,
+} from '@ferretry/app';
 import { ASK_REFERENCE_SIGIL, TOPIC_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import {
   REFERENCE_CATALOG_FILE_MAX_ENTRIES,
+  REFERENCE_CATALOG_PREFIXES,
   type ReferenceCatalogEntry,
   type ReferenceCatalogPrefix,
   type WorkHit,
@@ -931,13 +939,16 @@ const snapshotTracker = (scopeKey: string) => {
 
 type ReferenceFamily = ':' | typeof ASK_REFERENCE_SIGIL | '&' | '+' | typeof TOPIC_REFERENCE_SIGIL | '~';
 
+/** The word of a rung's many, from the one table (`REFERENCE_KINDS`): "Topics", "Agenda". A kind with no rung has none. */
+const manyOf = (kind: ReferenceKindName): string => REFERENCE_KINDS[kind].many ?? REFERENCE_KINDS[kind].word;
+
 const FAMILY_LABELS: Readonly<Record<ReferenceFamily, { readonly ladder: string; readonly direct: string }>> = {
-  ':': { ladder: 'Agents', direct: ': fleet agents' },
-  [ASK_REFERENCE_SIGIL]: { ladder: 'Asks', direct: `${ASK_REFERENCE_SIGIL} open asks` },
-  '&': { ladder: 'Tasks', direct: '& tasks' },
-  '+': { ladder: 'Projects', direct: '+ projects' },
+  ':': { ladder: manyOf('agent'), direct: ': fleet agents' },
+  [ASK_REFERENCE_SIGIL]: { ladder: manyOf('attention'), direct: `${ASK_REFERENCE_SIGIL} open asks` },
+  '&': { ladder: manyOf('task'), direct: '& tasks' },
+  '+': { ladder: manyOf('project'), direct: '+ projects' },
   [TOPIC_REFERENCE_SIGIL]: {
-    ladder: kindHeading('topic'),
+    ladder: manyOf('topic'),
     direct: `${TOPIC_REFERENCE_SIGIL} ${kindHeading('topic').toLowerCase()}`,
   },
   '~': { ladder: kindHeading('loop'), direct: `~ ${kindHeading('loop').toLowerCase()}` },
@@ -1024,7 +1035,18 @@ const familyAnswers = (
   },
 });
 
-const TIER_FAMILY: Readonly<Record<number, ReferenceFamily>> = { 2: ':', 3: ASK_REFERENCE_SIGIL, 4: '&' };
+/**
+ * What a rung of the ladder opens: the same family its direct sign opens. Read from the ladder itself (`COMPOSER_REFERENCE_TIERS`, which
+ * reads the one table), so a rung has no second place to be listed. Files (rung 1) are the filesystem, and the rung that holds the
+ * surfaces (`%`) is the "Open here" list.
+ */
+const rungOf = (tier: number) => COMPOSER_REFERENCE_TIERS.find(item => item.tier === tier);
+const FAMILY_SIGNS: ReadonlySet<string> = new Set([':', ASK_REFERENCE_SIGIL, '&', '+', TOPIC_REFERENCE_SIGIL]);
+const familyOfTier = (tier: number): ReferenceFamily | undefined => {
+  const sign = rungOf(tier)?.direct;
+  return sign !== undefined && FAMILY_SIGNS.has(sign) ? (sign as ReferenceFamily) : undefined;
+};
+const isSurfaceTier = (tier: number): boolean => rungOf(tier)?.direct === '%';
 
 export function createReferencesProvider(
   options: ComposerAutocompleteProvidersOptions,
@@ -1035,14 +1057,10 @@ export function createReferencesProvider(
   const files = filesProvider(scope, source, options.client);
   const families = familyAnswers(scope, source, () => options.getIncludeAgentTasks?.() === true);
   const track = snapshotTracker(daemonFerretKey(scope));
-  const overTyped = (tier: number, query: string): ComposerProviderResult => ({
-    candidates: [],
-    filterQuery: query,
-    contextLabel: `${'@'.repeat(Math.min(tier, 8))} has no reference family`,
-    // The one place a reader who over-types `@` is already looking, so it is also the cheapest place to teach the
-    // family that is not a tier: live surfaces have their own sigil.
-    notice: 'Use one to four @ signs. The legend above shows every available tier. For this ferret’s terminals, use %.',
-  });
+  const surfaces = openHereAnswers(options, source);
+  // A run of more `@` than the ladder has rungs is plain text: the trigger never reaches a provider. This answers an empty list rather
+  // than guessing a family if one ever did.
+  const noRung = (query: string): ComposerProviderResult => ({ candidates: [], filterQuery: query });
   return {
     id: scopedId('references', scope),
     trigger: '@',
@@ -1054,6 +1072,8 @@ export function createReferencesProvider(
         source.known(':'),
         source.known(ASK_REFERENCE_SIGIL),
         source.known('&'),
+        source.known('+'),
+        source.known(TOPIC_REFERENCE_SIGIL),
         options.getIncludeAgentTasks?.(),
         options.getWorkSearch?.(),
         options.getProjectNames?.(),
@@ -1062,19 +1082,21 @@ export function createReferencesProvider(
     reset: () => files.reset?.(),
     initialCandidates: context => {
       const tier = context.match.referenceTier ?? 0;
-      // Tier 1 is the filesystem, which is always read.
-      if (tier === 1) return undefined;
-      const family = TIER_FAMILY[tier];
-      if (family === undefined) return overTyped(tier, context.query);
+      // Tier 1 is the filesystem, which is always read; the "Open here" list is read when it opens.
+      if (tier === 1 || isSurfaceTier(tier)) return undefined;
+      const family = familyOfTier(tier);
+      if (family === undefined) return noRung(context.query);
       return families.initial(family, context.query, FAMILY_LABELS[family].ladder);
     },
     async candidates(context): Promise<ComposerProviderResult> {
       const tier = context.match.referenceTier ?? 0;
       if (tier === 1) return await files.candidates(context);
-      const family = TIER_FAMILY[tier];
-      if (family === undefined) return overTyped(tier, context.query);
+      if (isSurfaceTier(tier)) return await surfaces(context.query, context.signal);
+      const family = familyOfTier(tier);
+      if (family === undefined) return noRung(context.query);
       const local = await families.read(family, context.query, FAMILY_LABELS[family].ladder, context.signal);
-      if (family === ':') return local;
+      // Agents, projects and topics are read from their catalogs alone; only tasks and asks also ask the daemon's work search.
+      if (family !== '&' && family !== ASK_REFERENCE_SIGIL) return local;
       return await withWorkHits(
         local,
         context,
@@ -1107,6 +1129,8 @@ export function createDirectReferenceProviders(
     id: scopedId(id, scope),
     trigger: family,
     label: FAMILY_LABELS[family].ladder,
+    // A sign that has a rung shows the ladder's row too, its step marked; `~` (loops) has none and shows no ladder.
+    ...(family === '~' ? {} : { legend: COMPOSER_REFERENCE_TIERS }),
     shouldOpen: allow,
     get snapshotKey() {
       return source.known(family);
@@ -1136,14 +1160,24 @@ export function createDirectReferenceProviders(
 const SURFACE_PROVENANCE_NOTICE =
   'Ownership is what the daemon recorded when the terminal was opened; one it has no record for reads as unrecorded.';
 
-const SURFACE_PREFIXES = [
-  ['%terminal', 'terminal'],
-  ['%browser', 'browser'],
-] as const;
+/**
+ * The catalogs of the "Open here" list: every kind of the one table that is on the surfaces rung (terminal, browser page and phone) whose
+ * `%<kind>` catalog the daemon's contract lists. Nothing here names a kind: a catalog that arrives (the phones') is in the list the
+ * moment the contract lists its prefix, and until then the daemon is not asked for a prefix it would refuse.
+ */
+const openHerePrefixes = (): readonly (readonly [ReferenceCatalogPrefix, SurfaceKind])[] => {
+  const kinds = COMPOSER_REFERENCE_TIERS.find(item => item.direct === '%')?.kinds ?? [];
+  return kinds.flatMap(kind => {
+    const prefix = `%${kind}`;
+    return (REFERENCE_CATALOG_PREFIXES as readonly string[]).includes(prefix)
+      ? [[prefix as ReferenceCatalogPrefix, kind as SurfaceKind] as const]
+      : [];
+  });
+};
 
 const surfaceCandidates = (
   scope: DaemonFerretScope,
-  surface: 'terminal' | 'browser',
+  surface: SurfaceKind,
   entries: readonly ReferenceCatalogEntry[],
 ): ComposerAutocompleteCandidate[] =>
   entries.flatMap(entry => {
@@ -1161,6 +1195,8 @@ const surfaceCandidates = (
         // Small, named, ferret-owned sets stay above anything fuzzier.
         rankPriority: 1,
         badge: surface,
+        // Each kind wears its own icon from the one table: a terminal, a page and a phone are told apart at a glance.
+        icon: REFERENCE_KINDS[surface].icon,
         replacement,
         append: 'space',
       } satisfies ComposerAutocompleteCandidate,
@@ -1168,42 +1204,54 @@ const surfaceCandidates = (
   });
 
 /**
- * `%` — the surfaces this ferret owns, addressable by their owners' ids (Terminals' `%terminal`, Browsers'
- * `%browser`). Both are read when the menu opens and cached until `reset` (after a send); a row that has since closed
- * is a stale OFFER, never a false claim, because the inserted reference is proved again by whoever renders it.
+ * THE "OPEN HERE" LIST, one answer for its two ways in: the surfaces this ferret owns, addressable by their owners' ids (Terminals'
+ * `%terminal`, Browsers' `%browser`, and the phones' `%phone` once its catalog is listed). They are read when the menu opens and
+ * cached until `reset` (after a send); a row that has since closed is a stale OFFER, never a false claim, because the inserted
+ * reference is proved again by whoever renders it. A catalog that cannot be read leaves the others on the list, and only a list
+ * where EVERY read failed is an error.
  */
+const openHereAnswers =
+  (options: ComposerAutocompleteProvidersOptions, source: RegistrySource) =>
+  async (query: string, signal: AbortSignal): Promise<ComposerProviderResult> => {
+    const { scope } = options;
+    const prefixes = openHerePrefixes();
+    const answers = await Promise.allSettled(
+      prefixes.map(async ([prefix, surface]) => surfaceCandidates(scope, surface, await source.read(prefix, signal))),
+    );
+    if (signal.aborted) throw abortReason(signal);
+    const candidates = answers.flatMap(answer => (answer.status === 'fulfilled' ? answer.value : []));
+    const failed = answers.find(answer => answer.status === 'rejected');
+    if (failed !== undefined && candidates.length === 0 && answers.every(answer => answer.status === 'rejected'))
+      throw failed.reason;
+    return {
+      candidates,
+      filterQuery: query,
+      contextLabel: OPEN_HERE_LABEL,
+      notice:
+        candidates.length === 0
+          ? 'This ferret has no open terminal to address yet. Open one from the Terminal pane.'
+          : SURFACE_PROVENANCE_NOTICE,
+    };
+  };
+
+/** The word of the surfaces rung's many ("Open here"), from the one table. */
+const OPEN_HERE_LABEL = manyOf('terminal');
+
+/** `%` — the "Open here" list on its own sign, the quick way to what `@@@@@@@` opens. */
 export function createSurfacesProvider(
   options: ComposerAutocompleteProvidersOptions,
   source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider {
   const { daemon, scope } = options;
   assertProviderScope(daemon, scope);
+  const answer = openHereAnswers(options, source);
   return {
     id: scopedId('surfaces', scope),
     trigger: '%',
     label: 'Ferret surfaces',
+    legend: COMPOSER_REFERENCE_TIERS,
     reset: () => source.reset(),
-    async candidates({ query, signal }): Promise<ComposerProviderResult> {
-      const answers = await Promise.allSettled(
-        SURFACE_PREFIXES.map(async ([prefix, surface]) =>
-          surfaceCandidates(scope, surface, await source.read(prefix, signal)),
-        ),
-      );
-      if (signal.aborted) throw abortReason(signal);
-      const candidates = answers.flatMap(answer => (answer.status === 'fulfilled' ? answer.value : []));
-      const failed = answers.find(answer => answer.status === 'rejected');
-      if (failed !== undefined && candidates.length === 0 && answers.every(answer => answer.status === 'rejected'))
-        throw failed.reason;
-      return {
-        candidates,
-        filterQuery: query,
-        contextLabel: '% ferret surfaces',
-        notice:
-          candidates.length === 0
-            ? 'This ferret has no open terminal to address yet. Open one from the Terminal pane.'
-            : SURFACE_PROVENANCE_NOTICE,
-      };
-    },
+    candidates: ({ query, signal }) => answer(query, signal),
   };
 }
 

@@ -57,11 +57,11 @@ type InteractionMode = 'auto' | 'interactive';
 /**
  * WHICH KEYS OPEN A REFERENCE MENU — Settings › Behaviour › "Open suggestions with".
  *
- *   ladder   @ files, @@ agents, @@@ agenda, @@@@ tasks. Typing `:`, `!` or `&` in prose never pops a menu.
- *   symbols  @ files, then the direct sigils `:` agents, `!` agenda and `&` tasks. No `@@` tiers.
+ *   ladder   @ files, @@ agents, @@@ agenda, @@@@ tasks, @@@@@ topics, @@@@@@ projects, @@@@@@@ open here. Typing `:`, `!` or `&` in prose never pops a menu.
+ *   symbols  @ files, then the direct sigils `:` agents, `!` agenda and `&` tasks. No `@@` to `@@@@@@@` tiers.
  *   both     either way works.
  *
- * `/`, `%` and `+` open in every mode (`+` has no `@` rung, so a mode that offered only the ladder would leave projects unfindable). The default is the ladder because a single repeated key
+ * `/`, `%`, `+`, `#` and `~` open in every mode (they did before `+` and `#` had rungs, and the owner's ladder decision did not change that). The default is the ladder because a single repeated key
  * teaches itself from the legend, while the symbols are ordinary punctuation in prose.
  */
 export type SuggestionKeys = 'ladder' | 'symbols' | 'both';

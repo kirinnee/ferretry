@@ -9,7 +9,7 @@ const LOOP_REFERENCE_SIGIL = '~';
 /**
  * THE COMPOSER'S REFERENCE CATALOG (lead decision Q6): what the `:`, `@`, `&`, `!`, `/`, `$`, `+`, `%terminal` and `%browser`
  * menus of a ferret's composer offer. Conversation owns the composer but not the facts — a ferret's cards are Board's,
- * its asks Agenda's, its skills Skills', its terminals and pages Terminals' and Browsers', the machine's
+ * its asks Agenda's, its skills Skills', its terminals and pages Terminals' and Browsers', its phones Devices', the machine's
  * projects Projects', its topics Agenda's, its loops Loops', its files and the other ferrets Ferrets' — so each owner PROVIDES the entries of its own prefix through this hook, keyed by the prefix exactly
  * as the reference grammar (docs/reference-standard.md) and the renderer keys (`reference:<prefix>`) spell it.
  *
@@ -24,6 +24,7 @@ export const REFERENCE_CATALOG_PREFIXES = [
   '$',
   '%terminal',
   '%browser',
+  '%phone',
   '+',
   TOPIC_REFERENCE_SIGIL,
   LOOP_REFERENCE_SIGIL,
