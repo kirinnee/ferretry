@@ -16,6 +16,9 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // A pressed terminal goes to its ferret's chat and waits there for a workspace. No row has one: leaving that address ends the wait, or it
+  // would go on into whatever test runs next.
+  goTo('/');
 });
 
 /** The chat of xena, around the topic: every file and every terminal is hers. */
