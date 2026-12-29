@@ -28,6 +28,7 @@ import {
   readReplyVoice,
   removeReplyVoice,
   type VoiceEngineClient,
+  WAITS_FOR_MEMORY,
 } from './voice-engine-api.ts';
 import { AskBeforeRemove } from './ask-before-remove.tsx';
 import { replyMemory } from './memory-line.ts';
@@ -476,7 +477,9 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
               <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
             </div>
             <p className="fy-vs-note" role="status">
-              Downloading to {view.machine}: {megabytes(view.doneBytes)} of {megabytes(view.sizeBytes)}.
+              {view.waiting === true
+                ? WAITS_FOR_MEMORY
+                : `Downloading to ${view.machine}: ${megabytes(view.doneBytes)} of ${megabytes(view.sizeBytes)}.`}
             </p>
           </>
         )}

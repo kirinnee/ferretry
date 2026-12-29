@@ -56,7 +56,12 @@ describe('where it is read', () => {
       [`${FLEET}/memory.high`]: `${4 * GIBIBYTE}\n`,
       [`${VOICE}/memory.current`]: `${GIBIBYTE}\n`,
     });
-    expect(await subject.read(7)).toEqual({ bytes: LIMITS.memoryMaxBytes - GIBIBYTE, cores: 3, hard: true });
+    expect(await subject.read(7)).toEqual({
+      bytes: LIMITS.memoryMaxBytes - GIBIBYTE,
+      held: GIBIBYTE,
+      cores: 3,
+      hard: true,
+    });
     expect(read).not.toContain('/meminfo');
   });
 

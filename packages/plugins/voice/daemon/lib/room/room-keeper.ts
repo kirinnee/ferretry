@@ -1,3 +1,4 @@
+import type { HostProgram } from '../host/protocol.ts';
 import type { VoiceRoom } from '@ferretry/plugin-terminals/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { minutes, seconds } from '@ferretry/std';
@@ -34,10 +35,33 @@ const HEARING = MODEL_NEEDS.native;
 const SPEAKING = MODEL_NEEDS['reply-native'];
 const speaks = (model: VoiceModel): boolean => model === 'reply-native' || model === 'reply-wasm';
 const hears = (model: VoiceModel): boolean => model !== 'speaker' && !speaks(model);
+/** One engine of each kind at most: hearing, speaking, the lock. */
+const sameKind = (a: VoiceModel, b: VoiceModel): boolean => hears(a) === hears(b) && speaks(a) === speaks(b);
+/** The host's program a model lives in: once that is gone, so is the model. */
+const PROGRAM: Readonly<Record<VoiceModel, HostProgram>> = {
+  google: 'google',
+  'google-small': 'google',
+  native: 'speech',
+  wasm: 'speech',
+  'reply-native': 'reply',
+  'reply-wasm': 'reply',
+  speaker: 'speaker',
+};
 
 /** How long speaking and the lock wait for hearing's answer in a call that opens, and how long after the press a call counts as opening. */
 const HEARING_WAIT = seconds(5);
 const OPENS_FOR = seconds(15);
+/** How long an Install's test waits for the other one's to end before it is refused, and how often it looks. */
+const TEST_WAIT = minutes(1);
+const TEST_LOOKS = seconds(1);
+
+/** An Install's own test asks: nobody talks yet, so it may wait for room another engine is about to give back. */
+export interface TestWait {
+  /** The person's Cancel ends the wait. */
+  readonly signal: AbortSignal | undefined;
+  /** Said when the wait begins and when it is over: Settings shows it. */
+  waits(now: boolean): void;
+}
 
 /** How often the room is looked at while a model is loaded, and how many looks in a row must say the same: one high reading is not yet a trend. */
 const LOOK_EVERY = seconds(1);
@@ -85,6 +109,8 @@ export interface RoomKeeperParts {
   readonly room: (hostPid?: number) => Promise<VoiceRoom | undefined>;
   /** The running voice host, if there is one. */
   readonly hostPid: () => number | undefined;
+  /** What it holds open now. A model whose program is gone is gone. */
+  readonly programs: () => ReadonlySet<HostProgram>;
   /**
    * Resolves when no voice host is on its way out any more: what one still holds is about to be free, and must not refuse the call behind it.
    * It gives up after a while, and says so when a long download is why.
@@ -105,11 +131,11 @@ export interface RoomKeeperParts {
  */
 export class RoomKeeper {
   /** Loads let in and not over yet: their models are not in any reading, or only in part. */
-  private readonly promised = new Set<{ readonly bytes: number }>();
+  private readonly promised = new Set<{ readonly model: VoiceModel; readonly bytes: number }>();
   /** What this voice host was let load. */
   private readonly letIn = new Set<VoiceModel>();
-  /** What was free when the first of {@link promised} was let in. */
-  private freeAtFirst = 0;
+  /** What this voice host itself was counted for, beside its models. */
+  private base = 0;
   /** The used program {@link LEFT_BEHIND} was counted for; what was let into it before is gone. */
   private usedPid: number | undefined;
   private callAt = Number.NEGATIVE_INFINITY;
@@ -126,8 +152,27 @@ export class RoomKeeper {
   constructor(private readonly parts: RoomKeeperParts) {}
 
   /** Room for one model, or a refusal in one sentence. The answer is called when the load is over, whichever way it ended. */
-  async take(model: VoiceModel, fastByInstall = false): Promise<() => void> {
+  async take(model: VoiceModel, fastByInstall = false, test?: TestWait): Promise<() => void> {
     if (!hears(model)) await this.afterHearing();
+    if (test === undefined) return await this.ask(model, fastByInstall);
+    let said = false;
+    try {
+      for (let left = TEST_WAIT / TEST_LOOKS; ; left -= 1)
+        try {
+          return await this.ask(model, fastByInstall);
+        } catch (refusal) {
+          // Only another engine of this voice gives room back by itself; a ferret does not, and a cancelled Install wants none.
+          if (left <= 0 || test.signal?.aborted === true || !this.besides(model)) throw refusal;
+          if (!said) test.waits(true);
+          said = true;
+          await new Promise<void>(resolve => void this.parts.clock.after(TEST_LOOKS, resolve));
+        }
+    } finally {
+      if (said) test.waits(false);
+    }
+  }
+
+  private async ask(model: VoiceModel, fastByInstall: boolean): Promise<() => void> {
     const mine = this.turn.then(async () => await this.decide(model, fastByInstall));
     this.turn = mine.catch(() => undefined);
     try {
@@ -171,11 +216,10 @@ export class RoomKeeper {
       this.letIn.add(model);
       return () => undefined;
     }
-    const needs = MODEL_NEEDS[model] + (first ? HOST_NEEDS : 0) + (used ? LEFT_BEHIND : 0);
+    const extra = (first ? HOST_NEEDS : 0) + (used ? LEFT_BEHIND : 0);
+    const needs = MODEL_NEEDS[model] + extra;
     const kept = model === 'speaker' ? this.stillToCome() : 0;
-    let free = room.bytes;
-    if (this.promised.size === 0) this.freeAtFirst = free;
-    else free = Math.min(free, this.freeAtFirst - [...this.promised].reduce((sum, one) => sum + one.bytes, 0));
+    let free = room.bytes - (first || used ? 0 : this.toCome(model, pid === undefined ? 0 : room.held));
     if (room.over !== undefined || needs + kept > free) {
       free = Math.max(0, free);
       this.parts.log.info('voice.room.refused', { model, needs, free, over: room.over });
@@ -185,19 +229,43 @@ export class RoomKeeper {
         downloading ? STILL_DOWNLOADING : doesNotFit(model, needs, free, fastByInstall),
       );
     }
-    const promise = { bytes: needs };
+    const promise = { model, bytes: needs };
     this.promised.add(promise);
+    if (first || used) this.base = HOST_NEEDS + (used ? LEFT_BEHIND : 0);
+    for (const other of this.letIn) if (sameKind(other, model)) this.letIn.delete(other);
     this.letIn.add(model);
     this.look();
-    return () => {
-      // Loaded beside others that are still loading: what they were promised comes on top of what this one now holds.
-      if (this.promised.delete(promise) && this.promised.size > 0) this.freeAtFirst -= needs;
-    };
+    return () => void this.promised.delete(promise);
+  }
+
+  /** What stands beside `model` now: loading, or loaded and its program still there. */
+  private standing(model: VoiceModel): VoiceModel[] {
+    const programs = this.parts.programs();
+    const loads = [...this.promised].map(one => one.model);
+    return [...this.letIn].filter(
+      other => !sameKind(other, model) && (loads.includes(other) || programs.has(PROGRAM[other])),
+    );
+  }
+
+  /** Whether another engine of this voice is loading or loaded. */
+  private besides(model: VoiceModel): boolean {
+    return this.standing(model).length > 0;
+  }
+
+  /**
+   * What the models beside this one were let in for and do not hold yet. A model that has only just loaded holds little, and grows with the
+   * first sentence it works on: what is free in that second is not free. Counted together, with the host's own part: whichever is larger, what
+   * they were let in for or what voice holds, so nothing counts twice. Where nobody can say what voice holds, only loads under way count.
+   */
+  private toCome(model: VoiceModel, held: number | undefined): number {
+    if (held === undefined) return [...this.promised].reduce((sum, one) => sum + one.bytes, 0);
+    const asked = this.standing(model).reduce<number>((sum, other) => sum + MODEL_NEEDS[other], this.base);
+    return Math.max(0, asked - held);
   }
 
   /** What hearing and speaking of this call still need. */
   private stillToCome(): number {
-    const loaded = [...this.letIn];
+    const loaded = this.standing('speaker');
     return (loaded.some(hears) ? 0 : HEARING) + (loaded.some(speaks) ? 0 : SPEAKING);
   }
 

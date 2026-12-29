@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { ReplyVoiceViewSchema, VoiceEngineError, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import type { TestWait } from '../../../daemon/lib/room/room-keeper.ts';
 import type { EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import {
@@ -214,7 +215,7 @@ function replyEngine(
     files?: Files;
     limits?: (() => void)[];
     /** Room in memory for the voice, as the room keeper answers it. */
-    room?: (model: string) => Promise<() => void>;
+    room?: (model: string, test?: TestWait) => Promise<() => void>;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -301,6 +302,46 @@ describe('room in memory for the reply voice', () => {
     full = false;
     await engine.speak('hello');
     expect(said).toEqual(['reply-native', 'over', 'reply-native', 'over']);
+  });
+
+  test("an Install's test may wait for it and the view says so meanwhile, a second press starts nothing, and a use never waits", async () => {
+    const tests: (TestWait | undefined)[] = [];
+    const room = Promise.withResolvers<void>();
+    const { engine, requests } = replyEngine({
+      room: async (_model, test) => {
+        tests.push(test);
+        test?.waits(true);
+        await room.promise;
+        test?.waits(false);
+        return () => undefined;
+      },
+    });
+    await engine.install();
+    while (tests.length === 0) await Bun.sleep(1);
+    expect(await engine.view()).toMatchObject({ state: 'installing', waiting: true });
+    expect(await engine.install()).toMatchObject({ state: 'installing', waiting: true });
+    expect([tests.length, tests[0]?.signal?.aborted]).toEqual([1, false]);
+    room.resolve();
+    await engine.settled();
+    const done = await engine.view();
+    expect([done.state, done.waiting]).toEqual(['ready', undefined]);
+    expect(requests.filter(request => request.kind === 'load')).toHaveLength(1);
+    await engine.speak('hello');
+    expect(tests[1]).toBeUndefined();
+  });
+
+  test('a Cancel while the test waits is a Cancel, not a lack of memory', async () => {
+    const waits = Promise.withResolvers<TestWait | undefined>();
+    const { engine } = replyEngine({
+      room: async (_model, test) => {
+        waits.resolve(test);
+        while (test?.signal?.aborted === false) await Bun.sleep(1);
+        throw new VoiceEngineError('no_memory', 'Voice needs 0.8 GB.');
+      },
+    });
+    await engine.install();
+    await waits.promise;
+    expect(await engine.cancelInstall()).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
   });
 
   test('is given back when the voice was unloaded while it was asked', async () => {

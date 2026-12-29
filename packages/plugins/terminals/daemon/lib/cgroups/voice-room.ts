@@ -34,6 +34,7 @@ export const held = (use: GroupUse): number => Math.max(0, use.currentBytes - us
 export function voiceRoom(limits: VoiceLimits, reading: RoomReading, fenced: boolean): VoiceRoom {
   const { fleet, voice, availableBytes, hostBytes } = reading;
   const left: number[] = [];
+  const own = fenced ? voice && held(voice) : hostBytes;
   let over: VoiceRoom['over'];
   if (fenced) {
     left.push(limits.memoryMaxBytes - (voice === undefined ? 0 : held(voice)));
@@ -48,6 +49,7 @@ export function voiceRoom(limits: VoiceLimits, reading: RoomReading, fenced: boo
   }
   return {
     bytes: Math.max(0, Math.floor(Math.min(...left))),
+    ...(own === undefined ? {} : { held: own }),
     cores: limits.cpus,
     hard: fenced,
     ...(over === undefined ? {} : { over }),

@@ -96,6 +96,18 @@ describe('a host answering and being ended', () => {
     expect(await gone(reply.pid)).toBe(true);
   });
 
+  test('it names the programs it holds open, and no longer one that was let go', async () => {
+    const host = hostOf();
+    const reply = open(host);
+    const speech = open(host, 'speech');
+    await Promise.all([reply.call(speak('hi')), speech.call(speak('hi'))]);
+    expect([...host.programs()].sort()).toEqual(['reply', 'speech']);
+    await reply.terminate();
+    expect([...host.programs()]).toEqual(['speech']);
+    await host.terminate();
+    expect(host.programs().size).toBe(0);
+  });
+
   test('ending a channel twice is harmless, and a call after it fails at once', async () => {
     const host = hostOf();
     const channel = open(host);

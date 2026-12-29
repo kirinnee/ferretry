@@ -142,6 +142,8 @@ export type VoicePlace =
 export interface VoiceRoom {
   /** Memory a model may still take now. What only keeps files at hand counts as free. */
   readonly bytes: number;
+  /** What voice itself holds now; absent where it cannot be told. What a loaded model was promised and does not hold yet is still to come. */
+  readonly held?: number;
   readonly cores: number;
   /** The kernel holds these numbers. Without: no fence on this computer, only this daemon looks. */
   readonly hard: boolean;
