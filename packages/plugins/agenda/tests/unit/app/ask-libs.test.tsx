@@ -1,11 +1,11 @@
-/** The small readers an ask screen leans on: how long ago, Pacific moments, the ask a link names, and where rows link to. */
+/** The small readers an ask screen leans on: how long ago, the ask a link names, and where rows link to. */
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { ensureDom, type Mounted, mount } from '@ferretry/app/testing';
 import { type AgendaLinks, useAgendaLinks } from '../../../app/lib/agenda-links.ts';
 import { askFromSearch } from '../../../app/lib/ask-link.ts';
-import { askAge, pacificClock, pacificMoment } from '../../../app/lib/ask-time.ts';
+import { askAge } from '../../../app/lib/ask-time.ts';
 
 ensureDom();
 
@@ -25,17 +25,6 @@ describe('askAge', () => {
   });
   it('measures from the clock when none is given', () => {
     expect(askAge(new Date(Date.now() - 5 * 60_000).toISOString())).toBe('5m');
-  });
-});
-
-describe('Pacific moments', () => {
-  it('draws a clock time and a snooze moment in the owner’s Pacific time, whatever the host zone', () => {
-    // 18:42 UTC on 9 December is 10:42 in Pacific standard time.
-    expect(pacificClock('2026-12-09T18:42:00.000Z')).toBe('10:42 AM');
-    expect(pacificClock(Date.parse('2026-12-09T23:05:00.000Z'))).toBe('3:05 PM');
-    expect(pacificMoment('2026-12-09T23:42:00.000Z')).toBe('Dec 9, 3:42 PM');
-    // Daylight time in July: seven hours behind, not eight.
-    expect(pacificMoment('2026-07-01T19:00:00.000Z')).toBe('Jul 1, 12:00 PM');
   });
 });
 

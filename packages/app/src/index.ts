@@ -619,6 +619,7 @@ export {
   type ViewerClock,
   viewerHour,
   viewerizeUtcStamps,
+  viewerMoment,
   viewerTime,
   viewerZoneLabel,
   viewerZoneName,

@@ -12,7 +12,14 @@ import {
   ShellContext,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { forgetStoodPress, publishRequestFeed, RequestButtons, type RequestCard, STOOD_STILL } from '@ferretry/app';
+import {
+  forgetStoodPress,
+  publishRequestFeed,
+  RequestButtons,
+  type RequestCard,
+  STOOD_STILL,
+  viewerClock,
+} from '@ferretry/app';
 import { useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
@@ -768,12 +775,16 @@ describe('a Request on an item', () => {
     page.silently([over('A12', 'no')]);
     await page.list([]);
     await settle();
-    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Not allowed · you · 3:14 PM');
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe(
+      `Not allowed · you · ${viewerClock('2026-12-09T23:14:00.000Z')}`,
+    );
   });
 
   it('over: one line from the record in place of the card, and no button', async () => {
     const page = await show([over('A12')]);
-    expect(page.find('[data-item-request="A12"]')?.textContent).toBe('Allowed · you · 3:14 PM');
+    expect(page.find('[data-item-request="A12"]')?.textContent).toBe(
+      `Allowed · you · ${viewerClock('2026-12-09T23:14:00.000Z')}`,
+    );
     expect(page.find('[data-allow]')).toBeNull();
     expect(page.find('[data-dock-request] button')).toBeNull();
   });

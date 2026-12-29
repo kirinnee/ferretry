@@ -3,13 +3,13 @@
  * menu of its row, offered for the same items (`row-acts.ts`). A refusal is said here; the item then sleeps on.
  */
 
+import { viewerMoment } from '@ferretry/app';
 import { useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { failureWords } from '../../hooks/use-give-answer.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { snoozeBody } from '../../lib/ask-answer.ts';
-import { pacificMoment } from '../../lib/ask-time.ts';
 import { laterRequest } from '../../lib/request-acts.ts';
 import { rowActs } from '../../lib/row-acts.ts';
 import { Button } from '../../shell.ts';
@@ -51,7 +51,7 @@ export function AskSleeps({
   };
   return (
     <div className="fy-ask-own" data-ask-sleeps="">
-      <p className="fy-ask-page__meta">snoozed until {pacificMoment(until)}</p>
+      <p className="fy-ask-page__meta">snoozed until {viewerMoment(until)}</p>
       {rowActs(item).back ? (
         <Button
           data-ask-bring-back=""

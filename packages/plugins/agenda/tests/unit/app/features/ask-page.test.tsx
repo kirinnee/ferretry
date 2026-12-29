@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { holdRequestOnScreen, isRequestOnScreen, requestOpens } from '@ferretry/app';
+import { holdRequestOnScreen, isRequestOnScreen, requestOpens, viewerMoment } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -19,7 +19,6 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ReferenceSurfaceProvider } from '../../../../app/shell.ts';
 import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
-import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
@@ -178,7 +177,7 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { from: undefined, waiting: 'snoozed', snoozedUntil: until });
     const root = await open(tableOf(world));
-    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${pacificMoment(until)}`);
+    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${viewerMoment(until)}`);
   });
 
   describe('one that sleeps can be brought back on its page, as from the menu of its row', () => {
