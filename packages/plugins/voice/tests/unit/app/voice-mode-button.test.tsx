@@ -5,6 +5,7 @@ import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { forgetVoiceOutput, sharedOutputContext } from '../../../app/lib/stream/media-output.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
+import { DEFAULT_LIVE_VOICE_SETTINGS } from '../../../app/lib/voice-chat/live-settings.ts';
 import type { ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { beginVoiceMode } from '../../../app/components/begin-talk.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
@@ -120,7 +121,7 @@ describe('the Voice mode button', () => {
       value: {
         getItem: () => {
           if (replyOnPhone === 'unreadable') throw new Error('no storage here');
-          return JSON.stringify({ replyOnPhone });
+          return JSON.stringify({ ...DEFAULT_LIVE_VOICE_SETTINGS, replyOnPhone });
         },
       },
     });
