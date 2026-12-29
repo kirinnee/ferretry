@@ -60,6 +60,17 @@ describe('the tags of a ferret', () => {
     expect(FerretSummarySchema.parse(plain)).not.toHaveProperty('tags');
   });
 
+  test('a list this build cannot read is no tags: the ferret is still there, on its row and in its summary', () => {
+    const nine = Array.from({ length: MAX_FERRET_TAGS + 1 }, (_, at) => `tag-${at}`);
+    for (const tags of [nine, ['x'.repeat(MAX_FERRET_TAG_LENGTH + 1)], ['web shop'], 'garden', 3, null]) {
+      const row = FleetRowSchema.parse({ ...toFleetRow(plain), tags });
+      expect(row.name).toBe(plain.name);
+      expect(row.tags).toBeUndefined();
+      expect(FerretSummarySchema.parse({ ...plain, tags, tagsByAgents: tags })).toMatchObject({ id: 'f1' });
+      expect(FerretSummarySchema.parse({ ...plain, tags }).tags).toBeUndefined();
+    }
+  });
+
   test('are stored with who set each: the host, which device, or an agent', () => {
     const at = AT;
     const stored = {
