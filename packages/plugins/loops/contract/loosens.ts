@@ -9,7 +9,7 @@
  *
  * Everything else is held: `on` and `tz` (two crons cannot be ranked, so each is one leaf), `brief`, `runtime`, `card`,
  * `project`, the report, a bigger number, a cap that was DROPPED, an `until` of another kind. The engine is pure and reads
- * two parsed documents; it names the path that changed and, for a number, the two numbers, and never quotes any other value
+ * two parsed documents; it says what changed in a person's words ({@link SAYS}) and, for a number, the two numbers, and never quotes any other value
  * (a brief is a person's long text, and a `card`/`runtime` is not worth a sentence of its own).
  *
  * A creation is judged too (`before` is `undefined`): a new loop file is always held, so an agent's new loop waits ONCE
@@ -17,6 +17,51 @@
  * (the values in effect when there is no file), and so is a deletion of one: removing a file reverts to the defaults, which
  * may be more than the file allowed.
  */
+
+/** What each path is, as a person reads it. A path that is not here is said by its own name. */
+const SAYS: Readonly<Record<string, string>> = {
+  // One loop's file.
+  title: 'its title',
+  goal: 'its goal',
+  project: 'the project it belongs to',
+  card: 'the task it belongs to',
+  on: 'when it starts',
+  tz: 'its time zone',
+  runtime: 'the runtime it uses',
+  brief: 'what the ferret is told to do',
+  'budget.minutes': 'the limit of one run in minutes',
+  'budget.runsPerDay': 'its daily limit of runs',
+  'budget.usdPerDay': 'its daily spending limit',
+  'budget.usdPerRun': 'the spending limit of one run',
+  'budget.concurrent': 'the limit of its runs at once',
+  'stop.until': 'when it ends',
+  'stop.maxRuns': 'the number of runs after which it stops',
+  'stop.haltAfter': 'the number of equal failures in a row after which it stops',
+  'report.card': 'what it writes on its task',
+  'report.ask': 'when it asks you',
+  // A project's settings, and the ceiling of the machine.
+  'run.minutes': 'the limit of one run in minutes',
+  'run.usd': 'the spending limit of one run',
+  'perLoop.usdPerDay': 'the daily spending limit of one loop',
+  'perLoop.runsPerDay': 'the daily limit of runs of one loop',
+  'perLoop.maxRuns': 'the number of runs for one thing after which a loop stops',
+  'perLoop.concurrent': 'the limit of runs of one loop at once',
+  haltAfter: 'the number of equal failures in a row after which a loop stops',
+  selfHalt: 'the number of stopped loops in an hour after which all of them pause',
+  startsPerMinute: 'the limit of ferrets that loops start in a minute',
+  queueMax: 'the limit of runs of one loop that wait',
+  // The watches.
+  brokenAfter: 'the number of failed looks after which a watch says it is broken',
+  maxProbes: 'the limit of watches that look at once',
+};
+/** The numbers over all loops, said with whose they are. */
+const saysOfAll = (all: string): Readonly<Record<string, string>> => ({
+  concurrentRuns: `the limit of runs at once ${all}`,
+  usdPerDay: `the daily spending limit of all loops ${all}`,
+  runsPerDay: `the daily limit of runs of all loops ${all}`,
+});
+/** A number as it is read: money with its sign, never rounded. */
+const amount = (path: string, value: unknown): string => `${/usd/iu.test(path) ? '$' : ''}${String(value)}`;
 
 /** Which changed paths count as a tightening. Every other changed path is a loosening. */
 export interface LooseningRules {
@@ -28,6 +73,8 @@ export interface LooseningRules {
   readonly off?: readonly string[];
   /** Paths compared as ONE value, never opened (`on`: a trigger object has no order). */
   readonly leaves?: readonly string[];
+  /** Whose the numbers for ALL loops are: the project's file and the machine's file name them the same way. */
+  readonly all?: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -78,27 +125,30 @@ export function loosenings(before: unknown, after: unknown, rules: LooseningRule
   const lower = new Set(rules.lower);
   const earlier = new Set(rules.earlier ?? []);
   const off = new Set(rules.off ?? []);
+  const says = new Map(Object.entries({ ...SAYS, ...(rules.all === undefined ? {} : saysOfAll(rules.all)) }));
   const sentences: string[] = [];
   for (const path of [...new Set([...was.keys(), ...now.keys()])].sort()) {
     const a = was.get(path);
     const b = now.get(path);
     if (canonical(a) === canonical(b)) continue;
+    const what = says.get(path) ?? path;
     if (lower.has(path)) {
-      if (b === undefined) sentences.push(`${path} was dropped`);
+      if (b === undefined) sentences.push(`${what} is no longer set (it was ${amount(path, a)})`);
       else if (a === undefined) continue;
       else if (typeof a === 'number' && typeof b === 'number' && b < a) continue;
-      else sentences.push(`${path} goes up from ${String(a)} to ${String(b)}`);
+      else sentences.push(`${what} goes up from ${amount(path, a)} to ${amount(path, b)}`);
     } else if (earlier.has(path)) {
       const from = instantMs(a);
       const to = instantMs(b);
-      if (b === undefined) sentences.push(`${path} was dropped`);
+      if (b === undefined) sentences.push(`${what} is no longer set`);
       else if (a === undefined && to !== undefined) continue;
       else if (from !== undefined && to !== undefined && to < from) continue;
-      else sentences.push(`${path} changed to something that is not earlier`);
+      else sentences.push(`${what} changes to something that is not earlier`);
     } else if (off.has(path) && a === true && b === false) {
-      continue;
+    } else if (path === 'enabled' && b === true) {
+      sentences.push('it is switched on');
     } else {
-      sentences.push(`${path} ${b === undefined ? 'was dropped' : a === undefined ? 'was added' : 'changed'}`);
+      sentences.push(`${what} ${b === undefined ? 'is no longer set' : a === undefined ? 'is set now' : 'changes'}`);
     }
   }
   return sentences;
@@ -122,6 +172,7 @@ export const LOOP_FILE_RULES: LooseningRules = {
 
 /** The numbers of a project's loop settings (`config/loop-projects/<project>.yaml`). */
 export const PROJECT_SETTINGS_RULES: LooseningRules = {
+  all: 'in the project',
   lower: [
     'run.minutes',
     'run.usd',
@@ -139,6 +190,7 @@ export const PROJECT_SETTINGS_RULES: LooseningRules = {
 
 /** The numbers of the machine ceiling (`config/loops.yaml`). */
 export const MACHINE_CEILING_RULES: LooseningRules = {
+  all: 'on this machine',
   lower: ['usdPerDay', 'runsPerDay', 'concurrentRuns', 'startsPerMinute', 'queueMax'],
 };
 

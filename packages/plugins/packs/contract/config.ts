@@ -3,6 +3,13 @@ import { z } from 'zod';
 import { PackCleanUpJobResultSchema } from './cleanup.ts';
 import { DEFAULT_PACK_CONFIG, type PacksFile, PacksFileSchema, packConfigFromFile, RoutingUndoSchema } from './wire.ts';
 
+/** What each limit counts, as a person reads it. */
+const LIMIT_SAYS = {
+  interactiveChildren: 'the limit of helpers at once for a ferret you talk to',
+  autoChildren: 'the limit of helpers at once for a ferret that works alone',
+  maxDepth: 'the depth to which helpers may start helpers of their own',
+} as const;
+
 /**
  * Which edits of `packs.yaml` LOOSEN what Pack mode may do or spend (§7.2): a loosening edit is held for the owner. Each
  * entry is a plain sentence naming what widened. Switching things off, lowering a limit or a cap never loosens; neither
@@ -15,8 +22,12 @@ export function packsLoosens(before: PacksFile | undefined, after: PacksFile): r
   if (!was.enabled && now.enabled) out.push('Pack mode is switched on');
   if (was.decision !== 'jev' && now.decision === 'jev') out.push('Jev decides which model a helper runs on');
   for (const limit of ['interactiveChildren', 'autoChildren', 'maxDepth'] as const)
-    if (now.limits[limit] > was.limits[limit]) out.push(`the ${limit} limit is raised`);
-  if (now.jev.usdPerDay > was.jev.usdPerDay) out.push("Jev's daily cap is raised");
+    if (now.limits[limit] > was.limits[limit])
+      out.push(`${LIMIT_SAYS[limit]} goes up from ${String(was.limits[limit])} to ${String(now.limits[limit])}`);
+  if (now.jev.usdPerDay > was.jev.usdPerDay)
+    out.push(
+      `the daily spending limit of Jev goes up from $${String(was.jev.usdPerDay)} to $${String(now.jev.usdPerDay)}`,
+    );
   return out;
 }
 
