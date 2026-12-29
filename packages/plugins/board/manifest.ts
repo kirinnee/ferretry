@@ -11,6 +11,7 @@ import {
   tool,
   verb,
 } from '@ferretry/kernel/manifest';
+import { PlacesPort } from '@ferretry/core-asks/contract';
 import {
   AgendaContext,
   AskAnsweredV2,
@@ -172,7 +173,8 @@ export default definePlugin({
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning. Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
   // Runtimes (optional): the name of the runtime a start from a task's page takes. Off: the page lets a person choose.
-  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort, runtimes: RuntimesPort },
+  // Places (core Asks): what other plugins add to a task and its plan. Absent: nobody adds.
+  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort, runtimes: RuntimesPort, places: PlacesPort },
   provides: { board: BoardPort },
 
   actions: {

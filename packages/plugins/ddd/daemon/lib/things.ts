@@ -1,0 +1,56 @@
+import type { AskFull, AskRef } from '@ferretry/core-asks/contract/v2';
+import type { PlaceThing } from '@ferretry/core-asks/contract';
+import type { FerretId } from '@ferretry/kernel/contract';
+import type { TaskId, TaskView } from '@ferretry/plugin-board/contract';
+import type { Mark } from '../../contract/index.ts';
+import { type MarkBook, together } from './mark-book.ts';
+
+/** What ddd asks the owners of the things: only who holds one, and what an item is about. */
+export interface ThingReads {
+  /** `undefined` too while Board is off. */
+  task(id: TaskId): Promise<Pick<TaskView, 'owner' | 'assignee' | 'effectiveTopic'> | undefined>;
+  ask(ref: AskRef): Promise<Pick<AskFull, 'type' | 'from' | 'about'> | undefined>;
+  /** The tasks an item of a topic is about. */
+  itemTasks(ref: AskRef): Promise<readonly string[]>;
+  /** Whether the first ferret leads the second one, or is it. */
+  mayTouch(caller: FerretId, target: FerretId): boolean;
+}
+
+/** A thing somebody may put a mark on, and the topic its mark is also shown on. */
+export interface Markable {
+  readonly topic?: string;
+}
+
+const isAsk = (id: string): boolean => id.startsWith('A');
+
+/** The things a mark stands on: who may put one there, and which mark one shows. */
+export class Things {
+  constructor(
+    private readonly reads: ThingReads,
+    private readonly book: MarkBook,
+  ) {}
+
+  /** The thing, when it exists and `ferret` works on it or leads the one that does (the owner: whenever it exists). */
+  async reach(id: string, ferret: FerretId | undefined): Promise<Markable | undefined> {
+    const mine = (holder: string | null | undefined): boolean =>
+      ferret === undefined || (typeof holder === 'string' && this.reads.mayTouch(ferret, holder as FerretId));
+    if (isAsk(id)) {
+      const ask = await this.reads.ask(id as AskRef);
+      return ask !== undefined && mine(ask.from) ? {} : undefined;
+    }
+    const task = await this.reads.task(id as TaskId);
+    if (task === undefined || !(mine(task.owner) || mine(task.assignee))) return undefined;
+    const topic = task.effectiveTopic?.id;
+    return topic === undefined ? {} : { topic };
+  }
+
+  /** The mark a thing shows: its own, or for a topic and an item without one, that of the tasks they are about. */
+  async shown(thing: Pick<PlaceThing, 'kind' | 'id'>): Promise<Mark | undefined> {
+    if (thing.kind === 'topic') return await this.book.ofTopic(thing.id);
+    const own = await this.book.of(thing.id);
+    if (own !== undefined || thing.kind === 'task') return own;
+    const about = (await this.reads.ask(thing.id as AskRef))?.about;
+    const tasks = about?.kind === 'task' ? [about.ref] : await this.reads.itemTasks(thing.id as AskRef);
+    return together((await Promise.all(tasks.map(task => this.book.of(task)))).filter(mark => mark !== undefined));
+  }
+}

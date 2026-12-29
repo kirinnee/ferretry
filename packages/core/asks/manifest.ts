@@ -1,7 +1,7 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskDeliveries } from './contract/index.ts';
+import { AgendaContext, AskDeliveries, Places, PlacesPort } from './contract/index.ts';
 import { AsksRulesFile } from './contract/rules.ts';
 import {
   ANSWER_RIGHT,
@@ -47,7 +47,7 @@ export default definePlugin({
     { word: 'answer', means: 'your reply to an ask', insteadOf: ['response'] },
   ],
   needs: { gate: GatePort },
-  provides: { asksV2: AsksPortV2 },
+  provides: { asksV2: AsksPortV2, places: PlacesPort },
   workers: ['asks-db'],
   ui,
   data: {
@@ -65,6 +65,8 @@ export default definePlugin({
       { hook: AgendaModes },
       // Topics' switch for one ferret: asked at each topic a ferret makes and by every reader of a right (merge, plan, "own").
       { hook: TopicsModes },
+      // What plugins add to a task, a topic, an item and a plan (docs/places.md).
+      { hook: Places },
     ],
     takes: [{ hook: SyncObjects }],
   },
@@ -163,6 +165,10 @@ export default definePlugin({
         capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/requests/rows' },
       }),
+      // What the plugins add to a task, a topic or an item (`contract/places.ts`): their words, read afresh at each call. The owner's pages alone
+      // read them: nobody checks the thing they stand on, so a ferret is refused, and a guest, a member and a shared page have no such route.
+      route('GET /v1/places/tags', { ...read, caller: 'person' }),
+      route('GET /v1/places/:kind/:id', { ...read, caller: 'person' }),
       ...generated.routes,
     ],
   },
