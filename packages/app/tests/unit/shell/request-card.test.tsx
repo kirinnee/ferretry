@@ -17,6 +17,7 @@ import {
   type RequestHereProps,
   RequestLine,
   requestOpens,
+  NOT_HERE_WORDS,
   STOOD_STILL,
   useRequestsOnScreen,
   useStillReading,
@@ -451,6 +452,24 @@ describe('the row of answers', () => {
     await wait(90);
     await page.press('footer [data-yes]');
     expect(answered).toEqual(['yes 1']);
+  });
+
+  it('is one sentence and no button on a device that may not answer: in the card and at the foot, seen or not', async () => {
+    list([cardOf({ notHere: true })]);
+    const inCard = await here();
+    expect(inCard.root.textContent).toContain('What it lets through.');
+    expect(inCard.root.textContent).toContain(NOT_HERE_WORDS);
+    expect(inCard.root.querySelector('[data-yes], [data-no]')).toBeNull();
+    await mounted?.unmount();
+    const page = await here({}, () => (
+      <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+    ));
+    for (const share of [0, 1]) {
+      await interact(() => sees(share));
+      await wait(70);
+      expect(page.find('footer')?.textContent).toBe(NOT_HERE_WORDS);
+      expect(page.find('footer button')).toBeNull();
+    }
   });
 
   it('comes only when the end of the card stood in sight, and the way to it brings the end', async () => {

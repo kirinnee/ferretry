@@ -54,6 +54,7 @@ function stand() {
           }
         : undefined;
     },
+    readSwitch: async (ferret: string) => (ferret === 'f1' ? { enabled: false } : undefined),
     setSwitch: async (ferret: string, enabled: boolean) => {
       reached.push(`switch ${ferret} ${String(enabled)}`);
       return undefined;
@@ -217,6 +218,18 @@ describe('the routes that answer from the subsystem', () => {
       expect(
         await refused(routes['GET /v1/ferrets/:ferretId/pack']({ params: new Map([['ferretId', id]]) } as never)),
       ).toMatchObject({ status: 400, code: 'invalid_ferret_id' });
+  });
+});
+
+describe('how one ferret’s own switch stands', () => {
+  const name = 'GET /v1/ferrets/:ferretId/pack/switch';
+  const call = (ferret: string) => ({ request: {}, params: new Map([['ferretId', ferret]]) }) as never;
+
+  test('answers on or off, and 404 for a ferret that is not there', async () => {
+    const { routes } = stand();
+    const { body } = (await routes[name](call('f1'))) as { body: string };
+    expect(JSON.parse(body)).toEqual({ enabled: false });
+    expect(await refused(routes[name](call('nobody')))).toMatchObject({ status: 404, code: 'not-found' });
   });
 });
 

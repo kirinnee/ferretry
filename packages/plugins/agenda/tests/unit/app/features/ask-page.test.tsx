@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { holdRequestOnScreen, isRequestOnScreen, requestOpens } from '@ferretry/app';
+import { holdRequestOnScreen, isRequestOnScreen, requestOpens, settleRequestComing } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -1787,5 +1787,70 @@ describe('an ask closed with the owner’s yes while its page is open', () => {
     await interact(() => world.changed());
     await spin();
     expect(left).toBe(0);
+  });
+});
+
+describe('a program\u2019s question on its own page and the Requests window', () => {
+  const Real = globalThis.IntersectionObserver;
+  afterEach(() => {
+    globalThis.IntersectionObserver = Real;
+  });
+  /** The page lies in front of the person, or out of their sight. */
+  const sight = (inFront: boolean): void => {
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly hear: (seen: readonly object[]) => void) {}
+      observe(): void {
+        const box = { height: inFront ? 600 : 0 };
+        queueMicrotask(() =>
+          this.hear([
+            {
+              isIntersecting: inFront,
+              intersectionRatio: inFront ? 1 : 0,
+              intersectionRect: box,
+              rootBounds: { height: 800 },
+            },
+          ]),
+        );
+      }
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+  };
+  const COMMAND = {
+    type: 'choice',
+    raiser: 'git-accounts',
+    raiseKey: 'gh-ask:ab12:1',
+    request: 'own',
+    options: [{ label: 'Allow once' }, { label: 'No' }],
+  };
+  /** Opened, and the first moments in which the page only says "it is coming" are over. */
+  const onScreen = async (over: object): Promise<{ readonly atFirst: boolean; readonly held: () => boolean }> => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, over as never);
+    const table = tableOf(world);
+    const { daemonId } = table.runtime.connection;
+    await open(table);
+    await spin();
+    const atFirst = isRequestOnScreen(daemonId, 'A1');
+    await interact(() => settleRequestComing(daemonId, 'A1'));
+    return { atFirst, held: () => isRequestOnScreen(daemonId, 'A1') };
+  };
+
+  it('in front of the person it keeps the window away, from its first moment until it goes', async () => {
+    sight(true);
+    const { atFirst, held } = await onScreen(COMMAND);
+    expect(mounted?.container.textContent).toContain('Allow this command');
+    expect([atFirst, held()]).toEqual([true, true]);
+    await mounted?.unmount();
+    mounted = null;
+    expect(held()).toBe(false);
+  });
+
+  it('out of sight it does not, and an ordinary question never does', async () => {
+    sight(false);
+    expect((await onScreen(COMMAND)).held()).toBe(false);
+    await mounted?.unmount();
+    sight(true);
+    const plain = await onScreen({ type: 'yesno' });
+    expect([plain.atFirst, plain.held()]).toEqual([false, false]);
   });
 });
