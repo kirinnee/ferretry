@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { ENGINE_HOSTS } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort } from '../../../daemon/lib/engine/ports.ts';
+import { AFTER_CALL_UNLOAD } from '../../../daemon/lib/engine/stay.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { SPEAKER_MODEL, SPEAKER_NOTICE, SPEAKER_SENTENCES } from '../../../daemon/lib/speaker/catalog.ts';
@@ -336,6 +337,19 @@ describe('the thread', () => {
     expect(first).toMatchObject({ terminated: true, why: 'idle' });
     await test.speaker.embed(SECOND);
     expect(test.threads).toHaveLength(2);
+  });
+
+  test('told that the last call has ended, it leaves in one minute; one that is not loaded starts no timer', async () => {
+    const test = rig({ model: true });
+    const armed = () => test.timers.pending.filter(timer => timer.live).map(timer => timer.ms);
+    test.speaker.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([]);
+    await test.speaker.embed(SECOND);
+    test.speaker.rest(AFTER_CALL_UNLOAD);
+    expect(armed()).toEqual([Number(AFTER_CALL_UNLOAD)]);
+    test.timers.fire();
+    await Bun.sleep(5);
+    expect(test.threads[0]).toMatchObject({ terminated: true, why: 'idle' });
   });
 
   test('a thread that will not release its handles is still ended', async () => {
