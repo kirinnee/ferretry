@@ -57,7 +57,7 @@ import {
   roundMatch,
   takesWords,
 } from '../../lib/agenda-round.ts';
-import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
+import { asksForWords, BEGAN_WORDS, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { answerWordsKey, inLines, type PostedAnswer } from '../../lib/ask-answers.ts';
@@ -331,6 +331,12 @@ export function AskPage({
   const setChangeOpen = (now: boolean): void => setOpenFlag(() => (now ? 'open' : 'closed'));
   /** The caret goes into the box only when Change was pressed on this page, never after a reload. */
   const [changeFocus, setChangeFocus] = useState(false);
+  /** The box was opened on this visit. One left open earlier stands folded as one line: opened again, it would take the room of the item. */
+  const [changeHere, setChangeHere] = useState(false);
+  const showChange = (): void => {
+    setChangeFocus(true);
+    setChangeHere(true);
+  };
   /** A pick pressed while the box under Change holds words: it waits for the owner's word (Send anyway, or back to the words). */
   const [changeHeld, setChangeHeld] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(
     null,
@@ -866,7 +872,7 @@ export function AskPage({
     }
     setHint(null);
     setHeldPick(null);
-    setChangeFocus(true);
+    showChange();
     setChangeOpen(true);
   };
   /** An older form's answer, with the words and the files; the sentence why nothing was sent, when nothing was. */
@@ -1403,12 +1409,29 @@ export function AskPage({
           >
             Send anyway
           </Button>{' '}
-          <Button data-ask-change-back="" onClick={() => setChangeHeld(null)} size="sm" type="button" variant="quiet">
+          <Button
+            data-ask-change-back=""
+            onClick={() => {
+              setChangeHeld(null);
+              if (!changeHere) showChange();
+            }}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
             Back to the words
           </Button>
         </p>
       )}
-      {changeShown ? (
+      {changeShown && !changeHere && changeHeld === null && changeWords.trim() !== '' ? (
+        <p className="fy-ask-page__line" data-ask-change-began="">
+          {BEGAN_WORDS}{' '}
+          <Button data-ask-change-show="" onClick={showChange} size="sm" type="button" variant="quiet">
+            Show it
+          </Button>
+        </p>
+      ) : null}
+      {changeShown && changeHere ? (
         <ChangeWords
           disabled={!sendable}
           focusOnOpen={changeFocus}

@@ -827,6 +827,32 @@ describe('the plain yes says what it allows', () => {
     ['a yes that lasts', { raiser: 'git-accounts', raiseKey: 'gh-ask:leave:ab12:1' }, 'For 1 hour', 'For 1 hour'],
     ['the no', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'No', 'No'],
     ['a tool', { raiser: 'tools', raiseKey: 'tool-ask:ab12' }, 'Allow once', 'Allow this tool'],
+    [
+      'a permission for a tool',
+      { type: 'permission', raiser: 'tools', howToResolve: 'Approve installs jq in garden; Tal can then use it.' },
+      'Approve',
+      'Install this tool',
+    ],
+    [
+      'a permission to update a tool',
+      { type: 'permission', raiser: 'tools', howToResolve: 'Approve updates jq to 1.8 in garden only.' },
+      'Approve',
+      'Update this tool',
+    ],
+    [
+      'a permission to spend',
+      { type: 'permission', raiser: 'create', title: 'Spend $1,200.40 on a picture?' },
+      'Approve',
+      'Spend $1,200.40',
+    ],
+    ['a price nobody can read', { type: 'permission', raiser: 'create', title: 'Spend it?' }, 'Approve', 'Approve'],
+    [
+      'a ferret that only writes like one of them',
+      { type: 'permission', raiser: 'agent', title: 'Spend $1 on seeds?', howToResolve: 'Approve installs jq.' },
+      'Approve',
+      'Approve',
+    ],
+    ['the no of a permission', { type: 'permission', raiser: 'tools' }, 'Reject', 'Reject'],
     ['a push', { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: PUSH }, 'Yes', 'Allow this push'],
     [
       'a push that deletes the branch',
