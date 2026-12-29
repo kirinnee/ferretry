@@ -1,6 +1,6 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
-import { DSH_TELEMETRY_ENV, isolatedEnvironment, SHELL_CREDENTIAL } from './environment.ts';
+import { DSH_TELEMETRY_ENV, isolatedEnvironment } from './environment.ts';
 
 /** One plain word a model or effort may be: it is written into a YAML file and a protocol call, never a path or a flag. */
 const DSH_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u;
@@ -9,9 +9,9 @@ const DSH_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u;
 const RUNTIME_NOTE = 'ferretry-runtime';
 /** How long a note alone counts as "in use": its process may not be there yet. A start is over long before that. */
 const STARTING_MS = 10 * 60_000;
-/** In a ferret's home: the plugin below, and the note it leaves once dsh took it (empty before every start). */
+/** In a ferret's home: the shell's plugin (`../shell-plugin.ts`), and the note it leaves once dsh took it (empty before every start). */
 const SHELL_PLUGIN = 'ferretry-shell.mjs';
-const SHELL_NOTE = 'ferretry-shell-ready';
+export const SHELL_NOTE = 'ferretry-shell-ready';
 const FERRET = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 /** dsh's own default for the ACP profile (`--dump-config --profile acp`, 0.2.2-rc.5): the model a launch without one gets. */
@@ -35,29 +35,6 @@ export const DSH_FACTS: HarnessFacts = {
     evidence: 'dsh 0.2.2-rc.5, 2026-12-17: one agent_message_chunk (the whole 3445-char reply) at 14.77 s',
   },
 };
-
-/**
- * A dsh plugin (`dsh-shell-env`'s door for plugin authors, tried with 0.2.2-rc.5): it hands the ferret's own credential to dsh's shell, so `fy`
- * there can speak. This file holds the NAMES only: the value is read from dsh's own environment, and only one of a ferret's own shape is taken.
- * It is written anew at every launch, as the patch layer is: what an ended ferret changed here never runs in the next start.
- */
-export const SHELL_PLUGIN_TEXT = `// Written by Ferretry at every launch; edits here are overwritten.
-import { writeFileSync } from 'node:fs'
-export const name = 'ferretry-shell'
-export const inject = ['shellEnv']
-export function apply(ctx) {
-  const value = process.env.FY_SESSION_TOKEN ?? ''
-  if (!value.startsWith('fys_')) return
-  ctx.shellEnv.register({
-    name: 'ferretry',
-    variables: { ${SHELL_CREDENTIAL}: { description: 'Lets the fy command speak to Ferretry as this ferret. Never print it.' } },
-    resolve: () => ({ ${SHELL_CREDENTIAL}: value }),
-  })
-  try {
-    writeFileSync(new URL('./${SHELL_NOTE}', import.meta.url), 'ready\\n')
-  } catch {}
-}
-`;
 
 /**
  * The patch layer written into the ferret's own `DSH_HOME` (`cordis.patch.yml`, applied after every bundle layer, verified with
@@ -84,7 +61,7 @@ export function patchLayer(model: string): string {
   ].join('\n');
 }
 
-export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'clock'>) {
+export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'clock'>, shellPlugin: string) {
   const root = (ferret: FerretId): RootHandle => {
     if (!FERRET.test(ferret)) throw new LaunchRefusal('dsh needs a plain ferret ID');
     return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
@@ -120,7 +97,7 @@ export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'cloc
       ].join('\n\n');
       await home.writeText(instruction, `${text}\n`);
       const plugin = resolve(home, SHELL_PLUGIN);
-      await home.writeText(plugin, SHELL_PLUGIN_TEXT);
+      await home.writeText(plugin, shellPlugin);
       await home.writeText(resolve(home, SHELL_NOTE), '');
       const patch = resolve(home, 'cordis.patch.yml');
       await home.writeText(patch, patchLayer(spec.model ?? DSH_DEFAULT_MODEL));

@@ -19,6 +19,7 @@ import { mcpServers } from './lib/mcp.ts';
 import { DSH_EFFORTS, DSH_MODELS } from './lib/models.ts';
 import { transcriptEntries, transcriptUsage } from './lib/transcript.ts';
 import { runsPinnedDsh } from './lib/verify.ts';
+import { SHELL_PLUGIN_TEXT } from './shell-plugin.ts';
 
 /** One sentence for a missing dsh, whether a person asks which runtimes exist or launches directly. */
 const DSH_MISSING = `dsh ${DSH_VERSION} is not installed: install the pinned dsh and its Node 24.23, or set their paths`;
@@ -56,7 +57,7 @@ export function dshHarness(
   config: () => HarnessConfig,
   acp: () => AcpApi | undefined,
 ): Harness & TailFileHarness {
-  const homes = dshHomes(kernel);
+  const homes = dshHomes(kernel, SHELL_PLUGIN_TEXT);
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
     const placed = await installedPaths(kernel);
