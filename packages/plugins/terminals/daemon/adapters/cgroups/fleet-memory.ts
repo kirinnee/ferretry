@@ -9,6 +9,7 @@ import {
   ferretSliceName,
   type FleetMemoryPort,
   type FleetSighting,
+  type FleetUse,
   parseCapFile,
   parseCpuMax,
   parseMemoryCap,
@@ -83,6 +84,18 @@ export class CgroupFleetMemory implements FleetMemoryPort {
       ...(browserEvents === undefined ? {} : { browserEvents }),
       applied: await this.caps(this.directory, true),
     };
+  }
+
+  /** What the slice holds now and its hard edge; `undefined` before anything ran in it, or when it cannot be read. */
+  async use(): Promise<FleetUse | undefined> {
+    if (this.directory === undefined) return undefined;
+    const [current, max] = await Promise.all(
+      ['memory.current', 'memory.max'].map(async name => await this.files.text(join(this.directory as string, name))),
+    );
+    const currentBytes = current === undefined ? undefined : parseCapFile(current);
+    const maxBytes = max === undefined ? undefined : parseCapFile(max);
+    if (currentBytes === undefined || currentBytes === null || maxBytes === undefined) return undefined;
+    return { currentBytes, maxBytes };
   }
 
   async largest(scope: string): Promise<readonly TreeProcess[]> {
