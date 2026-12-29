@@ -26,7 +26,7 @@ export const castMsOf = (wishes: readonly (number | undefined)[]): number => {
 };
 
 /** What one viewer wishes of the page's cast: the time between pictures (nothing until it said), and crisp pictures while the page moves. */
-export interface CastWish {
+interface CastWish {
   readonly castMs?: number | undefined;
   readonly crisp?: boolean | undefined;
 }

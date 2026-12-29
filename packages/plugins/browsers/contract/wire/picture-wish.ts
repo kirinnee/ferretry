@@ -37,7 +37,7 @@ export const picturesAtSecond = (mode: PictureMode, way: PictureWay): number => 
 };
 
 /** Whether the choice asks for every picture at the full pixels of the screen, also while the page moves: up to five times the data, so only on a fast way. */
-export const crispInMotion = (mode: PictureMode, way: PictureWay): boolean => mode === 'sharp' && way === 'fast';
+const crispInMotion = (mode: PictureMode, way: PictureWay): boolean => mode === 'sharp' && way === 'fast';
 
 /** The message the viewer sends for a choice on a way. */
 export const pictureWishMessage = (mode: PictureMode, way: PictureWay): string =>
