@@ -54,6 +54,8 @@ import {
   pagePanelId,
   pageTabId,
   useQuoteSource,
+  type ShownText,
+  ShownTextProvider,
 } from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
@@ -99,12 +101,15 @@ function TopicFrame({
   daemon,
   id,
   state,
+  shown,
   onBack,
   children,
 }: {
   readonly daemon: string | undefined;
   readonly id: string;
   readonly state?: string;
+  /** What the page shows, for the words that explain its texts (read once for the page). */
+  readonly shown?: ShownText;
   readonly onBack: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
@@ -118,7 +123,7 @@ function TopicFrame({
             Back
           </Button>
         )}
-        {children}
+        <ShownTextProvider shown={shown}>{children}</ShownTextProvider>
       </Box>
     </div>
   );
@@ -260,7 +265,7 @@ function ReadyTopic({
     return pageTabId(base, pageAddress(pageToOpen(group, inside ? openPage : read.get(group.name)).id));
   };
   return (
-    <TopicFrame daemon={daemon} id={id} onBack={onBack} state={topic.state}>
+    <TopicFrame daemon={daemon} id={id} onBack={onBack} shown={{ topic: id, stamp }} state={topic.state}>
       <header className="fy-topic__head">
         <TitleLine onList={onList}>
           <div className="fy-topic__headline">

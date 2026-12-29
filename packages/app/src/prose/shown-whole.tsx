@@ -146,9 +146,10 @@ const seen = (element: Element): boolean =>
   (typeof element.checkVisibility === 'function' ? element.checkVisibility() : true);
 
 /** What stands around the text and is not of it: a button's words, and the meaning of a term somebody asked for. The word of a term is a button too. */
-const TIP = '[data-card-term-tip]';
+const TIP = '[data-card-term-tip], [data-dh-slot="popover"]';
+const TERM = '[data-fy-term], [data-dh-slot="term"]';
 const ofTheText = (element: Element): boolean =>
-  element.closest(TIP) === null && (element.closest('button') === null || element.closest('[data-fy-term]') !== null);
+  element.closest(TIP) === null && (element.closest('button') === null || element.closest(TERM) !== null);
 
 /** Whether the words that stand in `box` are the whole text. */
 const standsWhole = (box: Element, signs: string, live: LiveOnPage): boolean => {
