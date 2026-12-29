@@ -454,12 +454,13 @@ export function launchSettingsCases(): void {
         const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
         const items = new Map([['work', { settings: { openai_base_url: 'https://gateway.example' } }]]);
         const asked: unknown[] = [];
+        let known = true;
         const harness = over({ value: 'auto' }, port, items, new Map(), undefined, {
           loginStanding: async who => (
             asked.push(who), { place: who.login === 'own' ? ('signed-in' as const) : ('open' as const) }
           ),
           loginProvider: async login => (login === 'own' ? codexLoginProvider(template()) : undefined),
-          loginOf: async () => 'own',
+          loginOf: async () => (known ? { login: 'own' } : undefined),
         });
         for (const runtime of ['rt', undefined]) {
           asked.length = 0;
@@ -472,6 +473,9 @@ export function launchSettingsCases(): void {
           const record = await port.read(CODEX_LAUNCH_SETTINGS, FERRET);
           expect(record.ok && Object.keys(record.value ?? {})).not.toContain('login');
         }
+        // Nobody says which login it is on: unknown, never "changed".
+        known = false;
+        expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'unknown' });
       });
 
       test('nothing is started where nobody can tell what the login is and an address waits on it; without one it starts', async () => {

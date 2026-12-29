@@ -106,8 +106,8 @@ export interface CodexHarnessOptions {
     readonly login: string | undefined;
     readonly runtime: string | undefined;
   }) => Promise<LaunchStanding>;
-  /** The login the ferret is on, when it has one: what counts of the profile is compared on it. Absent: nobody says, and the runtime's counts. */
-  readonly loginOf?: (ferret: FerretId) => Promise<string | undefined>;
+  /** The ferret as Ferrets knows it, for the login it is on: what counts of the profile is compared on that one. No answer: nobody can compare. */
+  readonly loginOf?: (ferret: FerretId) => Promise<{ readonly login?: string | undefined } | undefined>;
   /**
    * Whether the owner said yes to Ferretry's own report hooks (`lib/signal-hook.ts`), asked at every launch. Only a yes adds
    * them, together with the trust entry of exactly those four: Codex stops at "Hooks need review" on a hook nobody trusted,

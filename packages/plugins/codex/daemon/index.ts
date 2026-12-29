@@ -395,7 +395,7 @@ export default implementDaemon(manifest, {
           launch,
           codexPlaceRule,
         ),
-      loginOf: async ferret => (await ctx.uses.ferrets.current()?.get(ferret))?.login,
+      loginOf: async ferret => await ctx.uses.ferrets.current()?.get(ferret),
       // The channel the runtime resolves to NOW (its file's `channel`, Codex's measured protocol and the Live replies switch,
       // `resolveChannel`), asked at every launch; anything unreadable is the plain TUI.
       channel: async runtime => {

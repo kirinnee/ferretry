@@ -33,7 +33,9 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
         if (!recorded.ok || recorded.value === undefined) return UNKNOWN_LAUNCH;
         const { runtime } = recorded.value;
         // The ferret's own login is Ferrets' to know, so the record never names it. A record with no runtime carries no provider.
-        const own = await options.loginOf?.(ferret);
+        const known = options.loginOf === undefined ? {} : await options.loginOf(ferret);
+        if (known === undefined) return UNKNOWN_LAUNCH;
+        const own = known.login;
         const items = await settingsNow(runtime, own);
         // The login's own provider, as a launch would build it now: an unreadable one is unknown, never "current".
         const login = runtime === undefined ? undefined : await options.loginProvider?.(own, runtime);
