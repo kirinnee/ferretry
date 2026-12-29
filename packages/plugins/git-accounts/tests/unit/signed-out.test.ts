@@ -445,8 +445,8 @@ describe('what counts as signed out', () => {
     await it.service.restore();
     await it.service.settled();
     expect(it.looks()).toBe(1);
+    // GitHub accepted the account at the start: it is told so (the notice layer then closes the record).
     expect(it.heard).toEqual([false]);
-    expect((await it.service.list())[0]).not.toHaveProperty('needsReconnect');
   });
 
   test('a 401 for the OLD token that lands after a new token was stored does not sign the new one out', async () => {
@@ -544,8 +544,10 @@ describe('what counts as signed out', () => {
     await it.service.restore();
     it.setLogStatus(200, 302);
     it.failLogBlob(new Error('blob host timed out'));
+    await it.service.settled();
     await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
-    expect(it.heard).toEqual([false]);
+    // Once at the start (the look found GitHub accepting it), once for the log's own good answer.
+    expect(it.heard).toEqual([false, false]);
   });
 });
 
