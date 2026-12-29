@@ -4,7 +4,7 @@ import {
   PairedDevicesViewSchema,
 } from '@ferretry/plugin-access/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { CONFIRM_TO_LOOK_AGAIN, ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
+import { ConfirmToLookAgain, ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinMachines, MACHINE_ROUTES, type Machine, RemotesAnswerSchema } from '../contract/index.ts';
 import { MachinesCard } from './machines-card.tsx';
@@ -113,17 +113,11 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
     }
   }, []);
 
-  const ask = toConfirm ? (
-    <ConfirmToSee
-      line={
-        machines === null
-          ? 'This machine wants your passkey before it shows its remote machines.'
-          : CONFIRM_TO_LOOK_AGAIN
-      }
-      onConfirm={() => void refresh({ quiet: false })}
-    />
-  ) : null;
-  if (machines === null && ask !== null) return ask;
+  const confirm = () => void refresh({ quiet: false });
+  if (machines === null && toConfirm)
+    return (
+      <ConfirmToSee line="This machine wants your passkey before it shows its remote machines." onConfirm={confirm} />
+    );
   if (machines === null)
     return failure === null ? (
       <Loading kind="page" label="Reading the remote machines…" />
@@ -134,7 +128,7 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
     );
   return (
     <>
-      {ask}
+      {toConfirm ? <ConfirmToLookAgain onConfirm={confirm} /> : null}
       <MachinesCard
         machines={machines}
         nowMs={nowMs}
