@@ -6,7 +6,8 @@
 
 Voice mode's default reply voice is **Kokoro-82M (fp32, Apache 2.0)** on **native sherpa-onnx 2.0.3**, in its own
 own worker thread of **the voice host** (`daemon/worker/voice-host.ts`, [host.md](host.md)). The speech engine keeps listening while
-a reply is being made. The reply takes **three threads from 4 processors (two on Intel and AMD) and four from 8**, however large the computer is, for voice may use four processors at most; never the last processor; 2 and 3 processors keep two threads, one processor one
+a reply is being made. The reply takes **three threads from 4 processors (two on Intel and AMD) and four from 8**, a quarter of the machine from 16
+(so eight on this 32-core Xeon), never the last processor; 2 and 3 processors keep two threads, one processor one
 (`replyNativeThreads`; 2026-12-25, measured in "First sound" below: on a 4-processor ARM computer two threads made speech only
 just as fast as it is spoken). Speech recognition keeps its separate four-thread cap. A reply is made while nobody is usually
 speaking; when someone is, hearing lost nothing measurable on Intel (below).

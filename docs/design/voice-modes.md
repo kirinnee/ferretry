@@ -373,10 +373,6 @@ user@UID.service
     └── <product>-voice-<n>.scope       CPUQuota = C × 100 %, MemoryMax = 1.5 GB
 ```
 
-> **Changed on 2026-12-28.** Voice no longer stands beside the ferrets' slice and above the daemon. It stands in `<product>_fleet-voice.slice`,
-> inside the ferrets' budget, with a hard memory edge and a processor cap: Ferretry itself comes first, then voice, then the ferrets.
-> What is built is [ferret-limits.md](../ferret-limits.md#voice); the drawing and point 2 below are the first design.
-
 **One number, C, the voice cores:** `min(4, max(1, floor(cores / 4)))` — 2 on an 8-core laptop, 4 on the
 32-core box. Everything below is stated in C.
 

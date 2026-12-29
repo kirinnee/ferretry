@@ -10,11 +10,9 @@
  * - `comm_of <pid>` sets COMM (empty when unreadable).
  * - `cg_of <pid|self>` sets `_cg` to the process's cgroup path; 1 when unreadable.
  * - `own_slice` reads THIS program's own cgroup: sets OWN (`<stem>-<step>`), OWNSTEP (the escaped id, no `.slice`) and SLICEPATH;
- *   1 when this program has no slice of its own (limits off, not Linux, the browser's or the voice's slice): then there is no "own" and
- *   no "other".
+ *   1 when this program has no slice of its own (limits off, not Linux, the browser's slice): then there is no "own" and no "other".
  * - `who_is <pid>` sets WHO to own | other | nonf | gone, and OTHERSTEP (the other ferret's escaped id) for `other`.
- * - `daemon_family <pid>`: 0 when it is this home's daemon, or a child of it that stands in the voice slice (the voice host) or in the
- *   daemon's own cgroup (the voice host where there are no limits).
+ * - `daemon_family <pid>`: 0 when it is this home's daemon, or a child of it that stands in the daemon's own cgroup (the voice host).
  */
 export const GROUP_RULE = String.raw`# ---- reading /proc the way the kernel writes it: read -r, printf, quoted compares ----
 stat_of() { # $1 pid -> ST_STATE ST_PPID ST_PGRP ST_START ; 1 when it is gone or unreadable
@@ -54,7 +52,7 @@ own_slice() {
   _step=@{_rest%%/*}
   case $_step in ?*.slice) ;; *) return 1 ;; esac
   case $_step in *[!A-Za-z0-9_:.\\]*) return 1 ;; esac
-  case $_step in browser.slice|voice.slice) return 1 ;; esac
+  [ "$_step" != "browser.slice" ] || return 1
   OWN="$STEM-$_step"
   OWNSTEP=@{_step%.slice}
   SLICEPATH=@{_cg%%"/$OWN"*}/$OWN
@@ -71,25 +69,23 @@ who_is() { # $1 pid -> WHO = own | other | nonf | gone ; OTHERSTEP for other
       _t=@{_cg#*/"$STEM"-}
       _t=@{_t%%/*}
       case $_t in
-        browser.slice|voice.slice) WHO=nonf ;;
-        ?*.slice) WHO=other; OTHERSTEP=@{_t%.slice} ;;
+        ?*.slice) if [ "$_t" = "browser.slice" ]; then WHO=nonf; else WHO=other; OTHERSTEP=@{_t%.slice}; fi ;;
         *) WHO=nonf ;;
       esac ;;
     *) WHO=nonf ;;
   esac
 }
 
-daemon_family() { # $1 pid: 0 when it is this home's daemon, or a child of it in the voice slice or in the daemon's own cgroup
+daemon_family() { # $1 pid: 0 when it is this home's daemon, or a child of it in the daemon's own cgroup (the voice host)
   [ -n "$DPID" ] || return 1
   cg_of "$1" && _mine=$_cg || _mine=
   _x=$1
   _k=0
   while [ -n "$_x" ] && [ "$_x" != 0 ] && [ "$_x" != 1 ] && [ $_k -lt 64 ]; do
     if [ "$_x" = "$DPID" ] && stat_of "$_x" && [ "$ST_START" = "$DSTART" ]; then
-      # the daemon itself, or a child of it that stands in the voice slice or in the daemon's own cgroup (a ferret's own program
-      # the chain passes by way of another scope stays endable)
+      # the daemon itself, or a child of it that stands in the daemon's own cgroup (a ferret's own program the chain passes
+      # by way of another scope stays endable)
       [ "$_x" = "$1" ] && return 0
-      case $_mine in */"$STEM"-voice.slice/*) return 0 ;; esac
       cg_of "$_x" && [ "$_cg" = "$_mine" ] && return 0
       return 1
     fi

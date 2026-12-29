@@ -12,8 +12,7 @@
  *     ├── <product>_fleet-<escaped-id>.slice   one ferret's combined allowance
  *     │   ├── <product>-agent-<id>-<n>.scope   harness
  *     │   └── <product>-agent-<id>-t<n>.scope terminals
- *     ├── <product>_fleet-browser.slice       shared Chrome + worker allowance
- *     └── <product>_fleet-voice.slice         the one voice host
+ *     └── <product>_fleet-browser.slice       shared Chrome + worker allowance
  * ```
  *
  * THE SLICE NAME HAS NO DASH ON PURPOSE. systemd reads a dash in a slice name as hierarchy
@@ -21,7 +20,7 @@
  * under a `<product>.slice` that is itself a sibling of `app.slice`, and as that parent's only busy child it
  * would have taken the parent's whole weight — the fleet would have competed with the daemon's slice at
  * parity instead of at half. `<product>_fleet.slice` is a direct child of the user manager's root, so its
- * `CPUWeight=50` is weighed against `app.slice`'s 100 as written. Its cgroup path
+ * `CPUWeight=50` is weighed against `app.slice`'s 100 and the voice slice's 200 as written. Its cgroup path
  * is still derived through {@link sliceCgroupPath}, which is right for any name.
  *
  * A SCOPE NAME CARRIES A NONCE, so a relaunch cannot collide with a previous transient scope that is
@@ -43,11 +42,8 @@ import { productName } from './product.ts';
 /** The aggregate every managed agent shares. */
 export const FLEET_SLICE = `${productName.replaceAll('-', '_')}_fleet.slice`;
 
-/**
- * The voice host's slice, BELOW the fleet ceiling (docs/ferret-limits.md § Voice): ferrets and voice together never take more than the
- * fleet may, so Ferretry comes first, then voice, then the ferrets.
- */
-export const VOICE_SLICE = `${FLEET_SLICE.slice(0, -6)}-voice.slice`;
+/** The speech worker's slice, a sibling of the fleet's (docs/design/voice-modes.md §2.5). */
+export const VOICE_SLICE = `${productName.replaceAll('-', '_')}_voice.slice`;
 
 /** A shared allowance for the agent Chrome and its worker, below the fleet ceiling. */
 export const BROWSER_SLICE = `${FLEET_SLICE.slice(0, -6)}-browser.slice`;
@@ -72,8 +68,7 @@ export function ferretSliceName(sessionId: string, fleet: string = FLEET_SLICE):
 /** Session attribution from a per-ferret slice, reversing its escaped UTF-8 bytes. */
 export function sessionOfSlice(slice: string): string | undefined {
   const prefix = `${FLEET_SLICE.slice(0, -6)}-`;
-  if (!slice.startsWith(prefix) || !slice.endsWith('.slice') || slice === BROWSER_SLICE || slice === VOICE_SLICE)
-    return undefined;
+  if (!slice.startsWith(prefix) || !slice.endsWith('.slice') || slice === BROWSER_SLICE) return undefined;
   const encoded = slice.slice(prefix.length, -6);
   if (encoded === '' || !/^(?:[A-Za-z0-9_:.]|\\x[0-9a-f]{2})+$/u.test(encoded)) return undefined;
   const bytes = encoded.match(/\\x[0-9a-f]{2}|./gu) as string[];

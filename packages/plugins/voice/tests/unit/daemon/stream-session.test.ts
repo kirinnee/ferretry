@@ -734,6 +734,39 @@ describe('the voice stream: an engine that cannot keep up fails out loud', () =>
     expect(said).toContain('voice.stream.unclosed');
   });
 
+  test('the reason of a refusal arrives: the close goes out behind it, never in its place', async () => {
+    const r = await rig({ socket: 'queued', claimFerret: () => undefined });
+    r.start(chat);
+    await settle();
+    expect(r.snapshot().error?.code).toBe('voice_busy');
+    expect(r.closes).toEqual([STREAM_CLOSES.busy]);
+  });
+
+  test('a device that reads nothing any more is waited for one second, one that lost its permission not at all', async () => {
+    const stuck = await rig({ socket: 'stuck', claimFerret: () => undefined });
+    stuck.start(chat);
+    await settle();
+    expect(stuck.closes).toEqual([]);
+    await stuck.clock.advance(1_000);
+    expect(stuck.closes).toEqual([STREAM_CLOSES.busy]);
+
+    const lost = await rig({ socket: 'stuck', mayChat: () => false });
+    lost.start(chat);
+    await settle();
+    expect(lost.closes).toEqual([STREAM_CLOSES.forbidden]);
+  });
+
+  test('a close that fails is said in the log and goes nowhere else: a timer or the socket called it', async () => {
+    const said: string[] = [];
+    const r = await rig({ claimFerret: () => undefined, log: { info: message => void said.push(message) } });
+    r.closes.push = () => {
+      throw new Error('the socket is gone');
+    };
+    r.start(chat);
+    await settle();
+    expect(said).toContain('voice.stream.unclosed');
+  });
+
   test('a load that was superseded (the engine unloaded while this waited) is asked again once', async () => {
     let calls = 0;
     const r = await rig({

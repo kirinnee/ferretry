@@ -93,8 +93,6 @@ const END_GRACE_MS = 2_000;
 
 /** How long a new host waits for the one before it to be really gone (it is killed after {@link END_GRACE_MS}); then what waits is told. */
 const GONE_WAIT_MS = 10_000;
-/** And this long for its place to be made ready: a few calls of systemd, slow on a computer that is full. */
-const PLACE_WAIT_MS = 20_000;
 
 /** What the log says of a worker that ended by itself: these words and no others, whatever the host sent (its own go to the engine). */
 const WORKER_STOPPED = 'its worker stopped';
@@ -110,8 +108,6 @@ interface Waiting {
   readonly resolve: (reply: never) => void;
   readonly reject: (error: Error) => void;
   readonly cancel: () => void;
-  /** Its time begins: called once the process it is for was really started. */
-  readonly arm: () => void;
 }
 
 const SIGNALS: Readonly<Record<number, string>> = {
@@ -140,11 +136,6 @@ export interface VoiceHostParts {
    * as diagnostics. Without one nothing is said, and what is printed is read and dropped.
    */
   readonly log?: DiagnosticLog;
-  /**
-   * The slice this start goes in, made ready just now; `undefined` starts it as any child. A rejection is the one sentence why it must not
-   * start. Asked before EACH start: the limits may have changed since the last.
-   */
-  readonly place?: () => Promise<string | undefined>;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
@@ -197,47 +188,21 @@ class HostProcess {
         resolve();
       };
     });
-    if (before === undefined && parts.place === undefined) this.start(undefined);
-    else void this.prepare(before);
-  }
-
-  /** Waits for the host before this one to be gone, then for the place, and starts; each has its own time and its own sentence. */
-  private async prepare(before: Promise<void> | undefined): Promise<void> {
-    try {
-      if (before !== undefined) {
-        const cancel = this.within(GONE_WAIT_MS, 'the one before it did not end');
-        await before;
-        cancel();
-      }
-      // Given up on, or ended, while it waited: it never was a process.
-      if (this.over) return this.setGone();
-      const cancel = this.within(PLACE_WAIT_MS, 'this computer did not make its place ready in time');
-      let slice: string | undefined;
-      try {
-        slice = await this.parts.place?.();
-      } finally {
-        cancel();
-      }
-      if (this.over) this.setGone();
-      else this.startLate(slice);
-    } catch (error) {
-      this.finish(error instanceof Error ? error.message : String(error));
-      this.setGone();
+    if (before === undefined) this.start();
+    else {
+      const giveUp = parts.clock.after(milliseconds(GONE_WAIT_MS), () => this.finish('the one before it did not end'));
+      void before.then(() => {
+        giveUp();
+        // Given up on, or ended, while it waited: it never was a process.
+        if (this.over) this.setGone();
+        else this.startLate();
+      });
     }
   }
 
-  private within(ms: number, sentence: string): () => void {
-    return this.parts.clock.after(milliseconds(ms), () => this.finish(sentence));
-  }
-
-  private start(slice: string | undefined): void {
+  private start(): void {
     const { command, spawn } = this.parts;
-    const child = spawn.start(command.program, [...command.args], {
-      sealed: true,
-      env: {},
-      extraPipes: 1,
-      ...(slice === undefined ? {} : { slice }),
-    });
+    const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
     this.child = child;
     this.startedMs = this.parts.clock.nowMs();
     void child.exited.then(this.setGone, this.setGone);
@@ -245,11 +210,9 @@ class HostProcess {
   }
 
   /** {@link start} once the host before is gone, with what was asked meanwhile. */
-  private startLate(slice: string | undefined): void {
+  private startLate(): void {
     try {
-      this.start(slice);
-      // Their time runs from here: a host that is still waiting for its place has not been asked anything.
-      for (const pending of this.waiting.values()) pending.arm();
+      this.start();
       for (const piece of this.unsent.splice(0)) this.child?.write(piece);
     } catch {
       this.fail('it could not be started');
@@ -375,7 +338,7 @@ class HostProcess {
         return;
       }
       const deadline = deadlineOf(request.kind);
-      const missed = (): void => {
+      const cancel = this.parts.clock.after(milliseconds(deadline), () => {
         const pending = this.waiting.get(id);
         if (pending === undefined) return;
         // Only this call is given up on; what happens to the channel (or the host) is for the owner of the miss to say.
@@ -386,22 +349,11 @@ class HostProcess {
           ),
         );
         this.events.missed(channel, deadline);
-      };
-      let cancel: (() => void) | undefined;
-      const arm = (): void => void (cancel = this.parts.clock.after(milliseconds(deadline), missed));
-      this.waiting.set(id, {
-        channel,
-        resolve: resolve as (reply: never) => void,
-        reject,
-        cancel: () => cancel?.(),
-        arm,
       });
+      this.waiting.set(id, { channel, resolve: resolve as (reply: never) => void, reject, cancel });
       try {
         if (this.child === undefined) this.unsent.push(...frame);
-        else {
-          arm();
-          for (const piece of frame) this.child.write(piece);
-        }
+        else for (const piece of frame) this.child.write(piece);
       } catch {
         this.fail('it could not be written to');
       }
@@ -440,8 +392,6 @@ interface ChannelState {
   /** Resolves when the host has opened it; rejects when it could not. */
   readonly ready: Promise<void>;
   over: boolean;
-  /** Why it ended, when that was not on purpose. */
-  reason?: string | undefined;
   wanted: boolean;
   readonly openedMs: number;
   /** Why its engine let it go, once it did. */
@@ -524,8 +474,7 @@ export class VoiceHost {
         try {
           await state.ready;
         } catch (error) {
-          if (state.over)
-            throw state.reason === undefined ? new ChildStopped(`The ${words} stopped.`) : stopped(state.reason);
+          if (state.over) throw new ChildStopped(`The ${words} stopped.`);
           throw error;
         }
         if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
@@ -681,7 +630,6 @@ export class VoiceHost {
   private endChannel(state: ChannelState, reason: string | undefined, said = reason): void {
     if (state.over) return;
     state.over = true;
-    state.reason = reason;
     this.channels.delete(state.number);
     state.process.rejectChannel(
       state.number,

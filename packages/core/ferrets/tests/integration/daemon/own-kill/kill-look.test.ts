@@ -31,7 +31,6 @@ const OTHER_ID = 'zz9y-123';
 const ownPath = `${SLICE_PARENT}/${STEM}-${OWN_STEP}.slice/ferretry-agent-${OWN_ID}-abcdef12.scope`;
 const otherPath = `${SLICE_PARENT}/${STEM}-${OTHER_STEP}.slice/ferretry-agent-${OTHER_ID}-abcdef12.scope`;
 const DAEMON_PATH = '/user.slice/user-1000.slice/user@1000.service/ferretry.service';
-const VOICE_PATH = `${SLICE_PARENT}/${STEM}-voice.slice/run-p1-i1.scope`;
 /** A value no environment holds: it must never appear in anything the program prints. */
 const CANARY = 'canary-of-this-test-only';
 
@@ -200,11 +199,6 @@ test('this home’s daemon is protected by number AND start time, and what it st
   place(voice, DAEMON_PATH);
   writeLook({ pid: daemon, start: startOf(daemon) });
   expect(run([daemon, voice]).refused).toEqual([String(daemon), String(voice)]);
-  // with limits on it stands in the voice slice, below the ferrets' one: still Ferretry's, and no ferret's
-  place(voice, VOICE_PATH);
-  const fenced = run([voice]);
-  expect(fenced.refused).toEqual([String(voice)]);
-  expect(fenced.sentence).toContain("this computer's Ferretry daemon");
   // the same number with another start time is another process: not the daemon
   writeLook({ pid: daemon, start: '1' });
   expect(run([daemon, voice]).refused).toEqual([]);

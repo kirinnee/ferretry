@@ -50,12 +50,6 @@ export interface SpawnOptions {
   /** Runs inside this ferret's limits. */
   readonly forFerret?: FerretId;
   /**
-   * `start` only: the child starts in this systemd slice below the ferrets' one (the unit Terminals' `placement.voice()` prepared and
-   * said), so its memory is counted there and ends there. The slice's last word must be in the manifest's `permissions.slices`. Give it
-   * only when Terminals said the slice is ready: without a user manager the start fails. The child keeps its pid and its pipes.
-   */
-  readonly slice?: string;
-  /**
    * `start` only: this many extra pipes beyond stdio 0-2, the child's fds 3, 4, … (today's Chrome launch,
    * `--remote-debugging-pipe` on 3 and 4). The daemon's ends are {@link ChildHandle.pipes}. At most 4.
    */

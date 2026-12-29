@@ -338,23 +338,6 @@ describe('reading the fleet slice', () => {
     return { memory: new CgroupFleetMemory(host, undefined, root, join(root, 'proc')), slice };
   }
 
-  it('should say what the slice holds, that there is none, or that it does not say, and never take one for the other', async () => {
-    // Arrange
-    const { memory, slice } = await fleet();
-
-    // Act / Assert — there, and no number to read yet.
-    should(await memory.use()).equal('unreadable');
-    await writeFile(join(slice, 'memory.current'), `${5 * GIBIBYTE}\n`);
-    should(await memory.use()).deepEqual({ currentBytes: 5 * GIBIBYTE, maxBytes: 46 * GIBIBYTE });
-    // Not there: the folder above lists others and not this one.
-    await rm(slice, { recursive: true });
-    await mkdir(join(slice, '..', 'app.slice'), { recursive: true });
-    should(await memory.use()).be.undefined();
-    // The folder above cannot be listed either: no answer, so nothing may be taken for granted.
-    await rm(join(slice, '..'), { recursive: true });
-    should(await memory.use()).equal('unreadable');
-  });
-
   it('should read the slice’s counters and each agent scope, and nothing else under it', async () => {
     // Arrange
     const { memory } = await fleet();
@@ -484,20 +467,6 @@ describe('reading the daemon and voice CPU weights', () => {
 
     // Assert
     should(actual).deepEqual({ daemon: 1000, voice: 200, voiceState: 'running' });
-  });
-
-  it('should look for voice below the ferrets, where its slice stands', async () => {
-    // Arrange
-    const { root } = await tree();
-    const voice = join(root, MANAGER, 'ferretry_fleet.slice', 'ferretry_fleet-voice.slice');
-    await mkdir(join(voice, 'run-p1-i1.scope'), { recursive: true });
-    await writeFile(join(voice, 'cpu.weight'), '2000\n');
-
-    // Act
-    const actual = await new CgroupServiceWeights(hostOf(OWN), root).read();
-
-    // Assert
-    should(actual).deepEqual({ daemon: 1000, voice: 2000, voiceState: 'running' });
   });
 
   it('should call a voice slice with no worker not running, whatever weight it still shows', async () => {

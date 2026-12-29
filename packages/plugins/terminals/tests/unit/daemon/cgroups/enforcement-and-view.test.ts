@@ -222,7 +222,7 @@ describe('saying it in plain words', () => {
 
     // Assert
     should(view.lines[0]).equal(
-      'ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 1000; among the ferrets voice not running; gets 2000 when it starts) · disk priority: no effect on this disk (scheduler none)',
+      'ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 1000, voice not running; gets 200 when it starts) · disk priority: no effect on this disk (scheduler none)',
     );
     should(view.enforcement).equal('cgroups');
     should(view.disk.effect).equal('none');
@@ -252,12 +252,12 @@ describe('saying it in plain words', () => {
     const running = buildLimitsView({ ...base, services: { daemon: 1000, voice: 400, voiceState: 'running' } });
 
     // Assert
-    should(running.lines[0]).containEql('(daemon 1000; among the ferrets voice 400)');
+    should(running.lines[0]).containEql('(daemon 1000, voice 400)');
     should(running.daemonCpuWeight).equal(1000);
     should(running.voiceCpuWeight).equal(400);
     should(running.voiceState).equal('running');
-    should(line({ daemon: 1000, voiceState: 'running' })).containEql('(daemon 1000; among the ferrets voice unknown)');
-    should(line({ voiceState: 'unknown' })).containEql('(daemon unknown; among the ferrets voice unknown)');
+    should(line({ daemon: 1000, voiceState: 'running' })).containEql('(daemon 1000, voice unknown)');
+    should(line({ voiceState: 'unknown' })).containEql('(daemon unknown, voice unknown)');
     should(() => LimitsViewSchema.parse(running)).not.throw();
   });
 

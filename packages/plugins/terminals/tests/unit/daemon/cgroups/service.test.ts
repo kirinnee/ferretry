@@ -101,7 +101,7 @@ describe('what the limits panel reads', () => {
     should(view.daemonCpuWeight).equal(1000);
     should(view.voiceCpuWeight).equal(200);
     should(view.voiceState).equal('running');
-    should(view.lines[0]).containEql('(daemon 1000; among the ferrets voice 200)');
+    should(view.lines[0]).containEql('(daemon 1000, voice 200)');
   });
 
   it('should say unknown, not a constant, when the weights cannot be read', async () => {
@@ -121,7 +121,7 @@ describe('what the limits panel reads', () => {
     should(view.daemonCpuWeight).be.undefined();
     should(view.voiceCpuWeight).be.undefined();
     should(view.voiceState).equal('unknown');
-    should(view.lines[0]).containEql('(daemon unknown; among the ferrets voice unknown)');
+    should(view.lines[0]).containEql('(daemon unknown, voice unknown)');
     should(() => LimitsViewSchema.parse(view)).not.throw();
   });
 
