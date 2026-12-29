@@ -36,22 +36,20 @@ const MERGE_ANYWAY = 'Merge anyway';
 /** The title Git accounts writes (`askOf`): who asks stands before these words. */
 const WHO_ASKS = /^(\S.{0,79}?) wants to merge /u;
 
-/** What the page says beside a card that shows the pull request: one line, and under Details Git accounts' own list, whole (its first line says no more than the list). */
+/** What the page says beside a card that shows the pull request: one line over Git accounts' own words. */
 export function mergeWordsBeside(
   title: string | undefined,
   why: string | undefined,
   stand?: string | undefined,
-): { readonly line: string; readonly details: string; readonly yes?: string } | undefined {
+): { readonly line: string; readonly yes?: string } | undefined {
   const who = WHO_ASKS.exec(title ?? '')?.[1];
-  const list = why?.indexOf('\n- ') ?? -1;
   const does = YES_AND_CHECKS.get(stand ?? '');
-  return who === undefined || why === undefined || list < 0
+  return who === undefined || why?.includes('\n- ') !== true
     ? undefined
     : {
         line: [`${who} wants to merge this. Your yes lets only this one merge through.`, does]
           .filter(Boolean)
           .join(' '),
-        details: why.slice(list + 1),
         ...(does === undefined ? {} : { yes: MERGE_ANYWAY }),
       };
 }

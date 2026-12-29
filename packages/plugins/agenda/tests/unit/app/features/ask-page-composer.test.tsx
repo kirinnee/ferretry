@@ -4,8 +4,8 @@
  * The composer here is a stand-in that registers itself exactly as Conversation's does.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { registerComposerQuoteTarget, viewerClock } from '@ferretry/app';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { registerComposerQuoteTarget, STOOD_STILL, viewerClock } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
@@ -15,6 +15,7 @@ import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, page, row, tabsPage } from '../../../support/app/ask-world.ts';
+import { boxSizes } from '../../../support/app/box-sizes.ts';
 import { waitFor } from '../../../support/app/learning-dom.ts';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
@@ -398,6 +399,110 @@ describe('the composer under an open ask', () => {
     };
     expect(await marked({ ...CHOICE, raisedBy: 'daemon', raiser: 'git-accounts' })).toBe(true);
     expect(await marked(CHOICE)).toBe(false);
+  });
+
+  describe('a yes that lets something through waits for the end of its text', () => {
+    const COMMAND = {
+      ...CHOICE,
+      title: 'Zoe wants to run a GitHub command',
+      why: 'In octo/demo, as @zoe-made-up.',
+      options: [{ label: 'Allow once' }, { label: 'No' }],
+      raisedBy: 'daemon',
+      raiser: 'git-accounts',
+      raiseKey: 'gh-ask:1',
+    } as never;
+    const TABS = [
+      { name: 'Exact command', body: '```sh\ngh pr edit 7 --add-label tidy\n```' },
+      { name: 'More about this', body: 'Asked twice today.' },
+    ];
+    const still = STOOD_STILL.ms;
+    let restoreSizes: (() => void) | undefined;
+    beforeEach(() => {
+      STOOD_STILL.ms = 5;
+    });
+    afterEach(() => {
+      STOOD_STILL.ms = still;
+      restoreSizes?.();
+      restoreSizes = undefined;
+    });
+    const button = (root: ParentNode, key: string) => root.querySelector<HTMLButtonElement>(`[data-answer="${key}"]`);
+    const line = (root: ParentNode) => root.querySelector<HTMLButtonElement>('[data-read-first]');
+
+    it('stands with the whole command in the card, and the yes comes when its end was seen; a no never waits', async () => {
+      restoreSizes = boxSizes(600);
+      const { root, box } = await open(COMMAND, TABS);
+      // Send and Enter are a message to the ferret here, whatever is typed: this question is answered by a press alone.
+      expect(box.props.answerForm).toBeUndefined();
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      expect(text.textContent).toContain('gh pr edit 7 --add-label tidy');
+      expect(text.textContent).toContain('In octo/demo, as @zoe-made-up.');
+      // It is not said a second time below; what is only more about it stays folded in its own part.
+      const parts = [...root.querySelectorAll('[data-ask-part="tab"]')].map(each => each.textContent ?? '');
+      expect(parts).toHaveLength(1);
+      expect(parts[0]).toContain('More about this');
+      expect(button(root, 'choice-0')?.disabled).toBe(true);
+      expect(button(root, 'choice-1')?.disabled).toBe(false);
+      expect(line(root)?.textContent).toBe('Read to the end first');
+      expect(line(root)?.dataset.noteLine).toBe('');
+      // The line leads to the end of the text.
+      const led: unknown[] = [];
+      const words = text.closest<HTMLElement>('[data-right-question-text]') as HTMLElement;
+      words.scrollIntoView = where => void led.push(where);
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([{ block: 'end', behavior: 'smooth' }]);
+      await interact(() => {
+        text.scrollTop = 500;
+        text.dispatchEvent(new Event('scroll'));
+      });
+      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
+      // The line keeps its room, so no button moves under a finger.
+      expect(line(root)?.dataset.noteLine).toBe('in-sight');
+    });
+
+    it('stays off while the whole text could not be read, and the line reads it again', async () => {
+      restoreSizes = boxSizes(100);
+      let isDown = true;
+      const { root } = await open(COMMAND, TABS, {
+        before: ({ world }) => {
+          world.daemon.routes = {
+            'GET /v1/agenda/asks/:ask/:child': () => (isDown ? new Error('gone') : world.daemon.children['A1/tabs']),
+          };
+        },
+      });
+      await waitFor(
+        () => line(root)?.textContent === 'The whole text could not be read. Try again.',
+        'the words of a failed read',
+      );
+      expect(button(root, 'choice-0')?.disabled).toBe(true);
+      expect(button(root, 'choice-1')?.disabled).toBe(false);
+      isDown = false;
+      await click(root, '[data-read-first]');
+      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
+      expect(root.querySelector('.fy-ask-need__facts')?.textContent).toContain('gh pr edit 7 --add-label tidy');
+    });
+
+    it('a question that is rewritten under a finger brings new buttons, and its yes waits again', async () => {
+      restoreSizes = boxSizes(100);
+      const { root, world } = await open(COMMAND, TABS);
+      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
+      const under = button(root, 'choice-0') as HTMLButtonElement;
+      restoreSizes();
+      restoreSizes = boxSizes(600);
+      world.daemon.asks.A1 = full(1, { from: FERRET, ...(COMMAND as object), why: 'In octo/other.', version: 2 });
+      await interact(() => world.changed());
+      await waitFor(
+        () => root.querySelector('.fy-ask-need__facts')?.textContent?.includes('octo/other') === true,
+        'the new words',
+      );
+      expect(under.isConnected).toBe(false);
+      expect(button(root, 'choice-0')?.disabled).toBe(true);
+    });
+
+    it('asks nothing of a question that gives no right', async () => {
+      const { root } = await open(CHOICE, TABS);
+      expect(line(root)).toBeNull();
+      expect(button(root, 'choice-0')?.disabled).toBe(false);
+    });
   });
 
   it('puts the cards in one order: what I need, about, context, where we are, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
