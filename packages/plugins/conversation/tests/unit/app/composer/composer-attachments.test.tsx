@@ -884,3 +884,24 @@ describe('the shelf: leaving a chat keeps its files', () => {
     expect(shelfCount()).toBe(0);
   });
 });
+
+describe('the width of a file chip', () => {
+  const chipClasses = (entries: readonly Parameters<typeof PendingAttachmentStrip>[0]['entries'][number][]) =>
+    render(<PendingAttachmentStrip entries={entries} onRemove={() => undefined} onRetry={() => undefined} />)
+      .root.findAllByType('li')
+      .map(node => String(node.props.className));
+
+  test('a file that is ready is as wide as its words need, 230 at least and 320 at most, and never wider than the screen less its margins', () => {
+    const [ready] = chipClasses([{ localId: 'l1', file: new File([new Uint8Array([1])], 'a.txt'), status: 'ready' }]);
+    expect(ready).toContain('min-w-[min(230px,calc(100vw_-_2rem))]');
+    expect(ready).toContain('max-w-[320px]');
+  });
+
+  test('a file that failed stands wide enough to read its reason, never wider than the screen less its margins', () => {
+    const [failed] = chipClasses([
+      { localId: 'l1', file: new File([new Uint8Array([1])], 'a.txt'), status: 'failed', note: 'did not upload' },
+    ]);
+    expect(failed).toContain('min-w-[min(320px,calc(100vw_-_2rem))]');
+    expect(failed).toContain('max-w-[320px]');
+  });
+});
