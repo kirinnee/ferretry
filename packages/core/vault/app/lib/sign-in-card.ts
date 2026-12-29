@@ -186,11 +186,27 @@ const LABEL_OF: Readonly<Record<SignInStepKind, string>> = {
   person: 'your turn',
 };
 
+/** The steps still to do that take a value, in order: what a press on a saved account covers, each at its own address. */
+export const openSteps = (card: Pick<SignInCard, 'steps'>): readonly Step[] =>
+  card.steps.filter(row => row.state !== 'done' && ROLES_OF[row.kind].length > 0);
+
+/** The address the value for `role` goes to: the first step still to do that takes it. */
+export const originFor = (card: Pick<SignInCard, 'steps' | 'start'>, role: Role | undefined): string =>
+  openSteps(card).find(row => role !== undefined && ROLES_OF[row.kind].includes(role))?.origin ??
+  nowRow(card)?.origin ??
+  card.start;
+
+/** Whether every value of this step stands in a box already (every field at once): then it needs no "comes next" line. */
+export const askedAlready = (row: Step, asked: readonly string[]): boolean =>
+  ROLES_OF[row.kind].length > 0 && ROLES_OF[row.kind].every(role => asked.includes(role));
+
 /** The line under the head, in the link colour: which step this is. */
-export function stepWords(card: Pick<SignInCard, 'steps' | 'phase'>): string {
+export function stepWords(card: Pick<SignInCard, 'steps' | 'phase' | 'mode' | 'saved'>): string {
   if (card.phase === 'save') return 'Signed in';
   const at = card.steps.findIndex(each => each.state === 'now');
   if (at < 0 || card.phase === 'typing') return 'Signing in';
+  if (card.phase === 'ask' && card.saved !== undefined) return 'Saved account';
+  if (card.phase === 'ask' && card.mode === 'all') return 'All steps at once';
   const row = card.steps[at];
   return row === undefined ? 'Signing in' : `Step ${at + 1}: ${LABEL_OF[row.kind]}`;
 }
@@ -231,6 +247,17 @@ export const PERSON_WORDS =
   'This step is yours. Do it on the page in the browser tab; Ferretry goes on when it is done.';
 export const STOP_WORDS = 'Stop';
 export const SEND_WORDS = 'Send';
+
+// ─── every field at once, and a saved account ──────────────────────────────────────────────────────────────────────────
+
+export const KEEP_WORDS = 'Save for next time, if the sign-in works';
+/** Under the box of a code asked with everything else: it comes from an app and lives half a minute. */
+export const CODE_LAST_WORDS = 'From your app. Type it last: it changes every 30 seconds.';
+export const SIGN_IN_WORDS = 'Sign in';
+export const TYPE_INSTEAD_WORDS = 'Type it myself';
+export const SAVED_ONLY_WORDS = 'One press, only at these addresses, only this time.';
+export const SAVED_CODE_MADE = 'made by Ferretry';
+export const SAVED_CODE_ASKED = 'asked when the site wants it';
 
 // ─── the Save question ─────────────────────────────────────────────────────────────────────────────────────────────────
 

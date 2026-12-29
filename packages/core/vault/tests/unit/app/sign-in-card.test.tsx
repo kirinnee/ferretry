@@ -958,3 +958,139 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     expect(q<HTMLInputElement>(root, '[data-sign-in-save-name]').value).toBe('Second');
   });
 });
+
+/** What the last press on the request sent. */
+const sent = (calls: readonly { readonly route: string; readonly init?: unknown }[]) =>
+  (
+    must(
+      calls.findLast(call => call.route.endsWith('/deliver')),
+      'a deliver',
+    ).init as { body: unknown }
+  ).body as {
+    readonly fields?: readonly { readonly field: string; readonly padded: string }[];
+    readonly entry?: string;
+    readonly keepIfWorked?: true;
+  };
+
+describe('the sign-in card: every field at once', () => {
+  const ID = 'https://id.example.net';
+  const steps: Step[] = [
+    { origin: START, kind: 'username', state: 'now' },
+    { origin: ID, kind: 'password', state: 'next' },
+    { origin: ID, kind: 'code', state: 'next' },
+  ];
+  const all = (asked: readonly (keyof typeof FIELDS)[] = ['username', 'password', 'code']) =>
+    signIn({ mode: 'all', steps }, asked);
+  const fill = async (root: ParentNode) => {
+    for (const id of ['username', 'password', 'code']) {
+      const box = root.querySelector(`[data-input-field="${id}"]`);
+      if (box !== null) await typeInto(box, `${FAKE_VALUE}-${id}`);
+    }
+  };
+
+  it('should draw one box for each value, each with the address of ITS step, and no line that it comes next', async () => {
+    const { root } = await card(all());
+    const at = (id: string) =>
+      q(q(root, `[data-sign-in-field="${id}"]`), '[data-sign-in-address-text]').getAttribute(
+        'data-sign-in-address-text',
+      );
+    expect([at('username'), at('password'), at('code')]).toEqual([
+      'login.example.com',
+      'id.example.net',
+      'id.example.net',
+    ]);
+    expect(has(root, '[data-sign-in-row="next"]')).toBe(false);
+    expect(text(root, '[data-sign-in-step]')).toBe('All steps at once');
+    expect(text(root, '[data-sign-in-code-last]')).toContain('Type it last');
+  });
+
+  it('should keep a code that is not asked yet as one sleeping line', async () => {
+    const { root } = await card(all(['username', 'password']));
+    expect(root.querySelectorAll('[data-sign-in-row="next"]').length).toBe(1);
+    expect(q(root, '[data-sign-in-row="next"]').getAttribute('data-sign-in-row-kind')).toBe('code');
+  });
+
+  it('should send every value in one press, and the mark to save only when the owner ticked it', async () => {
+    for (const ticked of [false, true]) {
+      const { root, calls } = await card(all());
+      const mark = q<HTMLInputElement>(root, '[data-sign-in-keep] input');
+      expect(mark.checked).toBe(false);
+      await fill(root);
+      if (ticked) await click(mark);
+      await click(q(root, '[data-input-send]'));
+      await settle();
+      const body = sent(calls);
+      expect(body.fields?.map(each => [each.field, unpadInputValue(each.padded)])).toEqual([
+        ['username', `${FAKE_VALUE}-username`],
+        ['password', `${FAKE_VALUE}-password`],
+        ['code', `${FAKE_VALUE}-code`],
+      ]);
+      expect(body.keepIfWorked).toBe(ticked ? true : undefined);
+      expect(body.entry).toBeUndefined();
+    }
+  });
+
+  it('should offer no mark while a sign-in is asked step by step', async () => {
+    const { root } = await card(asking('password'));
+    expect(has(root, '[data-sign-in-keep]')).toBe(false);
+  });
+});
+
+describe('the sign-in card: a saved account', () => {
+  const ID = 'https://id.example.net';
+  const saved = { entry: 'EXAMPLE', label: 'Example', username: 'sam@example.com', makesCode: false };
+  const offered = (patch: Record<string, unknown> = {}) =>
+    signIn(
+      {
+        mode: 'all',
+        saved: { ...saved, ...patch },
+        steps: [
+          { origin: START, kind: 'username', state: 'now' },
+          { origin: ID, kind: 'password', state: 'next' },
+          { origin: ID, kind: 'code', state: 'next' },
+        ],
+      },
+      ['username'],
+    );
+
+  it('should name the account and every step it covers with its address, and draw no box', async () => {
+    const { root } = await card(offered());
+    expect(text(root, '[data-sign-in-saved]')).toContain('Example');
+    expect(text(root, '[data-sign-in-saved-username]')).toBe('sam@example.com');
+    const covers = [...root.querySelectorAll('[data-sign-in-covers]')].map(row => [
+      row.getAttribute('data-sign-in-covers'),
+      q(row, '[data-sign-in-address-text]').getAttribute('data-sign-in-address-text'),
+    ]);
+    expect(covers).toEqual([
+      ['username', 'login.example.com'],
+      ['password', 'id.example.net'],
+      ['code', 'id.example.net'],
+    ]);
+    expect(has(root, 'input')).toBe(false);
+    expect(has(root, '[data-sign-in-row="next"]')).toBe(false);
+    expect(text(root, '[data-sign-in-covers="code"]')).toContain('asked when the site wants it');
+    expect(text((await card(offered({ makesCode: true }))).root, '[data-sign-in-covers="code"]')).toContain('made by');
+  });
+
+  it("should send the account's handle on one press, and no value", async () => {
+    const { root, calls } = await card(offered());
+    await click(q(root, '[data-sign-in-with-saved]'));
+    await settle();
+    const body = sent(calls);
+    expect(body.entry).toBe('EXAMPLE');
+    expect(body.fields).toBeUndefined();
+    expect(body.keepIfWorked).toBeUndefined();
+    expect(calls.filter(call => call.route.endsWith('/deliver')).length).toBe(1);
+  });
+
+  it('should let the owner type instead, and then send no account', async () => {
+    const { root, calls } = await card(offered());
+    await click(q(root, '[data-sign-in-type-instead]'));
+    expect(has(root, '[data-sign-in-with-saved]')).toBe(false);
+    await typeInto(q(root, '[data-input-field="username"]'), FAKE_VALUE);
+    await click(q(root, '[data-input-send]'));
+    await settle();
+    expect(sent(calls).entry).toBeUndefined();
+    expect(sent(calls).fields?.length).toBe(1);
+  });
+});
