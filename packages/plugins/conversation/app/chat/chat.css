@@ -1221,7 +1221,23 @@ button.fy-receipt {
   opacity: 0.45;
 }
 .fy-composer-spacer {
-  flex: 1 1 auto;
+  /* Takes only what is left (basis 0), so the words of "also typing" never ask for room: the row keeps its height and the readouts keep their width. */
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* "also typing" in the empty middle of the status row: one line, cut with dots, no room of its own. */
+.fy-composer-presence--inline {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-composer-presence--inline .fy-composer-presence__dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 /* The Vim mode indicator: the word is the state, and NORMAL also takes the accent. */
 .fy-composer-vim {
