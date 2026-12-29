@@ -10,7 +10,7 @@ import {
   ACP_TRANSCRIPTS,
   MAX_RECORD_TEXT,
 } from '../../contract/index.ts';
-import { finishedRecord } from '../lib/payload.ts';
+import { finishedRecord, goesOn, shownRecord } from '../lib/payload.ts';
 import { maskDeepAsync, payloadMask, scopeText } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
@@ -430,6 +430,18 @@ export class TranscriptFiles {
     await (this.#chains.get(name) ?? Promise.resolve());
     const read = await this.state.tail(ACP_TRANSCRIPTS, { maxBytes: TAIL_BYTES, name }).catch(() => undefined);
     return read === undefined ? [] : read.records.slice(-limit);
+  }
+
+  /** {@link records} for whoever shows them. The file is not touched. */
+  async shown(name: string, limit: number): Promise<readonly AcpRecord[]> {
+    const records = await this.records(name, limit);
+    if (!records.some(goesOn)) return records;
+    return await this.redaction.read(async scope => {
+      const mask = payloadMask(scope);
+      const shown: AcpRecord[] = [];
+      for (const record of records) shown.push(await shownRecord(record, mask));
+      return shown;
+    });
   }
 
   /**

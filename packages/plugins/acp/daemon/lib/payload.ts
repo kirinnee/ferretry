@@ -174,6 +174,25 @@ export function scrubRecord(record: AcpRecord, change: (record: AcpRecord) => Ac
   return Object.assign({}, change(record), { [CARRIED]: next });
 }
 
+/** Whether a record of a file says that its text goes on. */
+export const goesOn = (record: AcpRecord): boolean =>
+  (record.kind === 'tool' ? record.input : record.kind === 'tool-update' ? record.output : undefined)?.endsWith(
+    SHORTENED,
+  ) === true;
+
+/** A record of a file as it is read: one whose text says that it goes on ends where nothing could be the start of a secret. */
+export async function shownRecord(record: AcpRecord, mask: PayloadMask): Promise<AcpRecord> {
+  const shown = async (text: string): Promise<string> => {
+    const kept = text.slice(0, -SHORTENED.length);
+    return `${mask.held(kept, await mask.text(kept))}${SHORTENED}`;
+  };
+  if (!goesOn(record)) return record;
+  if (record.kind === 'tool' && record.input !== undefined) return { ...record, input: await shown(record.input) };
+  if (record.kind === 'tool-update' && record.output !== undefined)
+    return { ...record, output: await shown(record.output) };
+  return record;
+}
+
 /** The record as a file holds it: its text finished, the value beside it gone. One that carries none is itself. */
 export async function finishedRecord(record: AcpRecord, mask: PayloadMask): Promise<AcpRecord> {
   const { [CARRIED]: carried, ...rest } = record as Unfinished;

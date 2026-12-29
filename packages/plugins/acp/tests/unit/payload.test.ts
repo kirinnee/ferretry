@@ -160,6 +160,43 @@ describe("a tool's text as the chat's file holds it", () => {
     }
   });
 
+  test('a record of an older file that goes on is read without the end that could start a value; the file is not touched', async () => {
+    const lines: AcpRecord[] = [];
+    const state = { tail: async () => ({ records: lines }) };
+    let reads = 0;
+    const inner = vault(VALUE);
+    const files = new TranscriptFiles(realClock, state as never, {
+      read: async fn => {
+        reads += 1;
+        return await inner.read(fn);
+      },
+    });
+    const front = 'x'.repeat(400);
+    for (let kept = 1; kept < VALUE.length; kept += 1) {
+      const text = `${front}${VALUE.slice(0, kept)}${END}`;
+      lines.splice(
+        0,
+        lines.length,
+        { v: 1, at: AT, kind: 'tool', id: 't', input: text },
+        { v: 1, at: AT, kind: 'tool-update', id: 't', output: text },
+        { v: 1, at: AT, kind: 'tool-update', id: 't', output: 'short' },
+        { v: 1, at: AT, kind: 'user', text },
+      );
+      const before = JSON.stringify(lines);
+      const [call, update, short, said] = await files.shown('a', 10);
+      const read = front.slice(0, 400 + Math.min(0, kept - 11)) + END;
+      expect(call).toEqual({ v: 1, at: AT, kind: 'tool', id: 't', input: read });
+      expect(update).toEqual({ v: 1, at: AT, kind: 'tool-update', id: 't', output: read });
+      expect([short, said]).toEqual(lines.slice(2));
+      expect(JSON.stringify(lines)).toBe(before);
+    }
+    // Nothing shortened: the vault is not asked at all.
+    reads = 0;
+    lines.splice(0, 2);
+    expect(await files.shown('a', 10)).toEqual(lines);
+    expect(reads).toBe(0);
+  });
+
   test('a mask that fails writes nothing', async () => {
     const broken: Redaction = {
       read: async () => {
