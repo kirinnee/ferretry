@@ -59,18 +59,24 @@ export function documentRefusal(
   return undefined;
 }
 
-/**
- * Claude Code's own question after a typed `/model` or `/effort`, standing at the BOTTOM of the pane: its title, the row it
- * would switch to, and the hint. The words are only told to a person; nothing is pressed on this reading.
- */
-const OPEN_SWITCH_QUESTION =
-  /^\s*(Switch model|Change effort level)\?\s*\n(?:(?!^\s*(?:Switch model|Change effort level)\?).*\n)*?.*\b1\. Yes, switch to (\S[^\n]*?)\s*\n.*\b2\. No, go back\s*(?:\n\s*enter to confirm.*esc to cancel\s*)?$/imu;
+const SWITCH_QUESTION = /^(?:Switch model|Change effort level)\?$/u;
+const SWITCH_YES = /^(?:[❯›>] )?1\. Yes, switch to (\S.*)$/u;
+/** The question's last line: its hint, or its second row where a pane shows no hint. */
+const SWITCH_END = /^(?:enter to confirm\b.*|(?:[❯›>] )?2\. No, go back)$/iu;
 
-/** What a ferret parked on that question waits for, in words, or nothing when it shows none. */
-function openSwitchQuestion(visible: string | undefined): string | undefined {
-  const asked = OPEN_SWITCH_QUESTION.exec((visible ?? '').trimEnd());
-  if (asked === null) return undefined;
-  return `Claude Code asks “${asked[1]}?” in this ferret’s terminal and waits for a person: press Enter there to switch to ${asked[2]}, or Esc to keep what it has`;
+/**
+ * What a ferret parked on Claude Code's own question after a typed `/model` or `/effort` waits for, in words, or nothing
+ * when it is not the BOTTOM of the pane. The words are only told to a person; nothing is pressed on this reading.
+ */
+function openSwitchQuestion(visible = ''): string | undefined {
+  const lines = visible
+    .trimEnd()
+    .split('\n')
+    .map(line => line.trim());
+  const title = lines.findLastIndex(line => SWITCH_QUESTION.test(line));
+  const chosen = lines.slice(title + 1).flatMap(line => SWITCH_YES.exec(line)?.[1] ?? [])[0];
+  if (title === -1 || chosen === undefined || !SWITCH_END.test(lines.at(-1) ?? '')) return undefined;
+  return `Claude Code asks “${lines[title]}” in this ferret’s terminal and waits for a person: press Enter there to switch to ${chosen}, or Esc to keep what it has`;
 }
 
 /** Why this pane cannot take a control right now, or nothing. */
