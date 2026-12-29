@@ -1,6 +1,6 @@
 import type { EventPointer, IndexedSession, RebuildPlan } from '../../lib/storage-types.ts';
 import type { SessionId } from '../../lib/session-id.ts';
-import type { SessionIndex } from '../../lib/ports.ts';
+import type { SessionIndex, SessionRefresh } from '../../lib/ports.ts';
 
 /**
  * The session index with `listSessions` answered from a snapshot the index's own writes keep current.
@@ -55,6 +55,12 @@ export class ListedSessionIndex implements SessionIndex {
     this.#reread(session.id);
   }
 
+  refreshChanged(rows: readonly SessionRefresh[]): readonly SessionId[] {
+    const written = this.inner.refreshChanged(rows);
+    for (const id of written) this.#reread(id);
+    return written;
+  }
+
   appendEvent(session: IndexedSession, event: EventPointer): void {
     this.inner.appendEvent(session, event);
     this.#reread(session.id);
@@ -76,13 +82,15 @@ export class ListedSessionIndex implements SessionIndex {
 
   listSessions(): readonly IndexedSession[] {
     if (this.#listed !== undefined) return this.#listed;
-    if (this.#byId === undefined) {
-      const loaded = this.inner.listSessions();
-      this.#byId = new Map(loaded.map(session => [session.id, session]));
-      this.#listed = Object.freeze([...loaded]);
-      return this.#listed;
-    }
+    if (this.#byId === undefined) return this.storedSessions();
     this.#listed = Object.freeze([...this.#byId.values()].sort(compareListed));
+    return this.#listed;
+  }
+
+  storedSessions(): readonly IndexedSession[] {
+    const loaded = this.inner.storedSessions();
+    this.#byId = new Map(loaded.map(session => [session.id, session]));
+    this.#listed = Object.freeze([...loaded]);
     return this.#listed;
   }
 
