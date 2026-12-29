@@ -168,6 +168,7 @@ import {
   restrictWebSocket,
   workersFor,
 } from './permissions.ts';
+import { allowSlices } from './slices.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
@@ -1150,7 +1151,7 @@ async function bootLocked(
         // refusal, and stays green if this line is deleted. `workersFor`'s rule is unit-tested (declared-workers.test.ts).
         { urls: () => implementations.get(manifest.id)?.workers },
       ),
-      spawn: allowDetachedSpawn(
+      spawn: allowSlices(manifest.id, manifest.permissions?.slices, allowDetachedSpawn(
         manifest.id,
         manifest.permissions?.detached,
         effectivePermissions(manifest.id, manifest.permissions?.spawn ?? []),
@@ -1168,7 +1169,7 @@ async function bootLocked(
         // The program's name and pid, never its arguments: a link opener's URL may carry a query.
         (program, pid) => log.info('a detached child was started', { plugin: manifest.id, program, pid }),
         resolversOf(manifest.id),
-      ),
+      )),
       scratch: adapters.scratch ?? NO_SCRATCH,
       fetch: fetchPort,
       websocket: restrictWebSocket(

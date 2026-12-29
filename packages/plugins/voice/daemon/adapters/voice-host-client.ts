@@ -136,6 +136,11 @@ export interface VoiceHostParts {
    * as diagnostics. Without one nothing is said, and what is printed is read and dropped.
    */
   readonly log?: DiagnosticLog;
+  /**
+   * The slice this start goes in, made ready just now; `undefined` starts it as any child. A rejection is the one sentence why it must not
+   * start. Asked before EACH start: the limits may have changed since the last.
+   */
+  readonly place?: () => Promise<string | undefined>;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
@@ -180,7 +185,7 @@ class HostProcess {
       readonly ended: (reason: string | undefined) => void;
     },
     /** The host before this one, still ending: two never run at once, because the old one may still hold its models' memory. */
-    before?: Promise<void>,
+    before?: Promise<string | undefined>,
   ) {
     this.gone = new Promise(resolve => {
       this.setGone = () => {
@@ -188,21 +193,33 @@ class HostProcess {
         resolve();
       };
     });
-    if (before === undefined) this.start();
+    if (before === undefined) this.start(undefined);
     else {
       const giveUp = parts.clock.after(milliseconds(GONE_WAIT_MS), () => this.finish('the one before it did not end'));
-      void before.then(() => {
-        giveUp();
-        // Given up on, or ended, while it waited: it never was a process.
-        if (this.over) this.setGone();
-        else this.startLate();
-      });
+      void before.then(
+        slice => {
+          giveUp();
+          // Given up on, or ended, while it waited: it never was a process.
+          if (this.over) this.setGone();
+          else this.startLate(slice);
+        },
+        (error: unknown) => {
+          giveUp();
+          this.finish(error instanceof Error ? error.message : String(error));
+          this.setGone();
+        },
+      );
     }
   }
 
-  private start(): void {
+  private start(slice: string | undefined): void {
     const { command, spawn } = this.parts;
-    const child = spawn.start(command.program, [...command.args], { sealed: true, env: {}, extraPipes: 1 });
+    const child = spawn.start(command.program, [...command.args], {
+      sealed: true,
+      env: {},
+      extraPipes: 1,
+      ...(slice === undefined ? {} : { slice }),
+    });
     this.child = child;
     this.startedMs = this.parts.clock.nowMs();
     void child.exited.then(this.setGone, this.setGone);
@@ -210,9 +227,9 @@ class HostProcess {
   }
 
   /** {@link start} once the host before is gone, with what was asked meanwhile. */
-  private startLate(): void {
+  private startLate(slice: string | undefined): void {
     try {
-      this.start();
+      this.start(slice);
       for (const piece of this.unsent.splice(0)) this.child?.write(piece);
     } catch {
       this.fail('it could not be started');
@@ -588,7 +605,7 @@ export class VoiceHost {
           told.resolve(reason ?? (this.stopping ? 'stopping' : 'idle'));
         },
       },
-      this.last === undefined || this.last.isGone ? undefined : this.last.gone,
+      this.readyFor(this.last),
     );
     // Said when the PROCESS is gone and its memory with it, not when it is given up (a stuck one is killed only then); never for one that was not started.
     void Promise.all([told.promise, proc.gone]).then(([reason]) => {
@@ -598,6 +615,14 @@ export class VoiceHost {
     this.process = proc;
     this.last = proc;
     return proc;
+  }
+
+  /** What a new host waits for: the one before it to be gone, then its place. `undefined`: nothing, it starts now. */
+  private readyFor(before: HostProcess | undefined): Promise<string | undefined> | undefined {
+    const { place } = this.parts;
+    const gone = before === undefined || before.isGone ? undefined : before.gone;
+    if (place === undefined) return gone?.then(() => undefined);
+    return (gone ?? Promise.resolve()).then(async () => await place());
   }
 
   /** A call missed its deadline. Bulk: that call only. Real-time: the channel ends, and the third in a row restarts the host. */

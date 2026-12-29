@@ -21,13 +21,26 @@
  * ORDERING IS NOT THIS MODULE'S PROBLEM. Every launch already runs inside the session lifecycle's
  * serial executor.
  */
-import { type LimitsConfig, type ResolvedLimits, resolveLimits } from '../protocol/limits.ts';
+import {
+  type LimitsConfig,
+  type ResolvedFleetLimits,
+  type ResolvedLimits,
+  resolveLimits,
+  voiceLimits,
+} from '../protocol/limits.ts';
+import type { VoicePlace } from '../../../contract/index.ts';
 import { WARDEN_LABEL } from './product.ts';
 import { CgroupError, failureText, runCgroupCommand } from './apply.ts';
 import type { EndOrder } from './end-first.ts';
 import type { EnforcementState } from './enforcement.ts';
 import { launchIsExempt, resolveFleetExemption } from './exemption.ts';
-import { ferretScopeProperties, fleetSliceProperties } from './limits.ts';
+import {
+  ferretScopeProperties,
+  fleetSliceProperties,
+  type FleetUse,
+  hardEdgeWaits,
+  voiceSliceProperties,
+} from './limits.ts';
 import type { CgroupCommandPort, CgroupHostFacts, SessionSpawnFactsPort } from './ports.ts';
 import type { FerretLocks } from './reaper.ts';
 import type { EnforcementRuntime } from './runtime.ts';
@@ -43,6 +56,7 @@ import {
   GOES_ON_WITHOUT_ONE,
   probeScopeName,
   slicePropertyCommand,
+  VOICE_SLICE,
 } from './scope.ts';
 
 export interface CgroupLaunchPorts {
@@ -69,6 +83,8 @@ export interface CgroupLaunchPorts {
    */
   readonly locks?: FerretLocks;
   readonly now?: () => number;
+  /** What the fleet slice holds now, so its hard edge is never lowered under use; absent or `undefined`: nothing runs in it. */
+  readonly fleetUse?: () => Promise<FleetUse | undefined>;
   /** Who is ended first when memory runs out: a ferret before this daemon, with limits on or off. */
   readonly endOrder?: Pick<EndOrder, 'ferret' | 'person'>;
 }
@@ -126,6 +142,57 @@ export class CgroupLaunchPlanner {
     return await this.limitedCommand('agent browser', command, config, resolved, false, undefined);
   }
 
+  /**
+   * Prepares the voice slice for a voice host that is about to start. The fleet's edges are written too: voice may be the first thing
+   * that ever runs below them. The scope itself is the kernel's to start (`SpawnOptions.slice`): voice never holds systemd's words. It
+   * throws only when the owner wrote `enabled: true` and this computer cannot keep it, as a ferret's launch does.
+   */
+  async voice(): Promise<VoicePlace> {
+    const config = await this.ports.limits();
+    const { host } = this.ports;
+    const resolved = resolveLimits(config, { memoryCeilingBytes: host.memoryCeilingBytes });
+    if (!resolved.enabled) return { kind: 'open', because: 'limits are switched off' };
+    const open = (because: string): VoicePlace => {
+      if (config.enabled === true)
+        throw new CgroupError(
+          'unsupported',
+          `limits are switched on in limits.yaml but cannot be applied: ${because}`,
+        );
+      return { kind: 'open', because };
+    };
+    const state = await this.ports.enforcement.current();
+    if (state.kind === 'priority') return { kind: 'open', because: 'this system has no hard limits' };
+    if (state.kind === 'direct') return open(state.reason);
+    const limits = voiceLimits(host);
+    try {
+      await this.prepareFleet(resolved.fleet);
+      await runCgroupCommand(
+        this.ports.commands,
+        slicePropertyCommand(VOICE_SLICE, voiceSliceProperties(limits)),
+        `could not configure ${VOICE_SLICE}`,
+      );
+      await this.provenScope(VOICE_SLICE, this.ports.nonce());
+    } catch (error) {
+      const because = failureText(error);
+      this.ports.enforcement.recordLaunchFailure(because);
+      await this.ports.enforcement.afterFailure();
+      this.ports.warn?.(`starting voice without its limits: ${because}`);
+      return open(because);
+    }
+    this.ports.enforcement.recordLaunchSuccess();
+    return { kind: 'slice', slice: VOICE_SLICE, memoryMaxBytes: limits.memoryMaxBytes, cpus: limits.cpus };
+  }
+
+  private async prepareFleet(limits: ResolvedFleetLimits): Promise<void> {
+    const slice = this.ports.slice ?? FLEET_SLICE;
+    const use = await this.ports.fleetUse?.().catch(() => undefined);
+    await runCgroupCommand(
+      this.ports.commands,
+      slicePropertyCommand(slice, fleetSliceProperties(hardEdgeWaits(limits, use), this.ports.host)),
+      `could not configure ${slice}`,
+    );
+  }
+
   /** A shell a person opened: no limit at all, only its place in the end order. */
   async personCommand(command: readonly string[]): Promise<readonly string[]> {
     return [...((await this.ports.endOrder?.person()) ?? []), ...command];
@@ -178,11 +245,7 @@ export class CgroupLaunchPlanner {
     const properties = ferretScopeProperties(resolved.perFerret, this.ports.host, interactive);
     let scopeProperties: readonly string[];
     try {
-      await runCgroupCommand(
-        this.ports.commands,
-        slicePropertyCommand(slice, fleetSliceProperties(resolved.fleet, this.ports.host)),
-        `could not configure ${slice}`,
-      );
+      await this.prepareFleet(resolved.fleet);
       await runCgroupCommand(
         this.ports.commands,
         slicePropertyCommand(allowance, properties),

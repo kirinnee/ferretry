@@ -51,7 +51,7 @@ const VIEW = {
   overBudget: [],
   file: 'limits.yaml',
   lines: [
-    'ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 1000, voice 200) · disk priority: no effect on this disk (scheduler none)',
+    'ferrets: memory 44 GiB soft / 46 GiB hard of a 48 GiB user budget · CPU weight 50 (daemon 1000; among the ferrets voice 200) · disk priority: no effect on this disk (scheduler none)',
   ],
   warnings: [],
 } satisfies LimitsView;

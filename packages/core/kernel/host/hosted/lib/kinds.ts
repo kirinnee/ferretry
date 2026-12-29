@@ -83,6 +83,23 @@ const WORK: HostedKind = {
 
 export const HOSTED_KINDS: readonly HostedKind[] = Object.freeze([TAILS, WORK]);
 
+/** No helper is squeezed below this: a process that cannot load is ended again and again. */
+const SMALLEST_BYTES = 256 * MIB;
+
+/**
+ * The kind as it runs on a computer with this much memory: an eighth of it at most, the soft edge in the same proportion. The registry's
+ * numbers are for a large computer; on 4 GB the Tail host's 2 GB would be half of everything, and it stands outside the ferrets' budget.
+ */
+export function sizedKind(kind: HostedKind, machineBytes: number): HostedKind {
+  const most = Math.max(SMALLEST_BYTES, Math.floor(machineBytes / 8));
+  if (kind.memoryMaxBytes <= most) return kind;
+  return {
+    ...kind,
+    memoryMaxBytes: most,
+    memoryHighBytes: Math.floor((kind.memoryHighBytes / kind.memoryMaxBytes) * most),
+  };
+}
+
 /** The kind a `fyd <word>` starts, or `undefined` for any other word. */
 export function hostedKindForWord(word: string | undefined): HostedKind | undefined {
   return HOSTED_KINDS.find(kind => kind.word === word);

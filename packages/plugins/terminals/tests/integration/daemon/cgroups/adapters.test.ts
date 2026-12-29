@@ -469,6 +469,20 @@ describe('reading the daemon and voice CPU weights', () => {
     should(actual).deepEqual({ daemon: 1000, voice: 200, voiceState: 'running' });
   });
 
+  it('should look for voice below the ferrets, where its slice stands', async () => {
+    // Arrange
+    const { root } = await tree();
+    const voice = join(root, MANAGER, 'ferretry_fleet.slice', 'ferretry_fleet-voice.slice');
+    await mkdir(join(voice, 'run-p1-i1.scope'), { recursive: true });
+    await writeFile(join(voice, 'cpu.weight'), '2000\n');
+
+    // Act
+    const actual = await new CgroupServiceWeights(hostOf(OWN), root).read();
+
+    // Assert
+    should(actual).deepEqual({ daemon: 1000, voice: 2000, voiceState: 'running' });
+  });
+
   it('should call a voice slice with no worker not running, whatever weight it still shows', async () => {
     // Arrange
     const { root, voice } = await tree();

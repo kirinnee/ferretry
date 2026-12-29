@@ -15,6 +15,7 @@ import {
   hostedKindFor,
   hostedKindForWord,
   kindHeartbeats,
+  sizedKind,
   unsoundKind,
   type HostedKind,
 } from '../../../host/hosted/lib/kinds.ts';
@@ -54,6 +55,21 @@ const refusal = (frame: HelloFrame, over: Partial<HelloContext> = {}): string | 
   const admission = admitHello(frame, context(over));
   return admission.ok ? undefined : admission.code;
 };
+
+describe('a helper on a small computer', () => {
+  const GIB = 1024 ** 3;
+  test('takes an eighth of the memory at most, its soft edge in the same proportion, and stays sound', () => {
+    const small = sizedKind(TAILS, 4 * GIB);
+    expect(small.memoryMaxBytes).toBe(GIB / 2);
+    expect(small.memoryHighBytes).toBe(Math.floor((GIB / 2) * (TAILS.memoryHighBytes / TAILS.memoryMaxBytes)));
+    expect(unsoundKind(small)).toBeUndefined();
+  });
+
+  test('keeps the measured numbers on a large one, and is never squeezed below 256 MB', () => {
+    expect(sizedKind(TAILS, 64 * GIB)).toBe(TAILS);
+    expect(sizedKind(TAILS, GIB).memoryMaxBytes).toBe(256 * 1024 ** 2);
+  });
+});
 
 describe('the kinds the host registers', () => {
   test('every registered kind is sound: its beat is in the bus range and its lanes always leave stop a slot', () => {
