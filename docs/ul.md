@@ -32,7 +32,8 @@ A namespace that cannot be found (Projects or Board off, a ferret with no projec
 - **Project**: the `UL.yaml` of its repository, never written by Ferretry. Four fixed places and no crawl: `UL.yaml`, `docs/UL.yaml`,
   `docs/standards/UL.yaml`, `docs/domain/UL.yaml`, the first nearest. Each is opened through the Kernel's `project-files` reader (no link, nothing
   outside the project), at most 64 KB, and read again only when its size or time moved. A file with a secret in it, a broken one or a
-  large one gives no words. The form is `language: { word: { desc, aliases?, status? } }`.
+  large one gives no words. The text goes through the one bounded YAML reader (`@ferretry/std/yaml`: a budget for aliases, no tags, a limit
+  on directives and nesting), never a parse of its own. The form is `language: { word: { desc, aliases?, status? } }`.
 
 ## Who reads and writes
 

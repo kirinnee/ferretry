@@ -1340,7 +1340,7 @@
         "@ferretry/plugin-board": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-topics": "workspace:*",
-        "yaml": "2.9.0",
+        "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
       },
     },

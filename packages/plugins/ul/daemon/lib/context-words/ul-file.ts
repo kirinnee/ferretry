@@ -1,4 +1,4 @@
-import { parse } from 'yaml';
+import { readConfigText } from '@ferretry/std/yaml';
 import { CONTEXT_WORD_LIMITS, type ContextWord } from './limits.ts';
 
 /** What reading one `UL.yaml` gave: the words that hold, and one plain line when a whole file was set aside. */
@@ -71,8 +71,8 @@ const namespaceOf = (value: unknown): string | undefined => {
 
 /**
  * Reads the text of one `UL.yaml` into words. Pure: the caller read the file
- * (and only if it may), this decides what holds. A broken, too large or
- * secret-looking file gives no words and one plain line; one entry of a form
+ * (and only if it may), this decides what holds. A broken, too large, too tangled
+ * (aliases that fold out without end, a flood of directives, a tag it cannot use) or secret-looking file gives no words and one plain line; one entry of a form
  * not known is left out and the rest hold. Never throws.
  */
 export function readUlFile(text: string, from: string): UlFileRead {
@@ -82,12 +82,11 @@ export function readUlFile(text: string, from: string): UlFileRead {
   if (SECRET_SHAPES.some(shape => shape.test(text))) {
     return none('This project’s word list looks like it holds a secret, so its words are not shown.');
   }
-  let document: unknown;
-  try {
-    document = parse(text, { maxAliasCount: 0, strict: true, uniqueKeys: true });
-  } catch {
-    return none('This project’s word list could not be read, so its words are not shown.');
-  }
+  // The one bounded reader: the same size cap, a budget for aliases, no YAML 1.1 tags, a limit on % lines and on nesting, and a
+  // duplicate key refused, whatever the file holds. The file is a person's text, so it is never parsed any other way.
+  const read = readConfigText(text, CONTEXT_WORD_LIMITS.fileBytes);
+  if (!read.ok) return none('This project’s word list could not be read, so its words are not shown.');
+  const document = read.read.value;
   if (!isRecord(document) || !isRecord(document.language)) return none('This project’s word list has no words in it.');
   const words: ContextWord[] = [];
   for (const [term, entry] of Object.entries(document.language)) {

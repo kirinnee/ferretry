@@ -116,8 +116,42 @@ describe('reading one word list', () => {
     expect(read.words).toEqual([{ term: 'same', aliases: ['other'], meaning: 'd', from: 'p' }]);
   });
 
-  test('a yaml alias bomb is refused, not expanded', () => {
-    const bomb = `a: &a [x, x, x]\nb: &b [*a, *a, *a]\nlanguage:\n  w:\n    desc: d\n`;
-    expect(readUlFile(bomb, 'p').words).toEqual([]);
+  /** Each of these is a file a person (or an agent) could write; each ends at once, with no words and the one plain line. */
+  describe('a file built to be costly is refused by the bounded reader, fast, with no words', () => {
+    const withWord = 'language:\n  w:\n    desc: d\n';
+    const bomb = (levels: number): string => {
+      const lines = ['l0: &l0 [x, x, x, x, x, x, x, x, x]'];
+      for (let level = 1; level < levels; level += 1) {
+        lines.push(
+          `l${String(level)}: &l${String(level)} [${Array(9)
+            .fill(`*l${String(level - 1)}`)
+            .join(', ')}]`,
+        );
+      }
+      return `${lines.join('\n')}\n${withWord}`;
+    };
+    test.each([
+      ['aliases that fold out without end', bomb(14)],
+      [
+        'one long string aliased many times',
+        `s: &s ${'z'.repeat(4000)}\nr: [${Array(12).fill('*s').join(', ')}]\n${withWord}`,
+      ],
+      ['an alias inside the anchor it names', `a: &a [*a]\n${withWord}`],
+      ['a flood of directive lines', `${'%\n'.repeat(2000)}---\n${withWord}`],
+      ['a tag it cannot use', `language: !custom\n  w:\n    desc: d\n`],
+      ['a key written twice', `language:\n  w:\n    desc: a\n  w:\n    desc: b\n`],
+      ['nesting past the bound', `${'['.repeat(400)}${']'.repeat(400)}\n${withWord}`],
+    ])('%s', (_name, text) => {
+      const started = performance.now();
+      const read = readUlFile(text, 'p');
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(read.words).toEqual([]);
+      expect(read.line).toMatch(/^This project’s word list /);
+    });
+
+    test('a few aliases that reuse a block stay inside the budget and the words hold', () => {
+      const read = readUlFile(`shared: &s Kept.\nlanguage:\n  w:\n    desc: *s\n`, 'p');
+      expect(read.words.map(word => word.meaning)).toEqual(['Kept.']);
+    });
   });
 });
