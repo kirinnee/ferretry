@@ -12,6 +12,9 @@ import {
   type AskRef,
   type EndReason,
   EndReasonSchema,
+  type FerretRequests,
+  MOST_FERRET_REQUESTS,
+  type RequestEnds,
   MAX_WAITING,
   daemonMayJoin,
   type Promote,
@@ -48,6 +51,8 @@ import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idNumber, idText } from '../store/rows.ts';
 import { insertAct, insertMessage, moveAsk } from '../store/statements.ts';
 import { pendingRefusal } from '../agenda-answers.ts';
+import { ferretRequestsRead, shownRead } from '../hung/reads.ts';
+import { type FerretRequestDb, planFerretRequests, planRequestEnds, type ShownDb } from '../hung/statements.ts';
 import { type TopicsService, whoOf } from '../topics/service.ts';
 import { NAME_THE_AGENDAS_TOPIC, requireNoneAllowed, topicOf } from '../topics/no-topic.ts';
 import { type ObjectDb, planObject } from '../topics/statements.ts';
@@ -452,6 +457,24 @@ export class RequestsService {
   }
 
   // ─── the stack and the sweep ────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The Requests of ONE ferret, newest first, each as its chat shows it (the number, its title, when, and how it ended from the one function that says so): the ones
+   * raised by it, about it, or that wait on it, each ONCE by its number. A helper's Requests are NOT here: they stand in the helper's own chat (who may READ a
+   * helper's list is the route's rule, not part of what a list holds). Nothing masked, nothing of what was asked.
+   */
+  async ferretRequests(ferret: string): Promise<FerretRequests> {
+    const rows = await this.deps.store.rows<FerretRequestDb>(planFerretRequests(ferret, MOST_FERRET_REQUESTS + 1));
+    const read = ferretRequestsRead(rows.slice(0, MOST_FERRET_REQUESTS));
+    return { requests: [...read], ...(rows.length > MOST_FERRET_REQUESTS ? { more: true as const } : {}) };
+  }
+
+  /** How the Requests `ids` stand (open, or how each ended: said, at, by) from the one `requestSaid`, whether or not they are on a list now. The owner's read; a number that is no Request is left out. */
+  async endsOf(ids: readonly AskId[]): Promise<RequestEnds> {
+    if (ids.length === 0) return { requests: [] };
+    const rows = await this.deps.store.rows<ShownDb>(planRequestEnds(ids.map(idNumber)));
+    return { requests: [...(shownRead(rows).requests ?? [])] };
+  }
 
   /** The Requests waiting for the owner, soonest expiry first. */
   async list(): Promise<readonly RequestSummary[]> {
