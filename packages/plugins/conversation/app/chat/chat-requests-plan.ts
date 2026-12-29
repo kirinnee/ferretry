@@ -16,7 +16,7 @@ export interface ChatRequestPlan {
   readonly older: string | undefined;
 }
 
-export const NO_PLAN: ChatRequestPlan = { top: [], after: new Map(), older: undefined };
+const NO_PLAN: ChatRequestPlan = { top: [], after: new Map(), older: undefined };
 
 /** The history control's words for "nothing older to load". `unavailable` is a chat that offers no older page: everything it has is on screen. */
 const WHOLE: ReadonlySet<string> = new Set(['unavailable', 'start', 'gone']);

@@ -48,7 +48,8 @@ test('a Request that is over lies after the message that was last there when it 
   expect(lines[0]?.querySelector('button')).toBeNull();
   // The row right above it is the message that was last there when it was raised.
   expect(lines[0]?.previousElementSibling?.textContent).toContain('Invented b');
-  expect(lines[0]?.nextElementSibling?.textContent ?? '').not.toContain('Invented');
+  // And the next message that came after it follows it.
+  expect(lines[0]?.nextElementSibling?.textContent).toContain('Invented c');
 });
 
 test('with no read yet, or none to draw, the chat is as it was', async () => {
