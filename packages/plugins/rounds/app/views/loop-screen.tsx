@@ -1,6 +1,6 @@
 /**
- * ONE LOOP'S PAGE, where a `~L4` leads (a tab beside the chat, `loops-panel.tsx`; `loop/:loop` under its machine where there is none): what it is for, whether it is on, when it runs next, and its last runs
- * with their ferrets and reports. It only shows: a loop is made, changed and stopped where it is today (`fy loop`, a ferret's command).
+ * ONE LOOP'S PAGE, where a `~L4` leads (a tab beside the chat, `loops-panel.tsx`; `loop/:loop` under its machine where there is none):
+ * what it is for, whether it is on, when it runs next, and its last runs with their ferrets and reports. It only shows: a loop is made, changed and stopped where it is today (`fy loop`, a ferret's command).
  */
 import {
   daemonHomeHref,
@@ -14,7 +14,7 @@ import {
   WorkProse,
 } from '@ferretry/app';
 import { Button, RouteLink, useNow } from '@ferretry/app/ui';
-import { type AppComponent, endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
 import { formatLoopRef, type LoopId, type LoopRow, LoopIdSchema, type RunRow } from '@ferretry/plugin-loops/contract';
 import type { Instant } from '@ferretry/std';
 import { type ReactNode, useEffect, useMemo } from 'react';
@@ -115,7 +115,7 @@ export interface LoopPageProps {
   readonly hidden?: boolean;
 }
 
-export function createLoopPage(client: PluginClient): AppComponent<LoopPageProps> {
+export function createLoopPage(client: PluginClient) {
   const api = endpointsClient(LoopsEndpoints, client);
   const daemon = daemonOfClient(client);
   return function LoopPage({ loopId, onTitle, hidden = false }: LoopPageProps): ReactNode {
@@ -199,7 +199,7 @@ export function createLoopPage(client: PluginClient): AppComponent<LoopPageProps
   };
 }
 
-export function createLoopScreen(client: PluginClient): AppComponent<ScreenProps> {
+export function createLoopScreen(client: PluginClient) {
   const LoopPage = createLoopPage(client);
   return function LoopScreen({ params }: ScreenProps): ReactNode {
     return <LoopPage loopId={LoopIdSchema.safeParse(params.loop).data} />;

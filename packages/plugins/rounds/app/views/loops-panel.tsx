@@ -16,7 +16,7 @@ import {
   useWorkspaceInstances,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
-import { type AppComponent, endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import { formatLoopRef, type LoopId, LoopIdSchema } from '@ferretry/plugin-loops/contract';
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { LoopsEndpoints } from '../../contract/index.ts';
@@ -35,7 +35,7 @@ interface OpenLoop {
 const NONE: readonly OpenLoop[] = [];
 const never = (): (() => void) => () => undefined;
 
-export const createLoopsPanel = (client: PluginClient): AppComponent<PanelProps> => {
+export const createLoopsPanel = (client: PluginClient) => {
   const api = endpointsClient(LoopsEndpoints, client);
   const daemon = daemonOfClient(client);
   const LoopPage = createLoopPage(client);
