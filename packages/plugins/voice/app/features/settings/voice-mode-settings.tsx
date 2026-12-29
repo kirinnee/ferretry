@@ -146,7 +146,7 @@ function VoiceModePanel({
             </p>
             <p className="m-0" data-voice-engine-memory={memory.of}>
               Installing downloads {megabytes(view.sizeBytes)} once, and {memory.words} only while you are talking: it
-              lets go of it after 10 idle minutes.
+              lets go of it a minute after a call, and ten minutes after a dictation or a test.
             </p>
             {view.speaker !== undefined && (
               <p className="m-0" data-voice-engine-speaker-size="">

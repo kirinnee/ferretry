@@ -58,8 +58,8 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
   **TitaNet-small** (192 numbers, L2-normalised, so the cosine of two is their dot product) on the native sherpa-onnx library the speech engine
   installed, so a machine with no native build has no speaker recognition (`available()` says so in one sentence, and voice mode runs without the lock).
   It is a thread of its own beside the speech worker, so a voiceprint is made WHILE Parakeet decodes; one thread of CPU is enough (measured
-  on the dev box, sherpa-onnx 2.0.3: 15 ms per second of audio on 1 thread, about 10 ms on 2). It loads at the first use, ends after the speech
-  engine's ten idle minutes, and lets go of its native handles first (`collectNative`). The daemon's end is `daemon/lib/speaker/embedder.ts`
+  on the dev box, sherpa-onnx 2.0.3: 15 ms per second of audio on 1 thread, about 10 ms on 2). It loads at the first use, ends when the
+  speech engine does, and lets go of its native handles first (`collectNative`). The daemon's end is `daemon/lib/speaker/embedder.ts`
   (`SpeakerEmbedder` of `contract/speaker.ts`); nothing in voice mode reads it until PR B. An embedding is never written anywhere and an
   error carries no audio. **The model file** (`nemo_en_titanet_small.onnx`, 40,257,283 bytes, SHA-256 `ad4a1802…789e`, a commit-pinned Hugging Face address
   byte-identical to the sherpa-onnx release asset) lives in `state/voice/models/speaker-titanet-small/`, apart from the speech files: the speech engine's own
@@ -139,7 +139,7 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
   1 GB are free; a write that fails leaves no temporary file behind. Grants (owner decision O3): the routes belong to
   their own `voice` capability — a read is `voice.use`, install and remove are a person's `voice.configure` — so
   narrowing `fleet` does not govern them.
-- **Memory.** The models load on the first call and the engine's worker ends **10 idle minutes** after the last one, which
+- **Memory.** The models load on the first call and the engine's worker ends **one minute after a voice call and ten after anything else** (a dictation, a test in Settings), which
   returns its memory. **After a call it is one minute** (`daemon/lib/engine/stay.ts`, one rule for hearing, the reply voice, the speaker lock and the stop words, which hold 1.5 to 2 GB
   together): it begins when the LAST call on any device ends, a call opened inside it keeps all of them, a dictation keeps hearing, and what a call was still loading when
   it ended leaves too. A call opened later loads again while it opens (about 1.3 s). There is **no free-memory check**: a load is not refused for a guess about `os.freemem()` (which ignored a cgroup

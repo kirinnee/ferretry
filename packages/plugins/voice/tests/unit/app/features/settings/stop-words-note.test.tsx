@@ -122,6 +122,19 @@ describe('the stop words’ model on Settings › Voice', () => {
   }, 10_000);
 });
 
+describe('the row’s explanation', () => {
+  it('says when the memory is given back: a minute after a call, ten after anything else', async () => {
+    await open([undefined]);
+    const info = mounted?.container.querySelector<HTMLButtonElement>(
+      '[data-setting-row="Speech on this machine"] [data-setting-info]',
+    );
+    await interact(() => info?.click());
+    expect(document.body.textContent).toContain(
+      'lets go of it a minute after a call, and ten minutes after a dictation',
+    );
+  });
+});
+
 describe('Remove, under that line', () => {
   const find = (mark: string): HTMLButtonElement | null => mounted?.container.querySelector(`[${mark}]`) ?? null;
 

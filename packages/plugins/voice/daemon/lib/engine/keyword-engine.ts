@@ -66,8 +66,8 @@ interface Loaded {
  * THE MACHINE'S KEYWORD SPOTTER (`../stream/keyword-spotter.ts`): the k2-fsa keyword zipformer on the native sherpa-onnx library, in a
  * speech thread of the voice host of its own, so the spotting runs BESIDE Parakeet and never on the daemon's event loop. It is
  * the speaker embedder's shape: its model files sit in a folder of their own and are fetched in the background after a speech
- * Install (and at the first use otherwise), it proves them against their pins at every load, loads on the first use, ends after the
- * speech engine's ten idle minutes and lets go of its native handles first.
+ * Install (and at the first use otherwise), it proves them against their pins at every load, loads on the first use, ends when the
+ * speech engine does and lets go of its native handles first.
  *
  * It NEVER throws at a stream: with no native library, a file missing or refused, or a thread that will not start, {@link open}
  * answers `undefined` and the stream runs on today's path alone.
