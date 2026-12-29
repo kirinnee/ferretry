@@ -173,7 +173,7 @@ describe('a press on a row of the list of Requests', () => {
     const page = await draw();
     await page.press(CODE);
     expect(page.at(CODE, '[data-code]')).toBeNull();
-    expect(page.at(CODE, '[data-request-card]')?.textContent).toBe('Enter the codeOpen the request');
+    expect(page.at(CODE, '[data-request-card]')?.textContent).toBe('Open the request');
     await click(page.root, '[data-ask="A3"] [data-request-card] button');
     expect(requestOpens.take(DAEMON)).toBe('A3');
   });

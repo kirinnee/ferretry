@@ -316,6 +316,11 @@
 :is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-ask-row__below {
   grid-column: 1 / -1;
 }
+/* Unfolded, the row is what says the title, so it says all of it. */
+.fy-request-row[data-unfolded] .fy-ask-row__title {
+  display: block;
+  overflow: visible;
+}
 /* The card a press unfolds: the whole width under its own row, above the row's press, so nothing in it (nor between its buttons) folds the row. */
 :is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-request-row__card {
   grid-column: 1 / -1;
