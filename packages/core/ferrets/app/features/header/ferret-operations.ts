@@ -18,6 +18,7 @@ import {
 import { callFailure, type FerretsClient } from '../../lib/client.ts';
 import { downgradeOf, downgradeSentence, type RefusedCall } from '../../lib/context-downgrade.ts';
 import type { RenamePatch } from './rename-model.ts';
+import type { TagChange } from './tags-form.tsx';
 
 const REQUEST_ID_HEADER = 'x-fy-request-id';
 
@@ -57,6 +58,16 @@ export const setFerretPinned = async (client: FerretsClient, ferret: string, pin
 export const renameFerret = async (client: FerretsClient, ferret: string, patch: RenamePatch): Promise<FerretSummary> =>
   FerretSummarySchema.parse(
     await client.call<unknown>('POST /v1/ferrets/:ferretId/rename', { params: params(ferret), body: patch }),
+  );
+
+/** Adds and removes tags of a ferret, answering it as it is then. What a ferret is called is one route: its name, title and tags. */
+export const changeFerretTags = async (
+  client: FerretsClient,
+  ferret: string,
+  tags: TagChange,
+): Promise<FerretSummary> =>
+  FerretSummarySchema.parse(
+    await client.call<unknown>('POST /v1/ferrets/:ferretId/rename', { params: params(ferret), body: { tags } }),
   );
 
 // ─── Restart: a move onto the login the ferret is already on ───────────────────────────────────────────────────────

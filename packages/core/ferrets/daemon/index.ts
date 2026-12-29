@@ -71,6 +71,7 @@ import {
   StartDecide,
   AgentPinsFile,
   FerretDetailsFile,
+  FerretTagsFile,
   FerretLaunchEnvironmentFiles,
   FerretLaunchSecretFiles,
   FerretSummaryFiles,
@@ -125,6 +126,8 @@ import { StateAgentPinRepository } from './adapters/agent-pins/index.ts';
 import { KeyedSerialExecutor } from './adapters/storage/keyed-serial-executor.ts';
 import type { StateHomeLaunchReach } from './lib/route-security/state-home.ts';
 import { AgentPinService } from './lib/agent-pins/index.ts';
+import { FerretTagService } from './lib/ferret-tags/index.ts';
+import { StateFerretTagRepository } from './adapters/ferret-tags/index.ts';
 import { DaemonStorage } from './adapters/storage/session-storage.ts';
 import { SessionFiles, type SessionFilesDeps } from './modules/session-files.ts';
 import { HistoryEventSource } from './modules/fleet-events.ts';
@@ -198,6 +201,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     isArchived: ferret => isArchived(ferret),
     clock: kernel.clock,
     pinnedAt: () => agentPins.pinnedAt(),
+    tags: () => ferretTags.marks(),
     linkMark: summary => late.linkMark?.(summary) ?? summary,
     warn: message => log.warn(message),
   });
@@ -386,6 +390,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     new StateAgentPinRepository(kernel.state, AgentPinsFile),
     pinClock,
     new KeyedSerialExecutor(),
+  );
+
+  // The tags of every ferret (tags.json), stamped on each summary beside the pin. A deleted ferret's entry goes at the next change.
+  const ferretTags = new FerretTagService(
+    new StateFerretTagRepository(kernel.state, FerretTagsFile),
+    pinClock,
+    new KeyedSerialExecutor(),
+    ferret => registry.lineage.get(ferret as FerretId)?.purge === 'done',
   );
 
   // The journal stream's source: each ferret's history.jsonl, and the append edge below.
@@ -971,6 +983,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     history: appendHistory,
     limits: () => kernel.config.file(LimitsConfigFile),
     pinnedAt: async () => await agentPins.pinnedAt(),
+    tags: async () => await ferretTags.marks(),
     // `signal done` writes the summary (Packs' result and Clean up read it); a ferret that has not finished has none.
     // A file that is not there is no summary (`undefined`); one that is there and cannot be read is a failure, never "none".
     summaryText: async ferret => {
@@ -1323,6 +1336,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     leases: conversationLeases,
     eventSource,
     agentPins,
+    ferretTags,
     pinClock,
     transcripts,
     followStatus,

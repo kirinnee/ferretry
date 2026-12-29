@@ -20,7 +20,8 @@ import { FY_REQUEST_ID_HEADER } from '../lib/protocol/headers.ts';
 import { WARDEN_LABEL } from '../lib/session/peers/warden-lifecycle.ts';
 import { RENAME_HTTP } from '../lib/ferrets/service.ts';
 import { parseRenameBody, parseResumeBody, parseStartBody, parseStopBody } from '../lib/ferrets/wire.ts';
-import { callerFerret, causeActorOf, resumeActorOf } from './caller.ts';
+import { FerretTagError, type FerretTagErrorCode } from '../lib/ferret-tags/index.ts';
+import { callerFerret, causeActorOf, resumeActorOf, tagSetterOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** Who asked, as Gate stamped it (device, ferret or admin): a request id is a namespace per principal. */
@@ -30,12 +31,26 @@ const AutoPreviewBodySchema = z.strictObject({
   effort: z.string().min(1).optional(),
 });
 
+const TAG_REFUSALS: Readonly<Record<FerretTagErrorCode, { readonly status: number; readonly code: string }>> = {
+  full: { status: 409, code: 'tag_limit' },
+  owner: { status: 403, code: 'owner_only' },
+  unreadable: { status: 503, code: 'tags_unreadable' },
+};
+
+function refuseTags(error: unknown): never {
+  if (!(error instanceof FerretTagError)) throw error;
+  const { status, code } = TAG_REFUSALS[error.code];
+  throw new ApiError(status, error.message, code);
+}
+
 const principalOf = (call: CallContext): string => `http:${call.actor}`;
 
 function register(f: FerretsContext): FeatureContribution | undefined {
   const {
     registry,
     service,
+    ferretTags,
+    publishChanged,
     startGate,
     reservations,
     ready,
@@ -218,7 +233,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       'POST /v1/ferrets/:ferretId/rename': async call => {
         const id = await pathFerret(call);
         mayAct(call, id);
-        const renamed = await service.rename(id, parseRenameBody(await body(call)));
+        const { tags, ...names } = parseRenameBody(await body(call));
+        if (tags !== undefined) {
+          await ferretTags.change(id, tags, tagSetterOf(call)).catch(refuseTags);
+          // Tags are not in the registry, so nothing else says the ferret moved (as with a pin).
+          publishChanged(id);
+          return jsonResponse(await service.get(id));
+        }
+        const renamed = await service.rename(id, names);
         if (!renamed.ok) {
           const refusal = RENAME_HTTP[renamed.error.failure];
           throw new ApiError(refusal.status, renamed.error.message, refusal.code);
