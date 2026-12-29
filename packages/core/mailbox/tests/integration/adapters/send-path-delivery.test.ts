@@ -175,7 +175,7 @@ describe('SendPathQueueTransport', () => {
     should(requests[0]?.parts).deepEqual([
       { queueId: 'q-1', senderReference: PEER, text: 'one', replyExpected: false, label: 'action' },
       { queueId: 'q-2', senderReference: 'session-3', text: 'two', replyExpected: false, label: 'fyi' },
-      { queueId: 'q-3', senderReference: PEER, text: 'three', replyExpected: true },
+      { queueId: 'q-3', senderReference: PEER, text: 'three', replyExpected: true, interrupt: true },
     ]);
   });
 
