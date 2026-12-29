@@ -53,6 +53,7 @@ import type { CaptureMonitor } from '../lib/stt/level-monitor.ts';
 import { onDeviceModel } from '../lib/stt/model-catalog.ts';
 import { NEAR_LIVE_PAUSED_COPY } from '../lib/stt/near-live.ts';
 import { type DictationEngineId, isOnDeviceEngine } from '../lib/stt/stt-settings.ts';
+import { listeningPlace, type SoundSentences, soundSentences } from '../lib/stt/where-sound-goes.ts';
 import { Button } from '../shell-voice.ts';
 import { DictationReviewBox } from './dictation-review-box.tsx';
 import { InputWaveform, type InputWaveformRuntime } from './input-waveform.tsx';
@@ -63,15 +64,18 @@ import { InputWaveform, type InputWaveformRuntime } from './input-waveform.tsx';
  * rule has a test instead of living in JSX. `wasCapturing` distinguishes "just
  * opened, waiting for the mic" from "recorded, but the clip was too short to
  * keep" — both are `idle`, and only the second is a dead end worth telling the
- * reader about. `review` is the landed transcript waiting for Insert or Discard.
+ * reader about. `review` is the landed transcript waiting for Insert or Discard. `asking` comes before all of them, and the microphone is
+ * closed: the first time the computer would listen, the person is told where the voice goes and says yes or no.
  */
-export type DictationStage = 'starting' | 'recording' | 'transcribing' | 'review' | 'empty' | 'error';
+export type DictationStage = 'asking' | 'starting' | 'recording' | 'transcribing' | 'review' | 'empty' | 'error';
 
 export function dictationStage(input: {
   phase: DictationPhase;
   hasError: boolean;
   wasCapturing: boolean;
+  asking?: boolean;
 }): DictationStage {
+  if (input.asking === true) return 'asking';
   if (input.hasError || input.phase === 'error') return 'error';
   if (input.phase === 'review') return 'review';
   if (input.phase === 'transcribing') return 'transcribing';
@@ -102,6 +106,16 @@ type StripEngine = DictationEngineId | null;
 
 /** The on-device model's name for sentences ("Parakeet transcribes…"). */
 const modelName = (engine: StripEngine): string => onDeviceModel(engine)?.shortName ?? 'The model';
+
+/** Where this take's sound goes. `computer` wins over the engine: an engine that does not fit this device does not run. */
+export const soundOf = (engine: StripEngine, computer: string | null): SoundSentences =>
+  soundSentences(
+    computer !== null
+      ? { by: 'computer', name: computer }
+      : isOnDeviceEngine(engine)
+        ? { by: 'engine', name: modelName(engine) }
+        : { by: 'browser' },
+  );
 
 /**
  * A short, plain title for each failure, chosen from the error CODE (stable)
@@ -207,6 +221,10 @@ export interface DictationSheetProps {
   onSwitchEngine?(): void;
   /** The box the take was begun in lies under an overlay (an agenda item): the strip stands over that, and says whom the words are for. */
   readonly elsewhere?: boolean;
+  /** The computer that makes this take's words, by name, whatever `engine` this device chose; `null`, the device or its browser does. */
+  readonly computer?: string | null;
+  /** Stage `asking`: yes, dictate on the computer. */
+  onAgree?(): void;
 }
 
 /** Every strip action is a 44px square: this panel is used one-handed. */
@@ -244,24 +262,27 @@ export function dictationStripStatus(
   engine: StripEngine = 'browser',
   livePaused = false,
   insertsDirectly = false,
+  computer: string | null = null,
 ): string {
   const preview = liveText.trim();
   const afterwards = insertsDirectly
     ? 'The result goes into your draft when it is ready.'
     : 'You will review the result before it reaches your draft.';
-  const onDevice = isOnDeviceEngine(engine);
-  const paused = onDevice && livePaused;
+  // The browser's own service is neither: it finishes in the browser.
+  const inBrowser = computer === null && !isOnDeviceEngine(engine);
+  const paused = computer === null && !inBrowser && livePaused;
   switch (stage) {
+    case 'asking':
+      return soundOf(engine, computer).seen;
     case 'recording':
       if (preview) return paused ? `${preview} · ${NEAR_LIVE_PAUSED_COPY}` : preview;
-      return onDevice
-        ? `Speak, then press Stop. ${modelName(engine)} transcribes on this device; audio never leaves it.`
-        : 'Speak, then press Stop. Your browser sends this audio to its vendor’s servers; Ferretry only shows you the text.';
+      // The computer's sentence has a row of its own, which stays in sight while words arrive; this one is short, so a phone does not cut it.
+      return computer === null ? `Speak, then press Stop. ${soundOf(engine, null).seen}` : 'Speak, then stop.';
     case 'transcribing':
-      if (onDevice)
+      if (!inBrowser)
         return preview
-          ? `Finishing on this device and correcting once… Last heard: ${preview}`
-          : `Transcribing on this device and correcting once… ${afterwards}`;
+          ? `Finishing on ${listeningPlace(computer)} and correcting once… Last heard: ${preview}`
+          : `Transcribing on ${listeningPlace(computer)} and correcting once… ${afterwards}`;
       return `Finishing in your browser and correcting once… ${preview ? `Last heard: ${preview}` : afterwards}`;
     case 'review':
       return 'Review the text, then insert it into your draft.';
@@ -272,7 +293,7 @@ export function dictationStripStatus(
         .filter(Boolean)
         .join(' ');
     case 'starting':
-      return onDevice ? 'Opening the microphone…' : 'Opening browser speech recognition…';
+      return inBrowser ? 'Opening browser speech recognition…' : 'Opening the microphone…';
   }
 }
 
@@ -333,28 +354,47 @@ export function DictationSheet({
   onRetry,
   onSwitchEngine,
   elsewhere = false,
+  computer = null,
+  onAgree,
 }: DictationSheetProps) {
   const baseId = useId();
   const titleId = `${baseId}-title`;
   const safetyId = `${baseId}-safety`;
 
-  const onDevice = isOnDeviceEngine(engine);
-  const failure = dictationFailureCopy(errorCode, engine);
+  const onDevice = computer === null && isOnDeviceEngine(engine);
+  const inBrowser = computer === null && !onDevice;
+  const sound = soundOf(engine, computer);
+  // "Remove it and install it again" is about an engine on this device: not the one that failed.
+  const failure =
+    computer !== null && errorCode === 'recognition-failed'
+      ? { title: 'Transcription failed' }
+      : dictationFailureCopy(errorCode, engine);
   const title =
     stage === 'transcribing'
-      ? onDevice
-        ? 'Transcribing on this device'
-        : 'Finishing in browser'
-      : stage === 'recording'
-        ? 'Recording'
-        : stage === 'review'
-          ? 'Review dictation'
-          : stage === 'error'
-            ? failure.title
-            : stage === 'empty'
-              ? "Didn't catch that"
-              : 'Opening microphone';
-  const status = dictationStripStatus(stage, liveText, errorMessage, failure, engine, livePaused, insertsDirectly);
+      ? inBrowser
+        ? 'Finishing in browser'
+        : `Transcribing on ${listeningPlace(computer)}`
+      : stage === 'asking'
+        ? 'Where your voice goes'
+        : stage === 'recording'
+          ? 'Recording'
+          : stage === 'review'
+            ? 'Review dictation'
+            : stage === 'error'
+              ? failure.title
+              : stage === 'empty'
+                ? "Didn't catch that"
+                : 'Opening microphone';
+  const status = dictationStripStatus(
+    stage,
+    liveText,
+    errorMessage,
+    failure,
+    engine,
+    livePaused,
+    insertsDirectly,
+    computer,
+  );
   const caption = splitLiveCaption(liveText, liveInterim);
   const showCaption = stage === 'recording' && caption.settled + caption.interim !== '';
 
@@ -373,12 +413,14 @@ export function DictationSheet({
         if (event.key !== 'Escape') return;
         event.stopPropagation();
         if (stage === 'review') onDiscard();
+        else if (stage === 'asking') onCancel();
         else onDismiss();
       }}
       className={cn(
         'absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-50 overflow-hidden rounded-panel border bg-surface font-ui shadow-panel',
         stage === 'recording' && 'border-err',
-        (stage === 'starting' || stage === 'transcribing' || stage === 'review') && 'border-accent',
+        (stage === 'asking' || stage === 'starting' || stage === 'transcribing' || stage === 'review') &&
+          'border-accent',
         (stage === 'empty' || stage === 'error') && 'border-warn',
       )}
     >
@@ -401,6 +443,28 @@ export function DictationSheet({
             {...(onDetails === undefined ? {} : { onDetails })}
           />
         </>
+      ) : stage === 'asking' && computer !== null ? (
+        <div className="flex min-w-0 flex-col gap-xs px-2 py-1.5">
+          <span id={titleId} className="sr-only">
+            {title}
+          </span>
+          {elsewhere ? (
+            <p className="m-0 text-meta text-fg-soft" data-dictation-for="chat">
+              For the chat
+            </p>
+          ) : null}
+          <p className="m-0 text-ui leading-base text-fg" data-sound-goes="asking">
+            {status}
+          </p>
+          <div className="flex min-w-0 flex-wrap justify-end gap-xs">
+            <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={onCancel}>
+              Not now
+            </Button>
+            <Button type="button" variant="primary" size="sm" className="min-h-[44px] min-w-0" onClick={onAgree}>
+              <span className="truncate">Dictate on {computer}</span>
+            </Button>
+          </div>
+        </div>
       ) : (
         <div className="flex min-h-[56px] w-full min-w-0 items-center gap-xs px-2 py-1.5">
           {stage === 'recording' ? (
@@ -498,6 +562,17 @@ export function DictationSheet({
         </div>
       )}
 
+      {/* Whole and in sight from the moment the microphone opens, before anything is said; a screen reader has it in the description below. */}
+      {computer !== null && (stage === 'starting' || stage === 'recording') && (
+        <p
+          aria-hidden="true"
+          data-sound-goes="computer"
+          className="m-0 px-2 pb-1.5 text-meta leading-base text-fg-soft"
+        >
+          {sound.seen}
+        </p>
+      )}
+
       {/* Parakeet could not keep up: its own full-width row, so a phone shows it beside the words. */}
       {stage === 'recording' && onDevice && livePaused && (
         <p role="status" data-live-words="paused" className="m-0 px-2 pb-1.5 text-meta leading-base text-warn">
@@ -514,24 +589,23 @@ export function DictationSheet({
 
       {/* Announce stage changes, but never each provisional rewrite. */}
       <span className="sr-only" aria-live="polite" aria-atomic="true">
-        {stage === 'recording'
-          ? 'Recording'
-          : stage === 'transcribing'
-            ? onDevice
-              ? 'Transcribing on this device; you will review it before it reaches your draft'
-              : 'Finishing transcription in your browser; you will review it before it reaches your draft'
-            : stage === 'review'
-              ? 'Transcript ready. Review it, then insert or discard it'
-              : stage === 'empty'
-                ? 'No speech was captured'
-                : stage === 'error'
-                  ? `Dictation failed: ${errorMessage ?? failure.title}`
-                  : 'Starting'}
+        {stage === 'asking'
+          ? sound.aloud
+          : stage === 'recording'
+            ? 'Recording'
+            : stage === 'transcribing'
+              ? `${inBrowser ? 'Finishing transcription in your browser' : `Transcribing on ${listeningPlace(computer)}`}; you will review it before it reaches your draft`
+              : stage === 'review'
+                ? 'Transcript ready. Review it, then insert or discard it'
+                : stage === 'empty'
+                  ? 'No speech was captured'
+                  : stage === 'error'
+                    ? `Dictation failed: ${errorMessage ?? failure.title}`
+                    : 'Starting'}
       </span>
       <span id={safetyId} className="sr-only">
-        {onDevice
-          ? `${modelName(engine)} transcribes on this device: audio never leaves it, and Ferretry never sends it to your daemon.`
-          : 'Ferretry never sends microphone audio to your daemon, but your browser sends it to its vendor’s servers to transcribe it.'}{' '}
+        {computer !== null && stage === 'recording' ? 'Speak, then press Stop. ' : ''}
+        {sound.aloud}{' '}
         {insertsDirectly
           ? 'A finished take goes into your draft at the caret; dictation is never sent automatically.'
           : 'Nothing reaches your draft until you press Insert, and dictation is never sent automatically.'}

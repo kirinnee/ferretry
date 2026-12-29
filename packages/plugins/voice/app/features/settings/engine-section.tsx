@@ -24,6 +24,7 @@ import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import { type DictationEngineId, isOnDeviceEngine } from '../../lib/stt/stt-settings.ts';
 import { EngineCardGrid } from '../engine-card/engine-card-grid.tsx';
 import { EngineTrialControl, pageClock, TRIAL_EXPLANATION, type TrialClock } from './engine-trial-control.tsx';
+import { soundSentences } from '../../lib/stt/where-sound-goes.ts';
 import { BROWSER_ACTIVE_NOTE, BROWSER_ENGINE_LABEL, NO_ENGINE_NOTE } from './voice-engine-choice.tsx';
 
 export type { TrialClock } from './engine-trial-control.tsx';
@@ -39,12 +40,23 @@ export const defaultEngineNote = (device: DeviceClass): string => {
   return `Nothing chosen yet, so this ${device} dictates with ${model?.shortName ?? 'its default'}, after you install it. Choose another any time.`;
 };
 
-/** The active-engine sentence. The on-device one is the only place the promise is made. */
-export const activeEngineNote = (engine: DictationEngineId | null, device?: DeviceClass): string => {
+/**
+ * The active-engine sentence. `computer` is the one that dictates for this device because no engine fits it: then what is chosen here
+ * does not run, and the promise that the sound stays is not made.
+ */
+export const activeEngineNote = (
+  engine: DictationEngineId | null,
+  device?: DeviceClass,
+  computer: string | null = null,
+): string => {
+  if (computer !== null) {
+    const sound = soundSentences({ by: 'computer', name: computer });
+    return engine === null ? sound.help : sound.settings;
+  }
   if (engine === null) return device === undefined ? NO_ENGINE_NOTE : defaultEngineNote(device);
   if (engine === 'browser') return BROWSER_ACTIVE_NOTE;
   const model = ON_DEVICE_MODELS.find(entry => entry.id === engine);
-  return `${model?.shortName ?? 'This engine'} is active: audio never leaves this device.`;
+  return soundSentences({ by: 'engine', name: model?.shortName ?? 'This engine' }).settings;
 };
 
 /** A downloaded (or half-downloaded) model, with the one button that frees its space. Draws nothing for any other. */
@@ -103,6 +115,8 @@ export interface EngineSectionProps {
   readonly deviceClass: DeviceClass;
   /** The machine's default engine (`voice.yaml`), which an unset device dictates with; `null` when it names none or is unread. */
   readonly machineDefault?: 'parakeet' | 'browser' | null;
+  /** The computer that dictates for this device because no engine fits it, by name; `null` while the device does it itself. */
+  readonly computer?: string | null;
 }
 
 export function EngineSection({
@@ -115,6 +129,7 @@ export function EngineSection({
   models = ON_DEVICE_MODELS,
   deviceClass,
   machineDefault = null,
+  computer = null,
 }: EngineSectionProps) {
   const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null => voices?.get(model.id) ?? null;
   // The engine Try it uses, and the card shown as selected: the chosen one, else the one the microphone dictates with
@@ -122,7 +137,7 @@ export function EngineSection({
   // card is pressed.
   const trialEngine = effectiveEngine(value, machineDefault, deviceClass);
   const inheritsBrowser = value === null && trialEngine === 'browser';
-  const onDevice = isOnDeviceEngine(value);
+  const onDevice = computer === null && isOnDeviceEngine(value);
   const trialModel = models.find(model => model.id === trialEngine);
   const trialVoice = trialModel === undefined ? null : voiceFor(trialModel);
   return (
@@ -145,15 +160,17 @@ export function EngineSection({
             off={false}
           />
           <p
-            className={cn('fy-vs-note', value === null && 'text-muted')}
-            data-tone={onDevice ? 'ok' : value === 'browser' || inheritsBrowser ? 'warn' : undefined}
+            className={cn('fy-vs-note', value === null && computer === null && 'text-muted')}
+            data-tone={
+              onDevice ? 'ok' : value === 'browser' || inheritsBrowser || computer !== null ? 'warn' : undefined
+            }
             role="status"
           >
             {onDevice ? <ShieldCheck size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" /> : null}
             {value === 'browser' || inheritsBrowser ? (
               <Radio size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
             ) : null}
-            {activeEngineNote(inheritsBrowser ? 'browser' : value, deviceClass)}
+            {activeEngineNote(inheritsBrowser ? 'browser' : value, deviceClass, computer)}
           </p>
         </div>
       </SettingRow>
