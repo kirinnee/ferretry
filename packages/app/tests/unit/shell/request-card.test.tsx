@@ -2,6 +2,7 @@
  * THE ONE CARD OF A REQUEST, drawn by its number: whole only where its kind said so, never pressed by chance, one row of answers wherever it stands,
  * and no window over a card that is in front of the person.
  */
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import {
@@ -349,6 +350,52 @@ describe('the row of answers', () => {
     await interact(() => sees(1, 'end'));
     await wait(70);
     expect(page.find('footer [data-yes]')).not.toBeNull();
+  });
+
+  it('goes again when the card grows and its new end is below the edge, and not when that end is in sight or after a press', async () => {
+    const giveBack = rememberOwn(globalThis, 'ResizeObserver');
+    const grown = new Set<() => void>();
+    globalThis.ResizeObserver = class {
+      readonly #tell: () => void;
+      constructor(tell: () => void) {
+        this.#tell = tell;
+      }
+      observe(): void {
+        grown.add(this.#tell);
+      }
+      disconnect(): void {
+        grown.delete(this.#tell);
+      }
+    } as unknown as typeof ResizeObserver;
+    try {
+      list([cardOf()]);
+      const page = await here({}, () => (
+        <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+      ));
+      const card = page.find('[data-request-here="card"]') as HTMLElement;
+      const end = page.find('[data-request-end]') as HTMLElement;
+      const grows = async (high: number, endsAt: number): Promise<void> => {
+        Object.defineProperty(card, 'offsetHeight', { configurable: true, value: high });
+        end.getBoundingClientRect = () => new DOMRect(0, endsAt - 1, 300, 1);
+        await interact(() => {
+          for (const tell of [...grown]) tell();
+        });
+      };
+      await interact(() => sees(1));
+      await wait(70);
+      await grows(200, 400);
+      expect(page.find('footer [data-yes]')).not.toBeNull();
+      await grows(900, window.innerHeight + 300);
+      expect(page.find('[data-yes]')).toBeNull();
+      expect(page.find('footer [data-request-look]')).not.toBeNull();
+      await interact(() => sees(0, 'end'));
+      await interact(() => sees(1, 'end'));
+      await wait(170);
+      await page.press('footer [data-yes]');
+      expect(answered).toEqual(['yes 1']);
+    } finally {
+      giveBack();
+    }
   });
 
   it('is nowhere while that place is not on the page yet', async () => {

@@ -27,6 +27,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { END_NEAR, isInSight } from '../ui/in-sight.ts';
 import { Button } from '../ui/primitives.tsx';
 import { usePageCovered } from './overlay-layers.tsx';
 import { useLockedDaemons } from './passkey-mount.tsx';
@@ -315,6 +316,22 @@ export function RequestHere({
     return () => clearTimeout(timer);
   }, [endInFront, version]);
   const seen = seenFor !== undefined && seenFor === version;
+  // A card that grows after that (a merge box that was still reading) has a new end: below the edge, it is to be seen again. Not once a press on it
+  // counted: then what grows is what came of the press.
+  const pressedOn = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const element = box.current;
+    if (!seen || element === null || typeof ResizeObserver === 'undefined') return undefined;
+    let high = element.offsetHeight;
+    const grows = new ResizeObserver(() => {
+      const grew = element.offsetHeight > high + END_NEAR;
+      high = element.offsetHeight;
+      if (grew && pressedOn.current !== version && end.current !== null && !isInSight(end.current))
+        setSeenFor(undefined);
+    });
+    grows.observe(element);
+    return () => grows.disconnect();
+  }, [seen, version]);
   const told = useRef(onStands);
   told.current = onStands;
   useEffect(() => {
@@ -387,7 +404,10 @@ export function RequestHere({
         // Another version is another card: what was read of the old one does not count for the new.
         key={version}
         {...(left ? { live: false } : {})}
-        onPress={onPressed}
+        onPress={() => {
+          pressedOn.current = version;
+          onPressed?.();
+        }}
         onDone={only => {
           setDoneFor(requestVersion(card));
           onAnswered?.(only);
