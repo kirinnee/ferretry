@@ -143,7 +143,12 @@ this page, which is still how a message reaches the pane.
   | `cancelled` | cancelled mark | `taken back before it was typed; the agent never saw it`                                                                                                                                |
 
   A queue-backed row never shows the red "retry did not go through" copy and never offers a resend or retry:
-  the tick and its reason replace them. Two rules keep it honest. A queue state of `delivered` or `read`
+  the tick and its reason replace them. One exception, a message of the PERSON'S that was never sent
+  (`app/queue/not-sent.ts`): the queue says `failed` and nothing was typed (no ledger row, one taken back, or one proved
+  absent). It reads "Not sent", stands whole instead of folding, for a day from when it was written, and has one **Send
+  again**. The press is a NEW message through the ordinary send, files included, under an id worked out from the old one
+  (`<id>-again-1`), so two presses, two devices or a lost answer are one message; it starts a stopped ferret as any
+  message of the person's does, and it stands for the old one in the chat. One that MAY have landed keeps its warning. Two rules keep it honest. A queue state of `delivered` or `read`
   WINS over any ledger fate, and a ledger row that already says `delivered` outranks a queue that has not
   caught up — a message the agent received is never shown as "not delivered". And a ledger `timed_out` row
   whose `unaccountedReason` is `session_ended` is shown as "Not sure it arrived" (quiet, not red): the session ended

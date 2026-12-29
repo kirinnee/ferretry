@@ -1027,9 +1027,22 @@ export function buildSendHalf(deps: SendHalfDeps) {
         await liveLeadTarget(request, first, async () => await readTarget(ferret)),
         resume,
       );
-    return ferrets.exclusive === undefined
-      ? await typed()
-      : await ferrets.exclusive(ferret, timing.waited(ferret, request.sendId, 'mutationWaitMs', typed));
+    if (ferrets.exclusive === undefined) return await typed();
+    // It may have waited here behind a stop, so the ferret is read again: what it was before the wait says nothing now. A
+    // stopped one is refused before any record, in the words of every message that finds it stopped.
+    const answered = await ferrets.exclusive(
+      ferret,
+      timing.waited(ferret, request.sendId, 'mutationWaitMs', async () =>
+        request.liveLead !== true && TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status)
+          ? ('stopped' as const)
+          : await typed(),
+      ),
+    );
+    if (answered !== 'stopped') return answered;
+    if (resume !== undefined)
+      return { ferret, disposition: 'queued', sendId: request.sendId, fate: 'accepted', waitReason: 'stopped' };
+    await tellStopped(ferret, request);
+    throw await neverRevives(ferret, request);
   };
   /** Types one message into a live ferret's pane (a ferret that was running when {@link typeLocked} read it). */
   const typeOnPane = async (

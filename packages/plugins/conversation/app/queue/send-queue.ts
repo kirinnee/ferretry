@@ -220,13 +220,25 @@ const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: Reado
   return { ...open, fate: 'accepted' };
 };
 
+/**
+ * The owner's own message whose row was taken back (nothing was typed) and that the queue then gave up on, a Stop for one: it was
+ * never sent, and its words stand nowhere else. Left a tombstone, the chat would draw it nowhere.
+ */
+const givenBack = (row: LedgerSendRecord, message: QueuedMessage): LedgerSendRecord => {
+  const by = senderOf(message);
+  const owners = message.sender === 'human' && (by === undefined || (by.kind === 'owner' && by.feature === undefined));
+  if (row.withdrawn !== true || message.state !== 'failed' || !owners) return row;
+  const { withdrawn: _withdrawn, ...open } = row;
+  return { ...open, fate: 'timed_out', fateAt: message.stateAt };
+};
+
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
 const joinedRow = (
   held: LedgerSendRecord,
   message: QueuedMessage,
   takenBack: ReadonlySet<string>,
 ): LedgerSendRecord => {
-  const row = revived(held, message, takenBack);
+  const row = givenBack(revived(held, message, takenBack), message);
   const view: QueueView = {
     ...viewOf(message),
     ...(isOwnSpoken(message) && (isQueueWaiting(message.state) || isQueueArrived(message.state))
