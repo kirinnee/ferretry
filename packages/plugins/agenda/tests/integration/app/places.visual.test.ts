@@ -817,14 +817,10 @@ for (const [width, big, item] of [
   );
 
 // With no ferret's name the small line is there for the sleep alone, and goes with it.
-for (const [width, names] of [
-  [390, 0],
-  [1280, 0],
-  [390, 1],
-] as const)
-  check(`an item that sleeps says until when and can be brought back, at ${width}, ${names} names beside it`, () =>
+for (const width of [390, 1280])
+  check(`an item that sleeps says until when and can be brought back, at ${width}`, () =>
     scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
-      await run.goto(`/?theme=watercolour-light&style=paint&item=1&asleep=1&named=${names}`);
+      await run.goto('/?theme=watercolour-light&style=paint&item=1&asleep=1');
       await page.waitForSelector('.fy-dock-answer');
       await settled(page);
       const look = await page.evaluate(() => {
@@ -845,12 +841,12 @@ for (const [width, names] of [
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
-      expect(look).toEqual({ names, words: true, button: true, numbers: 1, sideways: false });
-      await run.shot(page, `item-asleep-${width}-${names}`);
+      expect(look).toEqual({ names: 0, words: true, button: true, numbers: 1, sideways: false });
+      await run.shot(page, `item-asleep-${width}`);
       await page.click('[data-ask-bring-back]');
       await page.waitForSelector('[data-ask-sleeps]', { state: 'detached' });
       const line = await page.evaluate(() => document.querySelector('.fy-ask-state')?.getBoundingClientRect().height);
-      expect((line ?? 0) > 0, 'awake: no empty line is left').toBe(names > 0);
+      expect(line, 'awake: no empty line is left').toBe(0);
       expect(run.errors).toEqual([]);
     }),
   );

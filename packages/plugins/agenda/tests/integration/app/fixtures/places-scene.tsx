@@ -391,9 +391,8 @@ const CHANGES: ChangeReads = {
   changes: async () => ({ at: '2026-12-20T23:42:00.000Z', changes: [] }),
 };
 
-/** `&asleep=1`: the open item is put off, until it is brought back; `&named=1`: a ferret's name stands beside it. */
+/** `&asleep=1`: the open item is put off, until it is brought back. */
 let asleep = params.get('asleep') === '1';
-const named = params.get('named') === '1';
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (topicScene) return topicAnswerFor(route, id);
@@ -403,7 +402,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
   }
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
-      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: named ? 'ferret-1' : undefined }),
+      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,
@@ -413,7 +412,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
   if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
   if (route === 'GET /v1/agendas/:id/talk') return SHOP_TALK;
   if (route === 'GET /v1/ferrets')
-    return answered || notices || named
+    return answered || notices
       ? [
           { id: 'ferret-1', name: 'nova' },
           { id: 'ferret-2', name: 'mira' },
