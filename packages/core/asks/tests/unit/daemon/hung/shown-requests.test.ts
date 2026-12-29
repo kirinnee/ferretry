@@ -186,5 +186,9 @@ describe('when it is over', () => {
         expect(of({ effect: 'choose', choice }, more)).toBe('answered');
     expect(of({ effect: 'choose', choice: 'keep' }, { raiser: 'kernel', yes: ['allow'] })).toBe('no');
     expect(of({ effect: 'needs-info', text: 'why?' })).toBe('other');
+    // A password sent stores a "done" with no choice: it was answered, not "does not wait any more".
+    expect(of({ effect: 'done' }, { raiser: 'vault', raiseKey: 'vault.input:x' })).toBe('answered');
+    expect(of({ effect: 'good' })).toBe('answered');
+    expect(of({ effect: 'dismiss' })).toBe('other');
   });
 });

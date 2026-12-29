@@ -54,6 +54,8 @@ export function requestSaid(ended: {
   if (answer.text?.startsWith('expired: ') === true) return 'late';
   if (answer.effect === 'approve') return 'yes';
   if (answer.effect === 'reject') return 'no';
+  // A person's own "done" or "good" (a password sent, a thing seen) is an answer too, though it names no choice.
+  if (answer.effect === 'done' || answer.effect === 'good') return 'answered';
   if (answer.effect !== 'choose' || answer.choice === undefined) return 'other';
   if (yes.includes(answer.choice)) return 'yes';
   const no = rightNo(ended);
