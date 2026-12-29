@@ -225,12 +225,13 @@ describe('the CI page when GitHub refuses a repository', () => {
 });
 
 describe('a single sign-on refusal on a screen', () => {
-  it('says to allow the sign-in for the organization, with the link, and not that Ferretry is not allowed', async () => {
+  it('says to sign in with single sign-on first and connect again, with the link, and not that Ferretry is not allowed', async () => {
     const mounted = await listOf(
       overview(view({ repos: [], unreadable: [{ repo: VAULT, code: 'pulls_sso_needed' }] })),
     );
     const line = refusedOf(mounted.container, 'acme/vault');
     expect(line.textContent).toContain('acme asks for single sign-on');
+    expect(line.textContent).toContain('then connect the account again');
     expect(line.textContent).not.toContain('has not allowed Ferretry');
     expect(must(line.querySelector('a'), 'the link').getAttribute('href')).toBe('https://github.com/orgs/acme/sso');
     await mounted.unmount();

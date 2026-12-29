@@ -104,6 +104,7 @@ describe('the three refusals GitHub gives', () => {
     expect(org?.message).toContain('github.com/organizations/acme/settings/oauth_application_policy');
     const sso = await refusal(403, 'Resource protected by organization SAML enforcement.');
     expect(sso).toMatchObject({ code: PULLS_CODES.ssoNeeded, status: 403 });
+    expect(sso?.message).toContain('then connect the account again');
     expect(sso?.message).toContain('Configure SSO');
     expect(JSON.stringify([signedOut, forbidden, missing, org])).not.toMatch(
       /Bad credentials|Not Found|not accessible|restrictions/u,

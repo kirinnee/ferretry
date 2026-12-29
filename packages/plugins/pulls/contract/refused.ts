@@ -54,7 +54,7 @@ export interface RefusedWords {
 export const orgAllowLink = (owner: string): string =>
   `https://github.com/organizations/${encodeURIComponent(owner)}/settings/oauth_application_policy`;
 
-/** Where a person allows their sign-in for an organization that asks for single sign-on. */
+/** Where a person starts a single sign-on session for an organization that asks for it. */
 export const ssoLink = (owner: string): string => `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
 
 const SIGNED_OUT_WORDS =
@@ -70,13 +70,15 @@ export function refusedWords(code: string, repo?: RepoName): RefusedWords | unde
     case PULLS_CODES.signedOut:
       return { text: SIGNED_OUT_WORDS };
     case PULLS_CODES.ssoNeeded:
+      // GitHub's own rule: an app signed in through GitHub gets the organization's right at the moment it is authorized, with an active
+      // single sign-on session (the organization's /sso page); only a token a person made by hand has a "Configure SSO" button.
       return repo === undefined
         ? {
-            text: 'The organization asks for single sign-on, and this account’s sign-in is not allowed for it yet. On GitHub, open the account’s token and press Configure SSO, then Authorize next to the organization; then read again.',
+            text: 'The organization asks for single sign-on. Sign in to it with single sign-on on GitHub, then connect the account again. For a token you made yourself, press Configure SSO beside it and Authorize the organization.',
           }
         : {
-            text: `${repo.owner} asks for single sign-on, and this account’s sign-in is not allowed for it yet. On GitHub, open the account’s token and press Configure SSO, then Authorize next to ${repo.owner}; then read again.`,
-            link: { href: ssoLink(repo.owner), label: 'Where the sign-in is allowed' },
+            text: `${repo.owner} asks for single sign-on. Sign in to ${repo.owner} with single sign-on on GitHub, then connect the account again. For a token you made yourself, press Configure SSO beside it and Authorize ${repo.owner}.`,
+            link: { href: ssoLink(repo.owner), label: `Sign in to ${repo.owner} with single sign-on` },
           };
     case PULLS_CODES.orgBlocked:
       return repo === undefined
