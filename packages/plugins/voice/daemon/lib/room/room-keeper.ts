@@ -57,6 +57,8 @@ export interface RoomKeeperParts {
   readonly room: (hostPid?: number) => Promise<VoiceRoom | undefined>;
   /** The running voice host, if there is one. */
   readonly hostPid: () => number | undefined;
+  /** Resolves when no voice host is on its way out any more: what one still holds is about to be free, and must not refuse the call behind it. */
+  readonly settled: () => Promise<void>;
   /** Ends the voice host in order, and every model with it. */
   readonly end: (sentence: string) => void;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
@@ -92,6 +94,7 @@ export class RoomKeeper {
 
   private async decide(model: VoiceModel): Promise<() => void> {
     if (this.staysOff) throw new VoiceEngineError('no_memory', STAYS_OFF);
+    await this.parts.settled();
     const pid = this.parts.hostPid();
     // A reading that fails holds nothing back and blames no engine: the fence is still there.
     const room = await this.parts.room(pid).catch(() => undefined);

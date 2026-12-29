@@ -23,10 +23,12 @@ function world(first: Partial<VoiceRoom> | undefined) {
     asked: [] as (number | undefined)[],
     ended: [] as string[],
     fails: false,
+    leaving: undefined as Promise<void> | undefined,
   };
   const keeper = new RoomKeeper({
     clock,
     hostPid: () => state.pid,
+    settled: async () => await state.leaving,
     room: async pid => {
       state.asked.push(pid);
       if (state.fails) throw new Error('unreadable');
@@ -95,6 +97,18 @@ describe('before a model is loaded', () => {
   test('at the soft edge nothing starts, however much is left below it, and the sentence names the edge, not a number', async () => {
     const full = world({ bytes: 9 * GB, over: 'ferrets' });
     expect(await full.refusal('google')).toBe(`no_memory: ${AT_THE_EDGE}`);
+  });
+
+  test('a program that is still ending is waited for: the memory it gives back is not missing for the call right behind it', async () => {
+    const w = world({ bytes: 0.2 * GB });
+    const gone = Promise.withResolvers<void>();
+    w.state.leaving = gone.promise;
+    const answer = w.refusal('native');
+    await Bun.sleep(0);
+    expect(w.state.asked).toEqual([]);
+    w.state.room = { bytes: 2.4 * GB };
+    gone.resolve();
+    expect(await answer).toBe('let in');
   });
 
   test('without Terminals nothing is held back', async () => {

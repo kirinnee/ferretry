@@ -40,6 +40,7 @@ export default {
     const room = new RoomKeeper({
       room: async hostPid => await placement.current()?.voiceRoom(hostPid),
       hostPid: () => host.pid,
+      settled: async () => await host.settled(),
       // The calls are told first, each in its own stream; then the host and every model in it end.
       end: sentence => {
         f.late.stream?.registry.makeRoom(sentence);

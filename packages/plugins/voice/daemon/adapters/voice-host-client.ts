@@ -193,7 +193,7 @@ class HostProcess {
       readonly ended: (reason: string | undefined) => void;
     },
     /** The host before this one, still ending: two never run at once, because the old one may still hold its models' memory. */
-    before?: Promise<void>,
+    private readonly before?: Promise<void>,
   ) {
     this.gone = new Promise(resolve => {
       this.setGone = () => {
@@ -233,6 +233,13 @@ class HostProcess {
   /** The process, once it was really started and until it is over or being ended: nobody looks at one that is on its way out. */
   get pid(): number | undefined {
     return this.over || this.wanted ? undefined : this.child?.pid;
+  }
+
+  /** Resolves when no host is on its way out any more, this one or the one it waits for; `undefined` when none is. */
+  get leaving(): Promise<void> | undefined {
+    if (this.isGone) return undefined;
+    if (this.over || this.wanted) return this.gone;
+    return this.child === undefined ? this.before : undefined;
   }
 
   private within(ms: number, sentence: string): () => void {
@@ -616,7 +623,25 @@ export class VoiceHost {
 
   /** Ends the host that runs now, in order, and every model with it; the next use starts another. */
   async letGo(): Promise<void> {
-    await this.process?.terminate();
+    const proc = this.process;
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    // Let go of first, as in {@link maybeIdle}: a use while it is still ending waits for a new host.
+    this.process = undefined;
+    await proc?.terminate();
+  }
+
+  /**
+   * Waits until a host that is on its way out is really gone, so that its models' memory is not counted against the next one; at once when
+   * none is. {@link GONE_WAIT_MS} at most: the start behind it then says itself that the old one did not end.
+   */
+  async settled(): Promise<void> {
+    const leaving = this.last?.leaving;
+    if (leaving === undefined) return;
+    const late = Promise.withResolvers<void>();
+    const cancel = this.parts.clock.after(milliseconds(GONE_WAIT_MS), late.resolve);
+    await Promise.race([leaving, late.promise]);
+    cancel();
   }
 
   /** Ends the host (the daemon is stopping), and waits for one that was already ending. */

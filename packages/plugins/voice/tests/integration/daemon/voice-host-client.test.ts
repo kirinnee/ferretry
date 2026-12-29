@@ -513,6 +513,34 @@ describe('deadlines', () => {
       expect(await gone(pid)).toBe(true);
     });
 
+    test('and who asks for its memory waits until it is gone, also when a new host waits already; with none on its way out nobody waits', async () => {
+      const { host, old, release } = await leaving();
+      let free = 0;
+      const first = host.settled().then(() => void (free += 1));
+      const pending = open(host).call(speak('again'));
+      const second = host.settled().then(() => void (free += 1));
+      await Bun.sleep(50);
+      expect(free).toBe(0);
+      release();
+      await Promise.all([first, second]);
+      expect(alive(old)).toBe(false);
+      const { pid } = await pending;
+      await host.settled();
+      expect(alive(pid)).toBe(true);
+      await host.terminate();
+      await host.settled();
+    });
+
+    test('and who asks for its memory waits 10 s at most', async () => {
+      const { host, clock, old, release } = await leaving();
+      const asked = host.settled();
+      await clock.advance(10_500);
+      await asked;
+      expect(alive(old)).toBe(true);
+      release();
+      await host.terminate();
+    });
+
     test('bulk work waits the same way', async () => {
       const { host, started, old, release } = await leaving();
       const pending = failureOf(host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' }));
@@ -906,10 +934,12 @@ describe('a host and its memory', () => {
     // Nobody looks at a host that is on its way out: one ending must not be counted twice.
     const going = host.letGo();
     expect(host.pid).toBeUndefined();
+    // Pressed again in that very moment: it waits for a new host and is not told "it stopped".
+    const at = open(host).call(speak('at once'));
     await going;
     expect(await gone(third.pid)).toBe(true);
-    expect([ranOut, host.pid]).toEqual([1, undefined]);
-    const fourth = await open(host).call(speak('four'));
+    const fourth = await at;
+    expect([ranOut, host.pid]).toEqual([1, fourth.pid]);
     expect(fourth.pid).not.toBe(third.pid);
     await host.terminate();
     expect(await gone(fourth.pid)).toBe(true);
