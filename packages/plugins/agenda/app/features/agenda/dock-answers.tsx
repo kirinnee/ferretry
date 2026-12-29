@@ -6,8 +6,8 @@
  * a label up to two lines, else all stand under each other. One exception: a yes that cannot be taken back is drawn as a danger, its no calm.
  *
  * {@link DockAct} is the one exception to the next line: a spec or a design on the item, whose button waits until it was read here.
- * Never here: what ALLOWS something (a permission, a Request's yes, a yes with a word to type), more than three, and anything that needs
- * more than one press. Those stay in the item, beside the words they are about.
+ * What ALLOWS something stands here only where the page holds it until its whole text was read to the end; its yes that can last has four answers, which stand two
+ * and two. Never here: a yes with a word to type and anything that needs more than one press. Those stay in the item, beside the words they are about.
  */
 import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { Button } from '../../shell.ts';
@@ -67,7 +67,13 @@ export function DockAnswers({ choices, pressed, disabled }: DockAnswersProps) {
     };
   }, [labels]);
   return (
-    <fieldset aria-label="Answers" className="fy-dock-answers" data-dock-place="answers" ref={row}>
+    <fieldset
+      aria-label="Answers"
+      className="fy-dock-answers"
+      data-dock-place="answers"
+      data-pairs={choices.length > 3 ? '' : undefined}
+      ref={row}
+    >
       {choices.map(choice => (
         <Button
           busy={pressed === choice.key}

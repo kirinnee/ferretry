@@ -125,7 +125,9 @@ export function useAllowedText(
   tabsRead: boolean,
   page = false,
 ): AllowedText {
-  const text = ask === undefined ? '' : allowedText(ask, tabs);
+  const words = ask === undefined ? '' : allowedText(ask, tabs);
+  // The same words asked anew (another version: a yes may reach further now) are another question: what was seen of the one before does not count.
+  const text = `${String(ask?.version)}\n${words}`;
   const [readText, setReadText] = useState<string | null>(null);
   /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
   const [whole, setWhole] = useState(false);
@@ -149,11 +151,12 @@ export function useAllowedText(
         <Words
           ask={ask}
           box={box}
+          key={String(ask.version)}
           onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
           onShown={setWhole}
           page={page}
           tabs={tabs}
-          text={text}
+          text={words}
         />
       ),
   };

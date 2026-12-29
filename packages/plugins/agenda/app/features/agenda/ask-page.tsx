@@ -90,7 +90,8 @@ import {
   sectionQuote,
 } from '../../lib/ask-view.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
-import { allowsSomething, answeredInParts, ownTabsDraw, plainAnswers } from '../../lib/plain-answers.ts';
+import { pickedReply, pickField } from '../../lib/pick-form.ts';
+import { allowsSomething, answeredInParts, bottomAnswers, ownTabsDraw } from '../../lib/plain-answers.ts';
 import { beginsWithName } from '../../lib/title-names-ferret.ts';
 import {
   Button,
@@ -379,7 +380,9 @@ export function AskPage({
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
   /** A question whose yes lets something through that cannot be taken back: its whole text is seen first, as on the card of the request. */
   const isRight =
-    shown?.state === 'open' && isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey });
+    shown?.state === 'open' &&
+    (shown.type === 'permission' ||
+      isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey }));
   /** What more there is to know stands folded in its own part of the page. */
   const allowedTabs = useMemo(() => (isRight ? tabs.tabs.filter(tab => !isMoreTab(tab)) : []), [isRight, tabs.tabs]);
   const allowed = useAllowedText(
@@ -988,8 +991,8 @@ export function AskPage({
     answers.map(answer => answer.label),
   );
   const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
-  /** A yes to a push, a command, a tool, or a merge past its box waits until the end of the text stood on the screen; a no never waits. */
-  const waitsForEnd = isRight && !agenda && !mergeQuestion.holdsYes && answers.length > 0;
+  /** A yes to a push, a command, a tool, a permission, or a merge past its box waits until the end of the text stood on the screen; a no never waits. What another plugin draws says itself what it allows. */
+  const waitsForEnd = isRight && !agenda && !owned && !mergeQuestion.holdsYes && answers.length > 0;
   /** Rewritten words bring NEW buttons: a finger that was down on the old one, however long, lifts on nothing. */
   const answersKey = isRight ? `answers-${shown?.version}` : 'answers';
   const isHeldBack = (label: string): boolean =>
@@ -1008,6 +1011,8 @@ export function AskPage({
   // parts (ticks and Mark all as done, sections and Send), so this page draws no choice and no round form for them.
   const itemPage = readyRound === undefined ? undefined : itemPageOf(readyRound);
   const itemAnswers = answeredInParts(readyRound);
+  /** More than three plain answers: one question to pick from, which the arrow sends (`lib/pick-form.ts`). */
+  const pick = open ? pickField(subject, readyRound) : undefined;
   const match = readyRound === undefined ? undefined : roundMatch(readyRound);
   /** What the owner ALLOWS with a press (a permission, a Request's yes, a yes with a word to type) is never behind "More" while the press is in sight. */
   const allows = allowsSomething(shown?.type, readyRound);
@@ -1054,7 +1059,7 @@ export function AskPage({
   const choices: readonly AskChoice[] = heldChange
     ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => openRequest({ daemon, ask: subject.id }) }]
     : readyRound !== undefined && open
-      ? itemAnswers || actFirst
+      ? itemAnswers || actFirst || pick !== undefined
         ? []
         : roundChoices(readyRound, reply => {
             // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
@@ -1318,8 +1323,9 @@ export function AskPage({
         ? [...top.cards, { label: needName, text: once.need as string }]
         : top.cards;
   /**
-   * ONE TO THREE PLAIN ANSWERS STAND AT THE VERY BOTTOM, right on the message box, with their names alone; "Now" says what each one does. Only answers that
-   * one press gives, or that open a field right over them (a change of a spec): never what allows something, a form's, or a secret's.
+   * ONE TO THREE ANSWERS STAND AT THE VERY BOTTOM, right on the message box, with their names alone; "Now" says what each one does. Only answers that one press
+   * gives, or that open a field right over them (a change of a spec): never a form's or a secret's. One that ALLOWS something stands there too, and is off until
+   * the whole text it is about stood on the screen to its end (`waitsForEnd`), with the line that says so and leads there.
    */
   const inDock =
     // A plain question of the program with no message box keeps its buttons beside its words.
@@ -1329,13 +1335,13 @@ export function AskPage({
     !heldChange &&
     card === undefined &&
     olderForm.state === 'none' &&
-    plainAnswers({
+    bottomAnswers({
       subject,
       type: shown?.type,
       round: readyRound,
       choices,
       wordy: answers.some(answer => answer.needsText),
-      opensWords: true,
+      waits: waitsForEnd,
     });
   const asWords = inDock;
   /**
@@ -1545,7 +1551,7 @@ export function AskPage({
           // Before the whole ask is read nobody knows whether Send answers it: it waits, rather than go out as the wrong one.
           ...(stayed === null &&
           byArrow &&
-          (olderForm.state === 'ready' || itemAnswers || readyRound?.action.type === 'form')
+          (olderForm.state === 'ready' || itemAnswers || pick !== undefined || readyRound?.action.type === 'form')
             ? {
                 fields:
                   filled === undefined
@@ -1594,7 +1600,12 @@ export function AskPage({
                       if (said.length > FORM_ANSWER_LIMIT) throw new Error(tooLongBy(said));
                       if (inWords !== undefined) void give(inWords.key, inWords.body(said), said, undefined, true);
                       else if (readyRound !== undefined)
-                        void choose(readyRound, filled ?? { type: 'words', text: said }, false, true);
+                        void choose(
+                          readyRound,
+                          pickedReply(readyRound, filled) ?? { type: 'words', text: said },
+                          false,
+                          true,
+                        );
                     },
                   }
                 : {}),
@@ -1736,9 +1747,10 @@ export function AskPage({
             ) : null}
             {readyRound === undefined || itemAnswers ? null : (
               <AgendaRoundForm
+                pick={actFirst ? undefined : pick}
                 daemon={daemon}
                 disabled={!sendable || !roundIsOpen(readyRound)}
-                onSend={reply => void choose(readyRound, reply, !wordsAnswer)}
+                onSend={reply => void choose(readyRound, pickedReply(readyRound, reply) ?? reply, !wordsAnswer)}
                 byArrow={byArrow}
                 onReply={tellFilled}
                 owner={runtime.store}
