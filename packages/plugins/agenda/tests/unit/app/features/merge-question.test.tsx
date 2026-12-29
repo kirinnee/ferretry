@@ -9,7 +9,7 @@ import {
   type Mounted,
   ShellContext,
 } from '@ferretry/app/testing';
-import type { ReactNode } from 'react';
+import { MERGE_QUESTION_KEY, pullMark } from '@ferretry/core-asks/contract/v2';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import {
   CARD_WAIT_MS,
@@ -18,6 +18,7 @@ import {
   YES_SETTLE_MS,
 } from '../../../../app/features/agenda/merge-question.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { type Drawn, MERGE_KEY as KEY, MERGE_WHY as WHY, shellWithCard } from '../../../support/app/merge-box.tsx';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
@@ -33,51 +34,6 @@ afterEach(async () => {
   clock = undefined;
 });
 const pass = async (milliseconds: number): Promise<void> => await interact(() => clock?.advance(milliseconds));
-
-const KEY = 'merge-press:0123456789abcdef01234567:x:once';
-/** As Git accounts writes it (`merge-consent/resolver.ts`). */
-const WHY = [
-  '“Sort the baskets” in octo/demo#7. Only this one merge goes through.',
-  '- Pull request: octo/demo#7',
-  '- Ferret: `ferret-1`',
-  '- Title: “Sort the baskets”',
-].join('\n');
-
-interface Drawn {
-  readonly repo: string;
-  readonly number: number;
-  readonly onStands: (stands: boolean, tells?: boolean, stand?: string) => void;
-}
-
-const shellWithCard = (drawn: Drawn[], blocked = false) =>
-  ({
-    runtime: {
-      surfaces: [{ id: 'pulls', manifest: { ui: { renderers: [{ key: 'reference:%merge' }] } } }],
-      uiHidden: () => false,
-      appHook: (): unknown => undefined,
-      subscribe: () => () => undefined,
-      version: () => 0,
-      titleOf: (plugin: string) => plugin,
-      blockedLine: () => (blocked ? 'Pull requests is off' : undefined),
-      pluginOff: () => false,
-      waiting: () => false,
-      connection: () => ({ kind: 'connected' }),
-      reach: () => ({}),
-      place: () => null,
-      half: () => ({
-        kind: 'ready',
-        renderers: {
-          'reference:%merge': ({ value }: { readonly value: Drawn }): ReactNode => {
-            drawn.push(value);
-            return <div data-probe-merge-card={`${value.repo}#${value.number}`} />;
-          },
-        },
-      }),
-    },
-    views: { screens: new Map() },
-    routes: { href: () => undefined },
-    plan: { panels: () => [] },
-  }) as never;
 
 const answers = (root: ParentNode): HTMLButtonElement[] => [
   ...root.querySelectorAll<HTMLButtonElement>('.fy-ask-page__answers button'),
@@ -136,17 +92,18 @@ describe('the question of a waiting merge', () => {
     await interact(() => drawn.at(-1)?.onStands(false, true));
     const facts = (): HTMLElement | null => root.querySelector('.fy-ask-need__facts');
     expect(facts()?.firstElementChild?.textContent?.trim()).toBe(
-      'Zoe wants to merge this. Only this one merge goes through.',
+      'Zoe wants to merge this. Your yes lets only this one merge through.',
     );
     // The checks still run: what a Yes does then stands beside it, and goes when they are through.
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
     expect(facts()?.firstElementChild?.textContent).toContain(
-      'Yes merges now, without waiting for the checks, unless GitHub requires them.',
+      'It then merges at once, without waiting for the checks, unless GitHub requires them.',
     );
+    expect(labels(root)).toEqual(expect.arrayContaining(['Merge anyway', 'No']));
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-failed'));
     expect(facts()?.firstElementChild?.textContent).toContain('unless GitHub requires the failed check.');
     await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
-    expect(facts()?.firstElementChild?.textContent).not.toContain('Yes ');
+    expect(facts()?.firstElementChild?.textContent).not.toContain('It then merges');
     const details = root.querySelector<HTMLDetailsElement>('[data-ask-merge-details]');
     expect(details?.open).toBe(false);
     for (const line of ['Sort the baskets', 'octo/demo#7', 'ferret-1']) expect(details?.textContent).toContain(line);
@@ -198,8 +155,21 @@ describe('the question of a waiting merge', () => {
     expect(labels(await open({}, shellWithCard([], true)))).toEqual(expect.arrayContaining(['Yes', 'No']));
   });
 
+  it('a box that another plugin offers is not drawn: Yes and No stay', async () => {
+    const drawn: Drawn[] = [];
+    expect(labels(await open({}, shellWithCard(drawn, false, 'added')))).toEqual(expect.arrayContaining(['Yes', 'No']));
+    expect(drawn).toEqual([]);
+  });
+
   it('a direct push, and anyone who only writes like Git accounts, keeps Yes and No and has no card', async () => {
-    for (const over of [{ raiseKey: 'push-press:x' }, { raiser: 'gate' }, { raiser: undefined, raisedBy: 'agent' }]) {
+    const ofAnother = { raiseKey: `${MERGE_QUESTION_KEY}${pullMark('octo/demo', 8)}x:once` };
+    for (const over of [
+      { raiseKey: 'push-press:x' },
+      { raiser: 'gate' },
+      { raiser: undefined, raisedBy: 'agent' },
+      // The words name 7 and the question is about 8: no box, so 7 is never shown for a question about 8.
+      ofAnother,
+    ]) {
       const drawn: Drawn[] = [];
       const root = await open(over, shellWithCard(drawn));
       expect(drawn).toEqual([]);
@@ -212,7 +182,7 @@ describe('the question of a waiting merge', () => {
 describe('mergeWordsBeside', () => {
   it('knows who asks from the title Git accounts writes, and leaves every other title alone', () => {
     expect(mergeWordsBeside('A ferret wants to merge octo/demo#7', WHY)).toEqual({
-      line: 'A ferret wants to merge this. Only this one merge goes through.',
+      line: 'A ferret wants to merge this. Your yes lets only this one merge through.',
       details: WHY.split('\n').slice(1).join('\n'),
     });
     // Words without the list are not cut: nothing would hold what was left out.

@@ -1,6 +1,6 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { topicReference } from '../snapshot/ask-reference.ts';
+import { askReference, topicReference } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL } from './commit-press.ts';
 import { AskIdSchema } from './ids.ts';
 import { MAX_CONTEXT, MAX_OPTION, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
@@ -82,6 +82,10 @@ const OverviewLineSchema = z.strictObject(
 
 const TabIdSchema = z.string().regex(SLUG, 'a tab id is lowercase letters, digits and - (up to 40)');
 
+/** In place of a Request's number: the one of this ferret that waits. */
+export const REQUEST_WAITING = 'waiting';
+export const ONE_TAB_EACH = 'a Request stands in one tab of an item';
+
 const OwnTabSchema = z.strictObject({
   id: TabIdSchema,
   title: oneLine(80),
@@ -97,7 +101,16 @@ const WorkTabRefSchema = z.strictObject({
   'from-work': z.enum(ITEM_WORK_SHOWN),
   task: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u, 'a task is named like F12'),
 });
-export const ItemTabSchema = z.union([OwnTabSchema, TopicTabRefSchema, WorkTabRefSchema]);
+/**
+ * A Request of the ferret (or of one it started) that waits for the person: a merge, a command, a tool, a held setting. By its number only: what it says,
+ * its buttons and its answer are the machine's own, and it stays what it is everywhere else too. A ferret seldom knows the number: `waiting` is the one
+ * that waits, and the daemon writes its number in its place.
+ */
+const RequestTabRefSchema = z.strictObject({
+  id: TabIdSchema,
+  'from-request': z.union([z.literal(REQUEST_WAITING), AskIdSchema]),
+});
+export const ItemTabSchema = z.union([OwnTabSchema, TopicTabRefSchema, WorkTabRefSchema, RequestTabRefSchema]);
 export type ItemTab = z.infer<typeof ItemTabSchema>;
 
 export const ItemOptionSchema = z.strictObject({
@@ -273,6 +286,8 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
   if (typeof item.tabs !== 'string') {
     const ids = item.tabs.map(tab => tab.id);
     if (new Set(ids).size !== ids.length) problems.push(['tabs', 'tab ids must be unique']);
+    const requests = item.tabs.flatMap(tab => ('from-request' in tab ? [tab['from-request']] : []));
+    if (new Set(requests).size !== requests.length) problems.push(['tabs', ONE_TAB_EACH]);
     if (item.newTopic !== undefined && item.tabs.some(tab => 'from-topic' in tab))
       problems.push(['tabs', 'a new topic has no pages yet: `from-topic` needs `topic: T12`']);
     else if (item.topic === undefined && item.tabs.some(tab => 'from-topic' in tab))
@@ -333,6 +348,7 @@ const StoredTabSchema = z.union([
   z.strictObject({ id: TabIdSchema, title: z.string(), body: z.string() }),
   z.strictObject({ id: TabIdSchema, fromTopic: TabIdSchema }),
   z.strictObject({ id: TabIdSchema, fromWork: z.enum(ITEM_WORK_SHOWN), task: z.string() }),
+  z.strictObject({ id: TabIdSchema, fromRequest: AskIdSchema }),
 ]);
 
 export const PageTicksSchema = z.strictObject({
@@ -438,7 +454,9 @@ export function plainContext(item: ItemDocument, projection: ProjectionContext):
           ? `See the topic ${topicReference(projection.topic)}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
           : 'from-work' in tab
             ? `See the ${tab['from-work']} of &${tab.task}`
-            : `## ${tab.title}\n\n${tab.body}`,
+            : 'from-request' in tab
+              ? `See ${tab['from-request'] === REQUEST_WAITING ? 'the request that waits' : askReference(tab['from-request'])}`
+              : `## ${tab.title}\n\n${tab.body}`,
       );
   return blocks.join('\n\n');
 }
@@ -504,13 +522,18 @@ const storedTab = (tab: ItemTab): z.infer<typeof StoredTabSchema> =>
     ? { id: tab.id, fromTopic: tab['from-topic'] }
     : 'from-work' in tab
       ? { id: tab.id, fromWork: tab['from-work'], task: tab.task }
-      : tab;
+      : 'from-request' in tab
+        ? // The daemon has put the number in place of `waiting` before it stores anything.
+          { id: tab.id, fromRequest: tab['from-request'] as z.infer<typeof AskIdSchema> }
+        : tab;
 const itemTab = (tab: z.infer<typeof StoredTabSchema>): ItemTab =>
   'fromTopic' in tab
     ? { id: tab.id, 'from-topic': tab.fromTopic }
     : 'fromWork' in tab
       ? { id: tab.id, 'from-work': tab.fromWork, task: tab.task }
-      : tab;
+      : 'fromRequest' in tab
+        ? { id: tab.id, 'from-request': tab.fromRequest }
+        : tab;
 
 const firstLine = (text: string, max: number): string => {
   const line = (text.split('\n', 1)[0] ?? '').trim();
