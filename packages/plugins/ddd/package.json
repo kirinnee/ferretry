@@ -1,0 +1,27 @@
+{
+  "name": "@ferretry/plugin-ddd",
+  "version": "5.0.0",
+  "private": true,
+  "description": "DDD (plugins piece of Ferretry 5): a project's contexts and their borders, on its tasks and in its plans",
+  "type": "module",
+  "ferretry": {
+    "id": "ddd",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/core-asks": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-board": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "sideEffects": false
+}
