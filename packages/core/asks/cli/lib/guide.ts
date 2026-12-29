@@ -8,16 +8,20 @@ They read it cold, often on a phone, days later, with other work in their head. 
 
 ## The words of an item
 
-Two fields, both always there:
+Two fields:
 
-- \`overview\`: 1 to 3 short lines that stand over the tabs, each \`{label, text}\`. You pick the ones that count: "You wanted" (their wish, in their words), "Now" (how far it is), "What it is", "My idea" (nobody asked for it). A label has up to 16 characters, a text up to 90.
+- \`overview\`: up to 3 coloured cards over everything else, the first thing they read, each \`{label, text}\`. You pick the ones that count: "Context", "Where we are", "Premise", "Decided before", "Still open", "Risk". One or two short, whole sentences of yours each: a label has up to 24 characters, a text up to 240, and nothing is cut.
+  - Never a quote there. A person's own words, where they are worth keeping, go into \`more\` of that card (up to 1000 characters): they show only after a press on More.
+  - Leave \`overview\` out when \`now\` is short and says it all: the page then makes the cards itself, "Where we are" from the first paragraph of \`now\` and "What I need from you" from the last.
 - \`now\`: the first tab, about 80 words. One text for somebody who knows nothing of it, in this order:
   1. What this thing is, and what it is for.
   2. What happened until now: the answer, or how far it is.
   3. Why it comes up now.
   4. An empty line, then the LAST paragraph: the one thing they do now, in one sentence that the title does not already say. An item that asks always ends so; a Got it only tells.
 
-The lines and \`now\` do not say the same: a line is the short form for somebody who only looks.
+The cards and \`now\` do not say the same. The last paragraph of \`now\` becomes the card "What I need from you" by itself: do not write that card as well, and pick two others at most in an item that asks.
+
+Everything else stands below the cards, in this order: the news, what each answer does, what comes after. The buttons at the bottom show only the label of an answer, so every option has a \`detail\`: what happens when they press it, and what it costs them. Not "Build it: builds it", but "Build it: about an hour, and the shop stays open".
 
 \`after\` is one sentence: what you do the moment they answer. \`null\` when nothing follows. The steps of a to-do have the tab "To do" by themselves.
 
@@ -28,7 +32,7 @@ Bad, only you understand it:
   now: "P95 in r3 is still over the gate, B did not help."
 
 Good, anybody can answer after it:
-  overview: [{label: "You wanted", text: "The shop page opens in two seconds on a phone"}, {label: "Now", text: "Three seconds, only the map is left"}]
+  overview: [{label: "Context", text: "The shop page has to open in two seconds on a phone.", more: "make it quick, two seconds, I lose people"}, {label: "Where we are", text: "Three seconds, down from six. Only the map is left."}]
   now: "Your shop page shows a map. On phones it took six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left.\\n\\nPick what happens to the map."
 
 - Every name, short form and number says what it is, or stays out.

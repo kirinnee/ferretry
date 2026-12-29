@@ -35,7 +35,7 @@ const TabSchema = z.object({
 const PageSchema = z.object({
   type: z.enum(['todo', 'choice', 'form', 'long-form', 'got-it']),
   overview: z
-    .array(z.object({ label: z.string(), text: z.string() }))
+    .array(z.object({ label: z.string(), text: z.string(), more: z.string().optional() }))
     .optional()
     .catch(undefined),
   // The parts of an item stored before: its words are made of them (`itemWords`).
@@ -80,8 +80,10 @@ type ItemType = z.infer<typeof PageSchema>['type'];
 /** What the page draws of an item's page. */
 export interface ItemPageView {
   readonly type: ItemType;
-  /** The short lines over the tabs, three at most. */
+  /** The cards over the tabs as its ferret picked them, three at most (`itemTop` says what is drawn). */
   readonly overview: readonly OverviewLine[];
+  /** The ferret wrote `now` itself; else its words come from the parts of an item of before. */
+  readonly written: boolean;
   /** The first tab, whole. */
   readonly now: string;
   /** What is needed: the last paragraph of `now`, which the page draws over the answers. Absent on a Got it, which only tells. */
@@ -151,6 +153,7 @@ export const itemPageOf = (read: unknown): ItemPageView | undefined => {
   return {
     type: page.type,
     overview,
+    written: page.overview !== undefined,
     now,
     need: asked,
     told: asked !== undefined && now.endsWith(asked) ? now.slice(0, -asked.length).trimEnd() : now,

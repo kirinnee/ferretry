@@ -165,7 +165,13 @@ describe('a fact on the item a ferret told its result in', () => {
     });
     expect(await w.add()).toBe(true);
     const after = await w.read();
-    expect(after.agenda.whereWeAre).toBe(`${LINE}\n\nIt is one way now.\n\n${long}\n\nCommit it now, or leave it?`);
+    expect(after.agenda.whereWeAre).toBe(`${LINE}\n\n${long}\n\nCommit it now, or leave it?`);
+    expect(after.page).toMatchObject({
+      overview: [
+        { label: 'Context', text: 'You asked for one way.' },
+        { label: 'Where we are', text: 'It is one way now.' },
+      ],
+    });
   });
 
   test('an item he dismissed stays away', async () => {

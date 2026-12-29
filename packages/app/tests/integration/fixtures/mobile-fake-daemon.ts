@@ -727,7 +727,77 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
  * A got-it whose need is left to the page (no words of its own) draws no need card; made-up garden words.
  */
 const ITEM_KINDS = ['item-got-it', 'item-choice', 'item-form', 'item-long'] as const;
-const isItemKind = (kind: string): boolean => (ITEM_KINDS as readonly string[]).includes(kind);
+/** `?cards=cards-spec|cards-choice|cards-news`: the three examples of the look the owner said yes to, with the cards their ferret picked. */
+const EXAMPLES = {
+  'cards-spec': {
+    title: 'Approve the spec: garden docs',
+    overview: [
+      { label: 'Context', text: 'The nine garden documents are plain text. You asked for drawings in them.', more: 'please make all nine of them nice to look at' },
+      { label: 'Where we are', text: 'The spec is written. The work has not started.' },
+    ],
+    now: '9:05 PM: the spec is finished. It covers all nine documents.\n\nSay whether this spec is what you want.',
+    action: {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve', detail: 'the work starts at once.' },
+        { id: 'change-it', label: 'Change it', detail: 'you say what, and get a new spec.' },
+        { id: 'not-now', label: 'Not now', detail: 'nothing happens until you ask again.' },
+      ],
+      recommended: 'approve',
+      why: 'nothing in it is open any more.',
+    },
+    after: 'You see the finished files here.',
+    tabs: [{ id: 'spec', title: 'Spec', body: '## Done when\n\n- Each of the nine documents has one drawing.\n- The wording stays the same.' }],
+    tasks: ['F1'],
+    talk: 2,
+  },
+  'cards-choice': {
+    title: 'Which database for the shop?',
+    overview: [
+      { label: 'Premise', text: 'The shop keeps its orders in one file. That is too slow now.' },
+      { label: 'What I need from you', text: 'Pick one of the two.' },
+      { label: 'Risk', text: 'Changing it later takes about two days.' },
+    ],
+    now: 'Both were tried with 50,000 orders.\n\nPick one of the two.',
+    action: {
+      type: 'choice',
+      options: [
+        { id: 'postgres', label: 'Postgres', detail: 'fast with many users, one more program to run.' },
+        { id: 'sqlite', label: 'SQLite', detail: 'nothing to run, slower with many users.' },
+      ],
+      recommended: 'postgres',
+      why: 'the shop has many users in the evening.',
+    },
+    after: 'The move is built and tested on a copy first.',
+    tabs: [{ id: 'numbers', title: 'Numbers', body: '| | Postgres | SQLite |\n| --- | --- | --- |\n| 50,000 orders | 2 s | 9 s |' }],
+    tasks: [],
+    talk: 1,
+  },
+  'cards-news': {
+    title: 'The nightly backup works again',
+    overview: [{ label: 'Where we are', text: 'Fixed. The backup of last night is complete.' }],
+    now: 'The disk was full. Old copies are now deleted after 30 days.',
+    action: { type: 'got-it' },
+    after: 'Nothing more.',
+    tabs: [],
+    tasks: [],
+    talk: 1,
+  },
+} as const;
+const exampleOf = (kind: string) => (Object.hasOwn(EXAMPLES, kind) ? EXAMPLES[kind as keyof typeof EXAMPLES] : undefined);
+const isItemKind = (kind: string): boolean =>
+  (ITEM_KINDS as readonly string[]).includes(kind) || exampleOf(kind) !== undefined;
+const exampleRound = ({ title, overview, now, action, after, tabs, tasks, talk }: (typeof EXAMPLES)[keyof typeof EXAMPLES]) => ({
+  ...{ id: 'A1', etag: 'etag-1', state: 'open', waiting: 'owner', topic: 'A7', action, talk },
+  agenda: {
+    ...{ title, topic: 'A7', premise: overview[0].text, context: '', whereWeAre: now },
+    links: { tasks, artifacts: [] },
+    rounds: [{ action, after }],
+  },
+  page: { v: 1, type: action.type, overview, leftOut: tabs.length === 0 ? ['tabs'] : [], tabs, ticks: { round: 1, done: {} } },
+});
+const itemTitle = (kind: string): string =>
+  exampleOf(kind)?.title ?? (kind === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate');
 const ITEM_FIELDS = [
   {
     id: 'colour',
@@ -753,6 +823,8 @@ const ITEM_SECTIONS = [
   { id: 'note', title: 'A note', body: 'Anything to add before the painter comes on Monday?' },
 ];
 const itemRound = (kind: string) => {
+  const example = exampleOf(kind);
+  if (example !== undefined) return exampleRound(example);
   const choice = {
     type: 'choice',
     options: [
@@ -794,7 +866,7 @@ const itemRound = (kind: string) => {
     waiting: 'owner',
     topic: 'A7',
     agenda: {
-      title: kind === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate',
+      title: itemTitle(kind),
       topic: 'A7',
       premise:
         kind === 'item-got-it'
@@ -914,7 +986,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
             ? {
                 ...CARD_ASK,
                 type: 'agenda',
-                title: CARD_KIND === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate',
+                title: itemTitle(CARD_KIND),
               }
             : CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
               ? {
@@ -933,7 +1005,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
           'GET /v1/agendas/A1/talk': () => SAID_TALK,
         }
       : isItemKind(CARD_KIND)
-        ? { 'GET /v1/agendas/A1': () => itemRound(CARD_KIND) }
+        ? { 'GET /v1/agendas/A1': () => itemRound(CARD_KIND), 'GET /v1/agendas/A1/talk': () => SAID_TALK }
         : {}),
   };
 };

@@ -53,12 +53,12 @@ import {
   useSlotHasUsablePanels,
   WorkProse,
 } from '../../../shell.ts';
-import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
 import { useMergeCardsHere } from '../merge-cards-here.tsx';
-import { PlanFirst, PlanPages } from '../plan-pages.tsx';
+import { PlanPages } from '../plan-pages.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
+import { AfterPart } from './now-part.tsx';
 import { OpenTask, TaskMark } from './open-task.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
 import './item-parts.css';
@@ -104,6 +104,12 @@ export interface ItemAskProps {
   readonly onReply?: ((reply: AgendaRoundReply | undefined) => void) | undefined;
 }
 
+export interface PlanTabAt {
+  readonly tab: string;
+  readonly open: boolean;
+  readonly first: boolean;
+}
+
 export interface ItemPartsProps {
   readonly read: AgendaRound;
   readonly daemon: string;
@@ -144,8 +150,8 @@ export interface ItemPartsProps {
   readonly todoLeft?: number | undefined;
   /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
-  /** Given the place at the foot of the design's pages where the item's answers may stand (`AgendaItemWorkSlotProps.onActions`). Absent: they stay in the item. */
-  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
+  /** Told where the document the yes is for stands: its tab, whether that is open, and whether the yes waits for it to be opened. */
+  readonly onPlanTab?: ((at: PlanTabAt | undefined) => void) | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
   /**
@@ -202,12 +208,10 @@ function PlanTab({
   read,
   daemon,
   plan,
-  onActions,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly plan: PlanOnPage;
-  readonly onActions: ItemPartsProps['onActions'];
 }) {
   return (
     <PanelSlot
@@ -220,8 +224,8 @@ function PlanTab({
           kind: plan.plan.kind,
           stamp: read.etag,
           approve: 'host',
+          answers: true,
           onSpec: plan.onSeen,
-          ...(onActions === undefined ? {} : { onActions }),
         } satisfies AgendaItemWorkSlotProps
       }
       slot={AGENDA_ITEM_WORK_SLOT}
@@ -338,6 +342,7 @@ export function ItemAsk({
     page: page ?? {
       type: 'got-it',
       overview: [],
+      written: false,
       now: '',
       told: '',
       leftOut: new Set(),
@@ -400,7 +405,7 @@ export function ItemAsk({
         />
       ) : null}
       {part === 'need' || after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : (
-        <AfterLine small words={after} />
+        <AfterPart words={after} />
       )}
     </div>
   );
@@ -432,7 +437,7 @@ export function ItemParts({
   requestName,
   todoLeft = 0,
   plan,
-  onActions,
+  onPlanTab,
   illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
@@ -500,8 +505,8 @@ export function ItemParts({
   // What stood open first stays open: a document that is heard of a moment later takes nobody off the page they read.
   const [first, setFirst] = useState<{ readonly item: string; readonly id: string }>();
   const opening =
-    asked[0]?.id ??
     parts[0]?.id ??
+    asked[0]?.id ??
     tabs.find(each => first?.item === read.id && each.id === first.id)?.id ??
     tabs[0]?.id;
   useEffect(() => {
@@ -515,15 +520,32 @@ export function ItemParts({
     if (go !== undefined) setShown(go.tab);
   }, [turn]);
   useEffect(() => onOpen?.(selected), [selected, onOpen]);
-  // Approve stands in sight all the while, so a document that waits for a yes opens at its TOP, where what to look at before it stands: all tabs
-  // share one box that scrolls, and it would keep the place of the tab before. A mere re-read of the item is no opening.
+  // A document that waits for a yes opens at its TOP: the cards over the tabs scroll away, so on a phone too the text begins right under the head, with
+  // what to look at first. All tabs share one box that scrolls, and it would keep the place of the tab before. A mere re-read of the item is no opening.
   const panel = useRef<HTMLDivElement>(null);
   const asksYes = plan !== undefined && read.state === 'open' && asked.some(each => each.id === selected);
   const yesFor = asksYes ? `${read.id}:${selected}:${plan.plan.version}` : undefined;
   useLayoutEffect(() => {
-    const sheet = yesFor === undefined ? null : panel.current?.closest<HTMLElement>('.fy-ask-sheet');
-    if (sheet !== null && sheet !== undefined) sheet.scrollTop = 0;
+    const page = panel.current;
+    const sheet = yesFor === undefined ? null : page?.closest<HTMLElement>('.fy-ask-sheet');
+    if (page === null || sheet === null || sheet === undefined) return;
+    const row = page.parentElement?.querySelector('[role="tablist"]') ?? page;
+    const head = sheet.querySelector('.fy-ask-head')?.getBoundingClientRect().height ?? 0;
+    sheet.scrollTop = 0;
+    const over = row.getBoundingClientRect().top - sheet.getBoundingClientRect().top - head;
+    // The text is still to come: its room is there at once, else there is nothing to scroll.
+    page.style.minHeight = `${String(Math.max(0, sheet.clientHeight - head))}px`;
+    sheet.scrollTop = Math.max(0, over);
+    return () => {
+      page.style.minHeight = '';
+    };
   }, [yesFor]);
+  // Another item is read from its beginning too, wherever the one before it was left.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once an item
+  useLayoutEffect(() => {
+    const sheet = panel.current?.closest<HTMLElement>('.fy-ask-sheet');
+    if (sheet !== null && sheet !== undefined) sheet.scrollTop = 0;
+  }, [read.id]);
   // A topic page titled "Plan / Costs" lies under "Plan", as on the topic's own page: one tab for the group, its pages in a small list.
   const taken = tabs.flatMap(each =>
     each.kind === 'own' && each !== byPanel ? [each.title.trim().toLowerCase()] : [],
@@ -603,6 +625,12 @@ export function ItemParts({
     planTab !== undefined &&
     selected !== '' &&
     (tab === undefined || (tab !== byPanel && !copies.includes(tab)));
+  const planAt = planTab?.id;
+  const planOpen = tab !== undefined && (tab === byPanel || copies.includes(tab));
+  useEffect(
+    () => onPlanTab?.(planAt === undefined ? undefined : { tab: planAt, open: planOpen, first: planFirst }),
+    [planAt, planOpen, planFirst, onPlanTab],
+  );
   const count = tabs.length + parts.length;
   const asksBoard =
     boardHere && task !== undefined ? (
@@ -656,7 +684,7 @@ export function ItemParts({
         {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
           <>
             <OpenTask daemon={daemon} ferret={ferret} tab={taskTab(plan.plan.kind)} task={plan.plan.task} />
-            <PlanTab daemon={daemon} onActions={onActions} plan={plan} read={read} />
+            <PlanTab daemon={daemon} plan={plan} read={read} />
           </>
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
           // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
@@ -677,8 +705,6 @@ export function ItemParts({
               pages={copies.map(each => each.id)}
               read={new Set(copies.map(each => each.id).filter(id => readPages.has(pageKey(id))))}
             />
-            {/* The answers stand under the copy too, as at the foot of the Board's own view. */}
-            {onActions === undefined ? null : <div className="fy-item__foot" data-copy-foot="" ref={onActions} />}
           </>
         ) : tab.kind === 'own' ? (
           <WorkProse
@@ -702,7 +728,6 @@ export function ItemParts({
             <WorkTab daemon={daemon} read={read} renderAct={renderAct} renderAsked={renderAsked} tab={tab} />
           </Fragment>
         )}
-        {planFirst ? <PlanFirst kind={plan.plan.kind} onOpen={() => pick(planTab.id)} /> : null}
       </div>
     </div>
   );
