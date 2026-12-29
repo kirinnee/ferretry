@@ -22,7 +22,7 @@ import {
 import { createAuto } from './auto/index.ts';
 import { AcpAgent, type ToolSession } from './core/agent.ts';
 import { mergeHosts } from './core/merge-hosts.ts';
-import { ownScratch } from './core/own-scratch.ts';
+import { ownScratch, writableIn } from './core/own-scratch.ts';
 import { RpcPeer } from './core/rpc.ts';
 import { readInstructionFiles, workFacts } from './core/work-facts.ts';
 import { connectMcp } from './mcp/index.ts';
@@ -173,7 +173,7 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
         const toolContext = {
           cwd,
           readableRoots,
-          writableRoots: [scratch.folder],
+          writableRoots: writableIn(await scratch.now()),
           signal,
           note,
           home,

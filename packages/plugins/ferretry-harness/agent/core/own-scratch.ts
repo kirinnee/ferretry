@@ -31,6 +31,9 @@ export interface OwnScratch extends ScratchNow {
   readonly now: () => Promise<ScratchNow>;
 }
 
+/** Where its file tools may write: the folder by its real path, and nowhere when another thing stands there. */
+export const writableIn = ({ mine }: ScratchNow): readonly string[] => (mine === undefined ? [] : [mine]);
+
 const isMine = (there: { readonly uid: number }): boolean => there.uid === process.getuid?.();
 
 /** Whether the link stands there and leads to the folder; it is made when there is nothing. */

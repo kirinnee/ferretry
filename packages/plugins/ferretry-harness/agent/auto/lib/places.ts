@@ -177,6 +177,7 @@ const MADE = new Set(
 
 /** Whether the path is one of those folders, or lies in one, below `root`. */
 export const isBuilt = (path: string, root: string): boolean =>
+  within(path, root) &&
   path
     .slice(root.length + 1)
     .split('/')

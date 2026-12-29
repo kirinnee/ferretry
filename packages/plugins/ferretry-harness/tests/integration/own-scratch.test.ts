@@ -19,7 +19,8 @@ import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { PinRegistry } from '../../../../core/kernel/host/pins.ts';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
 import { platformRootPinner } from '../../../../core/kernel/host/adapters/pinned/index.ts';
-import { ownScratch } from '../../agent/core/own-scratch.ts';
+import { ownScratch, writableIn } from '../../agent/core/own-scratch.ts';
+import { createFence } from '../../agent/tools/fence.ts';
 import { FERRETRY_HARNESS, HARNESS_KEYS } from '../../contract/index.ts';
 import { ferretryHomes } from '../../daemon/lib/home.ts';
 
@@ -93,6 +94,32 @@ describe('the name its commands are told', () => {
     writeFileSync(told, 'a file');
     expect((await ownScratch(home, links)).told).toBe(join(home, 'tmp'));
     expect((await ownScratch('/nowhere', links)).told).toBe('/nowhere/tmp');
+  });
+});
+
+describe('its file tools', () => {
+  test('write in it, and nowhere when a link stood in its place at the start or stands there later', async () => {
+    const base = parent();
+    const other = join(base, 'other');
+    const home = join(base, 'f1');
+    const cwd = join(base, 'work');
+    for (const folder of [other, home, cwd]) mkdirSync(folder);
+    const fenceOf = async () =>
+      createFence({
+        cwd,
+        home,
+        note: () => undefined,
+        signal: AbortSignal.timeout(60_000),
+        writableRoots: writableIn(await ownScratch(home, base)),
+      } as Parameters<typeof createFence>[0]);
+    const fence = await fenceOf();
+    expect((await fence.resolveWrite(join(home, 'tmp', 'a'))).real).toBe(join(home, 'tmp', 'a'));
+    rmSync(join(home, 'tmp'), { recursive: true });
+    symlinkSync(other, join(home, 'tmp'));
+    for (const each of [fence, await fenceOf()]) {
+      await expect(each.resolveWrite(join(home, 'tmp', 'a'))).rejects.toThrow('Refusing to write');
+      await expect(each.resolveWrite(join(other, 'a'))).rejects.toThrow('Refusing to write');
+    }
   });
 });
 

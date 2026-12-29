@@ -736,7 +736,7 @@ describe('the ferret’s own folder for things thrown away', () => {
     should(await says('echo x > "$TMPDIR/a"')).eql({ asks: 'system' });
   });
 
-  it('asks for what was moved into it and is not its own, until that is out again', async () => {
+  it('asks before what git has not kept is moved into it, for it is emptied later, and before a key file or a database there is replaced', async () => {
     const place = join(home, 'keeping');
     git(home, 'init', '-q', '-b', 'main', place);
     writeFileSync(join(place, 'a.ts'), 'x');
@@ -760,13 +760,25 @@ describe('the ferret’s own folder for things thrown away', () => {
     should(await bash('echo y > "$TMPDIR/own.db"')).equal('goes');
     should(await bash('mv a.ts "$TMPDIR/" && rm -rf "$TMPDIR"/*')).equal('goes');
     should(await bash('mv notes.md "$TMPDIR/" && rm -rf "$TMPDIR"/*')).equal('lose-work');
-    should(await bash('mv notes.md "$TMPDIR/"')).equal('goes');
-    should(await bash('rm -rf "$TMPDIR"/*')).equal('lose-work');
-    should(await bash('rm "$TMPDIR/notes.md"')).equal('lose-work');
+    for (const moves of ['mv notes.md "$TMPDIR/"', 'mv notes.md "$TMPDIR/n.md"', 'mv *.md "$TMPDIR"'])
+      should(await bash(moves)).equal('lose-work');
+    // A copy leaves the file where it is.
+    should(await bash('cp notes.md "$TMPDIR/" && rm "$TMPDIR/notes.md"')).equal('goes');
     should(await bash('echo x > "$TMPDIR/own.txt" && rm "$TMPDIR"/*.txt')).equal('goes');
-    should(await bash('mv "$TMPDIR/notes.md" notes.md')).equal('goes');
     should(await bash('echo x > "$TMPDIR/own.txt" && rm -rf "$TMPDIR"/*')).equal('goes');
     should(await bash('echo x > "$TMPDIR/own.txt" && mkdir d && mv "$TMPDIR/own.txt" d/ && rm -rf d')).equal('goes');
+    should(await bash('mkdir -p "$TMPDIR/dist" && echo x > "$TMPDIR/dist/a.js" && rm -rf "$TMPDIR/dist"')).equal(
+      'goes',
+    );
+    // An agent of this ferret left these there before.
+    for (const name of ['data.db', '.env']) writeFileSync(join(mine, name), 'x');
+    const later = createAuto({
+      cwd: place,
+      vars: { HOME: home, FY_HOME: join(home, 'fy'), TMPDIR: mine },
+      own: async () => ({ mine, told: mine }),
+    });
+    for (const command of [': > "$TMPDIR/data.db"', ': > "$TMPDIR/.env"', 'cp a.ts "$TMPDIR/data.db"'])
+      should(await later({ name: 'bash', kind: 'execute', input: { command } })).eql({ asks: 'lose-work' });
   });
 });
 

@@ -259,7 +259,9 @@ export function createAuto(options: AutoOptions): AutoLook {
           const isNew = !isMine && (!isPattern(at) || (await names(at))?.length === 0);
           const first = isNew ? await newPiece(at, root) : undefined;
           if (first !== undefined) makes.add(first);
-        } else for (const lands of await landsAt(moved, at, makes, strays)) strays.add(lands);
+          // The daemon empties that folder when the ferret is long gone: nobody would be asked then.
+        } else if (isMine) return stops('lose-work');
+        else for (const lands of await landsAt(moved, at, makes, strays)) strays.add(lands);
       } else if (touches(at, strays)) return stops(shared === undefined ? 'lose-work' : 'delete-outside');
       else if (isMine) {
         if (made.strayed(at)) return stops('lose-work');
