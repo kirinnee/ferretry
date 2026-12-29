@@ -13,11 +13,12 @@
  */
 import { PULLS_CODES, type PullsCode } from './policy.ts';
 
-export type WhyRefused = 'signed-out' | 'org-blocked' | 'cannot-see';
+export type WhyRefused = 'signed-out' | 'sso-needed' | 'org-blocked' | 'cannot-see';
 
 /** What GitHub says (in its own words) when an organization's rule, not the account, is what stops a read. */
-const ORG_RULE =
-  /oauth app access restrictions|third.?party (?:application|app)s?|access restrictions|saml|single sign.?on/iu;
+const ORG_RULE = /oauth app access restrictions|third.?party (?:application|app)s?|access restrictions/iu;
+/** What GitHub says when the organization asks for single sign-on and the sign-in is not yet allowed for it. */
+const SSO_RULE = /saml|single sign.?on/iu;
 
 /** The reason for a 401, 403 or 404; `undefined` for any other status (a limit, an outage: those are not a refusal). */
 export function whyRefused(status: number, body: unknown): WhyRefused | undefined {
@@ -25,13 +26,16 @@ export function whyRefused(status: number, body: unknown): WhyRefused | undefine
   if (status === 404) return 'cannot-see';
   if (status !== 403) return undefined;
   const message = typeof body === 'object' && body !== null ? (body as { message?: unknown }).message : undefined;
-  return typeof message === 'string' && ORG_RULE.test(message) ? 'org-blocked' : 'cannot-see';
+  if (typeof message !== 'string') return 'cannot-see';
+  // The single sign-on case is checked first: its text can also say "access restrictions", and its cure differs.
+  return SSO_RULE.test(message) ? 'sso-needed' : ORG_RULE.test(message) ? 'org-blocked' : 'cannot-see';
 }
 
 /** The code each reason is carried as. The two old codes keep their meaning: a 404 is `notFound`, any other 403 is `denied`. */
 export function codeOfRefusal(why: WhyRefused, status: number): PullsCode {
   if (why === 'signed-out') return PULLS_CODES.signedOut;
   if (why === 'org-blocked') return PULLS_CODES.orgBlocked;
+  if (why === 'sso-needed') return PULLS_CODES.ssoNeeded;
   return status === 404 ? PULLS_CODES.notFound : PULLS_CODES.denied;
 }
 
@@ -50,6 +54,9 @@ export interface RefusedWords {
 export const orgAllowLink = (owner: string): string =>
   `https://github.com/organizations/${encodeURIComponent(owner)}/settings/oauth_application_policy`;
 
+/** Where a person allows their sign-in for an organization that asks for single sign-on. */
+export const ssoLink = (owner: string): string => `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
+
 const SIGNED_OUT_WORDS =
   'GitHub no longer accepts this account’s sign-in. Connect the account again in Settings › GitHub accounts.';
 
@@ -62,6 +69,15 @@ export function refusedWords(code: string, repo?: RepoName): RefusedWords | unde
   switch (code) {
     case PULLS_CODES.signedOut:
       return { text: SIGNED_OUT_WORDS };
+    case PULLS_CODES.ssoNeeded:
+      return repo === undefined
+        ? {
+            text: 'The organization asks for single sign-on, and this account’s sign-in is not allowed for it yet. On GitHub, open the account’s token and press Configure SSO, then Authorize next to the organization; then read again.',
+          }
+        : {
+            text: `${repo.owner} asks for single sign-on, and this account’s sign-in is not allowed for it yet. On GitHub, open the account’s token and press Configure SSO, then Authorize next to ${repo.owner}; then read again.`,
+            link: { href: ssoLink(repo.owner), label: 'Where the sign-in is allowed' },
+          };
     case PULLS_CODES.orgBlocked:
       return repo === undefined
         ? {

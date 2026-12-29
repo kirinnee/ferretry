@@ -48,6 +48,7 @@ export const CODE_WORDS: Readonly<Record<PullsCode, string>> = {
   [PULLS_CODES.denied]: refusedWords(PULLS_CODES.denied)?.text ?? '',
   [PULLS_CODES.signedOut]: refusedWords(PULLS_CODES.signedOut)?.text ?? '',
   [PULLS_CODES.orgBlocked]: refusedWords(PULLS_CODES.orgBlocked)?.text ?? '',
+  [PULLS_CODES.ssoNeeded]: refusedWords(PULLS_CODES.ssoNeeded)?.text ?? '',
   [PULLS_CODES.github]: 'GitHub could not answer.',
   [PULLS_CODES.refused]: 'That GitHub read could not be made.',
 };
