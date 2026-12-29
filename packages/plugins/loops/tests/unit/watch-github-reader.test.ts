@@ -101,6 +101,12 @@ describe('the checks of a pull request, read through Pulls', () => {
     }
   });
 
+  test('a ferret with no project is refused by a sentence on Ask too, and GitHub is not asked', async () => {
+    const r = rig({ setting: 'ask', project: 'unfiled' });
+    expect(await r.reader.refusal?.('acme/oak#12', LEAD)).toContain('no project');
+    expect(r.asked).toEqual([]);
+  });
+
   test('a read that is not whole (Pulls says unknown: another repository, no account, a cut list) is an error, never a change', async () => {
     expect((await read(rig({ runs: { kind: 'unknown', why: 'x' } }))).ok).toBe(false);
   });

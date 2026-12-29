@@ -90,13 +90,14 @@ export const githubReader = (deps: GithubReaderDeps): GithubReader => {
         return 'a github target is owner/repo#12 (a pull request of this project)';
       const parsed = parseGithubTarget(target) as NonNullable<ReturnType<typeof parseGithubTarget>>;
       // The setting comes first: with reading OFF no read goes out at all, and nobody is asked about a look that can never happen.
-      // With ASK (or a setting that cannot be read) nothing is read before the person's yes either: the repository is checked when the read is.
       const setting = await deps.pulls()?.lookSetting?.();
       if (setting === 'off') return 'reading GitHub is off in the settings';
-      if (setting !== 'on') return undefined;
-      if ((await project(lead)) === undefined)
+      // The Board alone answers this one (no word to GitHub), so nobody is asked about a watch that can never read.
+      const id = await project(lead);
+      if (id === undefined)
         return 'this ferret has no project, so there is no repository to read: start the watch from a ferret that works in a project';
-      const id = (await project(lead)) as string;
+      // With ASK (or a setting that cannot be read) nothing is read before the person's yes either: the repository is checked when the read is.
+      if (setting !== 'on') return undefined;
       const runs = await deps.pulls()?.ciRuns(id, { owner: parsed.owner, name: parsed.name }, { pr: parsed.pr });
       return runs?.kind === 'unknown' && runs.why.includes(CANNOT_RESOLVE)
         ? `only the project's own repository can be watched, and ${parsed.owner}/${parsed.name} is not one of this ferret's project`
