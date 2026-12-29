@@ -98,7 +98,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         ...(change.model === undefined
           ? {}
           : { model: change.model, modelHint: change.model, launchModelSource: 'requested' }),
-        ...(change.effort === undefined ? {} : { launchReasoningEffort: change.effort }),
+        ...(change.effort === undefined
+          ? {}
+          : { launchReasoningEffort: change.effort, launchEffortAt: kernel.clock.now() }),
       }));
     },
     // NOT LIVE: the ferret is relaunched on its own runtime and conversation with the change, through the move onto its own

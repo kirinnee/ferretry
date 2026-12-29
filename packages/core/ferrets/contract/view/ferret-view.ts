@@ -167,6 +167,12 @@ export const SessionConfigSchema = z.object({
    */
   launchReasoningEffort: z.string().min(1).optional(),
   /**
+   * When Ferretry last GAVE the level above to the harness: on a launch's command line, or by changing the running ferret. A level the
+   * harness reports after it is a newer choice (typed by hand into the terminal). Absent: a launch from before this was kept, whose
+   * report proves nothing (Claude Code was never given its level then, and reported its own default).
+   */
+  launchEffortAt: InstantSchema.optional(),
+  /**
    * Whether this session was LAUNCHED in fast mode: the start request's choice, kept so a Restart and a
    * revive launch it the same way. A launch fact, not an observation — a surface prefers anything the
    * harness later reports (`observedFast`). Absent means the harness's own default (off).

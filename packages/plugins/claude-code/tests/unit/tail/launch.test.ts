@@ -80,6 +80,10 @@ describe('a Claude Code launch on a linked machine', () => {
       permissions: { defaultMode: 'auto' },
     });
     expect(files.size).toBe(5);
+    // On the command line, for Claude reads no level from the file.
+    const words = await command({ effort: 'high' });
+    expect(words.slice(words.indexOf('--effort'), words.indexOf('--effort') + 2)).toEqual(['--effort', 'high']);
+    expect(await command()).not.toContain('--effort');
   });
 
   test('a folder named to look like a command changes no word of the command', async () => {

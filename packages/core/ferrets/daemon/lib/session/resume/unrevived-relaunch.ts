@@ -20,6 +20,7 @@ export const RESTAMPED_RECORD_KEYS = [
   'conversion',
   'harnessFlags',
   'launchReasoningEffort',
+  'launchEffortAt',
   'launchFast',
   'launchSettings',
   'updatedAt',
