@@ -789,63 +789,78 @@ test('in the chat the line over the buttons leads to the first line, then to the
   }
 });
 
+/** A row of many cases waits a minute before each page (the relay lets so many in): on a full server that is more than the file's ten minutes. */
+const MANY_CASES_MS = 1_500_000;
+
 /** On its own page the look begins with the document itself. */
 const lookFromTheStart = async (): Promise<void> => {
   await phone.addInitScript({ content: `(${lookOn.toString()})('[data-ask-page]')` });
 };
 
-test('in the chat no yes is free before the lines themselves stood on the screen, whatever stands under them; once they did, it is', async () => {
-  const wrong: string[] = [];
-  for (const [width, height] of [
-    [390, 660],
-    [1280, 800],
-  ] as const) {
-    await phone.setViewportSize({ width, height });
-    await forgotten();
-    await phone.goto(`${origin()}/ferrets/${TALK_FERRET}/chat`);
-    await sleep(6_000);
+test(
+  'in the chat no yes is free before the lines themselves stood on the screen, whatever stands under them; once they did, it is',
+  async () => {
+    const wrong: string[] = [];
+    for (const [width, height] of [
+      [390, 660],
+      [1280, 800],
+    ] as const) {
+      await phone.setViewportSize({ width, height });
+      await forgotten();
+      await phone.goto(`${origin()}/ferrets/${TALK_FERRET}/chat`);
+      await sleep(6_000);
+      for (const [count, lines] of [
+        [4, 1],
+        [4, 2],
+        [4, 4],
+        [4, 24],
+        [3, 2],
+        [2, 2],
+        [2, 24],
+      ] as const)
+        wrong.push(...(await readsRight('chat', count, lines)));
+    }
+    await phone.setViewportSize({ width: 390, height: 660 });
+    expect(wrong).toEqual([]);
+  },
+  MANY_CASES_MS,
+);
+
+test(
+  'on its own page the same',
+  async () => {
+    await lookFromTheStart();
+    const wrong: string[] = [];
+    // The wide screen lays this page out twice, and the text slides then.
+    await phone.setViewportSize({ width: 1280, height: 800 });
+    for (const count of [2, 4]) wrong.push(...(await readsRight('page', count, 24)));
+    await phone.setViewportSize({ width: 390, height: 660 });
     for (const [count, lines] of [
-      [4, 1],
       [4, 2],
-      [4, 4],
       [4, 24],
-      [3, 2],
-      [2, 2],
       [2, 24],
     ] as const)
-      wrong.push(...(await readsRight('chat', count, lines)));
-  }
-  await phone.setViewportSize({ width: 390, height: 660 });
-  expect(wrong).toEqual([]);
-});
+      wrong.push(...(await readsRight('page', count, lines)));
+    expect(wrong).toEqual([]);
+  },
+  MANY_CASES_MS,
+);
 
-test('on its own page the same', async () => {
-  await lookFromTheStart();
-  const wrong: string[] = [];
-  // The wide screen lays this page out twice, and the text slides then.
-  await phone.setViewportSize({ width: 1280, height: 800 });
-  for (const count of [2, 4]) wrong.push(...(await readsRight('page', count, 24)));
-  await phone.setViewportSize({ width: 390, height: 660 });
-  for (const [count, lines] of [
-    [4, 2],
-    [4, 24],
-    [2, 24],
-  ] as const)
-    wrong.push(...(await readsRight('page', count, lines)));
-  expect(wrong).toEqual([]);
-});
-
-test('on its own page a text that only just has room there under a high head is no dead end', async () => {
-  await lookFromTheStart();
-  const wrong: string[] = [];
-  await phone.setViewportSize({ width: 390, height: 660 });
-  for (const [count, lines, spare] of [
-    [4, 6, 30],
-    [4, 6, 50],
-    [2, 6, 60],
-    [4, 6, 70],
-    [4, 6, 110],
-  ] as const)
-    wrong.push(...(await readsRight('page', count, lines, spare)));
-  expect(wrong).toEqual([]);
-});
+test(
+  'on its own page a text that only just has room there under a high head is no dead end',
+  async () => {
+    await lookFromTheStart();
+    const wrong: string[] = [];
+    await phone.setViewportSize({ width: 390, height: 660 });
+    for (const [count, lines, spare] of [
+      [4, 6, 30],
+      [4, 6, 50],
+      [2, 6, 60],
+      [4, 6, 70],
+      [4, 6, 110],
+    ] as const)
+      wrong.push(...(await readsRight('page', count, lines, spare)));
+    expect(wrong).toEqual([]);
+  },
+  MANY_CASES_MS,
+);
