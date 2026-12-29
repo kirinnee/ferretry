@@ -39,7 +39,8 @@ export function sendAcceptance(
       request.notice === true ||
       request.agenda === true ||
       request.loops === true ||
-      request.board === true
+      request.board === true ||
+      request.guest === true
         ? 'daemon'
         : request.senderSessionId === undefined
           ? 'human'

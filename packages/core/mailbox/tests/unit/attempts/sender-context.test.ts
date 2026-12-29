@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ClaudeChannel, LedgerRecord } from '../../../contract/index.ts';
-import { senderContext } from '../../../daemon/lib/attempts/sender-context.ts';
+import { daemonFlags, senderContext } from '../../../daemon/lib/attempts/sender-context.ts';
 
 const row: LedgerRecord = {
   sendId: 'invented-send',
@@ -30,6 +30,14 @@ test('a peer keeps its accepted sender id and resolved name', () => {
     from: 'Invented resolved sender',
   });
   expect(seen).toEqual([[{ senderSessionId: 'invented-peer' }, 'Invented Peer']]);
+});
+
+test('a guest’s words are typed, never pushed through the channel, which would name them Ferretry’s; sent again they stay a guest’s', () => {
+  const by = { kind: 'ferretry' as const, feature: 'Guest', name: 'Anna’s phone' };
+  expect(senderContext({ ...row, senderKind: 'daemon', by })).toEqual({ sender: 'daemon', channel: false });
+  expect(daemonFlags(by)).toEqual({ guest: true });
+  expect(daemonFlags({ kind: 'ferretry', feature: 'Board' })).toEqual({ notice: true });
+  expect(daemonFlags(undefined)).toEqual({ notice: true });
 });
 
 test('daemon words may use the channel, while Warden words keep their typing hold and stay typed', () => {

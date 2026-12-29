@@ -54,13 +54,14 @@ export interface QueueRow {
 const originOf = (message: QueuedMessage): QueueRow['origin'] =>
   message.sender === 'human' ? 'owner' : message.sender === 'agent' ? 'ferret' : 'daemon';
 
-/** The name the sender goes by: a ferret's, or "Ferretry · Board"; nothing for the owner. */
+/** The name the sender goes by: a ferret's, a guest's device, or "Ferretry · Board"; nothing for the owner. */
 const senderOf = (message: QueuedMessage): string | undefined => {
   const origin = originOf(message);
   if (origin === 'owner') return undefined;
   const by = message.by;
   if (origin === 'ferret')
     return (by?.kind === 'ferret' ? by.name : undefined) ?? message.fromName ?? message.from ?? 'A ferret';
+  if (by?.kind === 'ferretry' && by.feature === 'Guest' && by.name !== undefined) return `Guest · ${by.name}`;
   return by?.kind === 'ferretry' && by.feature !== undefined ? `Ferretry · ${by.feature}` : 'Ferretry';
 };
 
