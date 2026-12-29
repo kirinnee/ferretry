@@ -329,12 +329,17 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   await shot(phone, '6-long-unseen');
   await look.click();
   const no = phone.locator('[data-dock-request] [data-right-question-answer="No"]');
-  await phone
-    .locator('[data-dock-request] [data-right-question-answer="Allow once"]:enabled')
-    .waitFor({ timeout: 30_000 });
+  // The command is longer than its box: the press leads to the card, and the yes waits until the box was read to its end too.
+  await phone.locator('[data-dock-request] [data-right-question-gate]').waitFor({ timeout: 30_000 });
+  const yes = phone.locator('[data-dock-request] [data-right-question-answer="Allow once"]');
+  expect(await yes.isDisabled()).toBe(true);
+  await phone.locator('[data-item-request] [data-read-to-end]').evaluate(box => {
+    box.scrollTop = box.scrollHeight;
+  });
+  await yes.and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
   await sleep(700);
   for (const height of [660, 560])
-    expect([height, await bottomAt(phone, height)]).toEqual([height, ['Allow this push: whole', 'No: whole']]);
+    expect([height, await bottomAt(phone, height)]).toEqual([height, ['Allow this command: whole', 'No: whole']]);
   await phone.setViewportSize({ width: 390, height: 844 });
   await sleep(900);
   await shot(phone, '7-long-seen');
