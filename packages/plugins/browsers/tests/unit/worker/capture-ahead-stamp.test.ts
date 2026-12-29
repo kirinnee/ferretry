@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
+import { PageDocuments } from '../../../daemon/worker/page-documents.ts';
 import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 import { LONE_TARGET, loneBrowser } from '../../support/lone-page.ts';
 
@@ -415,6 +416,7 @@ for (const [what, block] of [
     const session = { send: async () => ({}), on: () => undefined, off: () => undefined } as unknown as CDPSession;
     let resizing: () => void = () => undefined;
     const casts = new Screencasts({
+      documents: new PageDocuments(() => 1),
       now: on.now,
       timers: { set: () => 0, clear: () => undefined },
       capture: on.capture,

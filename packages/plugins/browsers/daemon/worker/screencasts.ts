@@ -3,6 +3,7 @@ import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserCapture, CaptureFrameEvent } from './capture/index.ts';
 import { AckPacer } from './ack-pacer.ts';
 import { CastRearm } from './cast-rearm.ts';
+import type { PageDocuments } from './page-documents.ts';
 import { SharpSettle, type SharpSettlePorts } from './sharp-settle.ts';
 
 interface Viewport {
@@ -22,6 +23,7 @@ interface ScreencastPorts {
   readonly now: () => number;
   readonly timers: SharpSettlePorts<CaptureFrameEvent>['timers'];
   readonly capture: BrowserCapture;
+  readonly documents: PageDocuments;
   readonly id: (page: Page) => string;
   readonly session: (page: Page) => Promise<CDPSession>;
   readonly viewport: (id: string) => Viewport;
@@ -35,6 +37,10 @@ interface ScreencastPorts {
  * clock being set back, and starts a new line instead: dropping everything after it would freeze the picture for good.
  */
 const OVERTAKEN_STAMP_S = 2;
+/** A new document no picture of which has gone out by then is asked for. */
+const NEW_DOCUMENT_MS = 2_000;
+/** So many pictures of one other size in a row are the page's own size. */
+const ODD_TIMES = 3;
 
 /** Chrome/session plumbing; all scheduling and held-frame decisions belong to one SharpSettle per cast. */
 export class Screencasts {
@@ -49,6 +55,9 @@ export class Screencasts {
   private readonly paces = new Map<string, number>();
   /** Pages whose viewers all wish every picture at the full pixels of their screen, also while the page moves. */
   private readonly crisp = new Set<string>();
+
+  /** The size of the last pictures that were not the page's own and how many came, by page, until one of the page's size comes. */
+  private readonly odd = new Map<string, { readonly size: string; readonly times: number }>();
 
   constructor(private readonly ports: ScreencastPorts) {
     this.rearm = new CastRearm({
@@ -90,12 +99,39 @@ export class Screencasts {
     this.casts.get(id)?.frames.documentChanged();
   }
 
+  /** The page's main frame shows another document: every screen is told so before the first picture of it. */
+  documentReplaced(page: Page): void {
+    const id = this.ports.id(page);
+    this.ports.documents.replaced(id, this.watched(id));
+    // A picture of the document before that is still being checked is refused, whatever Chrome tells of the two first.
+    this.ports.capture.documentReplaced(page);
+    this.casts.get(id)?.frames.documentReplaced();
+    if (!this.watched(id)) return;
+    this.tellDocument(id);
+    // Chrome may have nothing more to send by itself. Asked for, the picture comes or the screens hear that it stopped. Only for a document
+    // that stays: a page that goes on by itself again and again gets no fresh asks each time.
+    const document = this.ports.documents.number(id);
+    this.ports.timers.set(() => {
+      const { documents } = this.ports;
+      if (this.watched(id) && documents.number(id) === document && documents.isUnseen(id)) {
+        this.rearm.renew(id);
+        this.rearm.withheld(page, id, this.epochs.get(id) ?? 0);
+      }
+    }, NEW_DOCUMENT_MS);
+  }
+
+  private tellDocument(id: string): void {
+    this.ports.send({ type: 'screencast-document', pageId: id, document: this.ports.documents.number(id) });
+  }
+
   async start(page: Page, viewport: Viewport): Promise<void> {
     const id = this.ports.id(page);
     const before = this.starting.get(id);
     // A first start that fails is its viewer's failure alone. One that was to replace a picture has somebody waiting for it.
     const own = { watched: this.watched(id) || (before?.watched === true && !before.left), left: false };
     this.starting.set(id, own);
+    // Whoever joins is told before the first picture; one who knows is not told again (`client.ts`).
+    this.tellDocument(id);
     try {
       await this.begin(page, id, viewport);
     } finally {
@@ -148,6 +184,7 @@ export class Screencasts {
           ...(sharp && current.scale !== undefined ? { scale: current.scale } : {}),
         });
         this.rearm.settled(id);
+        this.ports.documents.seen(id);
       },
       withheld: () => this.rearm.withheld(page, id, epoch ?? 0),
       timers: this.ports.timers,
@@ -165,6 +202,10 @@ export class Screencasts {
       // Acknowledged once, when the cast's pace allows: no Chrome ID survives in a held event or reaches a viewer.
       if (typeof event.sessionId === 'number') acks.arrived(event.sessionId);
       if (typeof event.data !== 'string') return;
+      if (this.isOdd(id, event.metadata)) {
+        this.rearm.withheld(page, id, epoch ?? 0);
+        return;
+      }
       // Chrome makes several jpegs at once and hands each over when IT is done, so a small picture taken later can arrive before a big one
       // taken earlier. The older one is then not the page any more: it is acknowledged (above) and dropped, never taken for a new change.
       const stamp = event.metadata?.timestamp;
@@ -213,6 +254,25 @@ export class Screencasts {
     }
   }
 
+  /**
+   * Chrome draws a page at another size for the moment of a ferret's screenshot, and a picture of the cast can come out of that moment. It is not
+   * what the page looks like, so another is asked for. A size that comes again and again is the size the page has, and is sent.
+   */
+  private isOdd(id: string, metadata: CaptureFrameEvent['metadata']): boolean {
+    const { deviceWidth: width, deviceHeight: height } = metadata ?? {};
+    if (typeof width !== 'number' || typeof height !== 'number') return false;
+    const own = this.ports.viewport(id);
+    const size = `${Math.round(width)}x${Math.round(height)}`;
+    if (size === `${own.width}x${own.height}`) {
+      this.odd.delete(id);
+      return false;
+    }
+    const before = this.odd.get(id);
+    const times = before?.size === size ? before.times + 1 : 1;
+    this.odd.set(id, { size, times });
+    return times < ODD_TIMES;
+  }
+
   async stop(id: string): Promise<void> {
     await this.end(id, true);
   }
@@ -226,6 +286,7 @@ export class Screencasts {
     cast?.acks.end();
     if (left) {
       this.paces.delete(id);
+      this.odd.delete(id);
       this.crisp.delete(id);
       const page = cast?.page ?? this.lost.get(id);
       const starting = this.starting.get(id);
