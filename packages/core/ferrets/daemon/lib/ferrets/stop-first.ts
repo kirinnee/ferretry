@@ -25,7 +25,8 @@ export class CalledOffByStop extends Error {
  *  - a typing whose first key has not gone ends at once as {@link CalledOffByStop}. Its runner may still be looking at the
  *    pane; the step before the first key then refuses, so nothing is typed after the answer said that nothing was;
  *  - a typing that has begun is let finish: never half a message;
- *  - a typing that asks while a stop is waiting or running does not start.
+ *  - a typing that asks while a stop is waiting or running does not start. That holds for a message meant for the harness's
+ *    own queue too; one already on its way there (some seconds at most) is let finish.
  */
 export class StopFirst {
   /** Stops asked for and not over yet, per ferret. */

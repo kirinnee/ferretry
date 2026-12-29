@@ -135,7 +135,7 @@ import type { CompactAt } from '../../../contract/view/compact-at.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
-import { StopFirst } from './stop-first.ts';
+import { CalledOffByStop, StopFirst } from './stop-first.ts';
 import { StopListeners } from './stop-listeners.ts';
 
 export { RENAME_HTTP, type RenameRefusal };
@@ -708,6 +708,7 @@ const mayHaveTyped = (error: unknown): boolean => {
 
 const AFTER_FIRST_NOT_HANDED =
   'the ferret started and has its first task, but this message was not handed to it; send it again';
+const STOPPED_BEFORE_TYPED = 'it was stopped before this message was typed, so nothing was typed; send it again';
 const AFTER_FIRST_TYPED =
   'the ferret started and has its first task, but this message may be waiting in its input box; look at its input box';
 
@@ -3273,7 +3274,7 @@ export class FerretsService
     carried: ResumeOptions['onCarried'],
   ): Promise<Result<FerretId, StartFailure>> {
     const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
-    if (handle === undefined) return failed('failed', AFTER_FIRST_NOT_HANDED);
+    if (handle === undefined || this.stopFirst.stopping(ferret)) return failed('failed', AFTER_FIRST_NOT_HANDED);
     const told = () => tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
     // The line may lie in the box: whoever carries the message watches for exactly it, and nobody is to send it again blindly.
     const left = () => {
@@ -3338,6 +3339,7 @@ export class FerretsService
       // Perhaps typed, and still in the box with no Enter: whoever carries the message watches for exactly this line.
       if (handle !== undefined && mayHaveTyped(error))
         tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
+      if (error instanceof CalledOffByStop) return failed('failed', STOPPED_BEFORE_TYPED);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',

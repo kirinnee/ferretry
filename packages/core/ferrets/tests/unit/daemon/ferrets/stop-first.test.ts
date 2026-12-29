@@ -116,7 +116,10 @@ describe('a stop never waits behind a typing that has not begun', () => {
     const resumed = f.service.resume(f.id, 'go on', { origin: PERSON_ORIGIN });
     await f.looking;
     await f.service.stop(f.id, 'now');
-    expect((await resumed).ok).toBe(false);
+    expect(await resumed).toMatchObject({
+      ok: false,
+      error: { reason: expect.stringContaining('it was stopped before') },
+    });
     expect(f.registry.get(f.id)?.state).toBe('stopped');
     expect(f.typed).toEqual([]);
     expect(f.looks).toHaveLength(1);
