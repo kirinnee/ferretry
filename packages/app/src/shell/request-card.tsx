@@ -117,7 +117,12 @@ const EndPlace = createContext<((at: HTMLSpanElement | null) => void) | undefine
 export function RequestEnd() {
   const place = useContext(EndPlace);
   return place === undefined ? null : (
-    <span aria-hidden="true" className="absolute inset-x-0 bottom-0 block h-px" data-request-end="kind" ref={place} />
+    <span
+      aria-hidden="true"
+      className="absolute inset-x-0 bottom-0 block h-px scroll-mb-4"
+      data-request-end="kind"
+      ref={place}
+    />
   );
 }
 
@@ -244,8 +249,8 @@ export function RequestBody({
   const isWindow = surface === 'window';
   /** The page's word that the machine lists it no more; the window's `live` is only its count. */
   const isOver = given === false && !isWindow;
-  const { end, setKindEnd, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
-  const look = useCallback((): void => end.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [end]);
+  const { end, read, setKindEnd, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
+  const look = useCallback((): void => read.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [read]);
   const waits = useRef(false);
   waits.current = isAway && !seen;
   /** The way to the request stands in the place of what allows. */
@@ -438,7 +443,7 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
     };
   }, [inFront, version]);
   const seen = seenFor === version;
-  return { end, setKindEnd, seen, counting: !seen && countingFor === version, tell };
+  return { end, read, setKindEnd, seen, counting: !seen && countingFor === version, tell };
 }
 
 /**
