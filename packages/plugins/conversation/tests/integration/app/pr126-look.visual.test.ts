@@ -20,6 +20,8 @@ describe('pr126 look', () => {
             if (name !== 'quiet') await page.waitForSelector('[role="option"]');
             else await page.waitForTimeout(600);
             await settled(page);
+            const cut = await page.evaluate(() => [...document.querySelectorAll('.fy-ac-name')].map(n => `${n.textContent}:${n.scrollWidth > n.clientWidth ? 'cut' : 'whole'}:${Math.round(n.getBoundingClientRect().width)}px`).join(' | '));
+            console.log(`NAMES ${width}-${scheme}-${name} ${cut}`);
             const rows = await page.locator('[role="option"]').count();
             const nothing = await page.getByText('Nothing matches yet').count();
             const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
