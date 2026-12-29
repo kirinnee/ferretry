@@ -407,7 +407,8 @@ raise naming `code`, and the agent is told so.
   value and, when the owner wants Enter pressed, the `\r` in the same command (on by default for a
   terminal secret, off for a browser). If that command fails or throws, the outcome is _uncertain_: the
   value may or may not have been typed. That is a `cancelled` outcome with the reason `outcome_unknown`. It is never
-  retried, whatever `deliveryId` the next Send carries.
+  retried, whatever `deliveryId` the next Send carries. The Send is answered with the code `arrival_unknown`, and the app then says to the person that it is not
+  sure, in a line under the top bar that stays on every page until they close it (the request itself is gone by then; a reload forgets the line).
 - **How a request ends, and what a restart finds.** The daemon writes the final outcome to the journal **before** anyone
   is told it: the request still reads `delivering` (to `input_wait`, polled or waited on, and in the journal) until the
   write lands, and only then does the ferret's wait wake as `delivered` (or `refused`, `expired`, `cancelled`). A

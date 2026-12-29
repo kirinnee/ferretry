@@ -27,6 +27,7 @@ import { asksCode, titleWords } from '../../lib/input-card.ts';
 import type { VaultClient } from '../../shell.tsx';
 import { readFerretNames } from '../../lib/ferret-names.ts';
 import { InputCard } from './input-card.tsx';
+import { sayUnsure, UnsureLines } from './unsure-line.tsx';
 
 /** A card older than this was observed a while ago: opening it reads the request again at once. */
 export const STALE_CARD_MS = 60_000;
@@ -44,7 +45,12 @@ const placeSeen = ({ observed: seen }: InputRequest): string => {
 };
 
 /** One input request as a card of the Requests modal. */
-export function inputCard(client: VaultClient, request: InputRequest, agentName?: string): RequestCard {
+export function inputCard(
+  client: VaultClient,
+  request: InputRequest,
+  agentName?: string,
+  onUnsure?: (request: string, words: string) => void,
+): RequestCard {
   return {
     key: request.id,
     ask: request.agendaItemId,
@@ -68,6 +74,7 @@ export function inputCard(client: VaultClient, request: InputRequest, agentName?
           embedded
           onDone={onDone}
           onRefresh={onRefresh}
+          {...(onUnsure === undefined ? {} : { onUnsure: words => onUnsure(request.id, words) })}
           request={request}
         />
       </RequestAnswer>
@@ -76,7 +83,10 @@ export function inputCard(client: VaultClient, request: InputRequest, agentName?
 }
 
 /** The kind over one machine's client. */
-export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient, 'subscribe'>>): RequestKind {
+export function inputRequestKind(
+  client: VaultClient & Partial<Pick<PluginClient, 'subscribe'>>,
+  onUnsure?: (request: string, words: string) => void,
+): RequestKind {
   return {
     list: async () => {
       const listed = await listAllInputRequests(client);
@@ -85,7 +95,7 @@ export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient
         ? await readFerretNames(client)
         : new Map<string, string>();
       return listed.flatMap(each =>
-        each.kind === 'open' ? [inputCard(client, each.request, names.get(each.request.sessionId))] : [],
+        each.kind === 'open' ? [inputCard(client, each.request, names.get(each.request.sessionId), onUnsure)] : [],
       );
     },
     // Both wake-ups: the ask is announced a moment BEFORE the machine holds the request it stands for, so Vault's own
@@ -99,9 +109,12 @@ export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient
   };
 }
 
-/** Mounted once per paired machine (`shell.background`): gives that machine's input cards to the Requests modal. Draws nothing. */
+/** Mounted once per paired machine (`shell.background`): gives that machine's input cards to the Requests modal. Draws only {@link UnsureLines}. */
 export function InputRequestSource({ daemon, client }: BackgroundViewProps) {
-  const kind = useMemo(() => inputRequestKind(client), [client]);
+  const kind = useMemo(
+    () => inputRequestKind(client, (request, words) => sayUnsure({ daemon, request, words })),
+    [client, daemon],
+  );
   useRegisterRequestKind(daemon, 'vault.input', kind, DELIVER_ROUTE);
-  return null;
+  return <UnsureLines daemon={daemon} />;
 }
