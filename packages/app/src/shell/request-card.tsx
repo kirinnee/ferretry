@@ -416,9 +416,12 @@ export function RequestHere({
   const cardInFront = useInFront(box, stands);
   const footInFront = useInFront(foot, stands);
   const front = cardInFront || footInFront;
+  // Answered, or over by the machine's record, and the list was read before that: this place keeps the request until the list lets it go. Let go at the
+  // press, it is a request that waits and stands on no page, and the window opens over the page with the very card just answered.
+  const ending = listed !== undefined && (done || over !== undefined);
   useRequestOnScreen(
     daemon,
-    stands && front ? ask : undefined,
+    (stands && front) || ending ? ask : undefined,
     () => box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
     card?.title,
   );

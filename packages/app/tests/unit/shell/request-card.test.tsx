@@ -690,6 +690,67 @@ describe('no window over a card in front of the person', () => {
     expect(held()).toBe(false);
   });
 
+  it('keeps its place after the press for as long as the list still holds the request, so the window never opens with the card just answered', async () => {
+    list([cardOf()]);
+    const page = await here({}, card => (
+      <>
+        <Window />
+        {card}
+      </>
+    ));
+    await interact(() => sees(1));
+    await wait(80);
+    expect(held()).toBe(true);
+    const before = seen.length;
+    await page.press('[data-no]');
+    expect(answered).toEqual(['no']);
+    expect(page.find('[data-kind]')).toBeNull();
+    expect(seen.slice(before).every(asks => asks.has('A12'))).toBe(true);
+    expect(held()).toBe(true);
+    await interact(() => list([]));
+    expect(held()).toBe(false);
+  });
+
+  it('lets go when the answer did not count: the machine still asks, the card is back, and only one in sight holds the window off', async () => {
+    const real = REQUEST_WAITS.done;
+    REQUEST_WAITS.done = 80;
+    try {
+      list([cardOf()]);
+      const page = await here({}, card => (
+        <>
+          <Window />
+          {card}
+        </>
+      ));
+      await interact(() => sees(1));
+      await wait(80);
+      await page.press('[data-no]');
+      await wait(60);
+      expect(held()).toBe(true);
+      await wait(60);
+      expect(page.find('[data-kind]')).not.toBeNull();
+      expect(held()).toBe(false);
+      await interact(() => sees(1));
+      expect(held()).toBe(true);
+    } finally {
+      REQUEST_WAITS.done = real;
+    }
+  });
+
+  it('keeps its place when the record says it is over before the list does, and holds nothing once both do', async () => {
+    list([cardOf()]);
+    const page = await here({ over: <RequestLine words="Allowed" /> }, card => (
+      <>
+        <Window />
+        {card}
+      </>
+    ));
+    expect(page.root.textContent).toContain('Allowed');
+    expect(held()).toBe(true);
+    await interact(() => list([]));
+    expect(held()).toBe(false);
+  });
+
   it('does not hold a card on a page under a sheet', async () => {
     list([cardOf()]);
     await here({}, card => (
