@@ -63,7 +63,12 @@ export class SessionStop {
       const know = (scope: string | undefined): void => {
         if (start !== undefined) this.#agents.set(session, { process: { pid, start }, scope });
       };
-      if (command === undefined) return know(await this.scopeToSweep(session, ferret));
+      if (command === undefined) {
+        // The record is the agent's own only while no window runs: a ferret that was moved to one has that window's group on it.
+        know(undefined);
+        if (!(await this.hasLiveWindow(session))) know(await this.scopeToSweep(session, ferret));
+        return;
+      }
       const scope = agentScopeInCommand(command);
       know(scope);
       await this.recordScope(ferret, scope);

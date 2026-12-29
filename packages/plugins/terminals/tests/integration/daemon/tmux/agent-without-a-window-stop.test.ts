@@ -184,6 +184,25 @@ describe('the stop of a ferret without a window', () => {
     expect(w.kept.get('fy-own')).toBe(OWN);
   });
 
+  it('should not take the window’s group for the old agent’s when a new daemon joins that agent again', async () => {
+    const old = 'ferretry-agent-own-0.scope';
+    for (const answer of [
+      { code: 0, stdout: '0\n', stderr: '' },
+      { code: 1, stdout: '', stderr: '' },
+    ]) {
+      const w = machine([row(10, 1, at(old)), row(11, 10, at(old)), row(40), row(41)]);
+      w.kept.set('fy-own', OWN);
+      w.window.answer = answer;
+      const next = w.daemon();
+      await next.agentBegan('own', 10, undefined);
+      w.window.answer = { code: 0, stdout: '0\n', stderr: '' };
+      await next.endWithAgent('own', async () => w.gone(10));
+      expect(ended(w)).toEqual([11]);
+      expect([...w.live.keys()]).toEqual([40, 41]);
+      expect(w.kept.get('fy-own')).toBe(OWN);
+    }
+  });
+
   it('should leave alone the group of a new start that came while the stop was on', async () => {
     const old = 'ferretry-agent-own-0.scope';
     const w = machine([row(10, 1, at(old)), row(12, 1, at(old))]);
