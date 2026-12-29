@@ -214,6 +214,11 @@ export class ProbeRunner {
     const handle = this.deps.spawn.start(program, args, {
       cwd: folder.value,
       sealed: true,
+      // A check the ferret chose alone gets the one harmless mark (its own id, no key): `fy` in it then says the credential is missing and sends nothing,
+      // instead of taking itself for the person at the machine.
+      // And a closed GitHub configuration, as a ferret's own pane has: no login of the person's `gh` can be reached from a check chosen alone (the home stays as in the
+      // pane, so a cache or a tool's own settings work).
+      ...(approved.alone ? { env: { FY_SESSION_ID: lead, GH_CONFIG_DIR: '/dev/null/closed' } } : {}),
       forFerret: lead,
       // The child leads its own group: a kill reaches what it started, so a timed-out probe leaves nothing behind.
       ownGroup: true,
