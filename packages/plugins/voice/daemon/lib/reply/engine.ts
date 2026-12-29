@@ -22,6 +22,7 @@ import {
   wholeRoles,
 } from '../engine/installer.ts';
 import { detailOf } from '../engine/detail.ts';
+import { installCodeOf } from '../engine/install-code.ts';
 import { IDLE_UNLOAD } from '../engine/stay.ts';
 import { FAST_VOICE, slowVoice } from '../engine/voice-words.ts';
 import type { EnginePathsPort, HttpPort, LetGo, ReplyThread } from '../engine/ports.ts';
@@ -29,6 +30,7 @@ import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { KeepUp } from './keep-up.ts';
+import type { ReplyPace } from './pace.ts';
 import { REPLY_FILES, REPLY_LABEL, REPLY_NATIVE_MODEL, REPLY_SHARED_ROLES, type ReplyFile } from './catalog.ts';
 
 /** How long the native engine is given to let go of its models before its thread is ended regardless. */
@@ -59,9 +61,12 @@ export interface ReplyEngineParts {
   readonly nativeModel?: ReplyFile;
   /** The native engine: this machine's pinned library and its thread budget. Absent: WebAssembly only. */
   readonly native?: NativeParts;
+  /** Whether this machine is too slow to speak, measured and remembered. Absent: never. */
+  readonly pace?: ReplyPace;
 }
 
 const SUPERSEDED = 'The reply voice was stopped while it was loading.';
+const TOO_SLOW = 'This machine makes the reply voice slower than it is heard.';
 /** Why words were left out of a line: Kokoro has sounds for English letters and digits, and none for any other script or symbol. */
 const UNSPOKEN_WORDS = 'some words had no letter or digit the reply voice can say, so they were left out';
 /** A line of nothing the voice can say is not handed to it: the native engine crashes on a line with no word in it. */
@@ -147,6 +152,10 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   /** The highest speed this computer makes speech at without holes, measured over the latest lines. */
   private readonly keepUp = new KeepUp();
+  /** The loads that have spoken: the first piece after a load carries its warm-up and says nothing of the computer's speed. */
+  private readonly begun = new WeakSet<Loaded>();
+  /** The line that measures a slow machine again, while it is being made. */
+  private measuring: Promise<void> | undefined;
 
   constructor(private readonly parts: ReplyEngineParts) {}
 
@@ -278,6 +287,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         : undefined;
     const asked = this.parts.speed?.() ?? 1;
     const keeps = this.keepUp.speedFor(asked);
+    const slow =
+      kind !== undefined && state === 'ready' && ((await this.parts.pace?.of(this.voiceOf(kind))) ?? 'fast') !== 'fast';
     return {
       state,
       machine: this.parts.machine(),
@@ -291,7 +302,53 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.noted(this.runtimeOf(kind, upgradable)) } : {}),
       ...(state === 'ready' && keeps < asked ? { keepsUpTo: keeps } : {}),
+      ...(slow ? { tooSlow: true as const } : {}),
     };
+  }
+
+  /** What was measured, for `pace.ts`: the engine, its model and its threads. Another one of any is another voice. */
+  private voiceOf(kind: RuntimeKind): string {
+    const model =
+      kind === 'native'
+        ? (this.parts.nativeModel ?? REPLY_NATIVE_MODEL)
+        : this.catalog.find(file => file.role === 'model');
+    return [kind, model?.sha256.slice(0, 12) ?? '', kind === 'native' ? (this.parts.native?.threads() ?? 1) : 1].join('/');
+  }
+
+  /** The better of two short lines nobody hears: the first one after a load carries the warm-up. */
+  private async quietLine(loaded: Loaded): Promise<ReplyVoiceSelfTest> {
+    let best: ReplyVoiceSelfTest | undefined;
+    for (let line = 0; line < 2; line += 1) {
+      const spoken = await this.speakOn(loaded, TEST_LINE);
+      const audioMs = (spoken.samples.length / 16_000) * 1000;
+      const realTimeFactor = audioMs === 0 ? 0 : spoken.speakMs / audioMs;
+      if (best === undefined || realTimeFactor < best.realTimeFactor)
+        best = {
+          loadMs: loaded.loadMs,
+          speakMs: spoken.speakMs,
+          audioMs,
+          realTimeFactor,
+          memoryMb: loaded.memoryMb,
+        };
+    }
+    this.begun.add(loaded);
+    return best as ReplyVoiceSelfTest;
+  }
+
+  /** A machine that was too slow a while ago is measured again before it speaks; one that still is refuses. One line for all who ask. */
+  private async stillSlow(loaded: Loaded): Promise<void> {
+    const { pace } = this.parts;
+    if (pace === undefined) return;
+    this.measuring ??= (async () => {
+      const voice = this.voiceOf(loaded.kind);
+      const known = await pace.of(voice);
+      if (known === 'fast') return;
+      if (known === 'due' && (await pace.measured(voice, (await this.quietLine(loaded)).realTimeFactor))) return;
+      throw new VoiceEngineError('too_slow', TOO_SLOW);
+    })().finally(() => {
+      this.measuring = undefined;
+    });
+    await this.measuring;
   }
 
   /** What Settings says when the fast voice was given up on and the built-in one is not installed to take over. */
@@ -323,7 +380,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
             await this.settleCancelled(before.whole);
             return;
           }
-          const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
+          const code = installCodeOf(error);
           this.failure = {
             code,
             sentence:
@@ -507,16 +564,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         throw new NativeUnavailable(this.nativeFailure ?? 'the native engine did not start', {
           cause: this.nativeError,
         });
-      const spoken = await this.speakOn(loaded, TEST_LINE);
-      const audioMs = (spoken.samples.length / 16_000) * 1000;
-      this.selfTest = {
-        loadMs: loaded.loadMs,
-        speakMs: spoken.speakMs,
-        audioMs,
-        realTimeFactor: audioMs === 0 ? 0 : spoken.speakMs / audioMs,
-        memoryMb: loaded.memoryMb,
-      };
+      this.selfTest = await this.quietLine(loaded);
       this.selfTestKind = loaded.kind;
+      await this.parts.pace?.proved(this.voiceOf(loaded.kind), this.selfTest.realTimeFactor);
       this.parts.log.info('voice.reply.ready', { ...this.selfTest, engine: loaded.kind });
     } catch (error) {
       if (kind === 'native') asUnavailable(error);
@@ -550,8 +600,16 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     return await this.view();
   }
 
-  async warm(when?: { readonly early: true }): Promise<void> {
-    await this.ensureLoaded(when?.early);
+  async warm(when?: { readonly early: true } | { readonly anyway: true }): Promise<void> {
+    if (when !== undefined && 'anyway' in when) {
+      await this.ensureLoaded();
+      return;
+    }
+    // Known to be too slow: nothing is loaded for a call it will not speak in.
+    const kind = await this.installedKind();
+    if (kind !== undefined && (await this.parts.pace?.of(this.voiceOf(kind))) === 'slow')
+      throw new VoiceEngineError('too_slow', TOO_SLOW);
+    await this.stillSlow(await this.ensureLoaded(when?.early));
   }
 
   async speak(text: string): Promise<ReplySpeech> {
@@ -559,7 +617,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     try {
       const speed = this.keepUp.speedFor(this.parts.speed?.() ?? 1);
       const spoken = await this.speakOn(loaded, text, speed);
-      this.keepUp.note(spoken.speakMs, (spoken.samples.length / 16) * speed);
+      const normalMs = (spoken.samples.length / 16) * speed;
+      this.keepUp.note(spoken.speakMs, normalMs);
+      if (this.holds > 0 && this.begun.has(loaded))
+        this.parts.pace?.note(this.voiceOf(loaded.kind), spoken.speakMs, normalMs);
+      this.begun.add(loaded);
       // Which voice spoke and for how many seconds, numbers only: what was said never reaches a log.
       this.parts.log.info('voice.reply.spoke', {
         engine: loaded.kind,
@@ -674,7 +736,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       if (released) return;
       released = true;
       this.holds -= 1;
-      if (this.holds === 0 && this.loaded !== undefined) this.touch();
+      if (this.holds > 0) return;
+      if (this.loaded !== undefined) this.touch();
+      void this.parts.pace?.called();
     };
   }
 

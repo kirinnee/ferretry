@@ -97,8 +97,6 @@ describe('the Voice mode button', () => {
       'GET /v1/voice/engine',
       'GET /v1/voice/reply-voice',
       'POST /v1/voice/warm',
-      // The call itself asks once whether the machine has a reply voice (one voice for the whole call).
-      'GET /v1/voice/reply-voice',
     ]);
     expect(store.get('ferret-1')).toMatchObject({ active: true });
     expect(sockets).toBe(0);

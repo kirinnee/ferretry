@@ -247,7 +247,7 @@ export class VoiceStream implements SocketHandler {
       }
       if (onClaimFrame(text, this.speaker, this.deliverer, this.turn)) return;
       // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
-      if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
+      if (this.start.reply === undefined) throw new StreamProtocolError('this stream did not ask for the reply voice');
       this.replyOut.onFrame(text);
       return;
     }
@@ -267,7 +267,7 @@ export class VoiceStream implements SocketHandler {
     const pause = PAUSE_STYLES[start.data.style ?? defaultPauseStyle(start.data.purpose)];
     this.doneSamples = Math.round((pause.done / 1000) * SECOND);
     this.holdSamples = Math.round((pause.hold / 1000) * SECOND);
-    if (start.data.reply === 'machine') this.replyOut.begin();
+    if (start.data.reply !== undefined) this.replyOut.begin(start.data.reply === 'machine_anyway');
     // The first snapshot a client reads: it carries the first nonce, and says what the machine is doing from here on.
     this.emit();
     if (start.data.purpose === 'chat') {
@@ -903,7 +903,10 @@ export class VoiceStream implements SocketHandler {
       speaker: this.deliverer.sendNow.interrupts.mark(this.speaker.key(this.turn), this.turn),
       fatal: this.fatal,
     });
-    const reply = this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: nextSound() } : undefined;
+    const reply =
+      this.start?.reply === undefined
+        ? undefined
+        : { state: this.replyOut.state, why: this.replyOut.why, sound: nextSound() };
     const kept =
       this.ferretId === undefined || this.parts.kept === undefined
         ? undefined
