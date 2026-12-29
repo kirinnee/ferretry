@@ -3,7 +3,7 @@
  *
  * A Request lies right after the last row that was there when it was raised, and stays there: it goes by when it was RAISED, never by when it ended,
  * so an answer does not move it and a message that comes later comes under it. A row without a time keeps its place and says nothing about
- * anybody else's. In one place the ended ones come first, by time, and the ones that still wait come last, nearest to what is written next.
+ * anybody else's. In one place they stand by time, then by number, whether they wait or not: an answer must not bring another Request under the finger.
  */
 import type { TranscriptEntry } from './transcript-entries.ts';
 
@@ -76,8 +76,7 @@ export function placeRequests<Entry extends Pick<TranscriptEntry, 'at'>, Request
     if (here === undefined) return;
     if (untold > 0) rows.push({ kind: 'more', count: untold });
     untold = 0;
-    for (const request of [...here.filter(each => !waits(each)), ...here.filter(waits)])
-      rows.push({ kind: 'request', key: `request:${request.id}`, request });
+    for (const request of here) rows.push({ kind: 'request', key: `request:${request.id}`, request });
   };
   lay(0);
   for (const [at, entry] of entries.entries()) {

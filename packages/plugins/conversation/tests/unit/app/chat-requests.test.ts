@@ -70,16 +70,12 @@ describe('the Requests between the messages', () => {
     ]);
   });
 
-  it('lays one that waits last of its place, and only of its place', () => {
-    expect(placed(TALK, [asked(1, 6, 'open'), asked(2, 7), asked(3, 8), asked(4, 20)])).toEqual([
-      'a',
-      'b',
-      'A2',
-      'A3',
-      'A1',
-      'c',
-      'A4',
-    ]);
+  it('moves none in its place when one of them is answered: no other comes under the finger', () => {
+    const both = [asked(1, 6, 'open'), asked(2, 7, 'open'), asked(3, 8)];
+    const before = placed(TALK, both);
+    expect(before).toEqual(['a', 'b', 'A1', 'A2', 'A3', 'c']);
+    expect(placed(TALK, [asked(1, 6, 'open'), asked(2, 7, 'ended', 30), asked(3, 8)])).toEqual(before);
+    expect(placed(TALK, [asked(1, 6, 'ended', 30), asked(2, 7, 'open'), asked(3, 8)])).toEqual(before);
   });
 
   it('leaves one that is over where it was raised, however late it was answered', () => {
