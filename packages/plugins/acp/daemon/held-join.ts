@@ -153,6 +153,7 @@ export class HeldJoins {
       () => live.steps?.gather(true),
     );
     this.host.register(live);
+    await this.deps.ends?.began(ferret, { pid: pipe.pid }).catch(() => undefined);
     this.deps.log.info('a held ACP agent was joined', { ferret, life });
     // A question whose answer was on its way when the daemon went: the card says so, and nothing is sent by itself.
     live.desk.reopen();

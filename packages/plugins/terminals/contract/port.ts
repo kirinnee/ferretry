@@ -141,6 +141,18 @@ export interface PlacementApi {
    * `enabled: true` and the host cannot honour it: the child must then not be started at all.
    */
   place(ferret: FerretId, command: readonly string[]): Promise<Result<readonly string[], string>>;
+  /**
+   * The agent of `ferret` runs as process `pid`: kept with its start mark, and with the group its placed `command` names, for
+   * {@link end}. Without a command (an agent a new daemon joined again) the group kept at the launch stays. Never fails a start.
+   */
+  began(ferret: FerretId, agent: { readonly pid: number; readonly command?: readonly string[] }): Promise<void>;
+  /**
+   * The end of a ferret whose agent is not in a terminal window of its own. `endAgent` ends the agent; around it everything the agent
+   * started is named and then ended, by the one rule and the guards of a ferret in a window (docs/ferret-limits.md): what stands below
+   * the agent or in the ferret's own group, never another ferret, this daemon or a browser of the person's. Rejects, saying which
+   * process still runs, or that nothing could be read (`endAgent` is then not called): the ferret must not be called stopped.
+   */
+  end(ferret: FerretId, endAgent: () => Promise<void>): Promise<void>;
 }
 
 export const PlacementPort = definePort<PlacementApi>('placement');

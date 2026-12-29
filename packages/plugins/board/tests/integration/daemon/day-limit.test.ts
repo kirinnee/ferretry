@@ -248,15 +248,27 @@ describe('a day limit and a ferret with no known price', () => {
     await w.press('go-on');
     await w.beat();
     expect(w.started()).toBe(1);
-    await w.add(child('F3'));
     // Past midnight, and a ferret of the new day has no price either.
     await w.beat(5 * MINUTE);
+    await w.add(child('F3'));
+    await w.beat();
     expect(w.started()).toBe(1);
     await w.beat(6 * MINUTE);
     expect(w.items().map(item => item.state)).toEqual(['answered', 'open']);
     await w.press('go-on');
     await w.beat();
     expect(w.started()).toBe(2);
+  });
+
+  test('a task that comes shortly before midnight still starts on the owner’s word of that day', async () => {
+    const w = await world({ limit: 20, at: LATE });
+    await asked(w);
+    await w.press('go-on');
+    await w.beat();
+    await w.add(child('F3'));
+    await w.beat(MINUTE);
+    expect(w.started()).toBe(2);
+    expect(w.items().map(item => item.state)).toEqual(['answered']);
   });
 
   test('a question left open is taken back when its day is over, and when every price is known again', async () => {

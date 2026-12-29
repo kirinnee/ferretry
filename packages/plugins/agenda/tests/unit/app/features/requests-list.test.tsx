@@ -15,7 +15,8 @@ import { ensureDom, installManualClock, interact, type ManualClock, type Mounted
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
-import { full, row } from '../../../support/app/ask-world.ts';
+import { row } from '../../../support/app/ask-world.ts';
+import { REQUEST_ENDS } from '../../../../app/lib/request-over.ts';
 import { calledOn, placesWorld } from '../../../support/app/places-world.ts';
 
 ensureDom();
@@ -105,9 +106,10 @@ const draw = async () => {
     pages,
     at: (ask: AskRow, inside = '') => root.querySelector<HTMLElement>(`[data-ask="${ask.id}"] ${inside}`.trim()),
     press: (ask: AskRow) => click(root, `[data-ask="${ask.id}"] .fy-ask-row__open`),
-    /** The machine took an answer: the Request leaves the list, and its record says how it ended. */
-    ends: async (ask: AskRow, end: Record<string, unknown>) => {
-      world.daemon.asks[ask.id] = full(Number(ask.id.slice(1)), { ...ask, ...end } as never);
+    /** The machine took an answer: the Request leaves the list, and it says how that ended. */
+    ends: async (ask: AskRow, ended?: Record<string, unknown>) => {
+      const said = { id: ask.id, state: ended === undefined ? 'open' : 'ended', ...(ended && { ended }) };
+      world.daemon.routes = { ...world.daemon.routes, [REQUEST_ENDS]: () => ({ requests: [said] }) };
       lists.open = lists.open.filter(each => each.id !== ask.id);
       await interact(() => world.changed());
       await spin();
@@ -138,12 +140,7 @@ describe('a press on a row of the list of Requests', () => {
     expect(pressed).toEqual(['A1']);
     expect(page.at(PUSH, '[data-yes]')).toBeNull();
     await feed([cardOf(LABEL), CODE_CARD]);
-    await page.ends(PUSH, {
-      state: 'answered',
-      closeReason: 'approved',
-      closedAt: '2026-12-28T23:14:00.000Z',
-      answeredBy: 'device:phone',
-    });
+    await page.ends(PUSH, { said: 'yes', at: '2026-12-28T23:14:00.000Z', by: 'device:phone' });
     expect(page.at(PUSH, '[data-request-card]')?.textContent).toBe('Allowed · you · 3:14 PM');
     expect(page.order()).toEqual(['A1', 'A2', 'A3']);
     expect(page.root.querySelector('.fy-requests-group__count')?.textContent).toBe('2');
@@ -155,12 +152,7 @@ describe('a press on a row of the list of Requests', () => {
     const page = await draw();
     await page.press(LABEL);
     await feed([cardOf(PUSH), CODE_CARD]);
-    await page.ends(LABEL, {
-      state: 'answered',
-      closeReason: 'refused',
-      closedAt: '2026-12-28T23:20:00.000Z',
-      answeredBy: 'ferret-2',
-    });
+    await page.ends(LABEL, { said: 'no', at: '2026-12-28T23:20:00.000Z', by: 'ferret-2' });
     expect(page.at(LABEL, '[data-request-card]')?.textContent).toBe('Not allowed · another ferret · 3:20 PM');
     // What is left to press is the row itself, which folds.
     expect([...(page.at(LABEL)?.querySelectorAll('button') ?? [])].map(each => each.className)).toEqual([
@@ -226,11 +218,10 @@ describe('a press on a row of the list of Requests', () => {
 
   it('asks the machine how one ended only once it has left the list, and says nothing of one that is only put off', async () => {
     const page = await draw();
-    const read = 'GET /v1/agenda/asks/:ask';
     await page.press(PUSH);
-    expect(calledOn(page.world, read)).toEqual([]);
-    await page.ends(PUSH, { state: 'open' });
-    expect(calledOn(page.world, read).length).toBeGreaterThan(0);
+    expect(calledOn(page.world, REQUEST_ENDS)).toEqual([]);
+    await page.ends(PUSH);
+    expect(calledOn(page.world, REQUEST_ENDS).length).toBeGreaterThan(0);
     expect(page.at(PUSH, '[data-request-here="over"]')).toBeNull();
   });
 });

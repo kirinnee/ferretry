@@ -3,10 +3,10 @@ import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import type { FrameClock, FrameTimer } from '../../../daemon/stream/contracts.ts';
 import { allOf, scopeDelivery } from '../../../daemon/stream/delivery.ts';
 import { heldViewerHost } from '../../../daemon/stream/held-host.ts';
-import {
-  type BrowserViewerHost,
-  type ViewerDownstream,
-  type ViewerTerminalSignal,
+import type {
+  BrowserViewerHost,
+  ViewerDownstream,
+  ViewerTerminalSignal,
 } from '../../../daemon/stream/viewer-contracts.ts';
 import { VIEWER_RECHECK_MS, VIEWER_SCOPE_REFUSAL, ViewerScope } from '../../../daemon/stream/viewer-scope.ts';
 import { BrowserViewerStream } from '../../../daemon/stream/viewer-stream.ts';
@@ -330,14 +330,14 @@ describe("the pace a screen wishes its page's cast to keep", () => {
     const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: false });
 
     // Act
-    viewer.pictureMode?.('f1', 'v1', 34);
+    viewer.pictureMode?.('f1', 'v1', 34, true);
 
     // Assert
-    should(told).deepEqual([['f1', { id: 'v1', caller: 'admin' }, 34]]);
+    should(told).deepEqual([['f1', { id: 'v1', caller: 'admin' }, 34, true]]);
   });
 
   it('should be heard by a host that cannot pace a cast as nothing at all', () => {
     const viewer = heldViewerHost({} as never, {} as never, { caller: 'admin', mayType: false });
-    should(() => viewer.pictureMode?.('f1', 'v1', 34)).not.throw();
+    should(() => viewer.pictureMode?.('f1', 'v1', 34, true)).not.throw();
   });
 });

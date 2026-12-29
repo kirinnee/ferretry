@@ -34,8 +34,17 @@ describe('the pictures a second of a choice', () => {
     for (const choice of PICTURE_CHOICES)
       for (const way of ['fast', 'slow'] as const) {
         const wish = pictureWishOfMessage(new TextEncoder().encode(pictureWishMessage(choice, way)));
-        expect(wish).toEqual({ mode: choice, fps: picturesAtSecond(choice, way) });
+        expect(wish).toEqual({
+          mode: choice,
+          fps: picturesAtSecond(choice, way),
+          ...(choice === 'sharp' && way === 'fast' ? { crisp: true } : {}),
+        });
       }
+  });
+  it('asks for crisp pictures in motion with Sharp alone, and only on a fast way', () => {
+    expect(pictureWishMessage('sharp', 'fast')).toBe('{"picture":"sharp","fps":15,"crisp":true}');
+    expect(pictureWishMessage('sharp', 'slow')).toBe('{"picture":"sharp","fps":15}');
+    expect(pictureWishMessage('automatic', 'fast')).toBe('{"picture":"automatic","fps":15}');
   });
   it('offers four choices, each of them a mode the daemon reads', () => {
     expect([...PICTURE_CHOICES]).toEqual(['automatic', 'sharp', 'smooth', 'save']);

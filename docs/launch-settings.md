@@ -9,7 +9,7 @@ when a ferret is created).
 
 | Setting                                                           | Why it is live                                                                                   |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; the daemon records what the CLI then reports                            |
+| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; a pick in Ferretry is written for its next restart at once              |
 | Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))          |
 | What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md))         |
 | What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))                |
@@ -201,13 +201,18 @@ withheld template or a failed read starts the ferret as a plain login (said in t
 the wrapper also hands Codex (a declared GAP).
 
 A restart **keeps the conversation, the model, the effort and fast mode** the ferret is on — including a model the
-owner switched to with `/model` — unless the person restarting it picks another.
+owner switched to with `/model`, and an effort typed by hand where the harness names it (below) — unless the person
+restarting it picks another.
 
 **The effort.** It is given to Claude Code as `--effort` on the command line: Claude Code does not read the `effortLevel` of the
 home's own `settings.json` (measured). In this order: the newest effort picked in Ferretry (at the start, or changed on the running
 ferret in the app or with `fy ferret effort`), else the `effortLevel` of the person's own Claude settings, else no flag, which leaves
-the model's default. **GAP:** an effort typed by hand into a ferret's terminal (`/effort`) lasts until its next
-restart; change it in the app to keep it.
+the model's default. A level set by hand in a Claude ferret's terminal (`/effort`, typed or taken from its list) counts as picked: it is
+read from the line Claude Code answers the command with, never from the level of an answer, which a skill can name for its own turn.
+`/effort auto` gives the pick up. **GAP:** one set by hand in another agent's terminal lasts until its next restart; change it in the
+app to keep it.
+
+A model picked for a running ferret drops a level picked before that the new model does not take.
 
 ### The conversation
 

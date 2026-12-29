@@ -16,6 +16,7 @@
  * (`XDG_RUNTIME_DIR`, memory, `0700`, files `0600`), never in the session folder; without one the folder is loaded at each command.
  * It is asked for again at every command, goes when the yes or the mode goes, and at every new start of the ferret.
  */
+import { KEPT_TOOLS_PREFIX } from '@ferretry/core-ferrets/contract';
 
 /** The longest a folder may take to load inside a command. */
 const LOAD_SECONDS = 5;
@@ -33,7 +34,7 @@ const PLACES = [
   'r=${XDG_RUNTIME_DIR:-}; [ -n "$r" ] || r=/run/user/$(id -u)',
   'case ${FY_SESSION_ID:-} in ""|*[!A-Za-z0-9_-]*) r= ;; esac',
   'case $r in /*) ;; *) r= ;; esac; case $r in *[![:print:]]*) r= ;; esac',
-  '[ -n "$r" ] && [ -d "$r" ] && [ -O "$r" ] && r=$r/ferretry-tools-$FY_SESSION_ID || r=',
+  `[ -n "$r" ] && [ -d "$r" ] && [ -O "$r" ] && r=$r/${KEPT_TOOLS_PREFIX}$FY_SESSION_ID || r=`,
 ];
 
 /**

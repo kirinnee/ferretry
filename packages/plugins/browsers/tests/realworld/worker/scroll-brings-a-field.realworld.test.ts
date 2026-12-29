@@ -59,10 +59,10 @@ const PAGES: Readonly<Record<string, (other: string) => string>> = {
 };
 const NAMES = Object.keys(PAGES);
 const WAYS = [
-  { finger: false, castMs: 67, scale: 2 },
-  { finger: true, castMs: 34, scale: 3 },
-  { finger: false, castMs: 34, scale: 1 },
-  { finger: true, castMs: 67, scale: 2 },
+  { finger: false, castMs: 67, scale: 2, crisp: true },
+  { finger: true, castMs: 34, scale: 3, crisp: false },
+  { finger: false, castMs: 34, scale: 1, crisp: false },
+  { finger: true, castMs: 67, scale: 2, crisp: true },
 ] as const;
 
 const html = (body: string): Response => new Response(body, { headers: { 'content-type': 'text/html' } });
@@ -123,7 +123,7 @@ async function picturesOf(name: string, way: (typeof WAYS)[number]): Promise<rea
     const frames: BrowserScreencastFrame[] = [];
     const listener = (frame: BrowserScreencastFrame): void => void frames.push(frame);
     await client.startScreencast(pageId, { width: 390, height: 700, scale: way.scale }, listener);
-    client.setScreencastPace(pageId, listener, way.castMs);
+    client.setScreencastPace(pageId, listener, way.castMs, way.crisp);
     const host: BrowserViewerHost = {
       attachViewer: async () => ({ viewerId: 'viewer', detach: () => undefined }),
       dispatchHumanInput: async (_session, input) => await client.dispatchInput(pageId, input),
@@ -186,7 +186,7 @@ describe('a page somebody scrolls', () => {
         const frames = await picturesOf(name, way);
         const shown = await showing(frames);
         console.log(
-          `${name} | ${way.finger ? 'finger' : 'wheel'} ${String(way.castMs)} ms x${String(way.scale)}: ${String(frames.length)} pictures, ${String(shown)} show it`,
+          `${name} | ${way.finger ? 'finger' : 'wheel'} ${String(way.castMs)} ms x${String(way.scale)}${way.crisp ? ' crisp' : ''}: ${String(frames.length)} pictures, ${String(shown)} show it`,
         );
         expect(frames.length).toBeGreaterThan(3);
         expect(shown).toBe(at === 0 ? frames.length : 0);

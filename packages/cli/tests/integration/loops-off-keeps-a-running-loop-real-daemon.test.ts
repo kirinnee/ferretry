@@ -127,7 +127,7 @@ describe('Loops starts off', () => {
     expect(`${off.err}${off.out}`).toContain('Loops are turned off');
     expect(`${off.err}${off.out}`).toContain('plugin on rounds');
     // The watches of the same home are on.
-    expect((await ran('owner', 'plugin', 'list')).out).toMatch(/^loops +\S+ +on /mu);
+    expect((await ran('owner', 'plugin', 'list')).out).toMatch(/^Watches +loops +\S+ +on /mu);
     // Nobody waits in silence for a loop that is off: the task says so.
     await says(id, 'Loops is off: the loop of this task stands still');
     expect(loopRows()).toEqual(before);

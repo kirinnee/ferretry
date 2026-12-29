@@ -1,4 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { lstat, readdir, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 /**
  * THE ONE PLACE TERMINALS READS THE MACHINE DIRECTLY (a permanent per-file exemption, DECISIONS-2 #21).
  *
@@ -7,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises';
  * the calls, their order and their errors are today's, byte for byte, and `banned-globals` points at this one file.
  * What it reaches, so a reviewer can check the file against its reason: generic `node:fs` (lstat, readlink, realpath,
  * open flags, access, stat, readFile, readdir), `Bun.file`, this process pid and uid, `process.kill` signals, the CPU and
- * memory counts, `userInfo`, `process.platform` and `SHELL`.
+ * memory counts, `userInfo`, `process.platform` and `SHELL`. The one removal is {@link removeMarkedFolder}: named files of one folder.
  */
 export { constants, type Stats } from 'node:fs';
 export { access, type FileHandle, lstat, open, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
@@ -30,6 +31,22 @@ export function hostNamedEnvironment(names: readonly string[]): Record<string, s
     if (typeof value === 'string' && value !== '') picked[name] = value;
   }
   return picked;
+}
+
+/** The login's runtime folder (`XDG_RUNTIME_DIR`, else where a systemd login has it): memory, this user's alone. It may not be there (macOS). */
+export const hostRuntimeDirectory = (): string =>
+  hostNamedEnvironment(['XDG_RUNTIME_DIR']).XDG_RUNTIME_DIR ?? `/run/user/${String(hostUid)}`;
+
+/**
+ * Empties ONE folder of the files whose name is one of `ours` and removes it when nothing else is left. Never a tree: a folder inside, a
+ * file with another name, a link in the folder's place or another user's folder stays. What cannot be removed stays, and is no failure.
+ */
+export async function removeMarkedFolder(folder: string, ours: RegExp): Promise<void> {
+  const found = await lstat(folder).catch(() => undefined);
+  if (found?.isDirectory() !== true || found.uid !== hostUid) return;
+  for (const name of await readdir(folder).catch(() => [] as string[]))
+    if (ours.test(name)) await unlink(join(folder, name)).catch(() => undefined);
+  await rmdir(folder).catch(() => undefined);
 }
 
 /** A whole file as text (today's `Bun.file(path).text()`). */

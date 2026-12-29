@@ -53,8 +53,8 @@ changed: extra.sh`.
 A folder may take 5 seconds; then it is ended, with everything it started, and is not tried again until its file, the yes or what direnv has
 built there changes. What a folder gave is kept for the next command only in the login's runtime folder (`XDG_RUNTIME_DIR`: memory, readable by
 this user alone), never in the ferret's session folder, a log or a copy; where a computer has none, the folder is loaded at each command. It goes
-when the yes goes, when the mode changes and at each new start of the ferret. After a stop it stays in that memory until the ferret starts again,
-the login ends or the computer does. A folder with no `.envrc` starts nothing.
+when the yes goes, when the mode changes, at each new start of the ferret, and when the ferret stops (by force too) or is deleted. For a ferret
+that ended while no daemon ran it goes within five minutes of the daemon's next start; for one deleted in that time, when the login ends. A folder with no `.envrc` starts nothing.
 
 ## Not built
 

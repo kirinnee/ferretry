@@ -39,6 +39,17 @@ const observedSinceDecision = (config: SessionConfig, state: SessionState): bool
   state.observedModelAt !== undefined && Date.parse(state.observedModelAt) > Date.parse(decidedAt(config));
 
 /**
+ * The state without a model report that is older than the model picked in Ferretry on the running ferret: until the harness answers
+ * once on the new model its last report still names the old one, and a move must not take that for a later choice.
+ */
+export function withoutOlderModelReport(state: SessionState, pickedAt: string | undefined): SessionState {
+  const named = state.observedModelEvidenceAt;
+  if (pickedAt === undefined || (named !== undefined && Date.parse(named) > Date.parse(pickedAt))) return state;
+  const { observedModel: _older, ...rest } = state;
+  return rest;
+}
+
+/**
  * The model a relaunch should ask for, or nothing when neither record names one — which leaves the
  * account's default in charge, exactly as a start that named none.
  */
@@ -164,11 +175,12 @@ export function currentLaunchFast(config: SessionConfig, state: SessionState): b
 
 /**
  * The reasoning effort a move carries: the one that was PICKED in Ferretry (at the start, or changed on the running ferret, which
- * writes it here), else what the harness reported since the last decision.
+ * writes it here, and a level set by the harness's own command in the pane too, `PickKeeper.set`), else what the harness reported since
+ * the last decision.
  *
  * A pick is never overruled by a report, because a report proves no choice: `observedModelAt` moves with every record, also with one
  * that names no level, so what Codex said before a move to Claude would look newer than the level picked for Claude, and a Claude
- * that never got the pick reported its own default. A level typed by hand into the terminal therefore lasts until the next relaunch.
+ * that never got the pick reported its own default.
  */
 export function currentLaunchEffort(config: SessionConfig, state: SessionState): string | undefined {
   if (config.launchReasoningEffort !== undefined) return config.launchReasoningEffort;

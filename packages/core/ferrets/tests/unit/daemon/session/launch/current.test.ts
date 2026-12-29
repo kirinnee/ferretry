@@ -9,6 +9,7 @@ import {
   pickedModelSource,
   plannedModelSource,
   relaunchModelSource,
+  withoutOlderModelReport,
 } from '../../../../../daemon/lib/session/launch/index.ts';
 import {
   observedModelStatePatch,
@@ -19,6 +20,30 @@ import { launchConfig, launchState } from './support.ts';
 const LATER = '2027-01-15T09:00:00.000Z';
 const EARLIER = '2027-01-15T07:00:00.000Z';
 const servesAll = () => true;
+
+describe('withoutOlderModelReport', () => {
+  const PICKED = '2027-01-15T08:30:00.000Z';
+  const old = { observedModel: 'claude-opus-5', observedModelAt: LATER, observedModelEvidenceAt: EARLIER };
+
+  it('should let the model just picked stand until the harness answers once on it', () => {
+    const config = launchConfig({ model: 'claude-haiku-5' });
+
+    // Red without it: the last answer, still on the old model, is newer than the ferret's start.
+    should(currentLaunchModel(config, launchState(old), servesAll)).equal('claude-opus-5');
+    should(currentLaunchModel(config, withoutOlderModelReport(launchState(old), PICKED), servesAll)).equal(
+      'claude-haiku-5',
+    );
+    const unnamed = launchState({ observedModel: 'claude-opus-5', observedModelAt: LATER });
+    should(withoutOlderModelReport(unnamed, PICKED)).not.have.property('observedModel');
+  });
+
+  it('should keep a report from after the pick, and every report where nothing was picked', () => {
+    const newer = launchState({ ...old, observedModelEvidenceAt: LATER });
+    should(withoutOlderModelReport(newer, PICKED)).equal(newer);
+    const state = launchState(old);
+    should(withoutOlderModelReport(state, undefined)).equal(state);
+  });
+});
 
 describe('currentLaunchModel', () => {
   it('should keep a model the owner switched to with /model after the daemon last decided', () => {

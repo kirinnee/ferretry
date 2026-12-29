@@ -133,14 +133,16 @@ export class IdentityBrowsers implements BrowserSubsystem {
     };
   }
 
-  setViewerPace(sessionId: string, viewer: ViewerRef, castMs: number): void {
+  setViewerPace(sessionId: string, viewer: ViewerRef, castMs: number, crisp: boolean): void {
     const screen = this.screens.get(viewer.id);
     if (screen === undefined || screen.sessionId !== sessionId || screen.caller !== viewer.caller) return;
     screen.castMs = castMs;
+    screen.crisp = crisp;
     this.serviceOf(screen.identity).setViewerPace(
       sessionId,
       { id: screen.attached.viewerId, caller: screen.caller },
       castMs,
+      crisp,
     );
   }
 
@@ -466,6 +468,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
           screen.sessionId,
           { id: next.viewerId, caller: screen.caller },
           screen.castMs,
+          screen.crisp ?? false,
         );
     });
     screen.moving = move.catch(() => undefined);
@@ -515,5 +518,7 @@ interface Screen {
   readonly caller: string;
   /** The time between pictures the screen wishes its page's cast to keep: kept here too, so a screen that moves to another identity's Chrome brings it. */
   castMs?: number | undefined;
+  /** Whether it wishes crisp pictures while the page moves: said, kept and carried with `castMs`. */
+  crisp?: boolean | undefined;
   moving: Promise<void>;
 }

@@ -1414,7 +1414,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       return {};
     case 'screencastPace':
       // The time between pictures the page's cast wants, from the daemon: Chrome is held to it. Bounded; anything else is refused.
-      casts.setPace(text(params.pageId, 'pageId'), castMsParam(params.castMs));
+      casts.setPace(text(params.pageId, 'pageId'), castMsParam(params.castMs), params.crisp === true);
       return {};
     case 'ackFrame': {
       if (typeof params.ackId !== 'number') throw new Error('ackId is required');

@@ -6,7 +6,7 @@ import type { Manifest, PluginClient } from '@ferretry/kernel/manifest';
 import { optionOn } from '../argv.ts';
 import type { DaemonController } from '../daemon/controller.ts';
 import { ClientResetInventory } from '../daemon/reset-inventory.ts';
-import { terminalLine, WORK_PLUGINS } from '@ferretry/kernel/contract';
+import { pluginWord, terminalLine, WORK_PLUGINS } from '@ferretry/kernel/contract';
 import { EXIT } from '../errors.ts';
 import { judgePlugin } from '../guard.ts';
 import { workFileState } from '../plugins-file.ts';
@@ -98,7 +98,7 @@ async function workLines(ctx: ShellContext, off: readonly string[]): Promise<rea
       `work     ${titled(of('held'))} wait for you in config/plugins.yaml${waits.length === 0 ? '' : `: ${waits.map(terminalLine).join('; ')}`} (see what waits: \`${binary} config confirm\`), then \`${binary} daemon restart\``,
     );
   for (const id of of('own-line'))
-    lines.push(`work     ${titled([id])} turned off in config/plugins.yaml: \`${binary} plugin on ${id}\``);
+    lines.push(`work     ${titled([id])} turned off in config/plugins.yaml: \`${binary} plugin on ${pluginWord(id)}\``);
   const unread = states.filter(item => item.state === undefined || item.state === 'work-off').map(item => item.id);
   if (unread.length > 0)
     lines.push(

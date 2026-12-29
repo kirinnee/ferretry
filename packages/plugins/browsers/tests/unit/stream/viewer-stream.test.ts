@@ -101,7 +101,7 @@ class FakeHost implements BrowserViewerHost {
   onTerminal?: (signal: ViewerTerminalSignal) => void;
   onPictureStopped?: (pageId: string) => void;
   /** Set by a row that wants to hear the pace the cast should keep. */
-  pictureMode?: (sessionId: string, viewerId: string, castMs: number) => void;
+  pictureMode?: (sessionId: string, viewerId: string, castMs: number, crisp: boolean) => void;
   /** Emitted during the attach round trip, before the stream object exists. */
   early?: {
     readonly frame?: BrowserScreencastFrame;
@@ -266,6 +266,34 @@ describe('browser viewer stream — the picture a device asks for', () => {
     should(asked).deepEqual([34, 200, 34]);
     host.onFrame?.(frame({ dataBase64: btoa('and-again') }));
     should(asked).deepEqual([34, 200, 34]);
+  });
+
+  it('should tell the host that a viewer wishes crisp pictures in motion, take it back when the way falls behind, and ask again only after ten quiet seconds', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    const asked: unknown[] = [];
+    host.pictureMode = (_session, _viewer, castMs, crisp) => {
+      asked.push([castMs, crisp]);
+    };
+    stream.fromClient('{"picture":"sharp","fps":15,"crisp":true}');
+    should(asked).deepEqual([[67, true]]);
+
+    // Act — the transport drops a picture; then two quiet seconds; then ten
+    downstream.result = 0;
+    host.onFrame?.(frame({ dataBase64: btoa('lost') }));
+    downstream.result = undefined;
+    clock.advance(2_500);
+    host.onFrame?.(frame({ dataBase64: btoa('again') }));
+    clock.advance(8_000);
+    host.onFrame?.(frame({ dataBase64: btoa('and-again') }));
+
+    // Assert
+    should(asked).deepEqual([
+      [67, true],
+      [200, false],
+      [67, false],
+      [67, true],
+    ]);
   });
 
   it('should tell the host a viewer is behind when bytes held a picture for 200 ms, never for a shorter hold', async () => {

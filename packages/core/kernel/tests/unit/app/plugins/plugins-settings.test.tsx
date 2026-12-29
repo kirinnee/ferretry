@@ -111,6 +111,14 @@ describe('the view', () => {
       }),
     );
 
+  it('a state line stands close under a name that has no line of its own, and as before under one that has', () => {
+    const markup = draw(FRESH);
+    const noteOf = (words: string): string =>
+      markup.match(new RegExp(`<p class="([^"]*)"[^>]*data-plugin-note=""[^>]*>${words}`, 'u'))?.[1] ?? '';
+    expect(noteOf('Off'), 'Voice has no purpose line').toContain('-mt-3');
+    expect(noteOf('This machine does not report it'), 'Old has none either').toContain('-mt-3');
+  });
+
   it('draws a switch labelled by the title, "needed by", and no switch for a core plugin', () => {
     const markup = draw(FRESH);
     expect(markup).toContain('Live replies');
