@@ -1,0 +1,187 @@
+/**
+ * A LONG COMMAND IS SEEN TO ITS END BEFORE IT CAN BE ALLOWED, for real: the question stands on the real daemon, and real Chrome shows it on a low phone (390 x 660),
+ * on the question's own page and in the Requests window. A short one comes free by itself, and a No never waits.
+ *
+ * Every word is made up. With FY_READ_END_SHOTS_DIR set it saves pictures.
+ */
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import type { Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(600_000);
+process.env.FY_BROWSER_LOOPBACK_ONLY ??= '1';
+
+const shots = process.env.FY_READ_END_SHOTS_DIR;
+const say = (line: string): void => void process.stderr.write(`[read-end] ${line}\n`);
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const shot = async (page: Page, name: string): Promise<void> => {
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/${name}.png` });
+};
+
+let world: World;
+let phone: Page;
+
+const LONG = Array.from({ length: 24 }, (_, at) => `Bed ${at + 1}: water it at night, and write down how much.`);
+
+/** A command of the ferret that stands at Ask me: the question GitHub's plugin raises, its shape word for word. */
+const ask = async (id: string, words: readonly string[]): Promise<string> => {
+  if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+  return await world.raiseAs(
+    'git-accounts',
+    {
+      kind: 'choice',
+      title: `Tal wants to write in the garden book ${id}`,
+      why: ['- Repository: `octo/garden`', '- Ferret: `Tal`', '', ...words].join('\n\n'),
+      options: [{ label: 'Allow once' }, { label: 'No' }],
+      about: { kind: 'ferret', ref: TALK_FERRET },
+    },
+    `ask-${id}`,
+    `gh-ask:${id}:1`,
+  );
+};
+const origin = (): string => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}`;
+
+/** What stands on the page: whether the yes is free, and whether the end of the text is what a person sees at its place. */
+const look = (page: Page) =>
+  page.evaluate(() => {
+    const button = (name: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[data-answer], [data-right-question-answer]')].find(each =>
+        name === 'No' ? each.textContent?.trim() === 'No' : each.textContent?.trim().startsWith('Allow'),
+      );
+    const end = document.querySelector('[data-read-end]');
+    const text = end?.closest('[data-read-to-end]');
+    const place = end?.getBoundingClientRect();
+    const hit =
+      place === undefined ? null : document.elementFromPoint(place.left + place.width / 2, place.top + place.height / 2);
+    return {
+      yes: button('yes')?.disabled === false,
+      no: button('No')?.disabled === false,
+      end: hit !== null && text?.contains(hit) === true,
+    };
+  });
+/** Looks on for a while without a touch: the yes is never free. */
+const staysHeld = async (page: Page, why: string): Promise<void> => {
+  for (let tries = 0; tries < 15; tries += 1) {
+    expect((await look(page)).yes, why).toBe(false);
+    await sleep(200);
+  }
+};
+const comesFree = async (page: Page): Promise<void> => {
+  for (let tries = 0; tries < 50; tries += 1) {
+    if ((await look(page)).yes) return;
+    await sleep(200);
+  }
+  await shot(page, 'never-free');
+  throw new Error(`the yes never came free: ${JSON.stringify(await look(page))}`);
+};
+const openPage = async (id: string): Promise<void> => {
+  await phone.goto(`${origin()}/agenda/${TALK_FERRET}/${id}`);
+  await phone.locator('[data-read-to-end]').first().waitFor({ timeout: 90_000 });
+  await phone.locator('[data-answer]').first().waitFor({ timeout: 60_000 });
+};
+const sayNo = async (): Promise<void> => {
+  await sleep(800);
+  await phone.locator('[data-answer]').filter({ hasText: 'No' }).first().click();
+  await sleep(1_500);
+};
+
+beforeAll(async () => {
+  if (shots !== undefined) await mkdir(shots, { recursive: true });
+  world = await startWorld({ seed: 41, relay: true, talk: true, board: false });
+  const target = await world.pairTarget();
+  phone = (await world.phone()).page;
+  await phone.setViewportSize({ width: 390, height: 660 });
+  await phone.goto(target.url);
+  await phone.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(phone);
+  await phone.getByRole('button', { name: 'Connect' }).click();
+  const offer = phone.locator('[data-first-passkey-offer]');
+  await phone.waitForFunction(
+    () => !location.pathname.startsWith('/pair') || document.querySelector('[data-first-passkey-offer]') !== null,
+    null,
+    { timeout: 90_000 },
+  );
+  if (await offer.isVisible())
+    await phone
+      .getByRole('button', { name: 'Not now' })
+      .click({ timeout: 10_000 })
+      .catch(() => undefined);
+  await phone.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
+});
+afterAll(async () => {
+  await world?.stop().catch(() => undefined);
+});
+
+test('on its own page a long command waits for its end, and the line over the buttons leads there', async () => {
+  for (const lines of [4, 6, 8, 24]) {
+    await openPage(await ask(`long-${lines}`, LONG.slice(0, lines)));
+    await sleep(1_500);
+    const first = await look(phone);
+    say(`${lines} lines, untouched: ${JSON.stringify(first)}`);
+    await shot(phone, `page-${lines}`);
+    // Whatever the length: the yes is free exactly where the end is in sight.
+    expect(first).toEqual({ yes: first.end, no: true, end: first.end });
+    if (lines === 24) {
+      expect(first.end).toBe(false);
+      await staysHeld(phone, 'nobody has seen the end');
+      await phone.locator('[data-read-first]').click();
+      await comesFree(phone);
+      expect((await look(phone)).end, 'nothing covers the end').toBe(true);
+      await shot(phone, 'page-24-read');
+    }
+    await sayNo();
+  }
+});
+
+test('a part that lies over the end from the start holds it back; without it the yes comes free by itself', async () => {
+  const asked = await ask('covered', LONG.slice(0, 2));
+  await phone.addInitScript(() => {
+    if (sessionStorage.getItem('foot') === 'gone') return;
+    document.addEventListener('DOMContentLoaded', () => {
+      const foot = document.createElement('div');
+      foot.id = 'foot';
+      foot.style.cssText = 'position:fixed;inset:130px 0 0 0;z-index:2147483647;background:#777';
+      document.body.append(foot);
+    });
+  });
+  await openPage(asked);
+  await sleep(1_500);
+  await shot(phone, 'covered');
+  expect(await look(phone)).toEqual({ yes: false, no: true, end: false });
+  await staysHeld(phone, 'something lies over the end');
+  await phone.evaluate(() => {
+    sessionStorage.setItem('foot', 'gone');
+    document.querySelector('#foot')?.remove();
+  });
+  await comesFree(phone);
+  await sayNo();
+});
+
+test('in the Requests window the box of a long command is read to its end too; a short one comes free by itself', async () => {
+  for (const [id, lines] of [
+    ['window-long', 24],
+    ['window-short', 1],
+  ] as const) {
+    await phone.goto(`${origin()}/ferrets`);
+    await ask(id, LONG.slice(0, lines));
+    const card = phone.locator('[data-requests-modal] [data-right-question]');
+    await card.waitFor({ timeout: 60_000 });
+    if (lines > 1) {
+      await sleep(1_500);
+      await shot(phone, 'window-long');
+      await staysHeld(phone, 'the box was not read to its end');
+      await phone.locator('[data-requests-modal] [data-read-to-end]').evaluate(box => box.scrollTo(0, box.scrollHeight));
+    }
+    await comesFree(phone);
+    expect((await look(phone)).end, 'nothing covers the end').toBe(true);
+    await shot(phone, `${id}-free`);
+    await sleep(800);
+    await phone.locator('[data-requests-modal] [data-right-question-answer="No"]').click();
+    await card.waitFor({ state: 'detached', timeout: 30_000 });
+  }
+});
