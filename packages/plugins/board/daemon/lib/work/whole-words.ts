@@ -14,12 +14,14 @@ export const wholeName = (text: string, room: number): string | undefined => {
 
 /**
  * Somebody's own words under a paragraph, whole, one line each with "> " in front (the page puts such lines under More by themselves). Words that
- * do not fit in `room` letters, or no words, give nothing: the whole text stands in a tab, never a part of it here.
+ * do not fit in `room` letters, written out, or no words, give nothing: the whole text stands in a tab, never a part of it here.
  */
 export const quotedWhole = (text: string, room: number): readonly string[] => {
   const lines = text
     .split(/\r\n|\r|\n/u)
     .map(oneLine)
-    .filter(line => line !== '');
-  return lines.join(' ').length > room || lines.length === 0 ? [] : lines.map(line => `> ${asWritten(line)}`);
+    .filter(line => line !== '')
+    .map(line => `> ${asWritten(line)}`);
+  // The room is measured on the lines as they are written, with their signs and marks: a raise over its limit is refused, and the question never comes.
+  return lines.join('\n').length > room ? [] : lines;
 };

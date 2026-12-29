@@ -230,11 +230,11 @@ describe('AsksSpecAsks', () => {
     };
 
     should(await said('Apples')).equal(
-      'Work on the topic “Apples” needs one answer, once. Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+      'Work on the topic “Apples” needs one answer, once.\nShould its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
     );
-    should(await said('apples and pears '.repeat(14).trim())).startWith('Work on this topic needs one answer, once. ');
+    should(await said('apples and pears '.repeat(14).trim())).startWith('Work on this topic needs one answer, once.\n');
     should(await said('apples and pears '.repeat(4).trim())).startWith('Work on the topic “apples and pears apples');
-    should(await said(undefined)).startWith('Work on this topic needs one answer, once. ');
+    should(await said(undefined)).startWith('Work on this topic needs one answer, once.\n');
   });
 
   it('should recommend asking every time, and say with the topic’s word that each spec needs a yes', async () => {

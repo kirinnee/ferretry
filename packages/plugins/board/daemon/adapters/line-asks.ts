@@ -13,8 +13,8 @@ const requestIdOf = (verb: string, key: string): string =>
   `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
 
 /** How much of a task's name and of a ferret's the first line takes: more is left out, never cut. */
-const NAME_ROOM = 120;
-const FERRET_ROOM = 36;
+const NAME_ROOM = 70;
+const FERRET_ROOM = 24;
 
 const NOT_KEPT = ', and write it what you decided, because your answer could not be kept for it';
 

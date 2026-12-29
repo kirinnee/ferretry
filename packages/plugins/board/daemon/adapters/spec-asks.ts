@@ -134,7 +134,7 @@ export class AsksSpecAsks implements SpecAsks {
         premise: [
           `Work on ${topic === undefined ? 'this topic' : `the topic ${topic}`} needs one answer, once.`,
           'Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
-        ].join(' '),
+        ].join('\n'),
         context:
           'It holds for the whole topic until you change it. Until you answer, every spec a ferret writes to build something on the topic comes to you.',
         whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',

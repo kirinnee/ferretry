@@ -51,7 +51,8 @@ export interface PlanItemWords {
 }
 
 /** The first line of an item is one plain paragraph: the task's name stands in it only whole, and the plan's goal only whole, under it. */
-const NAME_ROOM = 150;
+/** A list shows 160 letters of the first line (`NOTICE_LINE_LENGTH`): the line with its longest name still fits. */
+const NAME_ROOM = 100;
 const GOAL_ROOM = 600;
 /** How many goals the first screen lists, and how long one may be: the rest is in the tab. */
 const GOALS_SHOWN = 5;

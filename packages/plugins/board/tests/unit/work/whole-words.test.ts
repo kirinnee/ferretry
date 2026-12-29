@@ -12,6 +12,8 @@ describe('words in the first line of an item, whole or not at all', () => {
   test('words stand whole on lines of their own with "> ", written letter for letter; none that do not fit, and none when there are none', () => {
     expect(quotedWhole('Sow in March.\n\nWater *twice*.', 100)).toEqual(['> Sow in March.', '> Water \\*twice\\*.']);
     expect(quotedWhole('x'.repeat(101), 100)).toEqual([]);
+    // The room is for the lines as written: sixty marks need a backslash each.
+    expect(quotedWhole('*'.repeat(60), 100)).toEqual([]);
     expect(quotedWhole(' \n ', 100)).toEqual([]);
   });
 });

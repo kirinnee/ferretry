@@ -16,7 +16,8 @@ export interface DesignItemWords {
   readonly tabs: { id: string; title: string; body: string }[];
 }
 
-const NAME_ROOM = 150;
+/** A list shows 160 letters of the first line: the line with its longest name and count still fits. */
+const NAME_ROOM = 90;
 const DECISIONS_SHOWN = 5;
 const DECISION_LENGTH = 160;
 /** What the list of pages may take of the tab: the rest is for the item's own lines. */
