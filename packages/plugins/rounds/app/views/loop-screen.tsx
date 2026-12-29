@@ -20,7 +20,7 @@ import type { Instant } from '@ferretry/std';
 import { type ReactNode, useEffect, useMemo } from 'react';
 import { LoopsEndpoints } from '../../contract/index.ts';
 import { ageLabel } from '../lib/detail-view.ts';
-import { haltedWhy, loopState, loopTrigger, runTone, runWords } from '../lib/loop-view.ts';
+import { haltedWhy, loopState, loopTrigger, runTone, runWhy, runWords } from '../lib/loop-view.ts';
 
 /** Loops says nothing when a run begins or ends, so the page asks again while it is on screen. */
 const PAGE_EVERY_MS = 15_000;
@@ -39,6 +39,7 @@ const at = (instant: Instant): string =>
 
 function Run({ run, now, chat }: { readonly run: RunRow; readonly now: number; readonly chat: string | undefined }) {
   const { navigate } = useRouter();
+  const why = runWhy(run);
   const when = run.endedAt ?? run.startedAt;
   const age = when === null ? null : ageLabel(when, now);
   return (
@@ -58,6 +59,7 @@ function Run({ run, now, chat }: { readonly run: RunRow; readonly now: number; r
           </RouteLink>
         )}
       </p>
+      {why === undefined ? null : <p>{why}</p>}
       {run.report === null || run.report.trim() === '' ? null : (
         <WorkProse docKey={`loop:${run.runId}`} text={run.report} />
       )}

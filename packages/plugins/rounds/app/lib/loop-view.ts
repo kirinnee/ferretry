@@ -1,4 +1,5 @@
 /** The words of a loop's page (`views/loop-screen.tsx`): what its state, its trigger and each of its runs mean to a person. */
+import { viewerZoneLabel, viewerZoneName } from '@ferretry/app';
 import type { LoopRow, ReasonClass, RunRow } from '@ferretry/plugin-loops/contract';
 
 const STATE = {
@@ -46,9 +47,9 @@ const DAYS: Readonly<Record<string, string>> = {
 const isNumber = (field: string | undefined): field is string => /^\d{1,2}$/u.test(field ?? '');
 
 /** A timer's five fields in words, for the ones people write; any other as it was written, with the next time beside it. */
-function clockWords(timer: string): string {
+function clockWords(timer: string, zone: string): string {
   const [minute, hour, date, month, day = ''] = timer.trim().split(/\s+/u);
-  const written = `By the clock (${timer})`;
+  const written = `By the clock (${timer}${zone === '' ? '' : `, ${zone}`})`;
   if (date !== '*' || month !== '*') return written;
   const step = /^\*\/(\d{1,2})$/u.exec(minute ?? '')?.[1];
   if (step !== undefined && hour === '*' && day === '*') return `Every ${step} minutes`;
@@ -57,15 +58,20 @@ function clockWords(timer: string): string {
   const days = DAYS[day];
   if (days === undefined || !isNumber(hour)) return written;
   const at = new Date(2000, 0, 1, Number(hour), Number(minute));
-  return `${days} at ${at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+  const time = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return `${days} at ${time}${zone === '' ? '' : ` ${zone}`}`;
 }
 
-/** When it runs. `here` is the reader's own time zone: another one is named. */
+/** When it runs. `here` is the reader's own time zone: another one is named, in short ("9:00 AM PST"). */
 export function loopTrigger(
   { on, tz }: Pick<LoopRow['definition'], 'on' | 'tz'>,
-  here: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  here: string = viewerZoneName(),
 ): string {
-  if ('every' in on) return `${clockWords(on.every)}${tz === undefined || tz === here ? '' : `, ${tz} time`}`;
+  if ('every' in on)
+    return clockWords(
+      on.every,
+      tz === undefined || tz === here ? '' : viewerZoneLabel({ locale: 'en-US', timeZone: tz }),
+    );
   if ('event' in on) return `When ${on.event} happens`;
   if ('after' in on) return `${on.after} after the run before`;
   return 'When somebody starts it';
@@ -89,10 +95,15 @@ const RUN: Record<RunRow['state'], string> = {
   stopped: 'Stopped',
 };
 
-/** One run in a few words: how it ended, and why when it did not do its work. */
-export function runWords(run: Pick<RunRow, 'state' | 'outcome' | 'reasonClass'>): string {
-  const how = run.state === 'done' && run.outcome !== null ? OUTCOME[run.outcome] : RUN[run.state];
-  return run.reasonClass === null ? how : `${how}: ${REASON[run.reasonClass]}`;
+/** One run in a word or two: how it stands or ended. */
+export const runWords = ({ state, outcome }: Pick<RunRow, 'state' | 'outcome'>): string =>
+  state === 'done' && outcome !== null ? OUTCOME[outcome] : RUN[state];
+
+/** Why a run did not do its work, as a sentence; nothing for one that did. */
+export function runWhy({ reasonClass }: Pick<RunRow, 'reasonClass'>): string | undefined {
+  if (reasonClass === null) return undefined;
+  const why = REASON[reasonClass];
+  return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`;
 }
 export const runTone = ({ state, outcome }: Pick<RunRow, 'state' | 'outcome'>): string | undefined =>
   state === 'failed'

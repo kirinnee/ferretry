@@ -1,6 +1,6 @@
 /** The words of a loop's page: every state, trigger and end of a run is said in words a person reads. */
 import { describe, expect, it } from 'bun:test';
-import { haltedWhy, loopState, loopTrigger, runTone, runWords } from '../../../../rounds/app/lib/loop-view.ts';
+import { haltedWhy, loopState, loopTrigger, runTone, runWhy, runWords } from '../../../../rounds/app/lib/loop-view.ts';
 import { LOOP_STATES, REASON_CLASSES, RUN_OUTCOMES, RUN_STATES } from '../../../contract/index.ts';
 
 const how = (state: (typeof RUN_STATES)[number], outcome: (typeof RUN_OUTCOMES)[number] | null = null) => ({
@@ -35,7 +35,8 @@ describe('the words of a loop', () => {
     const clock = (every: string, tz?: string): string =>
       loopTrigger({ on: { every }, ...(tz === undefined ? {} : { tz }) }, 'America/Los_Angeles');
     expect(clock('0 9 * * *', 'America/Los_Angeles')).toBe('Every day at 9:00 AM');
-    expect(clock('30 17 * * 1-5', 'Europe/Berlin')).toBe('Monday to Friday at 5:30 PM, Europe/Berlin time');
+    expect(clock('30 17 * * 1-5', 'Asia/Singapore')).toBe('Monday to Friday at 5:30 PM GMT+8');
+    expect(clock('0 9 1 * *', 'Asia/Singapore')).toBe('By the clock (0 9 1 * *, GMT+8)');
     expect(clock('*/15 * * * *')).toBe('Every 15 minutes');
     expect(clock('5 * * * *')).toBe('Every hour, at :05');
     // What people seldom write is shown as it was written.
@@ -68,10 +69,11 @@ describe('the words of a run', () => {
     expect(runWords(how('done'))).toBe('Finished');
   });
 
-  it('adds the reason, one of its own for each', () => {
-    const said = REASON_CLASSES.map(reasonClass => runWords({ state: 'failed', outcome: null, reasonClass }));
+  it('says why it did not do its work, one sentence for each reason', () => {
+    const said = REASON_CLASSES.map(reasonClass => runWhy({ reasonClass }));
     expect(new Set(said).size).toBe(REASON_CLASSES.length);
-    expect(said[0]).toBe('Failed: it took too long');
+    expect(said[0]).toBe('It took too long.');
+    expect(runWhy({ reasonClass: null })).toBeUndefined();
   });
 
   it('colours a failure, a wait and a good end apart, and leaves the rest without a colour', () => {

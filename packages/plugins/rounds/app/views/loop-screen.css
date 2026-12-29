@@ -68,13 +68,14 @@
 }
 .fy-loop__run {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-sm);
 }
-/* A link among small words is still 44px for a finger. */
+/* A link among small words is still 44px for a finger, and stays on the line of its run. */
 .fy-loop__chat {
   display: inline-flex;
+  flex: none;
+  white-space: nowrap;
   min-height: 2.75rem;
   align-items: center;
 }

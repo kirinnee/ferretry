@@ -40,7 +40,11 @@ describe('the page of a loop', () => {
   it('says what it is for, its state, when it runs, and shows its last runs with their reports', async () => {
     const { client } = loopClient(
       [loopRow({ nextAt: '2099-12-10T17:00:00.000Z' as never })],
-      [runRow(2, { state: 'running', outcome: null, endedAt: null, report: null }), runRow(1)],
+      [
+        runRow(3, { state: 'running', outcome: null, endedAt: null, report: null }),
+        runRow(2),
+        runRow(1, { state: 'failed', outcome: null, reasonClass: 'timeout', report: null }),
+      ],
     );
     const root = await draw(client);
     expect(root.querySelector('h1')?.textContent).toBe('Look at the boat prices ~L4');
@@ -51,7 +55,12 @@ describe('the page of a loop', () => {
     expect(facts[0]).toStartWith('RunsEvery day at 9:00 AM');
     expect(facts[1]).toStartWith('NextThu, Dec 10,');
     const runs = [...root.querySelectorAll('[data-loop-run]')];
-    expect(runs.map(run => run.querySelector('.kt-badge')?.textContent)).toEqual(['Running', 'Changed something']);
+    expect(runs.map(run => run.querySelector('.kt-badge')?.textContent)).toEqual([
+      'Running',
+      'Changed something',
+      'Failed',
+    ]);
+    expect(runs[2]?.textContent).toContain('It took too long.');
     expect(runs[1]?.textContent).toContain('Two prices were old.');
     expect(runs[1]?.querySelector('a')?.getAttribute('href')).toBe('/d/d1/chat/f-abc123');
   });
