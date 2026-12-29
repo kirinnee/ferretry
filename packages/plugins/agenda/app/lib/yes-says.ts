@@ -12,7 +12,7 @@ const DELETES = 'No pull request: deletes ';
  * option the question carries. A question that does not prove what it is keeps its word.
  */
 export const yesSays = (
-  ask: Pick<AskFull, 'raiser' | 'raiseKey' | 'why'>,
+  ask: Partial<Pick<AskFull, 'raiser' | 'raiseKey' | 'why'>>,
   label: string,
   /** What the yes to a merge says beside its box (`mergeWordsBeside`). */
   ofMerge?: string | undefined,
