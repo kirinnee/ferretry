@@ -1367,6 +1367,36 @@ describe('a code made for a ferret’s ask', () => {
     should((await asks.ask('f1', WISH)).phase).equal('left');
   });
 
+  it('A12 two devices pressing at once with the same ask: one code, the other is told the ask is closed', async () => {
+    const { asks, closed } = book();
+    await asks.ask('f1', WISH);
+    // Both presses look at the ask BEFORE either has spent it: the first look is held until the second has made its own.
+    const holding: (() => void)[] = [];
+    const bothLook: PairAsksSubsystem = {
+      list: () => asks.list(),
+      take: id => asks.take(id),
+      made: taken => asks.made(taken),
+      aborted: taken => asks.aborted(taken),
+      decline: id => asks.decline(id),
+      isOpen: async id => {
+        const open = await asks.isOpen(id);
+        if (holding.length === 0) await new Promise<void>(resolve => holding.push(resolve));
+        else for (const release of holding) release();
+        return open;
+      },
+    };
+    const subject = new FakePairing();
+    const routes = mount(subject, true, undefined, undefined, undefined, bothLook);
+    const both = await Promise.all([
+      respond(routes, 'POST /v1/pair/code', { ...atHost, body: withAsk('limited') }),
+      respond(routes, 'POST /v1/pair/code', { ...atHost, body: withAsk('limited') }),
+    ]);
+    should(both.map(answer => answer.status).sort()).deepEqual([201, 409]);
+    should(both.map(answer => jsonBody(answer).code).filter(code => code === 'pair_ask_closed')).have.length(1);
+    should(subject.mints).equal(1);
+    should(closed).deepEqual([{ id: 'A1', reason: 'approved' }]);
+  });
+
   it('A6 lists the open asks as names and words, never a code, and the person’s no ends one', async () => {
     const { asks, closed } = book();
     await asks.ask('f1', WISH);
