@@ -168,6 +168,14 @@ const both = (): readonly [Page, Page] => {
   return [phone, desk];
 };
 
+/** Puts the window off where it stands. The page under it takes no tap for half a second then, so the next press comes as a person's does: a moment later. */
+const putOff = async (page: Page): Promise<void> => {
+  const later = page.locator('[data-requests-later]');
+  if (!(await later.isVisible())) return;
+  await later.click();
+  await sleep(800);
+};
+
 /** The relay lets in 30 new connections a minute, as the real one does, and each page opens about eight: a test begins when the ones before are forgotten. */
 const forgotten = (): Promise<void> => sleep(61_000);
 
@@ -250,8 +258,7 @@ test('two Requests: each in its own tab, a list that ticks itself, and nothing t
     await todo.waitFor({ timeout: 90_000 });
     // No card is in front of the person here, so the window may come up; it is put off as a person does it.
     await sleep(2_500);
-    const later = page.locator('[data-requests-later]');
-    if (await later.isVisible()) await later.click();
+    await putOff(page);
     expect(await page.locator('[data-dock-request]').count()).toBe(0);
     await todo.click();
     await page.locator('[data-requests-todo]').filter({ visible: true }).waitFor();
@@ -285,8 +292,7 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   await phone.goto(itemUrl(item));
   await phone.locator(`[data-item-request="${asked}"]`).waitFor({ timeout: 90_000 });
   await sleep(2_500);
-  const later = phone.locator('[data-requests-later]');
-  if (await later.isVisible()) await later.click();
+  await putOff(phone);
   const look = phone.locator('[data-dock-request] [data-request-look]');
   await look.waitFor({ timeout: 30_000 }).catch(async () => {
     const seen = await phone.evaluate(() => ({
