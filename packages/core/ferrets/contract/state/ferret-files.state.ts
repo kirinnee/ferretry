@@ -6,6 +6,7 @@ import { StartOptionsSchema } from '../port.ts';
 import { AgentPinsDocumentSchema, FerretPinsDocumentSchema } from '../pins.ts';
 import { LAUNCH_SWITCH_VARIABLES } from '../instructions-report.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../view/ferret-view.ts';
+import { widenRequest } from './ferret-state.upgrade.ts';
 
 /**
  * The per-ferret documents Ferrets keeps under `state/ferrets/` (§9.2), declared in the contract so the daemon that
@@ -13,7 +14,7 @@ import { SessionConfigSchema, SessionStateSchema } from '../view/ferret-view.ts'
  * imports only contracts). The daemon imports them back.
  *
  * Every body is STRICT: an unknown key is refused (the file reads as damaged), never stripped and never passed through.
- * Every document is `"format": 1` first — the state port stamps and checks it, so the schema describes the body without
+ * Every document says its `"format"` first — the state port stamps and checks it, so the schema describes the body without
  * it. A key a reader needs is declared here; a key nobody declares cannot be written.
  */
 
@@ -67,7 +68,7 @@ export const FerretConfigFile = defineState({
   mode: 0o600,
 });
 
-/** `state/ferrets/<ferret>/state.json`: today's session state (`SessionStateSchema`), strict. */
+/** `state/ferrets/<ferret>/state.json`: today's session state (`SessionStateSchema`), strict. Format 1 was an open question of 500 characters. */
 export const FerretStateDocumentSchema = z.strictObject({ ...SessionStateSchema.shape });
 export type FerretStateDocument = z.infer<typeof FerretStateDocumentSchema>;
 
@@ -75,7 +76,8 @@ export const FerretStateFile = defineState({
   name: 'state',
   path: '*/state.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: widenRequest },
   schema: FerretStateDocumentSchema,
   mode: 0o600,
 });

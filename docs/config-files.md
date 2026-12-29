@@ -1315,6 +1315,10 @@ Neither file has a question-tool setting (owner !A527, again 2026-11-17): no fer
 so none stops on a form only the pane shows and each asks through the agenda. A file that names `questionTool` is a
 broken file (unknown key), so its last good version stays in effect.
 
+`harness-ferretry.yaml` takes `permissions`: `ask`, `auto` or `allow-once`, one word for both of Ferretry's own agents or a word for each
+(`{ free: allow-once, strict: auto }`, which is also what nothing said means). It is read at every question. Any change that makes one of the
+two ask less, counted by what the file means, is a loosening ([ferretry-harness.md](ferretry-harness.md#which-questions-reach-a-person)).
+
 `harness-claude-code.yaml` also takes `channels` (unset by default): whether a Claude ferret gets Ferretry's message
 channel (the tools server loaded as a development channel). Unset, it follows each ferret's login (**on** for a `claude_max`
 login, **off** for every other type or an unreadable one); `true` or `false` wins for every login. Read at each launch;

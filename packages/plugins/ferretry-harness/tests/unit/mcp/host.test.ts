@@ -102,6 +102,26 @@ describe('Host tool table', () => {
     ]);
   });
 
+  it('asks for a tool unless its server says that it only reads', async () => {
+    const saying = (name: string, annotations: unknown): RawTool => ({ ...tool(name), annotations });
+    const h = await host({
+      s: fake([
+        saying('reads', { readOnlyHint: true }),
+        saying('writes', { readOnlyHint: false }),
+        saying('odd', { readOnlyHint: 'true' }),
+        saying('none', null),
+        tool('silent'),
+      ]),
+    });
+    should(h.tools.list().map(spec => [spec.name, spec.asks])).eql([
+      ['s__reads', undefined],
+      ['s__writes', true],
+      ['s__odd', true],
+      ['s__none', true],
+      ['s__silent', true],
+    ]);
+  });
+
   it('gives colliding sanitised names distinct model names and routes each to its own tool', async () => {
     const s = fake([tool('a b'), tool('a_b')]);
     const h = await host({ s });

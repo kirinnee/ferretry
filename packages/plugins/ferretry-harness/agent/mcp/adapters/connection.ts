@@ -12,6 +12,8 @@ export interface RawTool {
   readonly title?: string;
   readonly description?: string;
   readonly inputSchema: Readonly<Record<string, unknown>>;
+  /** What the server says of the tool (`readOnlyHint`). */
+  readonly annotations?: unknown;
   readonly _meta?: unknown;
 }
 

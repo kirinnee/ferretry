@@ -126,7 +126,7 @@ describe('recordTurnChange over a damaged state.json (today’s rule, R/src/adap
     // Arrange
     const { storage, folder } = await opened();
     const id = await working(storage, 'damaged-4');
-    const invalid = JSON.stringify({ format: 1, id, status: 'not-a-status', turn: 1, turnState: 'working' });
+    const invalid = JSON.stringify({ format: 2, id, status: 'not-a-status', turn: 1, turnState: 'working' });
     folder.plant(FerretStateFile, invalid, id);
 
     // Act
@@ -272,7 +272,7 @@ describe('recordTurnChange over a damaged state.json (today’s rule, R/src/adap
       runner.screens.set(record.handle as never, { frame: 'w', working: true, atPrompt: false, permission: false });
     await host.turns.run();
     // One document is damaged behind the daemon's back (valid JSON that fails its schema), then every turn ends.
-    plant(broken, JSON.stringify({ format: 1, id: broken, status: 'running', turn: 1, turnState: CONTENT }));
+    plant(broken, JSON.stringify({ format: 2, id: broken, status: 'running', turn: 1, turnState: CONTENT }));
     runner.screens.clear();
     const warnings = () => log.lines.filter(line => line.level === 'warn');
     const ticks = async (count: number) => {
@@ -423,7 +423,7 @@ describe('recordTurnChange over a damaged state.json (today’s rule, R/src/adap
     // Act: the file is mended (a valid document), the turn ends and is written; then the SAME bytes break it again.
     folder.plant(
       FerretStateFile,
-      JSON.stringify({ format: 1, id, status: 'running', turn: 1, turnState: 'working' }),
+      JSON.stringify({ format: 2, id, status: 'running', turn: 1, turnState: 'working' }),
       id,
     );
     await ticks(30);

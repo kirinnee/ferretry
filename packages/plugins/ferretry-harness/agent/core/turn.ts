@@ -6,6 +6,7 @@
  * Per tool: announce (`tool-call`) → ask the person when its kind can change something → `tool-start` (fsync) → run →
  * `tool-result` (fsync). A crash after `tool-start` leaves the tool's effect unknown; a resume says so and never runs it again.
  */
+import type { AutoLook } from '../auto/index.ts';
 import { withoutPictures } from './handoff.ts';
 import { historyBody } from './history-diff.ts';
 import { allowed, needsAsk, refusedByRule, titleOf } from './permission.ts';
@@ -31,7 +32,9 @@ import type {
   ToolKind,
   ToolOutcome,
   Usage,
+  AutoMeta,
 } from '../../contract/index.ts';
+import { AUTO_RULES, AUTO_SENDS_BACK, metaOf, readMeta, RefusedMetaSchema } from '../../contract/index.ts';
 
 type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 
@@ -52,6 +55,8 @@ export interface TurnDeps {
   readonly limits: TurnLimits;
   /** `session/request_permission` for one call; resolves `cancelled` when `signal` aborts. */
   readonly ask: (toolCall: Record<string, unknown>, signal: AbortSignal) => Promise<RpcAnswer | 'cancelled'>;
+  /** Auto's look at a call, sent beside its question: the runner decides by the setting of now. */
+  readonly auto?: AutoLook;
   /** How long a run of text waits for more before it is sent (ms). */
   readonly flushMs?: number;
   /** The clock, epoch ms (the elapsed time a mode's status line shows). */
@@ -67,6 +72,19 @@ const FLUSH_MS = 100;
 const TOOL_CANCELLED = 'cancelled before it ran';
 const TURN_CANCELLED = 'not run — the turn was cancelled first';
 const REJECTED = 'the person did not allow this tool call';
+/**
+ * What the model reads after a no, one reason: the sentence of Ferretry's own rule alone (no person said no), else why the person had no
+ * other choice, else the sentence of Auto's rule, so it can go on another way.
+ */
+const rejected = (result: unknown, auto: AutoMeta['auto'] | undefined): string => {
+  const rule = refusedByRule(result);
+  if (rule !== undefined) return rule;
+  const refused = readMeta((result as { _meta?: unknown } | null | undefined)?._meta, RefusedMetaSchema)?.refused;
+  // Auto sent it back by itself: no person said no.
+  if (refused === AUTO_RULES[AUTO_SENDS_BACK]) return `not run. ${refused}`;
+  const why = refused ?? (auto !== undefined && 'asks' in auto ? AUTO_RULES[auto.asks] : undefined);
+  return why === undefined ? REJECTED : `${REJECTED}. ${why}`;
+};
 
 /** `opened` is what the model is given instead of `prompt` (`openHandoff`); the chat and the runner's record keep the prompt as sent. */
 export async function runTurn(
@@ -414,19 +432,24 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
   if (spec === undefined) return finish(false, `there is no tool called "${call.name}"`);
   if (call.invalid !== undefined) return finish(false, `the call was not made: ${call.invalid}`);
   if (signal.aborted) return finish(false, TOOL_CANCELLED);
-  if (needsAsk(toolKind)) {
+  // A look that fails says nothing it could go by.
+  const auto = await deps
+    .auto?.({ name: call.name, kind: toolKind, input: call.input })
+    .catch((): AutoMeta['auto'] => ({ asks: 'unread' }));
+  if (signal.aborted) return finish(false, TOOL_CANCELLED);
+  if (needsAsk(spec) || (auto !== undefined && 'asks' in auto)) {
     const answer = await deps.ask(
       {
         toolCallId: call.id,
         title: titleOf(call.name, call.input),
         kind: toolKind,
         rawInput: boundInput(call.input),
+        ...(auto === undefined ? {} : { _meta: metaOf({ auto }) }),
       },
       signal,
     );
     if (answer === 'cancelled' || signal.aborted) return finish(false, TOOL_CANCELLED);
-    if (answer.error !== undefined || !allowed(answer.result))
-      return finish(false, (answer.error === undefined ? refusedByRule(answer.result) : undefined) ?? REJECTED);
+    if (answer.error !== undefined || !allowed(answer.result)) return finish(false, rejected(answer.result, auto));
   }
   // From here on the tool may have an effect: this line is on disk before it runs.
   log.emit({ kind: 'tool-start', id: call.id }, true);

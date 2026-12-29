@@ -362,7 +362,7 @@ describe('Claude Code: the permission card says only what was read', () => {
     const client = scripted({}, []);
     noteClientDaemon(client, 'd1');
     const sentence =
-      'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.';
+      'The whole request is too long to show here, so it can only be denied. Ask the ferret to put it into a file, or to do it in smaller steps.';
     const view = await open(
       <PermissionCard
         client={client}
@@ -505,9 +505,12 @@ describe('Claude Code: the permission card says only what was read', () => {
     expect(view.container.querySelector('[data-permission-deny-only]')).toBeNull();
     expect(view.container.textContent).not.toContain('could not be read whole');
     expect(view.container.textContent).not.toContain('Allow once');
-    // The box of rows has no height limit: a card that offers Allow never hides a part of what it asks for.
+    // The box of rows has no height limit: a card that offers Allow never hides a part of what it asks for. The one box that has a limit
+    // is that of a long request, whose Allow waits until its end was in sight.
     const css = readFileSync(join(import.meta.dir, '../../../app/views/prompt-cards.css'), 'utf8');
-    expect(css).not.toMatch(/max-height/u);
+    expect(css.match(/^[^\n]*\{[^}]*max-height[^}]*\}/gmu)?.map(rule => rule.split(' {')[0])).toEqual([
+      '.fy-prompt-card__whole',
+    ]);
     // The reason alone (no rows) draws no box at all.
     const alone = await render({
       ...REQUEST,
@@ -576,11 +579,67 @@ describe('Claude Code: the permission card says only what was read', () => {
   it('draws a command exactly as it runs: every line break and space kept', async () => {
     const what = 'echo ok   # note\nrm -rf x';
     const view = await render({ ...REQUEST, action: 'run', tool: 'Bash', what, options: OPTIONS });
-    const drawn = view.container.querySelector('[data-permission-request] p code');
+    const drawn = view.container.querySelector('[data-permission-request] code');
     expect(drawn?.textContent).toBe(what);
     expect(drawn?.getAttribute('data-lines')).toBe('many');
     const sheet = await Bun.file(new URL('../../../app/views/prompt-cards.css', import.meta.url)).text();
     expect(/\.fy-prompt-card code \{[^}]*white-space: pre-wrap;/u.test(sheet)).toBe(true);
+  });
+
+  it('a long request scrolls in its box: Allow waits until its end was in sight, Deny never does', async () => {
+    const what = `kubectl apply -f a.yaml\n${'# a line\n'.repeat(1_700)}ls`;
+    // A page without a layout engine: the box is 200 high, its text 900.
+    let top = 0;
+    const sizes = { clientHeight: 200, scrollHeight: 900 } as const;
+    const own = Object.entries(sizes).map(
+      ([name]) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const,
+    );
+    for (const [name, size] of Object.entries(sizes))
+      Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => size });
+    try {
+      const view = await render({ ...REQUEST, harness: 'acp:x', action: 'run', tool: 'bash', what, options: OPTIONS });
+      const box = must(view.container.querySelector<HTMLElement>('section[aria-label="The whole request"]'), 'the box');
+      expect(box.textContent).toBe(what);
+      expect(box.tabIndex).toBe(0);
+      Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => top });
+      const states = (): (readonly [string | null, boolean])[] =>
+        [...view.container.querySelectorAll<HTMLButtonElement>('button[data-kind]')].map(
+          each => [each.getAttribute('data-kind'), each.disabled] as const,
+        );
+      const waiting = states();
+      expect(waiting.filter(([kind]) => kind !== 'deny').every(([, disabled]) => disabled)).toBe(true);
+      expect(waiting.filter(([kind]) => kind === 'deny').some(([, disabled]) => disabled)).toBe(false);
+      expect(view.container.querySelector('[data-permission-read-first]')?.textContent).toBe(
+        'Scroll to the end to allow it.',
+      );
+      const scroll = async (to: number): Promise<void> => {
+        top = to;
+        await interact(() => void box.dispatchEvent(new Event('scroll')));
+      };
+      await scroll(400);
+      expect(states()).toEqual(waiting);
+      await scroll(700);
+      expect(states().some(([, disabled]) => disabled)).toBe(false);
+      expect(view.container.querySelector('[data-permission-read-first]')).toBeNull();
+      // Once read it stays read.
+      await scroll(0);
+      expect(states().some(([, disabled]) => disabled)).toBe(false);
+    } finally {
+      for (const [name, was] of own)
+        if (was === undefined) Reflect.deleteProperty(HTMLElement.prototype, name);
+        else Object.defineProperty(HTMLElement.prototype, name, was);
+    }
+  });
+
+  it('a request on one line stays in the sentence up to 300 characters; a longer one gets the box, open to Allow when it all fits', async () => {
+    const short = await render({ ...REQUEST, action: 'run', tool: 'Bash', what: 'a'.repeat(300), options: OPTIONS });
+    expect(short.container.querySelector('p > code')?.getAttribute('data-lines')).toBe('one');
+    const long = await render({ ...REQUEST, action: 'run', tool: 'Bash', what: 'a'.repeat(301), options: OPTIONS });
+    expect(long.container.querySelector('p > code')).toBeNull();
+    expect(long.container.querySelector('code')?.getAttribute('data-lines')).toBe('many');
+    expect([...long.container.querySelectorAll('button')].some(each => (each as HTMLButtonElement).disabled)).toBe(
+      false,
+    );
   });
 
   it('shows what the agent wrote and the harness’s reason after the command, each named or apart, never as the command', async () => {

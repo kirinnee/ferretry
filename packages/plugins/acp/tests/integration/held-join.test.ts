@@ -297,6 +297,32 @@ describe('a line and its place are ONE commit', () => {
   });
 });
 
+describe('a long question over a restart', () => {
+  test('4,600 characters stand open whole after it, and the press answers that same request', async () => {
+    const { w, journals } = await open();
+    const command = Array.from({ length: 200 }, (_, row) => `echo "bed ${row}"`)
+      .join('\n')
+      .padEnd(4_600, '#');
+    const long = { ...asking('t1'), toolCall: { ...asking('t1').toolCall, rawInput: { command } } };
+    const handle = await started(w, {
+      prompts: [[{ permissions: [long] }, { update: text('after') }, { end: 'end_turn' }]],
+    });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    const before = (await w.runner.look(handle))?.request as { id: string; what: string };
+    expect(before.what).toBe(command);
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toMatchObject({ ok: true });
+    await until(async () => (await next.look(handle))?.permission === true);
+    expect((await next.look(handle))?.request as unknown).toEqual(before);
+    expect(await next.answerRequest?.(handle, before.id, { kind: 'choice', number: 1 })).toBe('answered');
+    await until(async () => (await next.look(handle))?.atPrompt === true);
+    expect(said(journals)).toEqual(['after']);
+  });
+});
+
 describe('a long prompt is never doubted after a clean restart', () => {
   const long = 'x'.repeat(6_000);
   const quiet = {
