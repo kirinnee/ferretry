@@ -58,6 +58,8 @@ export type VoiceRuntime = z.infer<typeof VoiceRuntimeSchema>;
 export const VOICE_DETAIL_QUERY = 'detail';
 /** A page that knows the `stopWords` field asks for it (`?stopWords=1`): the pages before it know `detail` and refuse an answer with this one. */
 export const VOICE_STOP_WORDS_QUERY = 'stopWords';
+/** The same for the `waiting` field of both views (`?waiting=1`). */
+export const VOICE_WAITING_QUERY = 'waiting';
 
 /**
  * The model that hears "stop" at once while a reply plays (the keyword spotter), when it is NOT on this machine and could be: still
@@ -128,6 +130,11 @@ export const VoiceEngineViewSchema = z.strictObject({
   doneBytes: z.number().int().nonnegative(),
   /** Whether the models are in memory now. They are unloaded after ten idle minutes, or one minute after the last call. */
   loaded: z.boolean(),
+  /**
+   * An Install that tests its engine and waits, a minute at most, for the memory another part of voice holds: both do not fit at once here.
+   * Only to a page that asked ({@link VOICE_WAITING_QUERY}).
+   */
+  waiting: z.boolean().optional(),
   failure: VoiceFailureSchema.optional(),
   selfTest: VoiceEngineSelfTestSchema.optional(),
   /** Which engine runs the models; present once they are installed. */

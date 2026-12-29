@@ -8,6 +8,7 @@ import {
   type VoiceEngineView,
   VOICE_DETAIL_QUERY,
   VOICE_STOP_WORDS_QUERY,
+  VOICE_WAITING_QUERY,
   VoiceEngineViewSchema,
 } from '../../../contract/index.ts';
 import type { IFyApiClient } from '../../shell-voice.ts';
@@ -15,10 +16,10 @@ import type { IFyApiClient } from '../../shell-voice.ts';
 export type VoiceEngineClient = Pick<IFyApiClient, 'request' | 'onFileChanged'>;
 
 /**
- * Every call here says it understands the newer fields (`detail`, `measured`): a machine that does not know the flag answers
+ * Every call here says it understands the newer fields (`detail`, `measured`, `waiting`): a machine that does not know the flag answers
  * without them (they are optional), and one that does would otherwise answer a page opened before the update in the old shape.
  */
-const ASK = `?${VOICE_DETAIL_QUERY}=1`;
+const ASK = `?${VOICE_DETAIL_QUERY}=1&${VOICE_WAITING_QUERY}=1`;
 /** The engine's answers also name the stop words' model when the machine lacks it. */
 const ASK_ENGINE = `${ASK}&${VOICE_STOP_WORDS_QUERY}=1`;
 const ENGINE_PATH = '/v1/voice/engine';

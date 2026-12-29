@@ -656,6 +656,11 @@ export class VoiceHost {
     return this.process?.pid;
   }
 
+  /** What it holds open now. */
+  programs(): ReadonlySet<HostProgram> {
+    return new Set([...this.channels.values()].map(state => state.program));
+  }
+
   /** Ends the host that runs now, in order, and every model with it; the next use starts another. `forFerrets`: said to an Install under way. */
   async letGo(forFerrets: boolean): Promise<void> {
     const proc = this.process;

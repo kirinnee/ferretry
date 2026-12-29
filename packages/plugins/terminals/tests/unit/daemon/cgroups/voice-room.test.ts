@@ -10,6 +10,7 @@ describe('the room voice has', () => {
     const fleet = { ...use(3, 2), softBytes: 4 * GIBIBYTE };
     expect(voiceRoom(LIMITS, { fleet, voice: use(0.5) }, true)).toEqual({
       bytes: Math.floor(2.7 * GIBIBYTE),
+      held: 0.5 * GIBIBYTE,
       cores: 3,
       hard: true,
     });
@@ -27,6 +28,7 @@ describe('the room voice has', () => {
   test('without a fence is held by its own cap and by what the computer has, and says so', () => {
     expect(voiceRoom(LIMITS, { hostBytes: GIBIBYTE, availableBytes: 9 * GIBIBYTE }, false)).toEqual({
       bytes: LIMITS.memoryMaxBytes - GIBIBYTE,
+      held: GIBIBYTE,
       cores: 3,
       hard: false,
     });
