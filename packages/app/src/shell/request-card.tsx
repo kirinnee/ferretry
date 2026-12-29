@@ -420,6 +420,15 @@ function useLingers(flag: boolean, ms: number): boolean {
   return flag || held;
 }
 
+/**
+ * For a page that draws the question and the answers of a Request ITSELF, without its card: the Requests window leaves `ask` out while `box` stands in front
+ * of the person, by the card's own rule, and comes as ever once it does not. `undefined`: the page draws none.
+ */
+export function useRequestInFront(daemon: string, ask: string | undefined, box: RefObject<HTMLElement | null>): void {
+  const front = useLingers(useInFront(box, ask !== undefined), REQUEST_WAITS.away);
+  useRequestOnScreen(daemon, front ? ask : undefined, () => box.current?.scrollIntoView?.({ block: 'start' }));
+}
+
 /** True once `waits` has been true for `ms` without a break. */
 function useTooLong(waits: boolean, ms: number): boolean {
   const [late, setLate] = useState(false);

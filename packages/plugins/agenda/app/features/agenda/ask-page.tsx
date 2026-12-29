@@ -31,7 +31,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
+import { useRequestComing, useRequestHeld, useRequestInFront, useRequestOnScreenTitle } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import { flushSync } from 'react-dom';
 import {
@@ -372,9 +372,16 @@ export function AskPage({
   // THE ONE CARD: when the ask's own card stands on this page (Vault's host holds the ask on screen), its words are the title and
   // the list's fixed sentences around it ("A secure entry is waiting…", "What it is for…", "Answer it in its input form") are not drawn.
   const onPage = useRequestHeld(daemon, id);
-  // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is no input, it says its card is
-  // coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
-  useRequestComing(daemon, id, (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
+  /** A question whose yes lets something through that cannot be taken back: its whole text is seen first, as on the card of the request. */
+  const isRight =
+    shown?.state === 'open' && isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey });
+  // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is neither an input nor such a question, it says
+  // its card is coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
+  const mayCome = shown === undefined ? row === undefined || row.request !== undefined : isRight;
+  useRequestComing(daemon, id, mayCome || (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
+  // Such a question has no card here: the page itself is the card, and the window would only show the same buttons over it.
+  const sheet = useRef<HTMLElement | null>(null);
+  useRequestInFront(daemon, isRight ? id : undefined, sheet);
   const cardTitle = useRequestOnScreenTitle(daemon, id);
   const cardHere = onPage && shown?.type === 'input';
   const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
@@ -387,9 +394,6 @@ export function AskPage({
   const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
   const closeLabel = request?.label ?? listLabel;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
-  /** A question whose yes lets something through that cannot be taken back: its whole text is seen first, as on the card of the request. */
-  const isRight =
-    shown?.state === 'open' && isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey });
   /** What more there is to know stands folded in its own part of the page. */
   const allowedTabs = useMemo(() => (isRight ? tabs.tabs.filter(tab => !isMoreTab(tab)) : []), [isRight, tabs.tabs]);
   const allowed = useAllowedText(
@@ -1961,7 +1965,7 @@ export function AskPage({
     >
       <ReadWithIt read={readWithIt} when={readHere} />
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
-      <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
+      <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined} ref={sheet}>
         <AskHead
           closeLabel={closeLabel}
           number={number}

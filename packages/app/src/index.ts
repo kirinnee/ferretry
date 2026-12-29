@@ -127,6 +127,7 @@ export { openHeldRequest } from './shell/open-held-request.ts';
 export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
 export {
   REQUEST_WAITS,
+  useRequestInFront,
   RequestBody,
   RequestButtons,
   RequestHere,
