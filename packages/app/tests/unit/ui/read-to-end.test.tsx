@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import { ReadToEnd } from '../../../src/ui/read-to-end.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
@@ -63,8 +64,12 @@ describe('a text that is allowed only after its end was in sight', () => {
     const stands = (element: HTMLElement, top: number, bottom: number): void => {
       element.getBoundingClientRect = () => new DOMRect(0, top, 300, bottom - top);
     };
-    const finds = document.elementFromPoint;
+    const putFindBack = rememberOwn(document, 'elementFromPoint');
     document.elementFromPoint = () => end;
+    // Its one line stands right over the end.
+    const putRectsBack = rememberOwn(Range.prototype, 'getClientRects');
+    Range.prototype.getClientRects = () =>
+      [new DOMRect(8, end.getBoundingClientRect().top - 20, 200, 16)] as unknown as DOMRectList;
     measure(box, { client: 120, scroll: 120, top: 0 });
     stands(around, 100, 400);
     stands(box, 330, 450);
@@ -87,7 +92,8 @@ describe('a text that is allowed only after its end was in sight', () => {
     stands(end, 900, 901);
     await scrolled();
     expect(heard.at(-1)).toBe(true);
-    document.elementFromPoint = finds;
+    putFindBack();
+    putRectsBack();
     await view.unmount();
   });
 
@@ -119,18 +125,22 @@ describe('a text that is allowed only after its end was in sight', () => {
       const end = find('[data-read-end]');
       /** What stands over the end of the text, by what the browser finds there. */
       const over = { hit: end as Element | null };
-      const finds = document.elementFromPoint;
+      const putFindBack = rememberOwn(document, 'elementFromPoint');
       document.elementFromPoint = () => over.hit;
       const stands = async (top: number, width = 300): Promise<void> => {
         end.getBoundingClientRect = () => new DOMRect(0, top, width, 1);
         await interact(() => box.dispatchEvent(new Event('scroll')));
       };
+      /** The page moves it by itself: nobody scrolled. */
+      const slides = (top: number): void => {
+        end.getBoundingClientRect = () => new DOMRect(0, top, 300, 1);
+      };
       measure(box, { client: 120, scroll: 120, top: 0 });
       const close = async (): Promise<void> => {
-        document.elementFromPoint = finds;
+        putFindBack();
         await view.unmount();
       };
-      return { heard, waiting, box, end, over, stands, find, close };
+      return { heard, waiting, box, end, over, stands, slides, find, close };
     };
 
     it('a short text comes free by itself, with no event at all', async () => {
@@ -152,11 +162,66 @@ describe('a text that is allowed only after its end was in sight', () => {
       await close();
     });
 
+    it('read while the page still puts itself in place, and pushed away by it: not read; once somebody touched it, it stays read', async () => {
+      const { heard, slides, find, close } = await open();
+      slides(100);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      const said = heard.length;
+      await waits(STAYS);
+      expect(heard.length).toBe(said);
+      slides(window.innerHeight + 90);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(false);
+      slides(100);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      // It moves and stays in sight: still read. Another part of the page that scrolls is nobody's doing.
+      slides(140);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(true);
+      await interact(() => find('[data-foot]').dispatchEvent(new Event('scroll')));
+      slides(window.innerHeight + 90);
+      await waits(STAYS / 5 + 1);
+      expect(heard.at(-1)).toBe(false);
+      slides(100);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await interact(() => document.dispatchEvent(new Event('pointerdown')));
+      slides(window.innerHeight + 90);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('a page that nobody touched for a while is in place: read stays read', async () => {
+      const { heard, slides, close } = await open();
+      slides(100);
+      await waits(STAYS * 13);
+      slides(window.innerHeight + 90);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    it('the time begins only when the text stands still', async () => {
+      const { heard, slides, close } = await open();
+      for (let step = 0; step < 12; step += 1) {
+        slides(100 + step * 4);
+        await waits(STAYS / 5);
+      }
+      expect(heard).not.toContain(true);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
     it('a page that is busy earns nothing: only the clock counts, never a scroll', async () => {
       const { heard, stands, close } = await open();
       for (let events = 0; events < 12; events += 1) await stands(100);
       expect(heard).not.toContain(true);
-      await waits(STAYS + 1);
+      // One look to see that it stands still, then the time.
+      await waits(STAYS + STAYS / 5 + 1);
       expect(heard.at(-1)).toBe(true);
       await close();
     });
@@ -206,6 +271,67 @@ describe('a text that is allowed only after its end was in sight', () => {
       }
       await waits(STAYS * 2);
       expect(heard.at(-1)).toBe(true);
+      await close();
+    });
+
+    /** Gives the words of the text a row on the screen, the text itself a room of a hundred pixels. */
+    const drawn = (box: HTMLElement) => {
+      const line = { top: 100 };
+      const putRectsBack = rememberOwn(Range.prototype, 'getClientRects');
+      const sized = document.createElement('p');
+      sized.textContent = 'one';
+      const low = document.createElement('p');
+      low.textContent = 'two';
+      box.prepend(sized, low);
+      for (const part of [sized, low]) part.getBoundingClientRect = () => new DOMRect(0, line.top, 300, 20);
+      Range.prototype.getClientRects = function (this: Range) {
+        const own = this.startContainer.parentElement;
+        const top = own === sized ? line.top : own === low ? line.top + 60 : undefined;
+        return (top === undefined ? [] : [new DOMRect(8, top, 200, 16)]) as unknown as DOMRectList;
+      };
+      return {
+        line,
+        done: (): void => {
+          putRectsBack();
+        },
+      };
+    };
+
+    it('with its first line above the edge it never comes free by itself; up and down again it does', async () => {
+      const { heard, waiting, box, stands, close } = await open();
+      const { line, done } = drawn(box);
+      line.top = -30;
+      await stands(60);
+      await waits(STAYS * 4);
+      expect([heard.includes(true), waiting.at(-1)]).toEqual([false, false]);
+      // The first line in sight, the last one not: a head over the text can take the room for both at once.
+      line.top = window.innerHeight - 40;
+      await stands(window.innerHeight + 40);
+      await waits(STAYS);
+      expect(heard).not.toContain(true);
+      line.top = -30;
+      await stands(60);
+      await waits(STAYS * 2);
+      expect(heard.at(-1)).toBe(true);
+      done();
+      await close();
+    });
+
+    it('a first line that only passes by is not seen, and content that grew asks for its first line anew', async () => {
+      const { heard, box, stands, close } = await open();
+      const { line, done } = drawn(box);
+      await stands(200);
+      line.top = -30;
+      await stands(60);
+      await waits(STAYS * 2);
+      expect(heard).not.toContain(true);
+      line.top = 100;
+      await waits(STAYS / 5 + 1);
+      line.top = -30;
+      measure(box, { client: 400, scroll: 400, top: 0 });
+      await waits(STAYS * 2);
+      expect(heard).not.toContain(true);
+      done();
       await close();
     });
 

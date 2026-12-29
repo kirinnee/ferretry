@@ -34,14 +34,22 @@ export function pageRefusesBlock(block: FyRenderParsedBlock): boolean {
   return fyRenderPresentation(block) === 'interactive';
 }
 
-const chatDoor = fyRenderFences();
+type Drawn = ReturnType<ReferenceFences['draw']>;
 
-/** The door Conversation lends a page (`ProvidedProse`, when the surface asks for illustrations). Module-level: it must be stable. */
-export const PAGE_FENCES: ReferenceFences = {
+/** A door that reads a block and answers what `draw` makes of it. A block that cannot be read stays code. */
+export const narrowerDoor = (
+  draw: (argument: Parameters<ReferenceFences['draw']>[0], block: FyRenderParsedBlock) => Drawn,
+): ReferenceFences => ({
   draw: argument => {
     const body = fyRenderFenceBody(argument.node);
     const parsed = body === null ? null : parseFyRender(body);
-    if (parsed?.ok !== true || pageRefusesBlock(parsed.block)) return null;
-    return chatDoor.draw(argument);
+    return parsed?.ok === true ? draw(argument, parsed.block) : null;
   },
-};
+});
+
+const chatDoor = fyRenderFences();
+
+/** The door Conversation lends a page (`ProvidedProse`, when the surface asks for illustrations). Module-level: it must be stable. */
+export const PAGE_FENCES: ReferenceFences = narrowerDoor((argument, block) =>
+  pageRefusesBlock(block) ? null : chatDoor.draw(argument),
+);

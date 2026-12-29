@@ -7,44 +7,19 @@
  * until its own end was in sight. A box out of sight (another tab in front,
  * zero height) says nothing until it is shown. No yes may be pressed before `onRead(true)`; a no never waits.
  *
+ * The end is the LAST LINE itself, whole, and not only the place after it (`last-line.ts`). Nobody had to scroll through a text that fits on the
+ * screen, so its first line has to have been in sight too: else a card that stands half above the edge would come free with one line of it seen.
+ * While a dialog has switched the page off, whatever lies over the end is not found there, only the page itself: that counts as covered too.
+ *
  * The end counts once it has stayed there, with nothing over it, for `staysMs`; a text that is whole in sight comes free by itself after that time.
  */
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
-
-/** Pixels: a scroll position is a broken number on some screens, so "at the end" is the last few. */
-const END_NEAR = 4;
+import { EDGE_NEAR, endInSight, firstLineInSight } from './last-line.ts';
 
 /** A text that waits is looked at this often in the time its end has to stay: what comes to lie over it, or goes, tells nobody. */
 const LOOKS = 5;
-
-/** Whether the element is on the screen now: inside the window and inside every box around it that cuts off what is over its edge, with nothing of another part lying over it. */
-const isInSight = (element: Element, text: Element): boolean => {
-  if (document.visibilityState === 'hidden') return false;
-  const { top, bottom, left, width } = element.getBoundingClientRect();
-  /** The part of the screen all those boxes leave. */
-  let from = 0;
-  let to = window.innerHeight;
-  const isWithin = (low: number, high: number): boolean => {
-    from = Math.max(from, low);
-    to = Math.min(to, high);
-    return top >= low - END_NEAR && bottom <= high + END_NEAR;
-  };
-  for (let around = element.parentElement; around !== null; around = around.parentElement) {
-    if (around === document.body || around === document.documentElement) continue;
-    if (!CUTS.test(getComputedStyle(around).overflowY)) continue;
-    const edge = around.getBoundingClientRect();
-    if (!isWithin(edge.top, edge.bottom)) return false;
-  }
-  if (!isWithin(0, window.innerHeight)) return false;
-  // No size: nothing is laid out (a test), so nothing can lie over it.
-  if (width === 0) return true;
-  // A little over the end, inside the text and never on its edge; where its last few pixels are cut off, at the nearest place that is not.
-  const hit = document.elementFromPoint(left + width / 2, Math.max(from + 1, Math.min(to - 2, top - 2)));
-  if (hit === null) return false;
-  // A part that takes no press yet shows what holds it, and that is no cover; the page itself is what shows where a dialog has switched it off, and that is one.
-  return text.contains(hit) || (hit.contains(text) && hit !== document.body && hit !== document.documentElement);
-};
-const CUTS = /auto|scroll|hidden|clip/u;
+/** A page that nobody touched is looked at this many times more after its end was read: what still comes may push the text away (five seconds of half a second each). */
+const LOOKS_AFTER = 10 * LOOKS;
 
 export function ReadToEnd(props: {
   readonly text: string;
@@ -84,6 +59,8 @@ function ReadBox({
   const box = useRef<HTMLElement>(null);
   const end = useRef<HTMLSpanElement>(null);
   const wasRead = useRef(false);
+  /** How tall the content was when its first line was in sight (0: it was not yet); content that grew since has to begin anew. */
+  const began = useRef(0);
   /** How tall the content was when it was read: content that grows after that (a part that loads, a picture, a block that colours itself) is not read. */
   const readHeight = useRef(0);
   /** Who hears it may be another function at every drawing: that must not begin the time anew. */
@@ -94,17 +71,41 @@ function ReadBox({
    * look, nobody knows what stood over the end, so that time is worth one look.
    */
   const looks = useRef(0);
+  /**
+   * Somebody scrolled the text, pressed or typed since it was read. Until then a page is still putting itself in place: a text read in passing, that then slides out
+   * of sight, is not read.
+   */
+  const isTouched = useRef(false);
+  /** Where the end stood at the clock's look before (at first: when it was drawn): while it still moves, the time has not begun. */
+  const stood = useRef(Number.NaN);
   const look = useCallback(
     (isTick = false): void => {
       const element = box.current;
       if (element === null) return;
-      const grew = wasRead.current && element.scrollHeight > readHeight.current + END_NEAR;
-      if (wasRead.current && !grew) return;
-      const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - END_NEAR;
-      const isSeen = isAtEnd && element.clientHeight > 0 && end.current !== null && isInSight(end.current, element);
-      looks.current = isSeen && !grew ? looks.current + (isTick ? 1 : 0) : 0;
+      const grew = wasRead.current && element.scrollHeight > readHeight.current + EDGE_NEAR;
+      const isSettled = staysMs <= 0 || isTouched.current || looks.current >= LOOKS + LOOKS_AFTER;
+      if (wasRead.current && !grew && isSettled) return;
+      const before = wasRead.current;
+      if (element.scrollHeight > began.current + EDGE_NEAR) began.current = 0;
+      // Only the clock's looks, as below: a request that is just being put in its place passes by the whole screen.
+      if (began.current === 0 && (isTick || staysMs <= 0) && firstLineInSight(element))
+        began.current = element.scrollHeight;
+      const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - EDGE_NEAR;
+      const isSeen =
+        isAtEnd &&
+        element.clientHeight > 0 &&
+        end.current !== null &&
+        endInSight(end.current, element, began.current > 0);
+      const at = end.current?.getBoundingClientRect().top ?? Number.NaN;
+      const isStill = !isTick || Math.abs(at - stood.current) <= 1;
+      if (isTick || Number.isNaN(stood.current)) stood.current = at;
+      looks.current = isSeen && !grew && (isStill || before) ? looks.current + (isTick ? 1 : 0) : 0;
       wasRead.current = isSeen && (staysMs <= 0 || looks.current >= LOOKS);
+      // The page pushed a text away that nobody had touched: both its ends have to be seen anew.
+      if (before && !isSeen) began.current = 0;
+      if (!wasRead.current) isTouched.current = false;
       readHeight.current = wasRead.current ? element.scrollHeight : 0;
+      if (before && wasRead.current) return;
       hears.current.onStays?.(isSeen && !wasRead.current);
       hears.current.onRead(wasRead.current);
     },
@@ -122,7 +123,17 @@ function ReadBox({
     changes?.observe(element, { childList: true, subtree: true, characterData: true });
     element.addEventListener('load', asked, true);
     // The end comes on the screen when a part around the box scrolls, when the window changes, or by itself (what stood over it went).
-    document.addEventListener('scroll', asked, { capture: true, passive: true });
+    const touched = (): void => {
+      if (wasRead.current) isTouched.current = true;
+    };
+    const scrolled = ({ target }: Event): void => {
+      // Another part of the page (a talk beside it) scrolls by itself.
+      if (target instanceof Node && target.contains(element)) touched();
+      look();
+    };
+    document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+    document.addEventListener('pointerdown', touched, { capture: true, passive: true });
+    document.addEventListener('keydown', touched, { capture: true, passive: true });
     document.addEventListener('visibilitychange', asked);
     window.addEventListener('resize', asked);
     const comes =
@@ -132,11 +143,13 @@ function ReadBox({
       staysMs <= 0
         ? undefined
         : setInterval(() => {
-            if (!wasRead.current) look(true);
+            look(true);
           }, staysMs / LOOKS);
     return () => {
       clearInterval(every);
-      document.removeEventListener('scroll', asked, { capture: true });
+      document.removeEventListener('scroll', scrolled, { capture: true });
+      document.removeEventListener('pointerdown', touched, { capture: true });
+      document.removeEventListener('keydown', touched, { capture: true });
       document.removeEventListener('visibilitychange', asked);
       window.removeEventListener('resize', asked);
       comes?.disconnect();

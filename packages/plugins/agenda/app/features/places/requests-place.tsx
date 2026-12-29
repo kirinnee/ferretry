@@ -12,6 +12,7 @@
  * group, and is not in its count.
  */
 
+import { viewerClock } from '@ferretry/app';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import { askReference } from '@ferretry/core-asks/contract/v2';
@@ -19,7 +20,7 @@ import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
 import { countLabel, type InboxFilter } from '../../lib/places.ts';
-import { askAge, pacificClock } from '../../lib/ask-time.ts';
+import { askAge } from '../../lib/ask-time.ts';
 import { requestEnd } from '../../lib/item-requests.ts';
 import { requestNumberFacts } from '../../lib/number-facts.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
@@ -66,7 +67,7 @@ export function RequestsPlace({
   const { doorOf, menu } = useRowMenu({ runtime, held: list.held, onOpen: onRequest });
   const rowOf = (row: AskRow, line: string, act: string | undefined) => {
     const isOpen = row.id === unfolded.id;
-    const end = isOpen && unfolded.over !== undefined ? requestEnd(unfolded.over, pacificClock) : undefined;
+    const end = isOpen && unfolded.over !== undefined ? requestEnd(unfolded.over, viewerClock) : undefined;
     // Over: nothing is left to press but the row itself, which folds.
     const door = end === undefined ? doorOf(row) : undefined;
     const drawnHere = isOpen || cards?.some(card => card.ask === row.id && card.pending && card.anywhere) === true;

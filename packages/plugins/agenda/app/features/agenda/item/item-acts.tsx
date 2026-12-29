@@ -3,6 +3,7 @@
  * tab "To do" lists them and ticks itself. A button does only what stood on the screen: before that it is the way there ("Read the spec").
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { holdsDrawing, whenEndStands } from '@ferretry/app';
 import type { SpecSeen } from '../../../../contract/slots.ts';
 import type { ActState, ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
@@ -125,6 +126,7 @@ const yesWords = (act: ItemAct, stands: ActState['stands'], words: string): stri
 /**
  * The end of the document of an act: its yes waits until this came into sight. It stands right under the last line, over the foot of the tab. A text that
  * waits for a yes begins at its TOP, also when a new version takes the place of the one he was at the end of: else its end would be in sight unread.
+ * Where the text has a drawing the end counts once it stayed for a moment and nothing above it is on its way: a diagram that comes late pushes it down.
  */
 export function ActTextEnd({
   act,
@@ -150,14 +152,28 @@ export function ActTextEnd({
     // The foot of this very tab, right after the mark, stays over the last lines while they scroll: under it nothing is in sight.
     const next = node.nextElementSibling;
     const foot = next instanceof HTMLElement && next.matches('.fy-item__foot') ? next.offsetHeight : 0;
+    /** The tab: the document and this mark. */
+    const tab = node.parentElement;
+    let drop = (): void => undefined;
     const sight = new IntersectionObserver(
       seen => {
-        if (seen.some(each => each.isIntersecting)) onEnd(now.current);
+        drop();
+        if (seen.at(-1)?.isIntersecting !== true) return;
+        if (tab === null || !holdsDrawing(tab)) onEnd(now.current);
+        else
+          drop = whenEndStands(tab, node, () => {
+            // Not when it was pushed out of the sheet in this very moment: the observer says so next.
+            if (node.getBoundingClientRect().top <= (sheet?.getBoundingClientRect().bottom ?? window.innerHeight))
+              onEnd(now.current);
+          });
       },
       { root: sheet, rootMargin: `0px 0px -${String(Math.max(0, foot - 8))}px 0px` },
     );
     sight.observe(node);
-    return () => sight.disconnect();
+    return () => {
+      drop();
+      sight.disconnect();
+    };
   }, [waits, text, onEnd]);
   return waits ? <div aria-hidden="true" className="fy-act__end" data-act-end={act.thing} ref={mark} /> : null;
 }

@@ -4,8 +4,16 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { holdRequestOnScreen, isRequestOnScreen, requestOpens, settleRequestComing } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
+import { holdRequestOnScreen, isRequestOnScreen, requestOpens, settleRequestComing, viewerMoment } from '@ferretry/app';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  ShellContext,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import {
@@ -19,7 +27,6 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ReferenceSurfaceProvider } from '../../../../app/shell.ts';
 import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
-import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
@@ -178,7 +185,81 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { from: undefined, waiting: 'snoozed', snoozedUntil: until });
     const root = await open(tableOf(world));
-    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${pacificMoment(until)}`);
+    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${viewerMoment(until)}`);
+  });
+
+  describe('one that sleeps can be brought back on its page, as from the menu of its row', () => {
+    const sleeping = (over: Record<string, unknown> = {}) => {
+      const world = askWorld();
+      world.daemon.asks.A1 = full(1, {
+        from: undefined,
+        waiting: 'snoozed',
+        snoozedUntil: '2026-12-09T23:42:00.000Z',
+        ...over,
+      } as never);
+      return tableOf(world);
+    };
+    const reads = (table: ReturnType<typeof tableOf>) =>
+      table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').length;
+
+    it('sends it once and reads the item again', async () => {
+      const table = sleeping();
+      const root = await open(table);
+      const before = reads(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => each.body)).toEqual([{ action: 'unsnooze', id: 'A1' }]);
+      expect(reads(table)).toBeGreaterThan(before);
+    });
+
+    it('sends an item of the agenda by the machine’s own road', async () => {
+      const table = sleeping({ type: 'agenda', from: 'ferret-1' });
+      const root = await open(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => each.route)).toEqual(['POST /v1/machine/agenda']);
+    });
+
+    it('takes a Request back by its own door', async () => {
+      const table = sleeping({ type: 'permission', raiser: 'accounts', request: 'own' });
+      table.world.daemon.routes = { 'POST /v1/requests/:id/later': () => ({}) };
+      const root = await open(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => [each.route, each.body])).toEqual([
+        ['POST /v1/requests/:id/later', { until: null }],
+      ]);
+    });
+
+    it('says why when the machine refuses, and when nobody knows whether it arrived', async () => {
+      const table = sleeping();
+      const root = await open(table);
+      table.world.daemon.answer = { status: 403, code: 'forbidden', message: 'This device may not answer.' };
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('This device may not answer.');
+      table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('Not sure this arrived.');
+    });
+
+    it('has no such button on a device that may not answer', async () => {
+      const place = { authorityOf: () => ({ kind: 'refused', refusal: 'device-not-granted' }) };
+      mounted = await mountShell(
+        <WithViewPlace place={place as never}>
+          <AskPage ask="A1" onBack={() => {}} runtime={sleeping().runtime} />
+        </WithViewPlace>,
+      );
+      expect(mounted.container.querySelector('[data-ask-sleeps]')?.textContent).toContain('snoozed until');
+      expect(mounted.container.querySelector('[data-ask-bring-back]')).toBeNull();
+    });
+
+    it('has no such button where the row has none: a card its own plugin answers', async () => {
+      const root = await open(sleeping({ type: 'permission', raiser: 'accounts' }));
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('snoozed until');
+      expect(root.querySelector('[data-ask-bring-back]')).toBeNull();
+    });
   });
 
   it('draws a closed ask with its state and nothing to answer', async () => {
@@ -1219,7 +1300,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       expect(root.textContent?.split('I delete the old branch for good.')).toHaveLength(2);
     });
 
-    it('stands before the first button too where the answers stand in the item: four of them, and one that ALLOWS, whatever it says', async () => {
+    it('stands before what is pressed where the answers stand in the item: four of them to pick from, and one that ALLOWS, whatever it says', async () => {
       const four = [...DELETE, { id: 'half', label: 'Delete half' }, { id: 'ask', label: 'Ask me later' }];
       const allows = {
         ...asking(DELETE, 'The tidy-up goes on.'),
@@ -1231,8 +1312,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       };
       for (const round of [asking(four, 'I delete the old branch for good.'), allows]) {
         const root = await open(setup(round as never), 'A9');
-        const button = root.querySelector('[data-answer]') as HTMLElement;
-        expect(button.closest('[data-ask-answers]')).not.toBeNull();
+        const button = root.querySelector(
+          round === allows ? '[data-answer]' : '[data-form-field] input',
+        ) as HTMLElement;
+        if (round === allows) expect(button.closest('[data-ask-answers]')).not.toBeNull();
         expect(button.compareDocumentPosition(root.querySelector('[data-agenda-after]') as HTMLElement)).toBe(
           Node.DOCUMENT_POSITION_PRECEDING,
         );
@@ -1280,7 +1363,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(labels(root)).toEqual([`Approve${PICK}`, 'Change', 'Not now']);
     expect(root.querySelector('button[data-recommended]')?.getAttribute('data-answer')).toBe('approve');
     expect(root.querySelector('[data-now-part="answers"]')?.textContent?.replace(/\s+/gu, ' ')).toBe(
-      'What each answer doesApprove: The spec is right: start the work. My pickBecause approve starts the work when you say yes.Change: It needs changes. Not now ',
+      'What each answer doesApprove: The spec is right: start the work. My pickBecause approve starts the work when you say yes.Change: It needs changes. ',
     );
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
       'Because approve starts the work when you say yes.',

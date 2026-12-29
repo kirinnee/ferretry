@@ -391,14 +391,22 @@ const CHANGES: ChangeReads = {
   changes: async () => ({ at: '2026-12-20T23:42:00.000Z', changes: [] }),
 };
 
+/** `&asleep=1`: the open item is put off, until it is brought back. */
+let asleep = params.get('asleep') === '1';
+
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (topicScene) return topicAnswerFor(route, id);
+  if (route === 'POST /v1/machine/agenda') {
+    asleep = false;
+    return { ok: true };
+  }
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
       ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,
+      ...(asleep ? { waiting: 'snoozed', snoozedUntil: new Date(NOW + 15 * 3_600_000).toISOString() } : {}),
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
   if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();

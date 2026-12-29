@@ -1,8 +1,8 @@
 /** The sentence under a place's tabs when its list has nothing to draw yet, or something to say about what is drawn. */
 
+import { viewerClock } from '@ferretry/app';
 import { EmptyFerret, type EmptyFerretProps } from '@ferretry/app/ui';
 import type { AskList } from '../../lib/ask-store.ts';
-import { pacificClock } from '../../lib/ask-time.ts';
 
 /**
  * "Nothing here" is said only when a live read reached the end of the list: a held page, a first page with more behind it and a
@@ -24,7 +24,7 @@ export function PlaceStatus({
   if (list.held)
     return (
       <p className="fy-asks__status" data-asks-held="" role="status">
-        {list.savedAt === undefined ? 'Showing what this device holds.' : `As of ${pacificClock(list.savedAt)}.`}{' '}
+        {list.savedAt === undefined ? 'Showing what this device holds.' : `As of ${viewerClock(list.savedAt)}.`}{' '}
         Updating…
       </p>
     );

@@ -84,8 +84,8 @@ points etc"_). Change it there and here together.
 
 The last line below says where a block draws, and it agrees with the surface table in
 [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message, that ferret's Queue panel
-(closed, top-level fences) and, through the narrower page door, a tab of an agenda item or a topic. A task's own text draws the other
-parts and lends no door (the block stays code there), and the Board, PR text and the standalone All-queues page show a block as code.
+(closed, top-level fences) and, through the narrower page door, a tab of an agenda item or a topic and the texts of a task. A Markdown file and PR text draw
+a diagram and a chart alone, and the standalone All-queues page shows a block as code.
 
 ````text
 Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.
@@ -96,7 +96,7 @@ Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, f
 - chart (fy-render only): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.
 References are plain text, never links: `:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app`.
 Every spec: `fy render guide <part>`. Before sending: `fy render check <file|->`.
-fy-render draws in chat, Queue panel, tabs of items and topics (chart, svg, lottie, still html, image); never in tasks, files, docs, commits.
+fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.
 ````
 
 ## Guide for agents
@@ -440,8 +440,8 @@ the board has no renderer of its own. The engine arrives the way it does for the
 shell's Markdown is drawn until it loads). Four rules keep a Work surface from being a second chat:
 
 - **A Markdown file in the Files tab is a Work text too** (owner ask 2026-12-22). Every `.md`, `.mdx` and `.markdown` file is drawn by `WorkProse`
-  (`docKey` and `fileKey` `file:<path>`, `:masked` added for a masked file), the same grammar and proof before a link as the chat, with no door, so a
-  `fy-render` fence in a file is code. A file with private values is drawn too, from the MASKED text the daemon sent, under the note "private
+  (`docKey` and `fileKey` `file:<path>`, `:masked` added for a masked file), the same grammar and proof before a link as the chat, with the door for diagrams alone
+  (`illustrations="diagrams"`): a `mermaid` fence and an `fy-render` chart are drawn, and any other `fy-render` fence in a file is code. A file with private values is drawn too, from the MASKED text the daemon sent, under the note "private
   values masked — this is not the file"; before it is read every run of four or more `*` (a mask is at least eight) becomes U+2217, so a mask is
   never a rule, an emphasis or part of a link's words. The source view (Raw, a line landing) shows the daemon's text as it came, stars included, and
   editing is unchanged. Four rules are a file's own (review of PR 4301):
@@ -469,7 +469,9 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   chat's own sandbox frame and `<img>` sink, and leaves a `src:` picture, video, recording or PDF (an https one would tell that server who
   read the page; `media:` and `@path` are read as a ferret, which a page has not), a `map` (tiles from another server), `html` that runs
   script and a `task`/`board` pointer as code. Blocks draw when near the screen and keep their height (`fy-render-height-memory.ts`), so a page
-  of ten costs nothing at opening. Today topic tabs and agenda tabs ask; task text, Markdown files and pull requests do not yet.
+  of ten costs nothing at opening. Topic tabs, agenda tabs and the texts of a task ask. A text that
+  anybody may have written (a Markdown file, a pull request's text) asks for less: a diagram and a chart, made by our own renderers out of words and numbers, and
+  no markup or picture of the author's, which could look like a part of the app.
   [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot). `WorkProse` sets its OWN reference surface: what the reader above
   it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer too, where a React portal carries the
   chat's context into the Board.

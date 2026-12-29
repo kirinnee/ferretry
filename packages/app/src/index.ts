@@ -301,6 +301,7 @@ export { usePanelIntent } from './shell/panel-intent.ts';
 export {
   announcePanelReveal,
   type PanelRevealEvent,
+  showLoopHere,
   showPullHere,
   showTaskHere,
   showTopicHere,
@@ -491,6 +492,7 @@ export {
 
 // ─── shared browser facilities used by app halves ─────────────────────────────────────────────────────────────
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
+export { lastLineInSight, leadTo } from './ui/last-line.ts';
 export { readAskBeforeClosing, useAskBeforeClosing, writeAskBeforeClosing } from './ui/ask-before-closing.ts';
 export { type CloseAskRequest, CloseSurfaceAsk, useCloseSurfaceAsk } from './ui/close-surface-ask.tsx';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';
@@ -548,6 +550,14 @@ export { ChangesSince } from './prose/changes-since.tsx';
 export { type ChangeReads, changeReads, type DocumentVersions } from './prose/document-versions.ts';
 export { type LiveRead, useLiveRead } from './shared/use-live-read.ts';
 export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
+export {
+  COMING_DRAWING_ATTRIBUTE,
+  DRAWING_PLACE_ATTRIBUTE,
+  END_LOOKS,
+  END_STAYS_MS,
+  holdsDrawing,
+  whenEndStands,
+} from './prose/still-coming.ts';
 export {
   browserHeightStorage,
   deviceHeights,
@@ -623,6 +633,7 @@ export {
   type ViewerClock,
   viewerHour,
   viewerizeUtcStamps,
+  viewerMoment,
   viewerTime,
   viewerZoneLabel,
   viewerZoneName,

@@ -2,14 +2,16 @@
  * WHAT A YES LETS THROUGH IS SEEN FIRST, to its last line: the question's own words and every tab that holds what is allowed. One part for the card of a
  * request and for the question's own page, so both hold the same yes for the same reason.
  */
-import { Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
+import { leadTo, Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
 import { ReadToEnd } from '@ferretry/app/ui';
-import { type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import type { AskTabText } from '../../lib/ask-view.ts';
 
 /** What stands by the buttons that allow while the whole text is not in hand. */
 export const READ_FIRST_WORDS = 'Read to the end first';
+const TOO_SOON_WORDS = 'Too soon, not sent. Press again.';
+const TOO_SOON_MS = 4_000;
 export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 
 /** The labels that give nothing: they never wait, and are drawn calm, never as the first choice. */
@@ -57,7 +59,7 @@ function Words({
   readonly box: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div className="flex min-w-0 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
+    <div className="flex min-w-0 scroll-mt-32 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
       {/* One box per text: a new text is a new box, so it is read again. */}
       <ReadToEnd
         key={text}
@@ -109,26 +111,39 @@ export interface AllowedText {
 }
 
 /** On the question's own page, at its foot: what the yes waits for, and the way there. It keeps its room, so nothing moves under a finger. */
-export const ReadFirstLine = ({
+export function ReadFirstLine({
   done,
   lead,
   again,
+  soon = 0,
 }: {
   readonly done: boolean;
   readonly lead: () => void;
   /** The whole text could not be read: a press reads it again. */
   readonly again?: (() => void) | undefined;
-}) => (
-  <button
-    className="fy-ask-need__below fy-ask-note-line"
-    data-note-line={done ? 'in-sight' : ''}
-    data-read-first=""
-    onClick={again ?? lead}
-    type="button"
-  >
-    {again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
-  </button>
-);
+  /** How many presses came too soon (the button had just come, or moved): the last one is said for a while. */
+  readonly soon?: number;
+}) {
+  const [told, setTold] = useState(0);
+  useEffect(() => {
+    if (soon === 0) return undefined;
+    const timer = setTimeout(() => setTold(soon), TOO_SOON_MS);
+    return () => clearTimeout(timer);
+  }, [soon]);
+  const isSoon = done && soon !== told;
+  return (
+    <button
+      aria-live="polite"
+      className="fy-ask-need__below fy-ask-note-line"
+      data-note-line={done && !isSoon ? 'in-sight' : ''}
+      data-read-first=""
+      onClick={again ?? lead}
+      type="button"
+    >
+      {isSoon ? TOO_SOON_WORDS : again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
+    </button>
+  );
+}
 
 /** The text of one question and whether a yes to it may be pressed. A different text is not read, whatever was seen before it. */
 export function useAllowedText(
@@ -137,7 +152,9 @@ export function useAllowedText(
   tabsRead: boolean,
   page = false,
 ): AllowedText {
-  const text = ask === undefined ? '' : allowedText(ask, tabs);
+  const words = ask === undefined ? '' : allowedText(ask, tabs);
+  // The same words asked anew (another version: a yes may reach further now) are another question: what was seen of the one before does not count.
+  const text = `${String(ask?.version)}\n${words}`;
   const [readText, setReadText] = useState<string | null>(null);
   /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
   const [whole, setWhole] = useState(false);
@@ -145,7 +162,10 @@ export function useAllowedText(
   const ready = ask !== undefined && tabsRead && seen && whole;
   const [stays, setStays] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const lead = useCallback((): void => box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), []);
+  const lead = useCallback((): void => {
+    const read = box.current?.querySelector('[data-read-to-end]') ?? null;
+    if (read !== null) box.current?.scrollIntoView?.({ block: leadTo(read), behavior: 'smooth' });
+  }, []);
   return {
     seen,
     stays,
@@ -156,12 +176,13 @@ export function useAllowedText(
         <Words
           ask={ask}
           box={box}
+          key={String(ask.version)}
           onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
           onStays={setStays}
           onShown={setWhole}
           page={page}
           tabs={tabs}
-          text={text}
+          text={words}
         />
       ),
   };

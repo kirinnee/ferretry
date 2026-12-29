@@ -482,7 +482,12 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
       <>
         {notes}
         <div className="kt-fs-md">
-          <WorkProse text={file.redacted ? inertMasks(content) : content} docKey={fileKey} fileKey={fileKey} />
+          <WorkProse
+            docKey={fileKey}
+            fileKey={fileKey}
+            illustrations="diagrams"
+            text={file.redacted ? inertMasks(content) : content}
+          />
         </div>
       </>
     );
