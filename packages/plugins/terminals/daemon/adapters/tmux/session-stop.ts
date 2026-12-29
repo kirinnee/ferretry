@@ -85,7 +85,9 @@ export class SessionStop {
     const session = ferretTmuxSession(ferret);
     const agent = this.#agents.get(session);
     const inWindow = await this.hasLiveWindow(session);
-    const group = async () => (inWindow ? agent?.scope : await this.scopeToSweep(session, ferret));
+    // Read once: a move to a window while this stop is on writes another group on the record.
+    const scope = inWindow ? agent?.scope : await this.scopeToSweep(session, ferret);
+    const group = async () => scope;
     const name = async () => await this.nameBelow(session, ferret, agent === undefined ? [] : [agent.process], group);
     const before = await name();
     await endAgent();
