@@ -68,6 +68,7 @@ import {
   stoppedRefusal,
   stoppedSenders,
 } from './lib/passive-lead.ts';
+import { ALL_CUT_RIGHTS, type CutRights, cutRights } from './lib/cut-rights.ts';
 import {
   answerOf,
   carriedNote,
@@ -779,23 +780,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
   };
   const NOT_CUT_WORDS =
     'your message was sent the ordinary urgent way and the step was not cut: only the owner or a lead may cut a ferret, and only one below it.';
-  /**
-   * Whether every ferret that sent this (one, or the parts of a joined delivery) may cut the receiver: the owner's and the daemon's own
-   * sends have no sender and may. It decides the stop key of a `--now` AND whether a message to a busy pane goes by the send-now chord,
-   * which on Claude Code ends a turn that is only talking: a message from one who may not cut goes without it.
-   */
-  const sendersMayCut = async (request: TypedSend, ferret: SessionId): Promise<boolean> => {
-    const senders =
-      request.parts !== undefined && request.parts.length > 1
-        ? request.parts.map(part => part.senderReference).filter(reference => reference !== '')
-        : request.senderSessionId === undefined
-          ? []
-          : [request.senderSessionId];
-    for (const sender of senders) if (!(await leadsFerret(sender, ferret))) return false;
-    return true;
-  };
+  /** What the sender(s) may do to this ferret's working turn (`cutRights`: the stop key of a `--now`, the send-now chord of a message to a busy pane). */
+  const rightsOf = async (request: TypedSend, ferret: SessionId): Promise<CutRights> =>
+    await cutRights(request, async sender => await leadsFerret(sender, ferret));
   const cutRefusal = async (request: TypedSend, ferret: SessionId): Promise<string | undefined> =>
-    request.now !== true || (await sendersMayCut(request, ferret)) ? undefined : NOT_CUT_WORDS;
+    request.now !== true || (await rightsOf(request, ferret)).stop ? undefined : NOT_CUT_WORDS;
   /**
    * TODAY'S `authorizeSend` REFUSAL, for every send (plain or now): a ferret holding an unanswered structured question
    * is showing a form, not a composer, and typing prose into it selects whichever option the keys land on. Nothing is
@@ -1081,14 +1070,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
     // Ferrets offering no queue (a unit fixture) leaves the lane as the only guard, as before.
     const typed = async (): Promise<SendResult> => {
-      const mayCut = await sendersMayCut(request, ferret);
-      const notCut = request.now === true && !mayCut ? NOT_CUT_WORDS : undefined;
+      const rights = await rightsOf(request, ferret);
+      const notCut = request.now === true && !rights.stop ? NOT_CUT_WORDS : undefined;
       const sent = await typeOnPane(
         ferret,
         request,
         await liveLeadTarget(request, first, async () => await readTarget(ferret)),
         resume,
-        mayCut,
+        rights,
       );
       return notCut === undefined ? sent : { ...sent, notCut };
     };
@@ -1102,8 +1091,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     request: TypedSend,
     first: SendTarget,
     resume?: MailboxResume,
-    /** Whether the sender may cut this ferret: the stop key of a `--now`, and the send-now chord of a message to a busy pane. */
-    mayCut = true,
+    /** What the sender(s) may do to this ferret: the stop key of a `--now`, and the send-now chord of a message to a busy pane. */
+    rights: CutRights = ALL_CUT_RIGHTS,
   ): Promise<SendResult> => {
     // Opened BEFORE the record: an unknown ferret or a seam that is off types nothing and keeps nothing. No caller goes
     // to Ferrets: a send has no target rule (the path names where it goes, as for every caller); a ferret is a SENDER.
@@ -1117,7 +1106,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const { fromName } = words;
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
-    const cutHere = request.now === true && (await stopForNow(ferret, bound, mayCut));
+    const cutHere = request.now === true && (await stopForNow(ferret, bound, rights.stop));
     // The ferret is told who cut its step UNDER the words, as a carried note the chat takes off again (the first line of a message is how the chat
     // knows a ferret's words from the owner's). NOT under a slash or shell command (`carriesNotes`, as for passive notices): it would make it talk.
     // A send typed again later from the ledger (the row's message plus its block) goes without it.
@@ -1225,7 +1214,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
           if (going !== undefined) busyPath = { path: going.path, busyTyped: true };
           return going?.typed;
         },
-        !mayCut,
+        !rights.chord,
       );
       // Still in the composer after the submit and queue keys: the TUI will not send it at the turn's end by itself.
       if (queued === 'typed') throw new Unconfirmed(true);

@@ -195,6 +195,7 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
             senderReference: member.sender === 'human' ? '' : (member.from as string),
             text: member.text,
             replyExpected: member.replyExpected === true,
+            ...(member.interrupt === true ? { interrupt: true as const } : {}),
             ...(member.label === undefined ? {} : { label: member.label }),
           },
         ],
