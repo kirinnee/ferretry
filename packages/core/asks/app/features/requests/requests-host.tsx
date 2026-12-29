@@ -69,7 +69,7 @@ import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-
 
 const POLL_MS = 3_000;
 /** How long a card that left the list, with no press of this person behind it, stays before it gives way (it was answered elsewhere). */
-const ANSWERED_ELSEWHERE_MS = 5_000;
+const ANSWERED_ELSEWHERE_MS = 1_500;
 /** A press or key inside the window this recently is the person's own answer on its way: that card is kept as it is. */
 const PRESS_BEHIND_ANSWER_MS = 10_000;
 
@@ -550,15 +550,28 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     open && card !== undefined && settledKey !== card.key && !cards.some(each => each.key === card.key)
       ? card.key
       : undefined;
+  // Nobody pressed here: its buttons go dead at once and the window says so; it goes a moment later unless half-written words stand in it or
+  // another dialog (the passkey's) is open over it. A card that WAS pressed on keeps its place as last read, whatever the list says.
+  const answeredElsewhere = goneKey !== undefined && Date.now() - live.current.windowPressAt >= PRESS_BEHIND_ANSWER_MS;
   useEffect(() => {
     if (goneKey === undefined) return;
-    const timer = setTimeout(() => {
+    const fire = (): void => {
       const now = live.current;
       if (now.currentKey !== goneKey || now.settledKey === goneKey) return;
       if (Date.now() - now.windowPressAt < PRESS_BEHIND_ANSWER_MS) return;
+      const modal = document.querySelector('[data-requests-modal]');
+      const words = [
+        ...(modal?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? []),
+      ].some(field => field.value.trim() !== '');
+      const another = document.querySelectorAll('[role="dialog"]').length > 1;
+      if (words || another) {
+        timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);
+        return;
+      }
       now.leftKey = undefined;
       leave.current();
-    }, ANSWERED_ELSEWHERE_MS);
+    };
+    let timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);
     return () => clearTimeout(timer);
   }, [goneKey]);
   const later = (): void => {
@@ -678,17 +691,28 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
               this machine’s page.
             </p>
           ) : null}
+          {answeredElsewhere ? (
+            <p
+              className="m-0 mb-3 text-ui font-semibold leading-base text-muted"
+              data-requests-elsewhere=""
+              role="status"
+            >
+              Answered on another device.
+            </p>
+          ) : null}
           {card === undefined ? null : (
-            <RequestBody
-              card={card}
-              key={card.key}
-              live={cardLive}
-              stillMs={POPUP.liveAfterMs}
-              onDone={() => settle(card.key)}
-              onLater={later}
-              onRefresh={relist}
-              surface="window"
-            />
+            <div data-requests-card-box="" inert={answeredElsewhere}>
+              <RequestBody
+                card={card}
+                key={card.key}
+                live={cardLive}
+                stillMs={POPUP.liveAfterMs}
+                onDone={() => settle(card.key)}
+                onLater={later}
+                onRefresh={relist}
+                surface="window"
+              />
+            </div>
           )}
         </div>
       </Dialog>

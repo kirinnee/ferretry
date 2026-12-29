@@ -949,12 +949,42 @@ describe('the Requests modal', () => {
         await interact(() => world.drop('a'));
         await settle();
         expect(shown()).toBe('a');
-        await interact(() => clock.advance(4_000));
+        // At once: its buttons are dead and the window says why; a moment later the next card comes.
+        expect(document.body.querySelector('[data-requests-elsewhere]')?.textContent).toContain(
+          'Answered on another device',
+        );
+        expect(document.body.querySelector('[data-requests-card-box]')?.hasAttribute('inert')).toBe(true);
+        await interact(() => clock.advance(1_000));
         await settle();
         expect(shown()).toBe('a');
-        await interact(() => clock.advance(1_500));
+        await interact(() => clock.advance(600));
         await settle();
         expect(shown()).toBe('b');
+        expect(document.body.querySelector('[data-requests-elsewhere]')).toBeNull();
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('keeps the card answered elsewhere while half-written words stand in it, or another dialog is open over it', async () => {
+      const typed = card('a', {
+        render: () => (
+          <div data-fake-card="a">
+            <textarea data-fake-words="" defaultValue="half a sentence" />
+          </div>
+        ),
+      });
+      const world = rig([typed, card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(10_000));
+        await settle();
+        expect(shown()).toBe('a');
       } finally {
         await mounted.unmount();
       }
