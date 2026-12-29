@@ -1,7 +1,7 @@
 import { CONTEXT_WORD_LIMITS, type ContextWord } from './limits.ts';
 
 /** One layer of words, as read from one place. */
-export type WordLayer = { readonly words: readonly ContextWord[] };
+type WordLayer = { readonly words: readonly ContextWord[] };
 
 const key = (name: string): string => name.toLowerCase();
 
