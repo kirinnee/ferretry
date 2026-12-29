@@ -1,0 +1,92 @@
+/**
+ * THE LAST WEEKS OF THE PROJECT A TASK IS IN (`dora/:task`): one row a week with how many wishes were finished, how long half of them took at most and
+ * how often one came back, and the three that took longest with their pages. The section on a task's page leads here.
+ */
+import { useOptionalRouter, useRead } from '@ferretry/app';
+import { RouteLink } from '@ferretry/app/ui';
+import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
+import { type ReactNode, useMemo } from 'react';
+import { DoraEndpoints, type Week, type Weeks } from '../../contract/index.ts';
+import { onThisMachine } from '../lib/address.ts';
+import { weekFacts, weekTitle } from '../lib/week-words.ts';
+import { lengthText } from '../lib/words.ts';
+
+type Client = Pick<PluginClient, 'call'>;
+
+function WeekRow({ week, back }: { readonly week: Week; readonly back: number }): ReactNode {
+  const router = useOptionalRouter();
+  return (
+    <li>
+      <h2>{weekTitle(week, back)}</h2>
+      <p className="fy-weeks__main">
+        {week.finished === 0 ? 'Nothing was finished.' : `${String(week.finished)} finished`}
+        {week.medianMs === null ? null : <span>half of them within {lengthText(week.medianMs)}</span>}
+      </p>
+      {weekFacts(week).map(fact => (
+        <p className="fy-weeks__fact" key={fact}>
+          {fact}
+        </p>
+      ))}
+      {week.slowest.length === 0 ? null : (
+        <ul aria-label="These took longest">
+          {week.slowest.map(({ id, title, ms }) => (
+            <li key={id}>
+              <RouteLink onNavigate={to => router?.navigate(to)} to={onThisMachine(`/task/${encodeURIComponent(id)}`)}>
+                {title}
+              </RouteLink>
+              <span>{lengthText(ms)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function Body({ weeks }: { readonly weeks: Weeks }): ReactNode {
+  return (
+    <>
+      <ol className="fy-weeks__list">
+        {weeks.weeks.map((week, back) => (
+          <WeekRow back={back} key={week.to} week={week} />
+        ))}
+      </ol>
+      {weeks.notes.map(note => (
+        <p className="fy-weeks__fact" key={note}>
+          {note}
+        </p>
+      ))}
+    </>
+  );
+}
+
+export const createWeeksScreen = (client: Client) =>
+  function WeeksScreen({ params }: ScreenProps): ReactNode {
+    const task = params.task ?? '';
+    const router = useOptionalRouter();
+    const api = useMemo(() => endpointsClient(DoraEndpoints, client), []);
+    const read = useRead(async ({ signal }) => await api.weeks({ params: { taskId: task }, signal }), [api, task]);
+    return (
+      <div className="fy-weeks">
+        <RouteLink onNavigate={to => router?.navigate(to)} to={onThisMachine(`/task/${encodeURIComponent(task)}`)}>
+          Back to the task
+        </RouteLink>
+        <h1>From your words to your yes: the last weeks</h1>
+        <p className="fy-weeks__fact">
+          The finished tasks of this project. A part of another task is not counted for itself.
+        </p>
+        {read.value !== undefined ? (
+          <Body weeks={read.value} />
+        ) : read.error === undefined ? (
+          <p className="fy-weeks__fact">Reading…</p>
+        ) : (
+          <div role="alert">
+            <p className="fy-weeks__fact">The last weeks could not be read.</p>
+            <button className="fy-wish__more" onClick={() => void read.reload()} type="button">
+              Try again
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };

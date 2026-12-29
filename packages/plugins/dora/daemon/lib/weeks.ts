@@ -1,0 +1,129 @@
+/** THE LAST WEEKS OF ONE PROJECT (`contract/weeks.ts`): its finished wishes, each with the start and the end its own page says. */
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { ApiError } from '@ferretry/kernel/contract';
+import type { BoardApi, Task, TaskId } from '@ferretry/plugin-board/contract';
+import { type Week, type Weeks, WEEKS_LIMITS } from '../../contract/index.ts';
+import { readAsked } from './asked.ts';
+import { cameBackOf, endOf, startOf } from './story.ts';
+
+export interface WeeksDeps {
+  readonly board: Pick<BoardApi, 'card' | 'doneSince'>;
+  readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'readAgenda'>;
+  readonly nowMs: () => number;
+}
+
+/** One finished wish, as the figures need it. */
+export interface Ended {
+  readonly id: string;
+  readonly title: string;
+  readonly at: number;
+  readonly ms: number;
+  readonly approved: boolean;
+  readonly cameBack: boolean;
+  readonly repair: boolean;
+}
+
+const WEEK_MS = 7 * 24 * 3_600_000;
+/** Tasks whose items are read at one moment: each reads a few of its own, and Asks answers "busy" to a crowd. */
+const AT_ONCE = 2;
+/** The most finished wishes remembered: one that is done and not written again ends where it ended. */
+const REMEMBERED = 1_000;
+
+const instant = (ms: number): string => new Date(ms).toISOString();
+
+/** Half of the values are at most this; `null` of none. */
+export const medianOf = (values: readonly number[]): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const high = sorted[middle] as number;
+  return sorted.length % 2 === 1 ? high : Math.round(((sorted[middle - 1] as number) + high) / 2);
+};
+
+export const weeksOf = (ended: readonly Ended[], now: number): readonly Week[] =>
+  Array.from({ length: WEEKS_LIMITS.weeks }, (_, back): Week => {
+    const to = now - back * WEEK_MS;
+    const from = to - WEEK_MS;
+    const mine = ended.filter(({ at }) => at > from && at <= to);
+    const repairs = mine.filter(({ repair }) => repair);
+    return {
+      from: instant(from),
+      to: instant(to),
+      finished: mine.length,
+      approved: mine.filter(({ approved }) => approved).length,
+      medianMs: medianOf(mine.map(({ ms }) => ms)),
+      cameBack: mine.filter(({ cameBack }) => cameBack).length,
+      repairs: repairs.length,
+      repairMedianMs: medianOf(repairs.map(({ ms }) => ms)),
+      slowest: [...mine]
+        .sort((a, b) => b.ms - a.ms)
+        .slice(0, WEEKS_LIMITS.slowest)
+        .map(({ id, title, ms }) => ({ id, title, ms })),
+    };
+  });
+
+export class WeeksReader {
+  readonly #known = new Map<string, Ended>();
+
+  constructor(private readonly deps: WeeksDeps) {}
+
+  async read(id: TaskId): Promise<Weeks> {
+    if (this.deps.board.doneSince === undefined)
+      throw new ApiError(503, 'This Board cannot list what was finished.', 'plugin_unavailable');
+    const project = (await this.deps.board.card(id))?.projectId;
+    if (project === undefined) throw new ApiError(404, `There is no task ${id}.`, 'not_found');
+    const now = this.deps.nowMs();
+    const done = await this.deps.board.doneSince(project, now - WEEKS_LIMITS.weeks * WEEK_MS);
+    const wishes = done.tasks.filter(({ parent }) => parent === null);
+    const ended: Ended[] = [];
+    let short = false;
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (let at = next++; at < wishes.length; at = next++) {
+        const read = await this.#one(wishes[at] as Task, now);
+        ended.push(read.ended);
+        short ||= read.short;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(AT_ONCE, wishes.length) }, worker));
+    return {
+      v: 1,
+      project,
+      computedAt: instant(now),
+      weeks: weeksOf(ended, now),
+      notes: [
+        ...(done.cut ? ['More tasks were finished than are read, so the oldest weeks can be short.'] : []),
+        ...(short ? ['Not every question about them could be read, so a yes of yours can be missing.'] : []),
+      ],
+    };
+  }
+
+  async #one(task: Task, now: number): Promise<{ readonly ended: Ended; readonly short: boolean }> {
+    const key = `${task.id}:${String(task.history.at(-1)?.seq ?? 0)}`;
+    const known = this.#known.get(key);
+    if (known !== undefined) return { ended: known, short: false };
+    const start = startOf(task).at;
+    const { replies, short } = await readAsked(this.deps.asks, {
+      task: task.id,
+      family: new Set([task.id]),
+      ferrets: new Map(),
+      whole: { from: Math.min(start, now), to: now },
+    });
+    const end = endOf(task, replies, now);
+    const ended: Ended = {
+      id: task.id,
+      title: task.title,
+      at: end.at,
+      ms: Math.max(0, end.at - start),
+      approved: end.kind === 'yes',
+      cameBack: cameBackOf(task) > 0,
+      repair: task.kind === 'bug',
+    };
+    // What could not be read whole is asked for again; so is one with no yes yet, for the yes can still come.
+    if (!short && ended.approved) {
+      if (this.#known.size >= REMEMBERED) this.#known.delete(this.#known.keys().next().value as string);
+      this.#known.set(key, ended);
+    }
+    return { ended, short };
+  }
+}

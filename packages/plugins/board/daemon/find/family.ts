@@ -4,14 +4,21 @@
  * {@link TASK_FAMILY_LIMIT} tasks; what the limit left out is said (`cut`), never dropped silently.
  */
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { type Task, type TaskFamily, type TaskId, TASK_FAMILY_LIMIT, type TasksRead } from '../../contract/index.ts';
-import type { BoardStore } from '../lib/board/index.ts';
+import {
+  type BoardProjectId,
+  type Task,
+  type TaskFamily,
+  type TaskId,
+  TASK_FAMILY_LIMIT,
+  type TasksRead,
+} from '../../contract/index.ts';
+import type { BoardStore, LanePageCursor } from '../lib/board/index.ts';
 
 const PAGE = 50;
 /** The store takes at most this many names in one read (`ferretPage`). */
 const NAMES = 32;
 
-type Store = Pick<BoardStore, 'get' | 'childPage' | 'ferretPage'>;
+type Store = Pick<BoardStore, 'get' | 'childPage' | 'ferretPage' | 'lanePage'>;
 type Page = (after: TaskId | undefined) => Promise<{ readonly cards: readonly Task[]; readonly next: TaskId | null }>;
 
 /** Every page of one listing into `found`, by id; answers whether the limit left some out. */
@@ -34,6 +41,7 @@ export const familyReads = (
 ): {
   readonly family: (id: TaskId) => Promise<TaskFamily | undefined>;
   readonly tasksOf: (ferrets: readonly FerretId[]) => Promise<TasksRead>;
+  readonly doneSince: (project: BoardProjectId, from: number) => Promise<TasksRead>;
 } => ({
   family: async id => {
     const task = await store.get(id, { tail: 1 });
@@ -66,5 +74,24 @@ export const familyReads = (
         found,
       );
     return { tasks: [...found.values()], cut };
+  },
+  doneSince: async (project, from) => {
+    const tasks: Task[] = [];
+    let after: LanePageCursor | undefined;
+    for (;;) {
+      const page = await store.lanePage(
+        { project, category: 'closed', lane: 'done' },
+        { limit: PAGE, tail: 1, ...(after === undefined ? {} : { after }) },
+      );
+      for (const task of page.cards) {
+        if (Date.parse(task.history.at(-1)?.at ?? task.createdAt) < from) continue;
+        if (tasks.length >= TASK_FAMILY_LIMIT) return { tasks, cut: true };
+        tasks.push(task);
+      }
+      // Tasks put in order by hand come first, the rest by their last write: once one of the rest lies in the past, so does all behind it.
+      const past = page.cards.at(-1)?.order === null && page.next !== null && Date.parse(page.next.updatedAt) < from;
+      if (page.next === null || past) return { tasks, cut: false };
+      after = page.next;
+    }
   },
 });

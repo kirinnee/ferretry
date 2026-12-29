@@ -1,7 +1,7 @@
 import { definePort } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { TaskId } from './refs.ts';
+import type { BoardProjectId, TaskId } from './refs.ts';
 import type {
   BoardMergeGateResponse,
   BoardQuery,
@@ -99,6 +99,8 @@ export interface BoardApi {
   family?(id: TaskId): Promise<TaskFamily | undefined>;
   /** The tasks these ferrets own or hold, as stored, with the same events; bounded and `cut` as in {@link family}. Additive. */
   tasksOf?(ferrets: readonly FerretId[]): Promise<TasksRead>;
+  /** The public tasks of a project that stand in Done and were written since `from` (epoch ms), newest first. Additive. */
+  doneSince?(project: BoardProjectId, from: number): Promise<TasksRead>;
   create(by: FerretId | 'owner', request: TaskCreateRequest): Promise<Result<Task, BoardRefusal>>;
   act(by: FerretId | 'owner', id: TaskId, request: TaskActionRequest): Promise<Result<Task, BoardRefusal>>;
   /** `fy task progress`: replaces the parts named, keeps the rest. */
