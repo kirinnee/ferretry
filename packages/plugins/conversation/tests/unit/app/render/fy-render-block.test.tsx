@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, test } from 'bun:test';
+import { COMING_DRAWING_ATTRIBUTE } from '@ferretry/app';
 import type { ElementType, ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import should from 'should';
@@ -540,6 +541,21 @@ describe('FyRenderBlock near the viewport', () => {
     should(requested).have.length(0);
   });
 
+  test('should say of a diagram that it is on its way until it is drawn, and nothing of one that is far away', () => {
+    const says = (tree: ReturnType<typeof renderObserved>) =>
+      tree.root.findAll(node => node.type === 'figure' && COMING_DRAWING_ATTRIBUTE in node.props).length;
+    const tree = renderObserved(<FyRenderBlock block={mermaidBlock()} />);
+    // Nobody knows yet how far it is.
+    should(says(tree)).equal(1);
+    viewport(false);
+    should(says(tree)).equal(0);
+    viewport(true);
+    should(says(tree)).equal(1);
+    run(() => compile(tree, 'dark'));
+    should(says(tree)).equal(0);
+    should(says(renderObserved(<FyRenderBlock block={svgBlock()} />))).equal(0);
+  });
+
   test('should play an animation only while it is on screen', () => {
     // Arrange
     const tree = renderObserved(<FyRenderBlock block={lottieBlock()} />);
@@ -728,6 +744,8 @@ describe('FyRenderBlock fallback', () => {
       const tree = render(<FyRenderBlock block={mermaidBlock()} />);
       run(() => sandboxProps(tree).onFailed({ detail: null, kind }));
       should(count(tree, 'iframe')).equal(0);
+      // It is not on its way any more: whoever waits for it goes on.
+      should(tree.root.findAll(node => COMING_DRAWING_ATTRIBUTE in node.props)).have.length(0);
 
       // Act
       run(() => quietAction(tree).props.onClick());

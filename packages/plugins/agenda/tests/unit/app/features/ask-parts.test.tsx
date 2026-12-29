@@ -1,6 +1,7 @@
 /** The parts of an ask list: one row, the unread pill, the Needs-you nav forms, and who draws an ask's own part. */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
 import { agendaWords, badgeText, UnreadBadge } from '../../../../app/components/unread-badge.tsx';
@@ -13,7 +14,6 @@ import {
   raiserOf,
 } from '../../../../app/features/agenda/ask-renderers.tsx';
 import { NeedsYouGroup, NeedsYouRail, type NeedsYouRow } from '../../../../app/features/agenda/needs-you-nav.tsx';
-import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import { full, row } from '../../../support/app/ask-world.ts';
 import { Shell } from '../../../support/app/agenda-mount.tsx';
 
@@ -33,9 +33,9 @@ describe('the badge that says where a row stands', () => {
   const words = async (over: Parameters<typeof row>[1]) =>
     (await draw(<RowStateBadge from="Ms-1" row={row(6, over)} />)).querySelector('[data-row-state]')?.textContent;
 
-  it('says when a snoozed ask comes back, in Pacific time', async () => {
+  it('says when a snoozed ask comes back, on the reader’s own clock', async () => {
     const until = '2026-12-09T23:42:00.000Z';
-    expect(await words({ waiting: 'snoozed', snoozedUntil: until })).toBe(`Later, until ${pacificMoment(until)}`);
+    expect(await words({ waiting: 'snoozed', snoozedUntil: until })).toBe(`Later, until ${viewerMoment(until)}`);
   });
 
   it('says no time for an ask that is put off with no end', async () => {

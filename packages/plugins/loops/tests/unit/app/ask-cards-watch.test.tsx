@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import { ensureDom, installManualClock, interact, mount, type Mounted } from '@ferretry/app/testing';
 import { watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
@@ -25,7 +26,7 @@ const draw = async (client: ReturnType<typeof fakeClient>['client'], digest = DI
 };
 
 describe('the watch card of ask:loops', () => {
-  test('draws the live watch whole: command, folder, how often, limit, end in Pacific, what wakes, who is woken', async () => {
+  test('draws the live watch whole: command, folder, how often, limit, its end, what wakes, who is woken', async () => {
     const long = `./check-oak.sh ${'--flag-with-a-long-name '.repeat(20)}--last`;
     const { client, sent } = fakeClient({ [WATCH]: () => watchRow({}, long) });
     const root = await draw(client);
@@ -36,8 +37,8 @@ describe('the watch card of ask:loops', () => {
       '/work/pine-ridge',
       'every 5 minutes',
       'up to 20 seconds',
-      'Dec 24, 10:00 AM Pacific',
-      'Dec 23, 10:00 AM Pacific',
+      viewerMoment('2026-12-24T18:00:00Z'),
+      viewerMoment('2026-12-23T18:00:00Z'),
       'Started',
       'written by the ferret',
       'the command exits with an error',

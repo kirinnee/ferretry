@@ -253,7 +253,7 @@ export const HYPERMEDIA_INSTRUCTION = (fy: string): string =>
     '- chart (fy-render only): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.',
     `References are plain text, never links: \`:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app\`.`,
     `Every spec: \`${fy} render guide <part>\`. Before sending: \`${fy} render check <file|->\`.`,
-    'fy-render draws in chat, Queue panel, tabs of items and topics (chart, svg, lottie, still html, image); never in tasks, files, docs, commits.',
+    'fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.',
   ].join('\n');
 
 /**
