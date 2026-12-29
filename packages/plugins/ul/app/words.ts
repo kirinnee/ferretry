@@ -3,6 +3,7 @@ import {
   type ShownKind,
   type ShownWord,
   UlEndpoints,
+  UlWordsChanged,
   type UlShown,
   type UlTerm,
   type UlWordsValue,
@@ -48,8 +49,9 @@ interface Held {
 }
 
 /**
- * The words of one machine, read ONCE per open text: when its page opens, when its stamp moves (an item rewritten), and when the page comes
- * back to the screen. The daemon has no live event for them; a word set while the page stands open appears at the next of those.
+ * The words of one machine, read ONCE per open text: when its page opens, when its stamp moves (an item rewritten), when the daemon says words
+ * were written (`UlWordsChanged`: the named item is read again, and for a topic every open text, since its words stand behind the item's) and
+ * when the page comes back to the screen.
  * The same words are the same list (nothing is drawn again for them); a read that fails leaves the words read before, or none.
  */
 export function ulWords(
@@ -87,8 +89,18 @@ export function ulWords(
     }
   };
 
+  /** Reads again the open texts `wanted` names (by their key). */
+  const readAgain = (wanted: (key: string) => boolean): void => {
+    for (const [key, entry] of held) {
+      if (entry.watching.size === 0 || !wanted(key)) continue;
+      const slash = key.indexOf('/');
+      void read(key, key.slice(0, slash) as ShownKind, key.slice(slash + 1), entry);
+    }
+  };
+
   let leaving: (() => void) | undefined;
-  const watchComing = (): void => {
+  let hearing: (() => void) | undefined;
+  const startWatching = (): void => {
     if (leaving !== undefined) return;
     const clock = around.now ?? Date.now;
     let last = clock();
@@ -96,17 +108,19 @@ export function ulWords(
       const now = clock();
       if (now - last < COMING_BACK_AFTER_MS) return;
       last = now;
-      for (const [key, entry] of held) {
-        if (entry.watching.size === 0) continue;
-        const slash = key.indexOf('/');
-        void read(key, key.slice(0, slash) as ShownKind, key.slice(slash + 1), entry);
-      }
+      readAgain(() => true);
     });
+    // A write that landed: an item's words only concern the text that shows that item; a topic's (or a project's) stand behind many.
+    hearing = client.subscribe(UlWordsChanged, ({ kind, id }) =>
+      readAgain(key => kind !== 'item' || key === `item/${id}`),
+    );
   };
-  const stopComing = (): void => {
+  const stopWatching = (): void => {
     if ([...held.values()].some(entry => entry.watching.size > 0)) return;
     leaving?.();
+    hearing?.();
     leaving = undefined;
+    hearing = undefined;
   };
 
   return {
@@ -130,14 +144,14 @@ export function ulWords(
       held.delete(key);
       held.set(key, entry);
       entry.watching.add(changed);
-      watchComing();
+      startWatching();
       if (first || entry.stamp !== shown.stamp) {
         entry.stamp = shown.stamp;
         void read(key, subject.kind, subject.id, entry);
       }
       return () => {
         entry.watching.delete(changed);
-        stopComing();
+        stopWatching();
         for (const [name, each] of held) {
           if (held.size <= REMEMBERED) break;
           if (each.watching.size === 0) held.delete(name);

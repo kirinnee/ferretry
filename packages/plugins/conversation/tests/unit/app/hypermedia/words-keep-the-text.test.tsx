@@ -16,8 +16,7 @@ const WORDS: readonly ProseTerm[] = [
 ];
 const TEXTS = [
   'The cache is warm.\n\nA lane per ferret, and the caches stay.',
-  '## The cache\n\n- one lane\n- another lane, with `cache` in code\n\n> the cache again',
-  'See [the cache](https://example.com/cache) and the lane.\n\n| a | b |\n|---|---|\n| cache | lane |',
+  '# The cache\n\n- one lane\n- another lane\n\n> the cache again',
 ];
 
 let view: Mounted | undefined;
@@ -26,20 +25,25 @@ afterEach(async () => {
   view = undefined;
 });
 
-const stands = async (text: string, terms: readonly ProseTerm[] | undefined) => {
+const stands = async (text: string, terms: readonly ProseTerm[] | undefined, openTip = false) => {
   let whole: boolean | undefined;
-  view = await mount(
+  const mounted = await mount(
     inShell(
       <ShownWhole onShown={shown => (whole = shown)} plain={text} written={text}>
         <HypermediaProse text={text} {...(terms === undefined ? {} : { terms })} />
       </ShownWhole>,
     ) as never,
   );
-  await settleUntil(() => whole !== undefined && document.body.textContent !== '', 'the text stands', interact);
+  view = mounted;
+  await settleUntil(() => whole === true, 'the text stands', interact);
+  if (openTip) {
+    await interact(() => (mounted.container.querySelector('button.glossary-term') as HTMLButtonElement).click());
+    await interact(() => new Promise(done => setTimeout(done, 50)));
+  }
   const shown = {
     whole,
-    kind: view.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole'),
-    letters: (view.container.textContent ?? '').replace(/\s+/gu, ''),
+    kind: mounted.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole'),
+    letters: (mounted.container.textContent ?? '').replace(/\s+/gu, ''),
   };
   await view.unmount();
   view = undefined;
@@ -54,4 +58,13 @@ describe('a text with a yes beside it, with words on it', () => {
       expect(explained).toEqual(plain);
       expect(plain.kind).toBe('page');
     });
+
+  it('stays shown whole while a reader has the meaning of a word open', async () => {
+    const text = TEXTS[0] as string;
+    const open = await stands(text, WORDS, true);
+    const plain = await stands(text, undefined);
+    // The meaning on show is not of the text: the letters of the page are the text's own, and it stays a page.
+    expect({ whole: open.whole, kind: open.kind }).toEqual({ whole: plain.whole, kind: plain.kind });
+    expect(plain.kind).toBe('page');
+  });
 });

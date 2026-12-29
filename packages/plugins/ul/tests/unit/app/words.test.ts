@@ -6,6 +6,7 @@ import { ulWords } from '../../../app/words.ts';
 /** A daemon that answers each text its words and counts every request: a request is the only cost the page has. */
 const daemon = (answers: Record<string, readonly ShownWord[] | Error>) => {
   const asked: string[] = [];
+  const hearing = new Set<(payload: { kind: string; id: string }) => void>();
   const client = {
     call: async (_route: string, init?: { readonly params?: Readonly<Record<string, string>> }) => {
       const at = `${init?.params?.kind}/${init?.params?.id}`;
@@ -15,9 +16,22 @@ const daemon = (answers: Record<string, readonly ShownWord[] | Error>) => {
       if (answer instanceof Error) throw answer;
       return { words: answer };
     },
-    subscribe: () => () => undefined,
+    subscribe: (_event: unknown, listener: (payload: { kind: string; id: string }) => void) => {
+      hearing.add(listener);
+      return () => {
+        hearing.delete(listener);
+      };
+    },
   } as unknown as PluginClient;
-  return { client, asked, answers };
+  return {
+    client,
+    asked,
+    answers,
+    hearing,
+    said: (kind: string, id: string) => {
+      for (const each of hearing) each({ kind, id });
+    },
+  };
 };
 
 const NAS: ShownWord = { term: 'NAS', aliases: ['NASes'], meaning: 'The disk at home', from: 'project' };
@@ -122,6 +136,25 @@ describe('UL words, as the shell reads them', () => {
     expect(words.read({ ferret: 'abc' }).length).toBe(1);
     stop();
     expect(around.stopped()).toBe(1);
+  });
+
+  test('words written while the page stands open: the item named is read again, a topic rereads every open text, and nothing listens once all are closed', async () => {
+    const { client, asked, answers, hearing, said } = daemon({ 'item/A1': [], 'item/A2': [], 'ferret/f': [] });
+    const words = ulWords(client, coming());
+    const stops = [{ item: 'A1' }, { item: 'A2' }, { ferret: 'f' }].map(shown => words.watch(shown, () => undefined));
+    await settle();
+    expect(asked.length).toBe(3);
+    answers['item/A1'] = [BED];
+    said('item', 'A1');
+    await settle();
+    expect(asked.slice(3)).toEqual(['item/A1']);
+    expect(words.read({ item: 'A1' }).length).toBe(1);
+    said('topic', 'T1');
+    await settle();
+    expect(asked.slice(4).sort()).toEqual(['ferret/f', 'item/A1', 'item/A2']);
+    expect(hearing.size).toBe(1);
+    for (const stop of stops) stop();
+    expect(hearing.size).toBe(0);
   });
 
   test('a read that fails leaves the words read before; a text that names nothing asks nothing', async () => {
