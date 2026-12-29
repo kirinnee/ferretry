@@ -37,9 +37,12 @@ export type LevelFrame = z.infer<typeof LevelFrameSchema>;
  *  - `locked`: a voiceprint is held, and every turn is matched against it;
  *  - `off`: the person turned it off (or the stream is not a chat);
  *  - `unavailable`: this machine cannot run it (no native engine, or the model would not load): every turn is heard, as before
- *    the lock existed, and the page says so ONCE.
+ *    the lock existed, and the page says so ONCE;
+ *  - `coming`: its model is still being downloaded: every turn is heard until it is here, and the lock then joins the running call
+ *    between two turns (`learning`, or `locked` when a voiceprint was kept), never inside one;
+ *  - `failed`: that download failed: every turn of this call is heard, and a later use tries it again.
  */
-export const SpeakerLockStateSchema = z.enum(['learning', 'locked', 'off', 'unavailable']);
+export const SpeakerLockStateSchema = z.enum(['learning', 'locked', 'off', 'unavailable', 'coming', 'failed']);
 export type SpeakerLockState = z.infer<typeof SpeakerLockStateSchema>;
 
 /**
@@ -167,8 +170,13 @@ export const InterruptedFrameSchema = z.strictObject({
 });
 export type InterruptedFrame = z.infer<typeof InterruptedFrameSchema>;
 
-/** Whether this machine can make voiceprints, and if not, the one sentence voice mode says about it. */
-export type SpeakerAvailability = { readonly ok: true } | { readonly ok: false; readonly sentence: string };
+/**
+ * Whether this machine can make voiceprints, and if not, the one sentence voice mode says about it. `why` is there only when the
+ * model file is all that is missing: `downloading` (it is on its way) or `not_downloaded` (that failed, and is tried again later).
+ */
+export type SpeakerAvailability =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly sentence: string; readonly why?: 'downloading' | 'not_downloaded' };
 
 /**
  * THE MACHINE'S SPEAKER EMBEDDER (TitaNet-small on the native sherpa-onnx engine, in a thread of its own beside speech-to-text):
@@ -178,6 +186,8 @@ export type SpeakerAvailability = { readonly ok: true } | { readonly ok: false; 
 export interface SpeakerEmbedder {
   /** Loads if needed and says whether embedding works here (no native build, model missing or refused, load failed: not ok). */
   available(): Promise<SpeakerAvailability>;
+  /** Resolves when the running download of the model has ended, however it ended (at once when none runs). Never rejects. */
+  settled(): Promise<void>;
   /** The voice in `samples`, as a unit vector. Rejects when {@link available} would say not ok. */
   embed(samples: Float32Array): Promise<Float32Array>;
 }

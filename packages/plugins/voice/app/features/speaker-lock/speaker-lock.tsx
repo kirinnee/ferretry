@@ -3,7 +3,9 @@
  * composer and Settings › Voice mode, and nothing else in voice mode knows it exists:
  *
  *   - a small mark in the composer's row (`lock-mark.tsx`): learning, locked or asking (nothing when the lock is off);
- *   - ONE dismissable note, once per voice-mode session, when this machine cannot run the lock;
+ *   - ONE dismissable note, once per voice-mode session, when this machine cannot run the lock, or not yet: its model is still being
+ *     downloaded (the note goes by itself when the lock joins the call, and once it holds the person's voice that is said, until they
+ *     speak again), or that download failed;
  *   - the question, while the machine has one open: "Someone else is talking. Is that you?" with It's me / Let them in / Ignore
  *     them. A tap sends the answer frame and hides the card at once; the snapshot without `ask` confirms it. The machine speaks
  *     the question when its own voice is the reply voice; when the PHONE's voice is, this page speaks it, once per question.
@@ -21,7 +23,7 @@ import './speaker-lock.css';
 import { attachClaimSender } from './claim.ts';
 import { setLockMark } from './lock-mark.tsx';
 import { StrictnessRow } from './strictness-row.tsx';
-import { ASK_ANSWERS, SPEAKER_ASK_SENTENCE, UNAVAILABLE_SENTENCE, speakerView } from './speaker-view.ts';
+import { ASK_ANSWERS, NOTE_SENTENCES, SPEAKER_ASK_SENTENCE, type SpeakerNote, speakerView } from './speaker-view.ts';
 
 /** "Only my voice": this device's choice, kept in this browser. OFF by default (owner 2026-12-25); read when a voice-mode stream starts. */
 function SpeakerLockRow() {
@@ -43,8 +45,6 @@ function SpeakerLockRow() {
   );
 }
 
-type NoteState = 'idle' | 'shown' | 'done';
-
 function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readonly store: VoiceModeStore }) {
   const [speaker, setSpeaker] = useState<SpeakerSnapshot | undefined>(undefined);
   /** The question ids answered on THIS stream (the machine counts its questions up from 0 on each stream). */
@@ -53,8 +53,12 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
   const [relearning, setRelearning] = useState(false);
   /** The machine has said `learning` since that answer (the lock only ends the re-learning by locking again after it). */
   const relearnSeen = useRef(false);
-  /** The unavailable note: shown once for the whole voice-mode session, so a reopened stream does not say it again. */
-  const [note, setNote] = useState<NoteState>('idle');
+  /** The notes put away: for the whole voice-mode session, so a reopened stream does not say them again. */
+  const [dismissed, setDismissed] = useState<ReadonlySet<SpeakerNote>>(new Set());
+  /** This session was told that the lock is still on its way. */
+  const waited = useRef(false);
+  /** The turn at which the lock that came late first held the person's voice: said until they speak again. */
+  const [joinedAt, setJoinedAt] = useState<number | null>(null);
   const reply = useRef<ReplyState | undefined>(undefined);
   const spoken = useRef(new Set<number>());
   const { settings } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
@@ -68,6 +72,7 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
     setSpeaker(undefined);
     setAnswered(new Set());
     setRelearning(false);
+    setJoinedAt(null);
     relearnSeen.current = false;
     reply.current = undefined;
     spoken.current = new Set();
@@ -81,7 +86,12 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
         relearnSeen.current = false;
         setRelearning(false);
       }
-      if (snapshot.speaker?.lock === 'unavailable') setNote(current => (current === 'idle' ? 'shown' : current));
+      if (lock === 'coming') waited.current = true;
+      else if (lock === 'locked' && waited.current) {
+        waited.current = false;
+        setJoinedAt(snapshot.turn);
+      }
+      if (snapshot.state === 'hearing') setJoinedAt(at => (at === snapshot.turn ? at : null));
     });
   }, [stream]);
 
@@ -118,7 +128,8 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
     setAnswered(previous => new Set(previous).add(id));
     if (choice === 'me') setRelearning(true);
   };
-  const showNote = note === 'shown' && view.unavailable;
+  const note = view.note ?? (joinedAt === null ? null : 'joined');
+  const showNote = note !== null && !dismissed.has(note);
   const kind = ask !== null ? 'asking' : view.lock === 'locked' ? 'locked' : 'learning';
   const sentence = ask !== null ? SPEAKER_ASK_SENTENCE : view.status;
   useEffect(() => {
@@ -148,9 +159,14 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
           </section>
         )}
         {showNote ? (
-          <p className="fy-speaker__note" data-speaker-note="" role="status">
-            <span>{UNAVAILABLE_SENTENCE}</span>
-            <button aria-label="Dismiss" data-speaker-note-dismiss="" onClick={() => setNote('done')} type="button">
+          <p className="fy-speaker__note" data-speaker-note={note} role="status">
+            <span>{NOTE_SENTENCES[note]}</span>
+            <button
+              aria-label="Dismiss"
+              data-speaker-note-dismiss=""
+              onClick={() => setDismissed(previous => new Set(previous).add(note))}
+              type="button"
+            >
               <X aria-hidden="true" size={16} />
             </button>
           </p>

@@ -394,6 +394,7 @@ export class VoiceStream implements SocketHandler {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
       if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
+        this.speaker.join();
         // A mute ends the sentence being skipped, once the sound before it has been looked at (the first words after it are whole).
         if (this.headless && this.uplink.muted && this.samples.length <= this.seenLength) this.headless = false;
         const holdMs = (this.holdSamples / SECOND) * 1000;
