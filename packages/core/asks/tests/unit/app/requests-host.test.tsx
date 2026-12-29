@@ -2416,7 +2416,7 @@ describe('the window that comes by itself', () => {
       await interact(() => world.raise(card('b')));
       await settle();
       expect(shown()).toBe('b');
-      expect(document.body.querySelector('[data-requests-more]')).toBeNull();
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('');
       // Its rest is over: it is counted again.
       await interact(() => clock.advance(4_100));
       await settle();
