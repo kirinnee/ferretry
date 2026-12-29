@@ -52,7 +52,7 @@ const read = (who: object, ferret: string) =>
   reached()({ method: 'GET', path: `/v1/ferrets/${ferret}/requests`, headers: who as never });
 
 describe("a ferret's Requests", () => {
-  test('are its own and those of a helper, newest first, each saying how it stands and how it ended', async () => {
+  test('are its own (raised by it, about it or waiting on it), each once, newest first, each saying how it stands and how it ended', async () => {
     r.rig.leads.set('f-help', 'f-lead');
     const waits = await raise('f-lead', 'Allow npm publish?', 'k-wait');
     const allowed = await raise('f-lead', 'Allow a push?', 'k-yes');
@@ -63,12 +63,17 @@ describe("a ferret's Requests", () => {
     // The lead waits on its helper's Request too: it comes from both of its reads and stands once.
     expect((await raise('f-lead', 'Allow a build?', 'k-help')).id).toBe(helps.id);
     await raise('f-other', 'Allow somebody else’s?', 'k-other');
+    const onlyHelps = await raise('f-help', 'Only the helper waits', 'k-help-only');
 
     const response = await read(human, 'f-lead');
     expect(response.status).toBe(200);
     const body = FerretRequestsSchema.parse(jsonBody(response));
+    // Its own only, each once: the lead waits on its helper's Request too (one card), and the helper's others are not here.
     expect(body.requests.map(each => each.id)).toEqual([helps.id, denied.id, allowed.id, waits.id]);
     expect(body.more).toBeUndefined();
+    expect(body.requests.some(each => each.id === onlyHelps.id)).toBe(false);
+    const ofHelper = FerretRequestsSchema.parse(jsonBody(await read(human, 'f-help'))).requests.map(each => each.id);
+    expect(ofHelper).toEqual([onlyHelps.id, helps.id]);
     const by = Object.fromEntries(body.requests.map(each => [each.title, each]));
     expect(by['Allow npm publish?']).toMatchObject({ state: 'open' });
     expect(by['Allow npm publish?']?.ended).toBeUndefined();

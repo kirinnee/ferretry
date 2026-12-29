@@ -90,8 +90,6 @@ const SWEEP_CHUNK = 200;
 const STUCK_CHUNK = 10;
 /** The most Requests one list reads. */
 const LISTED = 200;
-/** How many of the newest Requests (of every ferret) a lead's read of its helpers looks through. */
-const HELPER_CANDIDATES = 200;
 /** The caller the daemon's own acts are recorded under (never the owner's). */
 const SELF = 'asks';
 
@@ -461,33 +459,14 @@ export class RequestsService {
   // ─── the stack and the sweep ────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * The Requests of ONE ferret, newest first, each as its chat shows it (the number, its title, when, and how it ended from the one function that says
-   * so): its own and those of a ferret it started (a lead's read of its helpers; the lineage is asked once for each helper). Nothing masked, nothing of what was
-   * asked. A helper's are read among the newest 200 Requests of every ferret: an older one of a helper may not be in the list (declared in docs/agenda.md).
+   * The Requests of ONE ferret, newest first, each as its chat shows it (the number, its title, when, and how it ended from the one function that says so): the ones
+   * raised by it, about it, or that wait on it, each ONCE by its number. A helper's Requests are NOT here: they stand in the helper's own chat (who may READ a
+   * helper's list is the route's rule, not part of what a list holds). Nothing masked, nothing of what was asked.
    */
   async ferretRequests(ferret: string): Promise<FerretRequests> {
-    const own = await this.deps.store.rows<FerretRequestDb>(planFerretRequests(ferret, MOST_FERRET_REQUESTS + 1));
-    const others = await this.deps.store.rows<FerretRequestDb>(planFerretRequests(undefined, HELPER_CANDIDATES));
-    const helpers = new Map<string, boolean>();
-    const mine: FerretRequestDb[] = [...own];
-    // Once by its number: a helper's Request its lead waits on too comes from both reads.
-    const have = new Set(own.map(row => row.id));
-    for (const row of others) {
-      if (have.has(row.id)) continue;
-      const from = row.from_ferret as string;
-      let helper = helpers.get(from);
-      if (helper === undefined) {
-        helper = await this.deps.lineage.isLeadOf(ferret, from).catch(() => false);
-        helpers.set(from, helper);
-      }
-      if (helper) {
-        mine.push(row);
-        have.add(row.id);
-      }
-    }
-    mine.sort((a, b) => b.id - a.id);
-    const read = ferretRequestsRead(mine.slice(0, MOST_FERRET_REQUESTS));
-    return { requests: [...read], ...(mine.length > MOST_FERRET_REQUESTS ? { more: true as const } : {}) };
+    const rows = await this.deps.store.rows<FerretRequestDb>(planFerretRequests(ferret, MOST_FERRET_REQUESTS + 1));
+    const read = ferretRequestsRead(rows.slice(0, MOST_FERRET_REQUESTS));
+    return { requests: [...read], ...(rows.length > MOST_FERRET_REQUESTS ? { more: true as const } : {}) };
   }
 
   /** How the Requests `ids` stand (open, or how each ended: said, at, by) from the one `requestSaid`, whether or not they are on a list now. The owner's read; a number that is no Request is left out. */

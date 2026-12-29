@@ -318,16 +318,13 @@ export interface FerretRequestDb extends ShownDb {
   readonly from_ferret: string | null;
 }
 
-/**
- * The Requests a ferret raised (`ferret` given), or the newest ones any ferret raised (none given: the candidates for a lead's read of its helpers, to be sorted by
- * lineage by the caller), newest first. The machine's own mark decides what a Request is.
- */
-export const planFerretRequests = (ferret: string | undefined, limit: number): Plan => ({
+/** The Requests that belong to `ferret` (raised by it, about it, or waiting on it), newest first. The machine's own mark decides what a Request is. */
+export const planFerretRequests = (ferret: string, limit: number): Plan => ({
   sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json, q.title, q.raised_at, q.belongs AS from_ferret,
           coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
-        FROM (SELECT *, ${BELONGS_TO} AS belongs FROM asks WHERE ${REQUEST_ROW_SQL} AND ${ferret === undefined ? `${BELONGS_TO} IS NOT NULL AND ${BELONGS_TO} <> ?1` : `(${BELONGS_TO} = ?1 OR ${WAITS_ON_ME})`} ORDER BY id DESC LIMIT ?2) q
+        FROM (SELECT *, ${BELONGS_TO} AS belongs FROM asks WHERE ${REQUEST_ROW_SQL} AND (${BELONGS_TO} = ?1 OR ${WAITS_ON_ME}) ORDER BY id DESC LIMIT ?2) q
         LEFT JOIN ask_requests r ON r.ask_id = q.id ORDER BY q.id DESC`,
-  params: [ferret ?? '', limit],
+  params: [ferret, limit],
 });
 
 /** The Requests among the asks `ids` name, as an item shows each (still open, or how it ended), whether or not they are on any list now. A number that is no Request gives no row. */
