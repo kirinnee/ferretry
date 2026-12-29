@@ -332,19 +332,14 @@ describe('composer autocomplete popover', () => {
     expect(active).toHaveLength(1);
     expect(active[0]?.props['aria-label']).toBe('Ferrets, 2 times @');
     expect(texts(view)).toContain('1 suggestion');
-    // The footer names the keys, what Enter inserts, and what one more @ reaches.
-    expect(texts(view).join(' ')).toContain('type @ again for agenda');
+    // The footer names the keys and what Enter inserts; what one more @ reaches is the row of icons, not a sentence.
+    expect(texts(view).join(' ')).not.toContain('type @ again');
   });
 
   test('names the keys in the footer and marks an agent’s status as a dot', () => {
-    expect(autocompleteFooterHint(undefined, undefined, undefined)).toBe('↑↓ choose · esc');
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 3, undefined)).toBe(
-      '↑↓ choose · esc · type @ again for tasks',
-    );
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 7, undefined)).toBe('↑↓ choose · esc');
-    // A touch screen is told only what one more @ reaches, never keys it does not have.
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 0, undefined, true)).toMatch(/^type @ again for /u);
-    expect(autocompleteFooterHint(COMPOSER_REFERENCE_TIERS, 7, undefined, true)).toBeNull();
+    expect(autocompleteFooterHint(undefined)).toBe('↑↓ choose · esc');
+    // A touch screen is told no keys it does not have.
+    expect(autocompleteFooterHint(undefined, true)).toBeNull();
     expect(agentStatusTone('tool running')).toBe('ok');
     expect(agentStatusTone('awaiting user')).toBe('warn');
     expect(agentStatusTone('completed')).toBe('idle');

@@ -380,7 +380,7 @@ row. A press **changes the step and keeps every word typed**: with the caret aft
 and the menu lists topics matching "har"; on a direct sign it swaps the sign for the run (`#har` → `@@@@@@@har`). The caret and the text
 after it stay. Each icon is a real button, hidden from a screen reader except as that button, with its word as its accessible name and its
 tooltip ("Topics, 5 times @"; "Files, 1 time @"), at least 44 px on a phone, reachable by keyboard; it does not take the arrow keys of the
-list. A footer hint "type @ again for <next>" is shown only while an `@` run is typed and only up to the last rung.
+list. The footer names the keys only: what one more `@` reaches is the row of icons, so it is not said twice.
 
 `!` opens the agenda and nothing else. It was once a shell-command mode, that was removed on purpose,
 and this is not that decision being reversed: no trigger in this document can run anything.
