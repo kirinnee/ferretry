@@ -292,9 +292,13 @@
 .fy-ask-part__text[data-brief='cut'] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);
 }
-.fy-ask-part__text[data-brief]:has(:focus-visible),
-.fy-ask-part__text[data-brief]:has(.dh-pop) {
+.fy-ask-part__text[data-brief]:has(:focus-visible) {
   max-height: none;
+  mask-image: none;
+}
+/* The meaning of a word that is open takes the fade away and nothing more: on a computer it opens while the mouse rests on the word, and a text that
+   grew would jump under it. A fixed meaning is not cut by overflow, so the fold may stay. */
+.fy-ask-part__text[data-brief]:has(.dh-pop) {
   mask-image: none;
 }
 .fy-ask-part__more {

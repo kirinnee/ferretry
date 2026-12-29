@@ -7,9 +7,12 @@
   max-height: calc(10 * 1.55em);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5em), transparent);
 }
-/* A link inside that is reached with the keyboard, and the meaning of a word that is open, are never behind the fold. */
-.fy-now-text[data-folded]:has(:focus-visible),
-.fy-now-text[data-folded]:has(.dh-pop) {
+/* A link inside that is reached with the keyboard is never behind the fold. */
+.fy-now-text[data-folded]:has(:focus-visible) {
   max-height: none;
+  mask-image: none;
+}
+/* The meaning of a word that is open takes the fade away; the fold stays (it would jump under the mouse that rests on the word). */
+.fy-now-text[data-folded]:has(.dh-pop) {
   mask-image: none;
 }
