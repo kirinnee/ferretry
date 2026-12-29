@@ -673,7 +673,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
         // A sender that can no longer be found is still named by the reference it sent under.
         const from = { id: (senders[at]?.id ?? part.senderReference) as SessionId, teammate: senders[at]?.name };
         const kind = peerMessageKind(recipient, from.id, part.replyExpected);
-        return { sender: peerSender(from, kind, bannerLabel(part.label)), body: payloadOf(part.text) };
+        // A ferret's own words are cleaned of the carried-note sentences, as a single message's are (`typedText`).
+        return {
+          sender: peerSender(from, kind, bannerLabel(part.label)),
+          body: withoutCarriedNotes(payloadOf(part.text)),
+        };
       }),
       defaultSessionSendSettings.clientName,
     );
