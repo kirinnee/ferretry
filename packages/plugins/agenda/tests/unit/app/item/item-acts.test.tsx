@@ -15,6 +15,7 @@ import {
 import {
   COMING_DRAWING_ATTRIBUTE,
   DRAWING_PLACE_ATTRIBUTE,
+  END_LOOKS,
   END_STAYS_MS,
   forgetStoodPress,
   publishRequestFeed,
@@ -55,7 +56,7 @@ beforeEach(() => {
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
     const handle = later(run, ms, ...(rest as []));
     if (ms === 500) halves.set(handle, run);
-    if (ms === END_STAYS_MS) stays.set(handle, run);
+    if (ms === END_STAYS_MS / END_LOOKS) stays.set(handle, run);
     return handle;
   }) as unknown as typeof setTimeout;
   globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
@@ -413,35 +414,32 @@ describe('one act: the bottom button', () => {
         far = !inSight;
         for (const tell of [...watched]) tell();
       });
-    /** The end stays for its moment. */
-    const stay = async () => {
-      const ran = stays.size;
-      await interact(() => {
-        for (const [handle, run] of [...stays]) {
-          clearTimeout(handle as never);
-          run();
-        }
-      });
+    /** So many looks go by; answers whether anything still looks. */
+    const pass = async (looksGone: number) => {
+      for (let gone = 0; gone < looksGone; gone += 1)
+        await interact(() => {
+          for (const [handle, run] of [...stays]) {
+            clearTimeout(handle as never);
+            run();
+          }
+        });
       await page.ripen();
-      return ran;
+      return stays.size > 0;
     };
     await look(true);
-    expect(await stay()).toBe(1);
+    expect(await pass(2 * END_LOOKS)).toBe(true);
     expect(says(), 'the drawing is not there yet').toBe('Read to the end first');
-    // It is there: what it pushes shows only after it, so the end has to stay for a whole new moment.
-    const drawing = page.find(`[${COMING_DRAWING_ATTRIBUTE}]`);
-    drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
-    expect(await stay()).toBe(1);
-    expect(says(), 'the first look after it came').toBe('Read to the end first');
-    drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
     // It comes, and pushes the end down.
     await interact(() => page.find(`[${COMING_DRAWING_ATTRIBUTE}]`)?.removeAttribute(COMING_DRAWING_ATTRIBUTE));
+    expect(await pass(END_LOOKS - 1), 'the end stays for a whole new moment').toBe(true);
     await look(false);
-    expect(await stay(), 'nothing waits any more').toBe(0);
+    expect(await pass(END_LOOKS), 'nothing looks any more').toBe(false);
     expect(says()).toBe('Read to the end first');
     await look(true);
     expect(says(), 'not at the first sight of it').toBe('Read to the end first');
-    expect(await stay()).toBe(1);
+    await pass(END_LOOKS - 1);
+    expect(says()).toBe('Read to the end first');
+    await pass(1);
     expect(says()).toBe('Approve the spec');
   });
   it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {

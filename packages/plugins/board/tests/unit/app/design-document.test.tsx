@@ -703,8 +703,6 @@ describe('what is new for the reader', () => {
     // It is there, or it said that it cannot be drawn.
     find('[data-page-drawing]').removeAttribute(COMING_DRAWING_ATTRIBUTE);
     await eyes.end(true);
-    expect(w.read).toEqual([]);
-    await eyes.end(true);
     expect(w.read).toEqual([`a:${text}`]);
   });
 
