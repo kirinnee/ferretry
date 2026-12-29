@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
-import { listeningPlace, soundSentences } from '../../../../app/lib/stt/where-sound-goes.ts';
+import { listeningPlace, soundSentences } from '../../../app/lib/stt/where-sound-goes.ts';
 
 /**
  * A page may never say that a voice stays on the device while the computer (or the browser's vendor) listens. The sentences have one
@@ -9,7 +9,7 @@ import { listeningPlace, soundSentences } from '../../../../app/lib/stt/where-so
 const STAYS = /never leaves|leaves (this|the|your) (device|phone|page)|stays on (this|the|your) (device|phone)/i;
 const HERE = /transcribes on this device|never sends (it|microphone audio|audio)/i;
 
-const APP = join(import.meta.dir, '../../../../app');
+const APP = join(import.meta.dir, '../../../app');
 const OWNER = 'lib/stt/where-sound-goes.ts';
 
 /** The other sentences of this kind, each true whoever listens, and why. */
