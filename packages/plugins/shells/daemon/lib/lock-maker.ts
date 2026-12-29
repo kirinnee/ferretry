@@ -2,13 +2,13 @@
  * Makes a shell's lock BY ITSELF after an edit (§9.2). The owner's Allow (or an edit that loosens nothing) puts the new file in effect;
  * the lock still says the old content, and a missing one (an add that was held, then allowed) says nothing. This hears the SAME
  * config watch as the lock-keeper, asks the service to bring each shell's lock up to its file, ONE AT A TIME PER SHELL, and tries
- * again after a failure that can heal (1, 5, 15 minutes, then every 15). It never runs inside a start: a start only READS.
+ * again after a failure that can heal (10 s, 30 s, 1, 5, 15 minutes, then every 15), and says the closed reason of each failure in the log. It never runs inside a start: a start only READS.
  *
  * Timers live and die with the daemon (`stop`), and nothing is kept on disk: a restart simply looks at every shell again, one
  * after the other, a little after the daemon listens.
  */
 import type { Cancel, Clock, ConfigCollectionDef, ConfigPort, Log } from '@ferretry/kernel/contract';
-import { minutes, seconds } from '@ferretry/std';
+import { type Duration, minutes, seconds } from '@ferretry/std';
 import { SHELLS_CONFIG as SHELLS_CONFIG_DEF, type ShellItem } from '../../contract/index.ts';
 import type { LagReason } from './lock-lag.ts';
 import type { LockRefresh } from './service.ts';
@@ -30,8 +30,12 @@ export interface LockMaker {
   sweep(): Promise<void>;
 }
 
-/** After a failure that can heal: 1, 5, then 15 minutes, and every 15 after that. */
-const RETRY_MINUTES: readonly number[] = [1, 5, 15];
+/**
+ * After a failure that can heal: 10 s, 30 s, 1, 5, then 15 minutes, and every 15 after that. The first two are quick on purpose: the
+ * usual failure is one bad fetch (a busy cache, a dropped connection), and a minute of waiting for the next try cost a whole 4-minute wait
+ * in a test its first failure and one slow try.
+ */
+const RETRY_AFTER: readonly Duration[] = [seconds(10), seconds(30), minutes(1), minutes(5), minutes(15)];
 /** How many times a result is thrown away because the file or the lock moved meanwhile, before the look is left to a timer. */
 const LOOKS = 3;
 /** A little after the daemon listens: the boot look never runs before it. */
@@ -46,11 +50,18 @@ export function lockMaker({ config, clock, service, log }: LockMakerDeps): LockM
   const later = (name: string, reason?: LagReason): void => {
     const done = tries.get(name) ?? 0;
     // A build that failed costs machine power and a typo never heals: tried at 1, 5 and 15 minutes, then not until the file changes or the next boot.
-    if (reason === 'cannot-build' && done >= RETRY_MINUTES.length) return;
+    if (reason === 'cannot-build' && done >= RETRY_AFTER.length) return;
     tries.set(name, done + 1);
+    const wait = RETRY_AFTER[done] ?? minutes(15);
+    // The reason is one word of a closed list of ours, never nix's own text (it can hold a path or an address).
+    log.warn('a shell lock could not be made yet and is tried again', {
+      shell: name,
+      reason: reason ?? 'not-made',
+      tryAgainInSeconds: Math.round(Number(wait) / 1000),
+    });
     timers.set(
       name,
-      clock.after(minutes(RETRY_MINUTES[done] ?? RETRY_MINUTES.at(-1) ?? 15), () => void request(name)),
+      clock.after(wait, () => void request(name)),
     );
   };
 
@@ -61,7 +72,7 @@ export function lockMaker({ config, clock, service, log }: LockMakerDeps): LockM
         result = await service.refreshLock(name);
       } catch {
         log.warn('a shell lock could not be brought up to its file', { shell: name });
-        if (!stopped) later(name);
+        if (!stopped) later(name, 'failed');
         return;
       }
       if (result.kind === 'changed') continue; // the file or the lock moved while nix ran: look anew

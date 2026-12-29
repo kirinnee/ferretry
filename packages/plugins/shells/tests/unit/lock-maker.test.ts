@@ -64,8 +64,26 @@ describe('the lock-maker', () => {
     expect(r.live().map(timer => timer.ms)).toEqual([15_000]); // only the boot look
   });
 
-  test('a failure that can heal is tried again after 1, 5 and 15 minutes, then every 15', async () => {
-    const r = rig({ web: [healing, healing, healing, healing, healing, { kind: 'made' }] });
+  test('a failure that can heal is tried again after 10 s, 30 s, 1, 5 and 15 minutes, then every 15', async () => {
+    const r = rig({ web: [healing, healing, healing, healing, healing, healing, healing, { kind: 'made' }] });
+    r.maker.start();
+    r.listeners[0]?.({ name: 'web', state: 'valid', etag: 'x' } as ConfigStateChange);
+    const seen: number[] = [];
+    for (let round = 0; round < 7; round += 1) {
+      await Bun.sleep(10);
+      const next = r.live().find(timer => timer.ms !== 15_000);
+      seen.push(next?.ms ?? -1);
+      next?.fn();
+      if (next !== undefined) next.cancelled = true;
+    }
+    await Bun.sleep(10);
+    expect(seen).toEqual([10_000, 30_000, MIN, 5 * MIN, 15 * MIN, 15 * MIN, 15 * MIN]);
+    expect(r.live().filter(timer => timer.ms !== 15_000)).toEqual([]); // made: nothing more is tried
+  });
+
+  test('a build that failed is tried at 10 s, 30 s, 1, 5 and 15 minutes and then NOT again until the file changes (or the next boot)', async () => {
+    const broken: LockRefresh = { kind: 'behind', reason: 'cannot-build', heals: true };
+    const r = rig({ web: [broken, broken, broken, broken, broken, broken, broken, { kind: 'made' }] });
     r.maker.start();
     r.listeners[0]?.({ name: 'web', state: 'valid', etag: 'x' } as ConfigStateChange);
     const seen: number[] = [];
@@ -74,38 +92,20 @@ describe('the lock-maker', () => {
       const next = r.live().find(timer => timer.ms !== 15_000);
       seen.push(next?.ms ?? -1);
       next?.fn();
-      if (next !== undefined) next.cancelled = true;
     }
     await Bun.sleep(10);
-    expect(seen).toEqual([MIN, 5 * MIN, 15 * MIN, 15 * MIN, 15 * MIN]);
-    expect(r.live().filter(timer => timer.ms !== 15_000)).toEqual([]); // made: nothing more is tried
-  });
-
-  test('a build that failed is tried at 1, 5 and 15 minutes and then NOT again until the file changes (or the next boot)', async () => {
-    const broken: LockRefresh = { kind: 'behind', reason: 'cannot-build', heals: true };
-    const r = rig({ web: [broken, broken, broken, broken, broken, { kind: 'made' }] });
-    r.maker.start();
-    r.listeners[0]?.({ name: 'web', state: 'valid', etag: 'x' } as ConfigStateChange);
-    const seen: number[] = [];
-    for (let round = 0; round < 3; round += 1) {
-      await Bun.sleep(10);
-      const next = r.live().find(timer => timer.ms !== 15_000);
-      seen.push(next?.ms ?? -1);
-      next?.fn();
-    }
-    await Bun.sleep(10);
-    expect(seen).toEqual([MIN, 5 * MIN, 15 * MIN]);
-    expect(r.live().filter(timer => timer.ms !== 15_000)).toEqual([]); // the fourth failure is the last try
-    expect(r.asked).toHaveLength(4);
+    expect(seen).toEqual([10_000, 30_000, MIN, 5 * MIN, 15 * MIN]);
+    expect(r.live().filter(timer => timer.ms !== 15_000)).toEqual([]); // the sixth failure is the last try
+    expect(r.asked).toHaveLength(6);
     r.listeners[0]?.({ name: 'web', state: 'valid', etag: 'y' } as ConfigStateChange); // the file changed: tried again, with the count reset
     await Bun.sleep(10);
-    expect(r.asked).toHaveLength(5);
+    expect(r.asked).toHaveLength(7);
     expect(
       r
         .live()
         .filter(timer => timer.ms !== 15_000)
         .map(timer => timer.ms),
-    ).toEqual([MIN]);
+    ).toEqual([10_000]);
   });
 
   test('a reason that waits for a person, or for nix, is not tried again by itself', async () => {
@@ -131,7 +131,7 @@ describe('the lock-maker', () => {
     tired.maker.start();
     tired.listeners[0]?.({ name: 'web', state: 'valid', etag: 'x' } as ConfigStateChange);
     await Bun.sleep(20);
-    expect(tired.live().map(timer => timer.ms)).toEqual([15_000, MIN]);
+    expect(tired.live().map(timer => timer.ms)).toEqual([15_000, 10_000]);
   });
 
   test('one shell is never worked on twice at once, and a throw is logged by name and tried again', async () => {
@@ -147,7 +147,31 @@ describe('the lock-maker', () => {
     broken.listeners[0]?.({ name: 'web', state: 'valid', etag: 'x' } as ConfigStateChange);
     await Bun.sleep(10);
     expect(JSON.stringify(broken.warned)).toContain('web');
-    expect(broken.live().map(timer => timer.ms)).toEqual([15_000, MIN]);
+    expect(broken.live().map(timer => timer.ms)).toEqual([15_000, 10_000]);
+  });
+
+  test('every failed try is logged with the shell, the closed reason and the seconds to the next try, and nothing else', async () => {
+    const broken: LockRefresh = { kind: 'behind', reason: 'cannot-build', heals: true };
+    const r = rig({ web: [broken, healing, { kind: 'made' }] });
+    r.maker.start();
+    r.listeners[0]?.({ name: 'web', state: 'valid', etag: 'x' } as ConfigStateChange);
+    for (let round = 0; round < 2; round += 1) {
+      await Bun.sleep(10);
+      const next = r.live().find(timer => timer.ms !== 15_000);
+      next?.fn();
+      if (next !== undefined) next.cancelled = true;
+    }
+    await Bun.sleep(10);
+    expect(r.warned).toEqual([
+      [
+        'a shell lock could not be made yet and is tried again',
+        { shell: 'web', reason: 'cannot-build', tryAgainInSeconds: 10 },
+      ],
+      [
+        'a shell lock could not be made yet and is tried again',
+        { shell: 'web', reason: 'failed', tryAgainInSeconds: 30 },
+      ],
+    ]);
   });
 
   test('a little after the daemon listens every shell is looked at, one after the other', async () => {

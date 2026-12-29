@@ -105,6 +105,19 @@ describe('bringing a lock up to its file (refreshLock)', () => {
     );
     // no metadata answer for the address: nix could not read it
     expect(await down.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'failed', heals: true });
+    // the page is told that the newer lock is being made again; once it is made (or waits for a person) it says nothing
+    expect((await down.service.list())[0]?.making).toBe('failed');
+  });
+
+  test('a shell that waits for a person is NOT said to be made again, and one that is current says nothing', async () => {
+    const h = shellsHarness();
+    await lockedWith(h, packagesItem(['hello']), packagesLock(['hello']));
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'current' });
+    expect((await h.service.list())[0]?.making).toBeUndefined();
+    const none = shellsHarness();
+    await lockedWith(none, { packages: ['hello', 'jq'], floating: false }, packagesLock(['hello']));
+    expect(await none.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'waits-for-you', heals: false });
+    expect((await none.service.list())[0]?.making).toBeUndefined();
   });
 
   test('edited twice quickly: the result for the first edit is thrown away and the next look makes the latest', async () => {

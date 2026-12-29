@@ -81,6 +81,11 @@ export const ShellSummarySchema = z.strictObject({
   build: ShellBuildStateSchema,
   /** The runtimes and projects that name this shell as their default. */
   usedBy: z.array(z.string()),
+  /**
+   * Present while the newer lock of an edited shell is being made again after a try that failed (a closed list of reasons, never nix's
+   * own words): the page says so, and the lock-maker tries again by itself.
+   */
+  making: z.enum(['not-made', 'failed', 'cannot-build']).optional(),
 });
 export type ShellSummary = z.infer<typeof ShellSummarySchema>;
 

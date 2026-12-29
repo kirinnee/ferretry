@@ -37,7 +37,7 @@ import {
   ShellBuilt,
   ShellsChanged,
 } from '../../contract/index.ts';
-import { behindSentence, type LagReason, lockBehind } from './lock-lag.ts';
+import { behindSentence, healsByItself, type LagReason, lockBehind } from './lock-lag.ts';
 import {
   buildKey,
   cacheName,
@@ -190,6 +190,7 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       else if (built.has(cacheName(buildKey(lock)))) build = 'built';
     }
     if (build === 'not-built' && lock !== undefined && failed.get(name) === buildKey(lock)) build = 'failed';
+    const lag = lagging.get(name);
     return {
       name,
       kind: item.flake === undefined ? 'packages' : 'flake',
@@ -197,6 +198,7 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       floating: item.floating,
       build,
       usedBy: [],
+      ...(lag === undefined || !healsByItself(lag) ? {} : { making: lag as 'not-made' | 'failed' | 'cannot-build' }),
       ...(item.description === undefined ? {} : { description: item.description }),
       ...(lock === undefined ? {} : { narHash: narHashOf(lock) }),
     };
