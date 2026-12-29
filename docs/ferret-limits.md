@@ -77,7 +77,8 @@ ferrets below the soft edge; when they need more, voice is ended, not they.
 they hold far less at a time (the Tail host 0.7 GiB with 300 tails); both at their edge at once would leave the daemon nothing of its own.
 
 **An edge is never lowered under use.** When a new hard edge is below what the ferrets hold now, the old one stays: writing it would end
-ferrets at once. The soft edge is written at once and brings the use down; the next ferret or voice host that starts asks again. The same for a lower
+ferrets at once. The soft edge is written at once and brings the use down; the next ferret or voice host that starts asks again. If none starts, the old edge stays, as it was before
+the update. The same for a lower
 `memoryMax` the owner writes. When the slice is there and does not say what it holds, the edge waits as well: in doubt no ferret is ended.
 
 ### Voice
