@@ -54,7 +54,7 @@ describe('the Agenda instructions', () => {
       'overview: [{label: "Context", text: "Your trip on Sunday."}]',
       // The owner, 28 Dec 2026: cards on top with whole sentences; a raw quote of theirs had stood there, cut in the middle.
       '"Context", "Where we are", "Decided before", "Still open", "Risk"',
-      "1 or 2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.",
+      "1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.",
       'the LAST paragraph says what they do now, in one sentence (its own card).',
       '`detail`: what it does',
       // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
