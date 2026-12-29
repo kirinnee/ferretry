@@ -5,7 +5,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { installManualClock, interact, mount, type Mounted, ShellContext } from '@ferretry/app/testing';
-import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
+import {
+  RightQuestionCard,
+  rightQuestionKind,
+  unfenced,
+  yesSays,
+} from '../../../app/features/requests/right-question-kind.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import { CARD_WAIT_MS, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
 import type { AskFull } from '../../../contract/index.ts';
@@ -541,6 +546,52 @@ describe('a merge in the window', () => {
     await mounted?.unmount();
     expect((await draw(shellWithCard(drawn, true))).labels()).toEqual(['Yes', 'No']);
     expect(drawn).toEqual([]);
+  });
+});
+
+describe('the plain yes says what it allows', () => {
+  const PUSH = 'No pull request: pushes to main of octo/demo.\n- A direct push, with no pull request, in octo/demo';
+  it.each([
+    ['a GitHub command', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'Allow once', 'Allow this command'],
+    [
+      'one that cannot be taken back',
+      { raiser: 'git-accounts', raiseKey: 'gh-ask:final:ab12:1' },
+      'Allow once',
+      'Allow this command',
+    ],
+    ['a yes that lasts', { raiser: 'git-accounts', raiseKey: 'gh-ask:leave:ab12:1' }, 'For 1 hour', 'For 1 hour'],
+    ['the no', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'No', 'No'],
+    ['a tool', { raiser: 'tools', raiseKey: 'tool-ask:ab12' }, 'Allow once', 'Allow this tool'],
+    ['a push', { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: PUSH }, 'Yes', 'Allow this push'],
+    ['a merge', { raiser: 'git-accounts', raiseKey: MERGE_KEY, why: MERGE_WHY }, 'Yes', 'Yes'],
+    // Asked by an older Ferretry: its key does not say that it is about a pull request, and it is no push all the same.
+    [
+      'a merge with an older key',
+      { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: MERGE_WHY },
+      'Yes',
+      'Yes',
+    ],
+    ['a ferret that only writes like one', { raiser: 'agent', raiseKey: 'gh-ask:ab12:1' }, 'Allow once', 'Allow once'],
+  ] as const)('%s', (_name, ask, label, says) => {
+    expect(yesSays({ why: '', ...ask }, label)).toBe(says);
+  });
+
+  it('on the button alone: what is sent, and what finds the button, stays the option of the question', async () => {
+    const sent: unknown[] = [];
+    mounted = await mount(
+      <RightQuestionCard
+        daemon="made-up"
+        ask={{ ...(WHOLE.A4 as AskFull), raiseKey: 'gh-ask:ab12:1' }}
+        give={async (_ask, body) => void sent.push(body)}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    const button = mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="Allow once"]');
+    expect(button?.textContent).toBe('Allow this command');
+    await interact(() => button?.click());
+    expect(sent).toEqual([expect.objectContaining({ response: { kind: 'multiple-choice', choice: 'Allow once' } })]);
   });
 });
 

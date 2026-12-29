@@ -24,7 +24,13 @@ import {
   useRegisterRequestKind,
 } from '@ferretry/app';
 import { Button, ReadToEnd } from '@ferretry/app/ui';
-import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
+import {
+  answerTone,
+  AsksChangedV2,
+  isRightQuestionRow,
+  GH_QUESTION_KEY,
+  MERGE_QUESTION_KEY,
+} from '@ferretry/core-asks/contract/v2';
 import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
@@ -132,6 +138,26 @@ function Words({
     </div>
   );
 }
+
+const PLAIN_YES: readonly string[] = ['Yes', 'Allow once'];
+const OF_A_PULL = new RegExp(`^${MERGE_QUESTION_KEY}[0-9a-f]{24}:`, 'u');
+/** Git accounts writes this line under a push, and nobody else can write under its question. */
+const PUSH_LINE = /^- A direct push, with no pull request, in /mu;
+
+/**
+ * What the button of the plain yes says: what it allows (owner's wish, 28 Dec 2026). Known by who asks and by the key, never by the title; what is SENT stays the
+ * option the question carries. A merge keeps its "Yes": beside the box it says what a Yes does then. A question that does not prove what it is keeps its word.
+ */
+export const yesSays = (ask: Pick<AskFull, 'raiser' | 'raiseKey' | 'why'>, label: string): string => {
+  const { raiser, raiseKey = '', why = '' } = ask;
+  if (!PLAIN_YES.includes(label)) return label;
+  if (raiser === 'tools' && raiseKey.startsWith('tool-ask:')) return 'Allow this tool';
+  if (raiser !== 'git-accounts') return label;
+  if (raiseKey.startsWith(GH_QUESTION_KEY)) return 'Allow this command';
+  return raiseKey.startsWith(MERGE_QUESTION_KEY) && !OF_A_PULL.test(raiseKey) && PUSH_LINE.test(why)
+    ? 'Allow this push'
+    : label;
+};
 
 /** One right question: its words, then each button the question carries with what that button reaches. */
 export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface, give, onDone, onRefresh }: CardProps) {
@@ -242,7 +268,7 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
                   type="button"
                   variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
                 >
-                  {answer.label}
+                  {yesSays(ask, answer.label)}
                 </Button>
                 {details.get(answer.label) === undefined ? null : (
                   <p
