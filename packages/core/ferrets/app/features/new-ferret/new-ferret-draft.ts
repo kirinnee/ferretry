@@ -12,6 +12,7 @@
 import {
   type HarnessKey,
   type ConversationSource,
+  type HandedTask,
   type InitialAttachment,
   ConversationSourceSchema,
   HarnessKeySchema,
@@ -41,6 +42,8 @@ export interface NewFerretDraft {
   /** The task name the person typed; empty leaves it to be named from the first message. */
   title: string;
   prompt: string;
+  /** The task the ferret is started for (a task's page handed it over), sent as `card`: the ferret gets that task. */
+  task?: HandedTask;
   /** A past conversation to resume (picked from the Continue list): the harness's own id, sent as `harnessConversation`. */
   harnessConversation?: string;
   conversationSource?: ConversationSource;
@@ -97,6 +100,7 @@ export function buildStartBody(draft: NewFerretDraft, files: readonly InitialAtt
     ...(draft.remoteControl ? { remoteControl: true } : {}),
     ...(title === undefined ? {} : { title }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(draft.task === undefined ? {} : { card: draft.task.id }),
     ...(draft.harnessConversation === undefined ? {} : { harnessConversation: draft.harnessConversation }),
     ...(draft.conversationSource === undefined ? {} : { conversationSource: draft.conversationSource }),
     ...(draft.harness === undefined ? {} : { harness: draft.harness }),

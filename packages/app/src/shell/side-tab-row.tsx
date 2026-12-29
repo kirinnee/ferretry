@@ -322,6 +322,8 @@ export function SideTabRow({
       data-side-tab-row=""
       data-phone-tab-row=""
       data-tab-orientation={orientation}
+      // On a phone an open item leaves the tabs in sight but out of use (`useHeadCovered`); beside a wide chat they stay in use.
+      inert={covered && grid}
     >
       <div className={vertical ? 'relative flex min-h-0 flex-1 flex-col' : 'relative flex min-w-0 items-center px-1'}>
         <div className={vertical ? 'contents' : 'relative flex min-w-0 flex-1'}>

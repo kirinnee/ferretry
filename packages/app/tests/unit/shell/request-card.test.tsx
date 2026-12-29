@@ -41,7 +41,11 @@ const wait = (ms: number): Promise<void> =>
   });
 
 let answered: string[] = [];
-let sights: ((share: number) => void)[] = [];
+let sights: ((share: number, only?: 'card' | 'end') => void)[] = [];
+/** The card and its end come into sight, or only one of them. */
+const sees = (share: number, only?: 'card' | 'end'): void => {
+  for (const tell of sights) tell(share, only);
+};
 let mounted: Mounted | undefined;
 const realObserver = globalThis.IntersectionObserver;
 
@@ -52,8 +56,10 @@ beforeEach(() => {
   STOOD_STILL.ms = 60;
   forgetStoodPress();
   globalThis.IntersectionObserver = class {
+    #what: 'card' | 'end' = 'card';
     constructor(tell: (seen: readonly unknown[]) => void) {
-      sights.push(share =>
+      sights.push((share, only) => {
+        if (only !== undefined && only !== this.#what) return;
         tell([
           {
             isIntersecting: share > 0,
@@ -61,10 +67,12 @@ beforeEach(() => {
             intersectionRect: { height: 0 },
             rootBounds: { height: 800 },
           },
-        ]),
-      );
+        ]);
+      });
     }
-    observe(): void {}
+    observe(element: Element): void {
+      this.#what = element.hasAttribute('data-request-end') ? 'end' : 'card';
+    }
     disconnect(): void {}
   } as unknown as typeof IntersectionObserver;
 });
@@ -316,13 +324,13 @@ describe('the row of answers', () => {
     expect(page.find('[data-yes]')).toBeNull();
     expect(page.find('footer [data-request-look]')?.textContent).toBe('See the request');
     // A blink is not seen: a page that still builds shows the card until the words above it push it down.
-    await interact(() => sights.at(-1)?.(1));
+    await interact(() => sees(1));
     await wait(40);
-    await interact(() => sights.at(-1)?.(0));
+    await interact(() => sees(0));
     await wait(90);
     expect(page.find('[data-yes]')).toBeNull();
     expect(page.find('footer [data-request-look]')).not.toBeNull();
-    await interact(() => sights.at(-1)?.(1));
+    await interact(() => sees(1));
     await wait(70);
     expect(page.find('footer [data-request-look]')).toBeNull();
     expect(page.root.querySelectorAll('[data-yes]')).toHaveLength(1);
@@ -332,6 +340,24 @@ describe('the row of answers', () => {
     await wait(90);
     await page.press('footer [data-yes]');
     expect(answered).toEqual(['yes 1']);
+  });
+
+  it('comes only when the end of the card stood in sight, and the way to it brings the end', async () => {
+    list([cardOf()]);
+    const page = await here({}, () => (
+      <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+    ));
+    await interact(() => sees(1, 'card'));
+    await wait(90);
+    expect(page.find('[data-yes]')).toBeNull();
+    const went: unknown[] = [];
+    const card = page.find('[data-request-here="card"]') as HTMLElement;
+    card.scrollIntoView = how => void went.push(how);
+    await page.press('footer [data-request-look]');
+    expect(went).toEqual([{ block: 'end', behavior: 'smooth' }]);
+    await interact(() => sees(1, 'end'));
+    await wait(70);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
   });
 
   it('is nowhere while that place is not on the page yet', async () => {
@@ -436,11 +462,11 @@ describe('no window over a card in front of the person', () => {
       </>
     ));
     expect(held()).toBe(false);
-    await interact(() => sights.at(-1)?.(1));
+    await interact(() => sees(1));
     expect(held()).toBe(true);
-    await interact(() => sights.at(-1)?.(0.05));
+    await interact(() => sees(0.05));
     expect(held()).toBe(false);
-    await interact(() => sights.at(-1)?.(1));
+    await interact(() => sees(1));
     const { anywhere: _, ...silent } = cardOf();
     await interact(() => list([silent]));
     expect(held()).toBe(false);
@@ -454,7 +480,7 @@ describe('no window over a card in front of the person', () => {
         {card}
       </PageCoveredProvider>
     ));
-    await interact(() => sights.at(-1)?.(1));
+    await interact(() => sees(1));
     expect(held()).toBe(false);
   });
 });

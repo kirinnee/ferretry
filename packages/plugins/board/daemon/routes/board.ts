@@ -15,6 +15,7 @@ import {
   type TaskId,
   type TaskResponse,
   type TaskStartResponse,
+  type TaskStartState,
   type FormerPath,
   parseTaskRef,
   taskWire,
@@ -39,6 +40,8 @@ export interface BoardSubsystem {
   skip(request: BoardSkipRequest, caller: BoardCaller): Promise<BoardSkipResponse>;
   /** The owner's start of a NEW ferret on a task, or the live ferret that already holds it. */
   start(id: TaskId, caller: BoardCaller, key?: string): Promise<TaskStartResponse>;
+  /** What such a start would meet now. */
+  startState(id: TaskId): Promise<TaskStartState>;
 }
 
 const QUERY_FIELDS = [
@@ -98,6 +101,7 @@ type BoardRoutes = TaskRoutes & {
   readonly [Key in
     | 'GET /v1/board'
     | 'GET /v1/board/ids'
+    | 'GET /v1/board/tasks/:taskId/start'
     | 'GET /v1/board/merge-gate'
     | 'POST /v1/board/skip']: RouteHandler;
 };
@@ -143,6 +147,8 @@ export function boardRoutes(board: BoardSubsystem): BoardRoutes {
   return {
     ...withFormerPaths(taskRoutes),
     'GET /v1/board': async call => await answer(async () => taskWire.board(await board.board(boardQueryOf(call)))),
+    'GET /v1/board/tasks/:taskId/start': async call =>
+      await answer(async () => await board.startState(pathTaskId(call))),
     'GET /v1/board/ids': async () => await answer(async () => await board.ids()),
     // A read that reconciles: the gate brings the merge unit's `stack-after` rows in line first (idempotent writes, the same the sweep makes).
     'GET /v1/board/merge-gate': async call => {

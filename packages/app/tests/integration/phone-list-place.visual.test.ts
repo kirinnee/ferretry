@@ -134,12 +134,23 @@ const LEAVE = {
     await tab.mouse.click(menu.x + menu.width / 2, menu.y + menu.height / 2);
   },
 } as const;
+/** The chat's head: in sight over the item, never in reach of Tab or a screen reader there, and in use again as soon as the item is gone. */
+const headInUse = (tab: Page): Promise<readonly boolean[]> =>
+  tab.evaluate(() =>
+    ['[data-chat-menu]', '[data-ferret-header]', '[data-phone-tab-row]'].map(part => {
+      const found = document.querySelector(part);
+      if (found === null) throw new Error(`no ${part} in the chat's head`);
+      return found.closest('[inert]') === null;
+    }),
+  );
 const leaveItem = async (tab: Page, by: keyof typeof LEAVE, tapped: string): Promise<void> => {
   await tab.waitForSelector(ITEM, { timeout: 30_000 });
   await settled(tab, { within: 30_000 });
+  expect(await headInUse(tab), 'the head under the item: Menu, the ferret, its tabs').toEqual([false, false, false]);
   await LEAVE[by](tab);
   await tab.waitForSelector(ITEM, { state: 'detached' });
   await settled(tab, { within: 30_000 });
+  expect(await headInUse(tab), 'the head again, the item gone').toEqual([true, true, true]);
   expect(new URL(tab.url()).pathname, 'the chat of the ferret that was tapped').toBe(`/d/ws/ferrets/${tapped}/chat`);
   expect(await tab.locator(ITEM).count(), 'the item does not come up again').toBe(0);
 };
