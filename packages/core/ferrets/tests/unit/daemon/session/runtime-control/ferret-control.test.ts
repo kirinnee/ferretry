@@ -284,6 +284,23 @@ it('records a level it changed in a pane, where a restart reads it, and records 
   expect(plain.typed).toEqual(['/effort low']);
 });
 
+it('records a model it changed in a pane, with its level when one was picked with it, and nothing for an open picker', async () => {
+  const recorded: unknown[] = [];
+  const typed = { plan: { kind: 'inject', command: '/model sonnet', claimsOutcome: true } } as const;
+  const w = world({ switchOptions: typed, recorded });
+  await w.control.control(undefined, 's1', { action: 'model', model: 'sonnet' }, 'r-1');
+  await w.control.control(undefined, 's1', { action: 'model', model: 'opus', effort: 'low' }, 'r-2');
+  expect(recorded).toEqual([
+    [FERRET, { model: 'sonnet' }],
+    [FERRET, { model: 'opus', effort: 'low' }],
+  ]);
+
+  await world({ switchOptions: typed, recorded }).control.control(undefined, 's1', MODEL, 'r-1');
+  const no = world({ switchOptions: { plan: { kind: 'refused', reason: 'no such model' } }, recorded });
+  await refusal(no.control.control(undefined, 's1', { action: 'model', model: 'none' }, 'r-1'));
+  expect(recorded).toHaveLength(2);
+});
+
 it('refuses a pinned request for another launch under the lifecycle lock, before any ledger entry or key', async () => {
   const stale = world();
   const refused = await refusal(
