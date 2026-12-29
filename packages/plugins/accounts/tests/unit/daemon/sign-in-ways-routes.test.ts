@@ -34,7 +34,7 @@ async function host(admission?: StandInAdmission) {
     },
   });
 }
-const plant = (h: TestHost, ways: unknown) => h.state('accounts').plant(def, JSON.stringify({ ways }));
+const plant = (h: TestHost, ways: unknown) => h.state('accounts').plant(def, JSON.stringify({ format: 1, ways }));
 const PATH = '/v1/accounts/sign-in-ways';
 const word = (start: string) => ({ query: { start } });
 
@@ -77,7 +77,7 @@ describe('GET /v1/accounts/sign-in-ways', () => {
   it('should say a file it cannot read in one sentence, never an empty list', async () => {
     const h = await host();
     try {
-      h.state('accounts').plant(def, '{"ways":"not a list"}');
+      h.state('accounts').plant(def, '{"format":1,"ways":"not a list"}');
       const answer = await h.request('GET', '/v1/accounts/sign-in-ways');
       should(answer.status).equal(500);
       should(answer.json<{ code: string; error?: string }>().code).equal('sign_in_ways_unreadable');
@@ -163,7 +163,7 @@ describe('DELETE /v1/accounts/sign-in-ways', () => {
   it('should change nothing and say so when the file cannot be read', async () => {
     const h = await host();
     try {
-      const damaged = '{"ways":"not a list"}';
+      const damaged = '{"format":1,"ways":"not a list"}';
       h.state('accounts').plant(def, damaged);
       const answer = await h.request('DELETE', PATH, word('https://example.com'));
       should(answer.status).equal(500);
