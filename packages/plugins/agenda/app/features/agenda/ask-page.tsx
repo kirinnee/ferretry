@@ -159,7 +159,7 @@ import { NoteBeforeYes, NoteLine, noteOf } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
-import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret } from './ask-renderers.tsx';
+import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret, staysAfterYes } from './ask-renderers.tsx';
 import { itemTop, needPlace } from '../../lib/item-cards.ts';
 import { NowPart } from './item/now-part.tsx';
 import { PlanFirst } from './plan-pages.tsx';
@@ -618,11 +618,12 @@ export function AskPage({
       sawOpen.current = true;
       return;
     }
-    // A value that was given is no yes to a document: its own card says "Sent", and the page stays.
+    // A value that was given is no yes to a document: its own card says "Sent", and the page stays. So does a card that says what the yes has begun.
     if (
       !sawOpen.current ||
       shown.closeReason !== 'approved' ||
       shown.type === 'input' ||
+      staysAfterYes(shown) ||
       deck !== undefined ||
       !here.current
     )

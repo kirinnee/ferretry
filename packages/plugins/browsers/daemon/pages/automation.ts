@@ -115,13 +115,14 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
   /**
    * Streams ONE page. Each page has its own stream; listeners of one never see another's frames. `stopped` is called when the page's
    * picture could not be started again and nothing more is tried by itself: the last frame is old until another arrives. A `resize`, or
-   * another viewer joining, asks for it again.
+   * another viewer joining, asks for it again. Called with a number, it says something else: every picture after this one is of the document with
+   * that number. It is said once when a listener joins and then whenever the page shows another document, never twice for the same one.
    */
   startScreencast(
     pageId: string,
     viewport: BrowserViewport,
     listener: (frame: BrowserScreencastFrame) => void,
-    stopped?: () => void,
+    stopped?: (document?: number) => void,
   ): Promise<void>;
   stopScreencast(pageId: string, listener: (frame: BrowserScreencastFrame) => void): Promise<void>;
   /**
@@ -136,6 +137,7 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
     castMs: number,
     crisp: boolean,
   ): void;
-  dispatchInput(pageId: string, input: BrowserInputEvent): Promise<void>;
+  /** A person's input. `document` is the number of the document it is for, when the screen says. */
+  dispatchInput(pageId: string, input: BrowserInputEvent, document?: number): Promise<void>;
   close(): Promise<void>;
 }

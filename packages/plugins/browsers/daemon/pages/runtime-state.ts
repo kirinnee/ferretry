@@ -25,8 +25,8 @@ export interface Viewer {
   pageId: string;
   readonly frame: (frame: BrowserScreencastFrame) => void;
   readonly terminal: (signal: ViewerTerminalSignal) => void;
-  /** The live picture of this page stopped (`BrowserAutomation.startScreencast`). */
-  readonly pictureStopped: ((pageId: string) => void) | undefined;
+  /** The live picture of this page stopped, or is of another document from here on (`BrowserAutomation.startScreencast`). */
+  readonly pictureStopped: ((pageId: string, document?: number) => void) | undefined;
   /**
    * Where this screen's pointer button went down and was last seen, while it is held. A release that arrives over a picture of
    * another layout than the page has now is not dropped (that would leave the button down): it is sent here, never somewhere else.

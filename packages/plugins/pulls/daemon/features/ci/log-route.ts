@@ -67,7 +67,7 @@ async function refusedLog(deps: CiRouteDeps, scope: CiScope): Promise<string> {
   const who = login === undefined ? 'the connected account' : `@${login}`;
   return (
     `GitHub does not let ${who} read this log. It needs the “repo” permission and read access to ${scope.repo.owner}/${scope.repo.name}; ` +
-    'an organization may have to approve Ferretry too. Connect the account again in Settings › GitHub accounts.'
+    'an organization that has not allowed Ferretry hides it too. Connecting the account again changes nothing unless the permission was missing.'
   );
 }
 

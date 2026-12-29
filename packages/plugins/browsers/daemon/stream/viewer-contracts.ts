@@ -42,12 +42,14 @@ export interface BrowserViewerHost {
     sessionId: string,
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
-    onPictureStopped?: (pageId: string) => void,
+    /** `document`: the page holds another document now, the one with this number (or the screen has just come to it); absent, its picture stopped. */
+    onPictureStopped?: (pageId: string, document?: number) => void,
   ): Promise<ViewerAttachment>;
   /**
    * Input for the display `viewerId` (the attachment's own): it lands on the page that display is showing. `page` is the page
    * the screen says it was painting when the person acted: input meant for any other page is dropped, never redirected. `layout` is
-   * the size of the picture a pointer input was made over: one that is not the page's size now is dropped, never moved.
+   * the size of the picture a pointer input was made over: one that is not the page's size now is dropped, never moved. `document` is the
+   * number of the document that picture showed, when the daemon had told the screen one: input meant for an older one is dropped.
    */
   dispatchHumanInput(
     sessionId: string,
@@ -55,6 +57,7 @@ export interface BrowserViewerHost {
     viewerId: string,
     page?: string,
     layout?: PictureLayout,
+    document?: number,
   ): Promise<void>;
   /** This display's wish for the page's own picture pace, in milliseconds between two pictures (what its "Picture in Browser" choice asks for), and whether it wishes them crisp while the page moves. */
   pictureMode?(sessionId: string, viewerId: string, castMs: number, crisp: boolean): void;

@@ -198,7 +198,7 @@ A vault the daemon cannot open **refuses** those reads rather than serving unscr
 cannot scrub is text it must not serve.
 
 Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
-(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (and of its LF/CRLF forms), one 32-bit
+(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (of its LF/CRLF forms, and of how JSON writes any of these), one 32-bit
 rolling number per value over its first 12 characters, lengths and secret names — **no plaintext is kept**, and
 no digest of a part of a value exists. No regular expression touches a vault value or the text a cut mask reads (a successful match would leave the
 whole input in the engine's `RegExp.input`), so no live object holds a value after the build, not even a PEM key. That is
@@ -219,13 +219,19 @@ keep a value out of reach** — a short or low-entropy password is not safe from
 character at a time), and nothing it holds depends on a value's characters past the 12th except its full digests.
 Equations added beyond that one, declared: a value with a character above U+007F also holds an anchor on its first 12
 UTF-8 bytes; a multi-line value's LF-only, CRLF-only and no-trailing-break forms hold their own anchor where a line break
-falls inside the first 12 characters; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
+falls inside the first 12 characters; a value or form that JSON writes another way (it has a quote, a backslash, a line
+break or another control character) holds one more full digest, of that spelling, and its own anchor where such a character
+is among the first 12; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
 (truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are, so a value the cut split
 is hidden without knowing any value (the last 11 characters before any trailing U+FFFD of a split character); a surviving
 prefix of 12 or more characters is named whole by its 32-bit anchor alone, so a false hit (about values x longest / 2^32
 per cut output) only hides more of an output that was already cut short, and a value's first 12 characters appearing
 again later in a cut output hide the rest of it; the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
-U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. The file verdict is
+U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings.
+**A value stored with a line break at its end** (a paste, an `echo` into `fy secret set`) is found in a text without that break
+too, when what is left is at least as long as the shortest value the vault takes. **A value inside JSON** is found as `JSON.stringify` writes it, in a text and in a file: a service account's key file, a tool's
+own JSON, a printed configuration. Not found: a spelling longer than the longest value (16,384 characters), JSON that is
+itself a string of another JSON, and what another writer escapes that `JSON.stringify` does not (`\/`, `\u00e9`). The file verdict is
 **cooperative and cut by WORK, not by size**: a file is viewed in slices of 1 MiB (each reaching past its end by the
 longest spelling of a value, so a value across a boundary is still found), and the event loop is handed back wherever a
 budget of work has passed (bytes scanned plus the bytes an HMAC hashed, weighted x4: every anchor hit costs an HMAC of

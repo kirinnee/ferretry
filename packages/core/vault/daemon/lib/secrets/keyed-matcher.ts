@@ -29,7 +29,8 @@
  * are still added, declared: (a) a value with a character above U+007F gets one more anchor over its first 12 UTF-8
  * BYTES; (b) a multi-line value's LF-only, CRLF-only and no-trailing-break forms get their own anchor where a line
  * break falls inside the first 12 characters; (c) a form or value shorter than 12 characters is one whole-value anchor
- * (brute-forceable anyway). A cut output is handled with the anchor alone: an exact 32-bit hit on a surviving prefix of
+ * (brute-forceable anyway); (d) a value or form that JSON writes another way (a quote, a backslash, a line break, another
+ * control character) gets one more digest, of that spelling, and an anchor of its own where such a character is among the first 12. A cut output is handled with the anchor alone: an exact 32-bit hit on a surviving prefix of
  * 12 or more characters names the tail from there (a false hit only hides more of an already truncated output); the 11
  * characters before the cut are blanked by the caller (`redaction.ts`). What a LOG READER learns is nothing: no log,
  * route or event carries a digest, a hash or a key. Today's masking kept plaintext only while one read ran; this keeps
@@ -47,6 +48,8 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { MIN_SECRET_VALUE_LENGTH } from '../../../contract/index.ts';
+import { jsonSpelling } from './json-spelling.ts';
 
 /** Fresh for every process: a digest means nothing outside the daemon that made it and cannot be tabulated. */
 const KEY = randomBytes(32);
@@ -93,8 +96,10 @@ interface Entry {
   /** The value's length in characters, for the caller's minimum-length filter. */
   readonly chars: number;
   readonly digest: Buffer;
-  /** An LF-only, CRLF-only or no-trailing-break form of a value: found in bytes, never in text. */
+  /** Another spelling of a value, not the value itself. */
   readonly form: boolean;
+  /** Found in text too: a value, the same without its last line break, and how JSON writes any spelling. An LF-only or CRLF-only form is found in bytes alone. */
+  readonly inText: boolean;
   readonly names: string[];
 }
 
@@ -173,6 +178,23 @@ function above(text: string, limit: number): boolean {
   return false;
 }
 
+/** A value without its last line break. */
+const contentOf = (value: string): string =>
+  value.endsWith('\r\n')
+    ? value.slice(0, -2)
+    : value.endsWith('\n') || value.endsWith('\r')
+      ? value.slice(0, -1)
+      : value;
+
+/**
+ * A value stored with a line break at its end (a paste, an `echo` into the command that stores it) as a text prints it, without that break,
+ * or `undefined`: it has none, or the rest is shorter than any value the vault takes and would hide too much of a text.
+ */
+export function contentInText(value: string): string | undefined {
+  const content = contentOf(value);
+  return content === value || content.length < MIN_SECRET_VALUE_LENGTH ? undefined : content;
+}
+
 /**
  * The other texts a multi-line value may rest as in a file: LF-only, CRLF-only, each with and without its last break.
  * Made ONE AT A TIME, in the order a set of them would hold them (each once, never the value itself or an empty text),
@@ -180,11 +202,7 @@ function above(text: string, limit: number): boolean {
  */
 function* formsOf(value: string): Generator<string> {
   if (!hasBreak(value)) return;
-  const content = value.endsWith('\r\n')
-    ? value.slice(0, -2)
-    : value.endsWith('\n') || value.endsWith('\r')
-      ? value.slice(0, -1)
-      : value;
+  const content = contentOf(value);
   const lf = (text: string): string => text.split('\r\n').join('\n');
   const crlf = (text: string): string => lf(text).split('\n').join('\r\n');
   const made = new Set<string>([value, '']);
@@ -203,11 +221,14 @@ function* formsOf(value: string): Generator<string> {
   }
 }
 
-/** Whether `bytes` read as latin1 are `entry`'s text: one HMAC, spent only on an anchor hit. */
-function spellsText(window: Uint8Array, entry: Entry): boolean {
-  const text = Buffer.from(window.buffer, window.byteOffset, window.byteLength).toString('latin1');
-  return timingSafeEqual(digestOfText(text), entry.digest);
+/** How JSON writes a value and each of its other line breaks, for those it writes another way: for a value that is held as it is. */
+export function jsonSpellingsOf(value: string): readonly string[] {
+  return [value, ...formsOf(value)].flatMap(form => jsonSpelling(form) ?? []);
 }
+
+/** The digest of `window` read as latin1 text: spent only on an anchor hit. */
+const digestOfLatin1 = (window: Uint8Array): Buffer =>
+  digestOfText(Buffer.from(window.buffer, window.byteOffset, window.byteLength).toString('latin1'));
 
 /**
  * How much work a scan may do before the event loop gets a turn. Work is BYTES SCANNED (a 16-bit unit read both ways
@@ -242,6 +263,32 @@ class Meter {
     if (this.work < WORK_BUDGET) return false;
     this.work = 0;
     return true;
+  }
+}
+
+/**
+ * The digests of the windows that start at ONE place, each length once: many keys begin alike and are as long as each other, so their
+ * entries ask for the same window, and a text full of that beginning costs a hash per length and not one per entry.
+ */
+class Windows {
+  private at = -1;
+  private readonly byLength = new Map<number, Buffer>();
+
+  constructor(private readonly meter: Meter) {}
+
+  /** The digest of the window of `length` units (`bytes` of them hashed) at `at`. */
+  digest(at: number, length: number, bytes: number, make: () => Buffer): Buffer {
+    if (at !== this.at) {
+      this.at = at;
+      this.byLength.clear();
+    }
+    let digest = this.byLength.get(length);
+    if (digest === undefined) {
+      this.meter.hashed(bytes);
+      digest = make();
+      this.byLength.set(length, digest);
+    }
+    return digest;
   }
 }
 
@@ -496,9 +543,11 @@ export class KeyedMatcher {
     const bases = new Set<string>();
     let longest = 0;
     let longestBytes = 0;
-    const add = (name: string, source: string, form: boolean, value: string): void => {
+    const add = (name: string, source: string, kind: 'value' | 'form' | 'text', value: string): void => {
       const digest = digestOfText(source);
-      const id = `${form ? 'f' : 'b'}:${digest.toString('hex')}`;
+      const form = kind !== 'value';
+      const inText = kind !== 'form';
+      const id = `${kind}:${digest.toString('hex')}`;
       const held = entries.get(id);
       if (held !== undefined) {
         if (!held.names.includes(name)) held.names.push(name);
@@ -509,6 +558,7 @@ export class KeyedMatcher {
           chars: value.length,
           digest,
           form,
+          inText,
           names: [name],
         };
         entries.set(id, entry);
@@ -533,6 +583,8 @@ export class KeyedMatcher {
           chars: value.length,
           digest: byteDigest,
           form: true,
+          // Its anchor is over bytes: a text is never asked for it.
+          inText: false,
           names: [name],
         };
         entries.set(key, spelledEntry);
@@ -545,6 +597,13 @@ export class KeyedMatcher {
         );
       }
     };
+    /** How JSON writes a spelling, where that is another text: a printed file or a tool's own JSON holds it so. */
+    const addJson = (name: string, source: string, value: string): void => {
+      const spelled = jsonSpelling(source);
+      if (spelled === undefined) return;
+      longest = Math.max(longest, spelled.length);
+      add(name, spelled, 'text', value);
+    };
     let turnStart = performance.now();
     /** After each step (a digest, a form of a value): once the build has held the thread for a slice, hand it back. */
     const slice = async (): Promise<void> => {
@@ -555,10 +614,13 @@ export class KeyedMatcher {
     for (const [name, value] of values) {
       if (value === '') continue;
       longest = Math.max(longest, value.length);
-      add(name, value, false, value);
+      add(name, value, 'value', value);
+      addJson(name, value, value);
       await slice();
+      const content = contentInText(value);
       for (const form of formsOf(value)) {
-        add(name, form, true, value);
+        add(name, form, form === content ? 'text' : 'form', value);
+        addJson(name, form, value);
         await slice();
       }
     }
@@ -594,12 +656,12 @@ export class KeyedMatcher {
   private *textJobs(text: string, minimumLength: number, found: KeyedMatch[], meter: Meter): Generator<Job> {
     for (const anchors of this.text.all) {
       const cursor: TextCursor = { at: 0, hash: 0, started: false };
+      const windows = new Windows(meter);
       const visit = (at: number, entry: Entry): void => {
-        if (entry.form || entry.chars < minimumLength || at + entry.length > text.length) return;
-        meter.hashed(2 * entry.length);
-        const actual = createHmac('sha256', KEY)
-          .update(text.slice(at, at + entry.length), 'utf16le')
-          .digest();
+        if (!entry.inText || entry.chars < minimumLength || at + entry.length > text.length) return;
+        const actual = windows.digest(at, entry.length, 2 * entry.length, () =>
+          digestOfText(text.slice(at, at + entry.length)),
+        );
         if (timingSafeEqual(actual, entry.digest))
           for (const name of entry.names) found.push({ start: at, end: at + entry.length, name });
       };
@@ -628,8 +690,8 @@ export class KeyedMatcher {
       for (let at = from; ; at++) {
         if (anchors.maybe(hash))
           for (const entry of anchors.candidates(hash)) {
-            // A whole value is `matches`'s job; a form is a file spelling and never a text.
-            if (entry.form || entry.length <= ANCHOR_CHARS || end - at >= entry.length) continue;
+            // A whole value is `matches`'s job; a spelling of files alone is never a text.
+            if (!entry.inText || entry.length <= ANCHOR_CHARS || end - at >= entry.length) continue;
             return { start: at, end: text.length, name: entry.names[0] as string };
           }
         if (at + ANCHOR_CHARS >= end) break;
@@ -644,7 +706,7 @@ export class KeyedMatcher {
 
   /**
    * Whether `bytes` holds a value in UTF-8, latin1 or UTF-16 LE/BE (either byte alignment), as the value rests, with
-   * a trailing line break dropped, and with LF or CRLF throughout. `wideOnly` inspects UTF-16 alone; the minimum
+   * a trailing line break dropped, with LF or CRLF throughout, and as JSON writes any of these. `wideOnly` inspects UTF-16 alone; the minimum
    * filters values by character length first.
    */
   async holds(bytes: Uint8Array, minimumLength = 0, wideOnly = false): Promise<boolean> {
@@ -719,20 +781,25 @@ export class KeyedMatcher {
       // UTF-8 (ASCII) and latin1: the text anchors read a byte at a time, the HMAC is of the window decoded as latin1.
       for (const anchors of this.narrow.all) {
         const cursor: Cursor = { at: 0, hash: 0, started: false };
+        const windows = new Windows(meter);
         const visit = (at: number, entry: Entry): boolean => {
           if (entry.chars < minimumLength || at + entry.length > bytes.length || skip(entry)) return false;
-          meter.hashed(entry.length);
-          return spellsText(bytes.subarray(at, at + entry.length), entry) && stopAt(entry);
+          const actual = windows.digest(at, entry.length, entry.length, () =>
+            digestOfLatin1(bytes.subarray(at, at + entry.length)),
+          );
+          return timingSafeEqual(actual, entry.digest) && stopAt(entry);
         };
         yield () => scanUnits(bytes, anchors, visit, meter, cursor);
       }
       // UTF-8 of a text with a character above U+007F: its own anchor over the bytes, the HMAC is of the bytes.
       for (const anchors of this.utf8.all) {
         const cursor: Cursor = { at: 0, hash: 0, started: false };
+        const windows = new Windows(meter);
         const visit = (at: number, entry: Entry): boolean => {
           if (entry.chars < minimumLength || at + entry.length > bytes.length || skip(entry)) return false;
-          meter.hashed(entry.length);
-          const actual = digestOfBytes(bytes.subarray(at, at + entry.length));
+          const actual = windows.digest(at, entry.length, entry.length, () =>
+            digestOfBytes(bytes.subarray(at, at + entry.length)),
+          );
           return timingSafeEqual(actual, entry.digest) && stopAt(entry);
         };
         yield () => scanUnits(bytes, anchors, visit, meter, cursor);
@@ -745,14 +812,16 @@ export class KeyedMatcher {
       if (align === 1) meter.work += units.length * 2;
       for (const anchors of this.text.all) {
         const cursor: WideCursor = { at: 0, little: 0, big: 0, started: false };
+        const byteOrder = [new Windows(meter), new Windows(meter)] as const;
         const visit = (unitAt: number, entry: Entry, bigEndian: boolean): boolean => {
           const byteAt = align + 2 * unitAt;
           const size = 2 * entry.length;
           if (entry.chars < minimumLength || byteAt + size > bytes.length || skip(entry)) return false;
-          meter.hashed(size);
-          const window = bytes.subarray(byteAt, byteAt + size);
           // A text digest is an HMAC of the text's UTF-16LE bytes, so a big-endian window is swapped on a copy first.
-          const actual = digestOfBytes(bigEndian ? Buffer.from(window).swap16() : window);
+          const actual = byteOrder[bigEndian ? 1 : 0].digest(byteAt, entry.length, size, () => {
+            const window = bytes.subarray(byteAt, byteAt + size);
+            return digestOfBytes(bigEndian ? Buffer.from(window).swap16() : window);
+          });
           return timingSafeEqual(actual, entry.digest) && stopAt(entry);
         };
         yield () => scanWideUnits(units, anchors, visit, meter, cursor);

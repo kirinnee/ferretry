@@ -53,6 +53,8 @@ const resume = async (w: World, message?: string, carried?: (text: string) => vo
 const typed = (w: World) => w.runner.deliveries.map(delivery => delivery.delivery.text);
 const queued = (w: World) => w.runner.queued.map(held => held.text);
 const first = (w: World) => turnFileInstruction(turnFile(w, ID, 1));
+/** What a resume tells whoever carries its message: the line it typed, the turn and the file. */
+const told = (w: World) => ({ text: turnFileInstruction(turnFile(w, ID, 2)), turn: 2, file: turnFile(w, ID, 2) });
 
 /** The pane's typing fails: `begin` true lets the ledger begin first (the key may have been typed), false fails before it. */
 function failTyping(w: World, begin: boolean): { readonly mend: () => void } {
@@ -263,15 +265,16 @@ describe('a message that follows the first task goes to a BUSY ferret the way a 
     const w = await world();
     await refused(w);
     w.runner.queueOutcome = 'typed';
-    const carried: string[] = [];
+    const carried: unknown[] = [];
 
-    const result = await resume(w, 'Restart notice.', text => carried.push(text));
+    const result = await resume(w, 'Restart notice.', line => void carried.push(line));
 
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.error.reason).toContain('input box');
     expect(typed(w)).toEqual([first(w)]);
     expect(queued(w)).toHaveLength(1);
-    expect(carried).toEqual([]);
+    // Its line lies in the box, so whoever carries the message is told which line that is.
+    expect(carried).toEqual([told(w)]);
     // The ferret runs, with its first task: it is not stopped and not relaunched.
     expect(w.registry.get(ID)?.state).toBe('working');
   });
@@ -306,8 +309,10 @@ describe('only a refusal that proves nothing was typed says "send it again"', ()
       w.runner.queue = async () => {
         throw failure;
       };
-      const result = await resume(w, 'Restart notice.');
+      const carried: unknown[] = [];
+      const result = await resume(w, 'Restart notice.', typed => void carried.push(typed));
       expect(inputBox(result)).toBe(true);
+      expect(carried).toEqual([told(w)]);
       expect(w.registry.get(ID)?.state).toBe('working');
     }
   });
@@ -326,7 +331,9 @@ describe('only a refusal that proves nothing was typed says "send it again"', ()
       return await deliver(...args);
     };
 
-    expect(inputBox(await resume(w, 'Restart notice.'))).toBe(true);
+    const carried: unknown[] = [];
+    expect(inputBox(await resume(w, 'Restart notice.', typed => void carried.push(typed)))).toBe(true);
+    expect(carried).toEqual([told(w)]);
   });
 
   test('a refusal that typed nothing (composer occupied) says "send it again"', async () => {
@@ -336,7 +343,9 @@ describe('only a refusal that proves nothing was typed says "send it again"', ()
       throw new FakeRunnerFailure({ kind: 'composer_occupied', draft: '' });
     };
 
-    expect(sendAgain(await resume(w, 'Restart notice.'))).toBe(true);
+    const carried: unknown[] = [];
+    expect(sendAgain(await resume(w, 'Restart notice.', line => void carried.push(line)))).toBe(true);
+    expect(carried).toEqual([]);
   });
 
   test('a message turn that cannot be written after the first task says the ferret runs, not "not relaunched"', async () => {

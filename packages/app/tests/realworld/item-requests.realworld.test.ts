@@ -335,7 +335,8 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   const way = phone.locator('[data-dock-request] button[data-right-question-gate]');
   let presses = 0;
   for (; presses < 3 && (await yes.isDisabled()); presses += 1) {
-    await way.click();
+    // The yes may come free just before the press: the line is gone then.
+    await way.click({ timeout: 2_000 }).catch(() => undefined);
     await yes
       .and(phone.locator(':enabled'))
       .waitFor({ timeout: 1_500 })
