@@ -8,8 +8,8 @@
  * "half a thought" and a Send button, so the page can prove the SAME box (draft intact) is there the whole time. A fake microphone sends silent units (loud ones once `window.__loud` is set: the person
  * talking); nothing here records audio. `speaking`: `window.__read()` hands a reply to the page's read-aloud controller and the
  * fake machine answers each line it is sent with a quiet tone, at the speed it plays, until it is hushed.
- * `&lock=unavailable|ask` (with `talk=lines`): the speaker lock cannot run, or asks who spoke. `&line=no_memory|too_slow|hear|resume`: which line stands
- * above the composer beside it. The computer then has a long name.
+ * `lines`: the computer (with a long name) is too slow to speak, this device waits for a tap, the microphone is paused and the speaker lock cannot run, so
+ * every line that can stand above the composer stands there; `window.__ask()` makes the lock ask who spoke instead.
  * `window.__fake` records what the machine was sent.
  */
 import { createRoot } from 'react-dom/client';
@@ -38,9 +38,8 @@ const talk = params.get('talk') ?? 'hearing';
 const phone = params.get('phone') === '1';
 /** A desktop-layout composer in a narrow box (a side pane): the row cannot hold the field and the voice controls together. */
 const narrow = params.get('narrow') === '1';
-/** `talk=lines`: the note or the question of the speaker lock, and the line that stands with it. */
-const lock = params.get('lock');
-const line = params.get('line');
+/** `talk=lines`: what the speaker lock says. */
+let lock: StreamSnapshot['speaker'] = { lock: 'unavailable' };
 /** How long a (pretend) upload takes. */
 const UPLOAD_MS = 300;
 if (talk === 'slow') publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
@@ -106,7 +105,12 @@ AudioContext.prototype.suspend = function suspend(this: AudioContext) {
   fake.suspends += 1;
   return suspendContext.call(this);
 };
-const flags = window as unknown as { __loud?: boolean; __read?: () => void; __reading?: () => string };
+const flags = window as unknown as {
+  __loud?: boolean;
+  __ask?: () => void;
+  __read?: () => void;
+  __reading?: () => string;
+};
 
 /** Whether the stream asked for the reply voice: its snapshots then say it is ready. */
 let replying = false;
@@ -117,17 +121,13 @@ let replying = false;
 let machineTurn = 0;
 const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array => {
   machineTurn = Math.max(machineTurn, patch.turn ?? machineTurn);
-  const why = line === 'no_memory' || line === 'too_slow' ? line : undefined;
   const told: Partial<StreamSnapshot> = {
     turn: machineTurn,
-    ...(lock === 'unavailable'
-      ? { speaker: { lock } }
-      : lock === 'ask'
-        ? { speaker: { lock: 'learning', ask: 1 } }
-        : {}),
+    ...(talk === 'lines' ? { speaker: lock } : {}),
     ...patch,
   };
-  if (replying && why !== undefined) return downUnit({ ...told, reply: 'absent', replyWhy: why }, packets, PANEL_CLASS);
+  if (replying && talk === 'lines')
+    return downUnit({ ...told, reply: 'absent', replyWhy: 'too_slow' }, packets, PANEL_CLASS);
   return downUnit(replying ? { ...told, reply: 'ready' } : told, packets, PANEL_CLASS);
 };
 
@@ -155,7 +155,7 @@ const words = (text: string, final: boolean, turn = 1) => ({
 
 const mic: MicSource = {
   start: async (onUnit, _class, _failed, onState) => {
-    if (line === 'resume')
+    if (talk === 'lines')
       setTimeout(() => onState?.({ paused: true, failure: 'Another app has the microphone.' }), 600);
     const timer = setInterval(() => {
       fake.units += 1;
@@ -220,6 +220,10 @@ const client = {
     // before the start record has gone, and a reply read in that gap (`speaking`) has to be held until it has, as a real
     // transport drops a frame sent before it opened.
     setTimeout(() => listeners.onOpen?.(), 400);
+    flags.__ask = () => {
+      lock = { lock: 'learning', ask: 1 };
+      listeners.onFrame(snapshot({ state: 'listening' }));
+    };
     const at = (ms: number, work: () => void) => setTimeout(work, ms);
     let tone: ReturnType<typeof setInterval> | undefined;
     /** This socket has said its start record (a reopened stream is a new socket). */
@@ -319,8 +323,10 @@ const client = {
 };
 
 const store = createVoiceModeStore();
-if (lock !== null) registerSpeakerLock(store);
-if (line === 'hear') silentVoice.set(() => void fake.pressed.push('hear'));
+if (talk === 'lines') {
+  registerSpeakerLock(store);
+  silentVoice.set(() => void fake.pressed.push('hear'));
+}
 /** The device's own voice is silent here: the proof is the machine's. */
 const controller = createReadAloud({
   speaker: {
@@ -521,7 +527,7 @@ function Scene() {
         }}
       >
         <div style={{ flex: 1 }}>
-          <p data-scene-message="">Ferret: I will look at the build.</p>
+          <p>Ferret: I will look at the build.</p>
         </div>
         {talk === 'stopped' ? <TalkSentence /> : null}
         <div className="fy-chat-input" style={{ width: narrow ? 360 : undefined }}>
