@@ -324,12 +324,27 @@ function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, versio
 /**
  * In ms; an object so a test can shorten it. `gone`: how long a card the machine lists no more stands without a press before the way to the request takes
  * its place (its own answer is on its way). `done`: how long an answered card may still be listed before it comes back, for then the answer did not count. `read`: how
- * long "Reading" stands before the way to the request does: a machine that is away or one kind that never answers must not hold a person.
+ * long "Reading" stands before the way to the request does: a machine that is away or one kind that never answers must not hold a person. `away`: how long a
+ * card stays out of sight before the window may show it: a chat that grows pushes it out and brings it back at once, and the window came for a blink.
  */
-export const REQUEST_WAITS = { gone: 5_000, done: 5_000, read: 5_000 };
+export const REQUEST_WAITS = { gone: 5_000, done: 5_000, read: 5_000, away: 500 };
 
 /** How long the window leaves an answered request alone: until its card is back, and the moment that card needs to be seen standing in sight again. */
 const answeredFor = (): number => REQUEST_WAITS.done + 500;
+
+/** True while `flag` is, and for `ms` after it ended. */
+function useLingers(flag: boolean, ms: number): boolean {
+  const [held, setHeld] = useState(flag);
+  useEffect(() => {
+    if (flag) {
+      setHeld(true);
+      return undefined;
+    }
+    const timer = setTimeout(() => setHeld(false), ms);
+    return () => clearTimeout(timer);
+  }, [flag, ms]);
+  return flag || held;
+}
 
 /** True once `waits` has been true for `ms` without a break. */
 function useTooLong(waits: boolean, ms: number): boolean {
@@ -417,7 +432,7 @@ export function RequestHere({
   const foot = useMemo(() => ({ current: buttonsAt ?? null }), [buttonsAt]);
   const cardInFront = useInFront(box, stands);
   const footInFront = useInFront(foot, stands);
-  const front = cardInFront || footInFront;
+  const front = useLingers(cardInFront || footInFront, REQUEST_WAITS.away);
   useRequestOnScreen(
     daemon,
     stands && front ? ask : undefined,

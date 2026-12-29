@@ -359,7 +359,9 @@ describe('the app shell', () => {
       />,
     );
     await settle();
-    expect(view.container.textContent).toContain('Update this daemon to use Board: run fy update on that computer.');
+    expect(view.container.textContent).toContain(
+      'Board is closed until this computer is updated: see Update at the top of its pages.',
+    );
     expect(view.container.textContent).not.toContain('`');
     expect(built).toBe(0);
     await view.unmount();
@@ -406,12 +408,14 @@ describe('the app shell', () => {
       await view.unmount();
     });
 
-    test('another plugin is blocked: its own line, and no button', async () => {
+    test('another plugin is blocked: its own line on its page, with no button there; the one button is in the line at the top', async () => {
       go('/d/d1/board');
       const { view } = await open({ board: 'h-board-next' }, { door: 'press' });
-      expect(view.container.textContent).toContain('Update this daemon to use Board');
-      expect(view.container.querySelector('[data-updates-behind]')).toBeNull();
-      expect(button(view.container)).toBeUndefined();
+      const page = view.container.querySelector<HTMLElement>('.fy-main') as HTMLElement;
+      expect(page.textContent).toContain('Board is closed until this computer is updated');
+      expect(page.querySelector('[data-updates-behind]')).toBeNull();
+      expect(button(page)).toBeUndefined();
+      expect(button(view.container.querySelector<HTMLElement>('[data-behind-bar]') as HTMLElement)).toBeDefined();
       await view.unmount();
     });
 
@@ -567,7 +571,7 @@ describe('the app shell', () => {
     for (const slot of ['host.throws', 'host.skeleton', 'host.blocked', 'host.broken']) {
       expect(section(slot)?.innerHTML).toBe('<p data-testid="plain">plain words</p>');
     }
-    expect(view.container.querySelector('.fy-shell-line')).toBeNull();
+    expect(view.container.querySelector('.fy-main .fy-shell-line')).toBeNull();
     expect(view.container.querySelector('[data-testid="never"]')).toBeNull();
     await view.unmount();
   });
