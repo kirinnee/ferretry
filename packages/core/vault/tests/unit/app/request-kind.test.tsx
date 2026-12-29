@@ -4,7 +4,8 @@
  * card carries facts and prompts only. The queue itself (order, seat, tap, dialog) is Asks' and is proved there.
  */
 import { describe, expect, it } from 'bun:test';
-import { type RequestKind, useRequestKinds } from '@ferretry/app';
+import { NOT_HERE_WORDS, RequestBody, type RequestCard, type RequestKind, useRequestKinds } from '@ferretry/app';
+import { WithViewPlace } from '@ferretry/app/testing';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { type InputRequest, InputRequestSchema, InputsChanged } from '../../../contract/index.ts';
 import {
@@ -165,6 +166,44 @@ describe('the vault’s shell hooks', () => {
     const again = await mount(<Elsewhere />);
     await again.unmount();
     expect(other.at(-1)).toEqual([]);
+  });
+
+  it('on a device that may not answer the card says so in the place of what it asks for', async () => {
+    let seen: readonly RequestKind[] = [];
+    function Probe() {
+      seen = useRequestKinds('m');
+      return null;
+    }
+    const asked: string[] = [];
+    const place = {
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return { kind: 'refused', refusal: 'device-not-granted' };
+      },
+    };
+    const limited = rig([secretCard()]);
+    const view = await mount(
+      <WithViewPlace place={place as never}>
+        <InputRequestSource client={limited.client} daemon="m" />
+        <Probe />
+      </WithViewPlace>,
+    );
+    const [card] = (await seen[0]?.list()) ?? [];
+    expect(new Set(asked)).toEqual(new Set(['POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver']));
+    expect(card?.notHere).toBe(true);
+    const drawn = await mount(
+      <RequestBody
+        card={card as RequestCard}
+        live
+        onDone={() => undefined}
+        onRefresh={() => undefined}
+        surface="window"
+      />,
+    );
+    expect(drawn.container.textContent).toContain(NOT_HERE_WORDS);
+    expect(drawn.container.querySelector('button, input, textarea')).toBeNull();
+    await drawn.unmount();
+    await view.unmount();
   });
 });
 

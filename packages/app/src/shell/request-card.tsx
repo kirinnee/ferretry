@@ -70,8 +70,26 @@ interface Row {
   readonly look?: (() => void) | undefined;
   /** A kind with a row of answers says so, and what to call when it goes. */
   readonly enter: () => () => void;
+  /** This device may not answer the request. */
+  readonly notHere: boolean;
 }
 const RowPlace = createContext<Row | undefined>(undefined);
+
+/** Said in the place of a request's answers on a device that may not give them. */
+export const NOT_HERE_WORDS = 'This device may not answer requests. Use another one.';
+
+/**
+ * What answers a request: a button, a field, a whole form. On a device that may not answer it the sentence stands in its place, never a button that the
+ * machine would refuse. {@link RequestButtons} is one already; a card whose answers stand in no such row wraps them in this.
+ */
+export function RequestAnswer({ children }: { readonly children: ReactNode }) {
+  if (useContext(RowPlace)?.notHere !== true) return children;
+  return (
+    <p className="m-0 min-w-0 break-words text-ui text-muted" data-request-not-here="">
+      {NOT_HERE_WORDS}
+    </p>
+  );
+}
 
 /** Whether this stands in a card whose every press is guarded already ({@link RequestBody}): a part of it with a guard of its own leaves it to the card. */
 export const useGuardedHere = (): boolean => useContext(RowPlace) !== undefined;
@@ -135,14 +153,16 @@ export function RequestButtons({
   const row = useContext(RowPlace);
   const enter = row?.enter;
   useLayoutEffect(() => enter?.(), [enter]);
-  const drawn = (look?: ReactNode): ReactNode => (typeof children === 'function' ? children(look) : (look ?? children));
+  const drawn = (look?: ReactNode): ReactNode => (
+    <RequestAnswer>{typeof children === 'function' ? children(look) : (look ?? children)}</RequestAnswer>
+  );
   if (row?.at === undefined || row.at === null)
     return (
       <>
         {row?.at === null ? null : (
           <>
             <RequestNote className="-mb-2" soon={row?.soon === true}>
-              {note}
+              {row?.notHere === true ? null : note}
             </RequestNote>
             {drawn()}
           </>
@@ -155,7 +175,7 @@ export function RequestButtons({
       {/* Not in the row itself: words in a row that takes no press just now are not read out. */}
       {says ? <div data-request-says="">{says}</div> : null}
       <RequestNote className="mb-1" soon={row.soon}>
-        {row.look === undefined ? note : null}
+        {row.look === undefined && !row.notHere ? note : null}
       </RequestNote>
       <div data-request-buttons="" inert={row.isOver} ref={row.box}>
         {drawn(row.look === undefined ? undefined : <LookAtIt key="look" look={row.look} />)}
@@ -277,9 +297,10 @@ export function RequestBody({
     [stood, surface, slipped],
   );
   const at = isOver && isAway && !seen ? null : buttonsAt;
+  const notHere = card.notHere === true;
   const place = useMemo<Row>(
-    () => ({ at, isOver, box: row, soon: soon !== 0, look: leads ? look : undefined, enter }),
-    [at, isOver, soon, leads, look, enter],
+    () => ({ at, isOver, box: row, soon: soon !== 0, look: leads ? look : undefined, enter, notHere }),
+    [at, isOver, soon, leads, look, enter, notHere],
   );
   return (
     <div
