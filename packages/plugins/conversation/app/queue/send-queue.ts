@@ -338,13 +338,13 @@ const UNKNOWN_COPY = 'The queue no longer has this message.';
 const refused = (reason: unknown): never => {
   const status = statusOf(reason);
   if (status === 409) throw new QueueActionError(TYPED_COPY, 'typed');
-  if (status === 404) throw new QueueActionError(UNKNOWN_COPY, 'unknown');
+  if (status === 404 || status === 410) throw new QueueActionError(UNKNOWN_COPY, 'unknown');
   throw reason;
 };
 
 /**
  * Edit and cancel for one ferret, then a refresh so the bubble moves at once. A refusal (409 typed, 404
- * unknown) still refreshes — the row is stale — and reaches the caller as a {@link QueueActionError}.
+ * unknown, 410 the ferret was deleted) still refreshes — the row is stale — and reaches the caller as a {@link QueueActionError}.
  */
 export const queueActions = (
   client: QueueClient | null,
