@@ -35,7 +35,7 @@ import { CLOCK, CountingSealed, FakeSecretCipher, MemoryLoginIndex } from '../..
  */
 
 export const FERRET = 'mvv6b4qw-49d0158d' as FerretId;
-export const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };
+const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };
 export const PROFILE = 'agent';
 export const ACCOUNT = 'WORK_SAM';
 export const NAME = 'sam-example-user';
