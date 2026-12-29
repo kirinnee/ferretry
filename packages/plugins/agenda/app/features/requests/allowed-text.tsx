@@ -4,7 +4,7 @@
  */
 import { Markdown, ShownWhole, STOOD_STILL } from '@ferretry/app';
 import { ReadToEnd } from '@ferretry/app/ui';
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import type { AskTabText } from '../../lib/ask-view.ts';
 
@@ -41,6 +41,7 @@ function Words({
   text,
   tabs,
   onRead,
+  onStays,
   onShown,
   page = false,
   box,
@@ -49,6 +50,7 @@ function Words({
   readonly text: string;
   readonly tabs: readonly AskTabText[];
   readonly onRead: (isRead: boolean) => void;
+  readonly onStays: (stays: boolean) => void;
   readonly onShown: (whole: boolean) => void;
   /** On a page of its own the text stands at its whole height and the page scrolls; everywhere else its box does. */
   readonly page?: boolean;
@@ -57,7 +59,15 @@ function Words({
   return (
     <div className="flex min-w-0 scroll-mb-6 flex-col gap-2" data-right-question-text="" ref={box}>
       {/* One box per text: a new text is a new box, so it is read again. */}
-      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} page={page} text={text}>
+      <ReadToEnd
+        key={text}
+        label="What you are asked to allow"
+        onRead={onRead}
+        onStays={onStays}
+        page={page}
+        staysMs={STOOD_STILL.ms}
+        text={text}
+      >
         {/* The question's words are Markdown, drawn as the page draws them; only a command and its files stand in plain letters. */}
         <div className={`flex min-w-0 flex-col gap-2 whitespace-normal font-sans ${page ? '' : 'text-ui'}`}>
           {/* Words that are not the daemon's (a title, a reason, a description) can hide an address behind a name: the page looks at what stands there, and a yes waits for its word. */}
@@ -89,6 +99,8 @@ function Words({
 export interface AllowedText {
   /** The end of this very text stood on the screen. */
   readonly seen: boolean;
+  /** Its end is in sight and only has to stay there a moment: there is nothing to scroll to. */
+  readonly stays: boolean;
   /** A yes may be pressed: the text was read whole AND seen to its end. */
   readonly allowed: boolean;
   readonly words: ReactNode;
@@ -131,25 +143,21 @@ export function useAllowedText(
   const [whole, setWhole] = useState(false);
   const seen = readText === text;
   const ready = ask !== undefined && tabsRead && seen && whole;
-  /** On its own page nothing else guards the press: the end stood there for a moment first, as on the card. */
-  const [stoodFor, setStoodFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (!page || !ready) return undefined;
-    const timer = setTimeout(() => setStoodFor(text), STOOD_STILL.ms);
-    return () => clearTimeout(timer);
-  }, [page, ready, text]);
+  const [stays, setStays] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const lead = useCallback((): void => box.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), []);
   return {
     seen,
+    stays,
     lead,
-    allowed: ready && (!page || stoodFor === text),
+    allowed: ready,
     words:
       ask === undefined ? null : (
         <Words
           ask={ask}
           box={box}
           onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
+          onStays={setStays}
           onShown={setWhole}
           page={page}
           tabs={tabs}
