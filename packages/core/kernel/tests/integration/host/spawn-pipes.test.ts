@@ -48,6 +48,24 @@ describe('OO spawn: extra pipes, pid and stderr streaming; worker exit', () => {
     child.closePipes();
   });
 
+  test('a child that is killed while bytes wait for it: its end says so, and the broken pipe is no error nobody catches', async () => {
+    const loose: unknown[] = [];
+    const caught = (error: unknown): void => void loose.push(error);
+    process.on('unhandledRejection', caught);
+    try {
+      const child = bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin' }).start('sleep', ['30']);
+      // Far more than a pipe holds, and nobody reads.
+      for (let at = 0; at < 32; at += 1) child.write(new Uint8Array(65_536));
+      child.kill('SIGKILL');
+      expect(await child.exited).toBe(137);
+      child.write('said to nobody');
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(loose).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', caught);
+    }
+  });
+
   test('no extra pipes means none, and an out-of-range count is refused', () => {
     const spawn = bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin' });
     const plain = spawn.start('true', []);
