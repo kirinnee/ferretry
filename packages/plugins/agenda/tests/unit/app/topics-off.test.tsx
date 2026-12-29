@@ -31,7 +31,7 @@ type Says = 'on' | 'off' | 'never heard of it';
 
 /** A shell whose machine has the plugin on, off, or not in its list at all (an older Ferretry); `others` are switched off beside it. */
 const shell = (says: Says, others: readonly string[] = []) => {
-  const surfaces = ['topics', 'board', 'loops'].map(id => ({ id }));
+  const surfaces = ['topics', 'board', 'loops'].map(id => ({ id, manifest: {} }));
   return {
     runtime: {
       surfaces,
@@ -42,6 +42,7 @@ const shell = (says: Says, others: readonly string[] = []) => {
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
+      uiHidden: () => false,
       blockedLine: () => undefined,
       pluginOff: () => false,
       connection: () => ({ kind: 'connected' }),
