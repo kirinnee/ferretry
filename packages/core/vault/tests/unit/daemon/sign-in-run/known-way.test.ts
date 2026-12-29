@@ -101,7 +101,7 @@ function build(
   gate?: Promise<void>,
   keep: { taken?: boolean; takenThrows?: boolean; saveThrows?: boolean } | null = {},
   /** A saved account the owner may press: `usable: false` is one that cannot be used at any address, `makesCode` one that makes codes. */
-  account?: { usable?: boolean; makesCode?: boolean },
+  account?: { usable?: boolean; makesCode?: boolean; usableAt?: (call: number) => Promise<boolean> },
 ) {
   const clock = { ms: 1_000_000 };
   const values = new EphemeralValues({ now: () => clock.ms });
@@ -122,6 +122,7 @@ function build(
   /** What the save was handed (test only: the holder runs it, once, with the addresses). */
   /** What the keeper was asked: whose account, at which address. */
   const asked: { username: string | undefined; origin: string }[] = [];
+  let usableCalls = 0;
   const saved: { username?: string; usernameAt?: string; password: string; passwordAt: string }[] = [];
   const run = new VaultSignInRun({
     timers: { after: async () => await new Promise<void>(() => undefined) },
@@ -183,7 +184,11 @@ function build(
           saved: {
             offer: { entry: 'ACC', label: 'Work', username: NAME, makesCode: account.makesCode === true },
             signIn: 'si_1',
-            usable: async (origin: string) => account.usable !== false && origin === A,
+            usable: async (origin: string) => {
+              usableCalls += 1;
+              const answer = account.usableAt === undefined ? true : await account.usableAt(usableCalls);
+              return answer && account.usable !== false && origin === A;
+            },
             fill: async (role: string) => ({
               text: role === 'username' ? NAME : role === 'password' ? SECRET : ONE_TIME,
             }),
@@ -1129,5 +1134,38 @@ describe('a saved account with no kept way: a way guessed, one press', () => {
       await t.run.abort('owner');
       await pending;
     }
+  });
+
+  it('should never let an older read of the account write over the plan of a newer call, whatever the older one answered', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const t = build(
+      undefined,
+      undefined,
+      {},
+      {
+        makesCode: true,
+        usableAt: async call => {
+          if (call === 1) {
+            await gate;
+            return false;
+          }
+          return true;
+        },
+      },
+    );
+    const older = arrive(t, ['username'], 'username');
+    await flush();
+    const newer = arrive(t, ['username'], 'username');
+    await flush();
+    release();
+    await flush();
+
+    should(await older).equal('moved');
+    should(last(t).card.mode).equal('all');
+    await t.run.abort('owner');
+    await newer;
   });
 });

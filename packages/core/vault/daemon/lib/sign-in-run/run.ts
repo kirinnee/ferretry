@@ -751,8 +751,10 @@ export class VaultSignInRun implements SignInRun {
     const saved = this.#deps.saved;
     const guess =
       plan === undefined && saved !== undefined ? guessedWay(this.#deps.start, at, saved.offer.makesCode) : undefined;
-    if (guess !== undefined && (await this.#savedOffered(at.origin, ROLES_OF[at.kind]))) {
-      if (this.#ended || epoch !== this.#epoch) return false;
+    const offered = guess !== undefined && (await this.#savedOffered(at.origin, ROLES_OF[at.kind]));
+    // After the wait, whatever it answered: an older call never writes over the plan of a newer one.
+    if (this.#ended || epoch !== this.#epoch) return false;
+    if (guess !== undefined && offered) {
       const guessed = planOf(guess, this.#deps.start, at);
       if (guessed !== undefined) plan = { ...guessed, guessed: true };
     }
