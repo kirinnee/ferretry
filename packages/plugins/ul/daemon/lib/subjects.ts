@@ -8,6 +8,8 @@ export interface WordWorld {
   topicOfItem(item: string): Promise<string | undefined>;
   /** A task's topic and project; `undefined` when Board is off or does not know it. */
   task(id: string): Promise<{ readonly topic?: string; readonly project?: string } | undefined>;
+  /** Whether `caller` is `target` or one of its leads: the one lineage rule of Ferrets, the same Asks reads by. */
+  mayTouch(caller: string, target: string): boolean;
   /** The project of the folder a ferret works in; `undefined` when Projects is off, the ferret has no folder or no project owns it. */
   projectOfFerret(ferret: string): Promise<string | undefined>;
   /** `false` when Projects is on and does not know the project; `true` otherwise (Projects off: nothing to ask). */
@@ -25,21 +27,24 @@ export class NotThere extends Error {
   }
 }
 
-const own = (caller: Caller, from: string): boolean => caller.ferret === undefined || caller.ferret === from;
-
 /**
- * The namespaces a text stands in, nearest first, for one caller. A ferret reads the words of an item or topic only when it raised it;
- * a project's words are the repository's and are read by every caller. A project that cannot be found leaves its namespace out and is
- * never an error of the text.
+ * The namespaces a text stands in, nearest first, for one caller. The rule is Asks': a ferret reads and writes the words of an item or
+ * topic that it raised or that a helper of its own raised (`mayTouch`), and the owner every one. A topic is read by every ferret, as
+ * `fy topic show` reads any topic, so a topic's words come with an item or task whoever leads that topic. A project's words are the
+ * repository's and are read by every caller. A project that cannot be found leaves its namespace out and is never an error of the text.
  */
 export class WordPlaces {
   constructor(private readonly world: WordWorld) {}
+
+  private mayTouch(caller: Caller, from: string): boolean {
+    return caller.ferret === undefined || this.world.mayTouch(caller.ferret, from);
+  }
 
   /** The namespace a write goes to: an item or topic the caller may touch. */
   async writable(caller: Caller, subject: ShownSubject): Promise<WordSpace> {
     if (subject.kind !== 'item' && subject.kind !== 'topic') throw new NotThere(subject.kind);
     const ask = await this.world.ask(subject.id);
-    if (ask === undefined || ask.topic !== (subject.kind === 'topic') || !own(caller, ask.from))
+    if (ask === undefined || ask.topic !== (subject.kind === 'topic') || !this.mayTouch(caller, ask.from))
       throw new NotThere(subject.kind);
     return { kind: subject.kind, id: subject.id };
   }
@@ -49,7 +54,7 @@ export class WordPlaces {
       case 'item': {
         const first = await this.writable(caller, subject);
         const ask = await this.world.ask(subject.id);
-        const topic = await this.topicFor(caller, await this.world.topicOfItem(subject.id), subject.id);
+        const topic = await this.topicFor(await this.world.topicOfItem(subject.id), subject.id);
         return [
           first,
           ...topic,
@@ -67,12 +72,13 @@ export class WordPlaces {
       case 'task': {
         const task = await this.world.task(subject.id);
         if (task === undefined) throw new NotThere('task');
-        const topic = await this.topicFor(caller, task.topic, undefined);
+        const topic = await this.topicFor(task.topic, undefined);
         const project = await this.project(task.project);
         return [...topic, ...project];
       }
       case 'ferret': {
-        if (caller.ferret !== undefined && caller.ferret !== subject.id) throw new NotThere('ferret');
+        if (caller.ferret !== undefined && !this.world.mayTouch(caller.ferret, subject.id))
+          throw new NotThere('ferret');
         return await this.project(await this.world.projectOfFerret(subject.id));
       }
       case 'project': {
@@ -82,11 +88,11 @@ export class WordPlaces {
     }
   }
 
-  /** The topic's namespace, only where the caller may read it. */
-  private async topicFor(caller: Caller, topic: string | undefined, item: string | undefined): Promise<WordSpace[]> {
+  /** The topic's namespace: every ferret may read a topic. */
+  private async topicFor(topic: string | undefined, item: string | undefined): Promise<WordSpace[]> {
     if (topic === undefined || topic === item) return [];
     const ask = await this.world.ask(topic);
-    return ask !== undefined && ask.topic && own(caller, ask.from) ? [{ kind: 'topic', id: topic }] : [];
+    return ask?.topic === true ? [{ kind: 'topic', id: topic }] : [];
   }
 
   private async project(id: string | undefined): Promise<WordSpace[]> {

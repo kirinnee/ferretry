@@ -28,6 +28,8 @@ describe('the words of one place', () => {
       { term: 'nas', meaning: 'New' },
       { term: 'tap', meaning: 'Water' },
     ]);
+    // Any of its names takes a word off.
+    expect(changed([NAS, BED], { set: [], remove: ['Home disk'] })).toEqual([BED]);
   });
 
   test('more words than a place holds are refused whole', () => {

@@ -10,7 +10,7 @@ type Maybe<T> = () => T | undefined;
 /** The ports UL reads, as the one world its places are found in. Asks and Ferrets always run; Projects and Board may be off. */
 export function wordWorld(ports: {
   readonly asks: Pick<AsksApiV2, 'show' | 'readAgenda'>;
-  readonly ferrets: Pick<FerretsApi, 'get'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'mayTouch'>;
   readonly projects: Maybe<Pick<ProjectsApi, 'ownershipOfFolder' | 'find'>>;
   readonly board: Maybe<Pick<BoardApi, 'card'>>;
 }): WordWorld {
@@ -30,6 +30,7 @@ export function wordWorld(ports: {
       const card = await ports.board()?.card(id as TaskId);
       return card === undefined ? undefined : { topic: card.topic ?? card.work.topic, project: card.project };
     },
+    mayTouch: (caller, target) => ports.ferrets.mayTouch(caller as FerretId, target as FerretId),
     projectOfFerret,
     projectKnown: async id => {
       const projects = ports.projects();

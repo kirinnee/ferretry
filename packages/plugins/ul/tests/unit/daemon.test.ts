@@ -7,6 +7,13 @@ import daemon from '../../daemon/index.ts';
 import { as, gateStanding } from '../support/callers.ts';
 import type { ShownWord } from '../../contract/index.ts';
 
+/** The ferrets of these tests: three that touch nobody but themselves. */
+const ferrets = (): FakeFerrets => {
+  const fake = new FakeFerrets();
+  for (const id of ['f-own', 'f-other', 'f-lead']) fake.add({ id: id as never });
+  return fake;
+};
+
 /** A host with one item of the ferret `f-own`; `item` is its id. */
 const world = async () => {
   const store = new StubAsksV2Store();
@@ -23,7 +30,7 @@ const world = async () => {
     },
     { requestId: 'raise-1' },
   );
-  const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: new FakeFerrets() } });
+  const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: ferrets() } });
   const at = `/v1/ul/words/item/${item}`;
   return { host, item, at };
 };
@@ -111,7 +118,7 @@ describe('an item’s words with its topic’s', () => {
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: new FakeFerrets() } });
+    const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks, ferrets: ferrets() } });
     return { host, item, topic };
   };
 
@@ -140,12 +147,12 @@ describe('an item’s words with its topic’s', () => {
     await host.stop();
   });
 
-  test('a ferret that did not raise the topic gets the item’s words only; the owner gets both', async () => {
+  test('a ferret reads the topic’s words with its item’s whoever leads the topic, as fy topic show reads any topic', async () => {
     const { host, item, topic } = await withTopic('f-lead');
     await host.request('PUT', `/v1/ul/words/topic/${topic}`, { body: { set: [{ term: 'heap', meaning: 'Scraps' }] } });
     await host.request('PUT', `/v1/ul/words/item/${item}`, { body: { set: [BED] } });
     const ferret = words(await host.request('GET', `/v1/ul/words/item/${item}`, as('ferret/f-own')));
-    expect(ferret.map(word => word.term)).toEqual(['bed']);
+    expect(ferret.map(word => word.term)).toEqual(['bed', 'heap']);
     const owner = words(await host.request('GET', `/v1/ul/words/item/${item}`));
     expect(owner.map(word => word.term)).toEqual(['bed', 'heap']);
     await host.stop();

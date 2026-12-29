@@ -1,7 +1,7 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { ApiError, type CallContext } from '@ferretry/kernel/contract';
 import { serveEndpoints } from '@ferretry/kernel/manifest';
-import { ShownSubjectSchema, UlEndpoints } from '../contract/index.ts';
+import { ShownSubjectSchema, UlEndpoints, type WordSpace } from '../contract/index.ts';
 import { TooManyWordsError, type WordBook } from './lib/book.ts';
 import { NotThere, type WordPlaces } from './lib/subjects.ts';
 
@@ -9,7 +9,7 @@ import { NotThere, type WordPlaces } from './lib/subjects.ts';
  * The two routes. The owner reads and writes every namespace; a ferret only the item or topic it raised, and a stranger's answers like
  * one that does not exist. Only an item's and a topic's words are written.
  */
-export function ulRoutes(book: WordBook, places: WordPlaces) {
+export function ulRoutes(book: WordBook, places: WordPlaces, changed: (space: WordSpace) => void) {
   const subjectOf = (params: Readonly<Record<string, string>>) => {
     const parsed = ShownSubjectSchema.safeParse({ kind: params.kind, id: params.id });
     if (!parsed.success)
@@ -33,7 +33,9 @@ export function ulRoutes(book: WordBook, places: WordPlaces) {
     change: async ({ call, params, body }) => {
       try {
         const space = await places.writable(caller(call), subjectOf(params));
-        return { words: await book.change(space, body) };
+        const words = await book.change(space, body);
+        changed(space);
+        return { words };
       } catch (error) {
         return refuse(error);
       }

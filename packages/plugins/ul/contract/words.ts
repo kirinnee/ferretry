@@ -31,8 +31,8 @@ export type ShownSubject = z.infer<typeof ShownSubjectSchema>;
 export const WRITABLE_KINDS = ['item', 'topic'] as const;
 export const WritableKindSchema = z.enum(WRITABLE_KINDS);
 
-/** The prose engine draws names up to this long and cuts a longer meaning, so neither is taken longer. */
-export const MAX_WORD_LENGTH = 60;
+/** As long as the prose engine draws a name whole (its label cap is 100), and a meaning is cut at 600. */
+export const MAX_WORD_LENGTH = 80;
 export const MAX_MEANING_LENGTH = 400;
 export const MAX_WORD_ALIASES = 8;
 /** The most words of one namespace. */

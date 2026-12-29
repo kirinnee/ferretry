@@ -1,4 +1,5 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import { UlWordsChanged } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { ProjectWordFiles } from './adapters/project-words.ts';
 import { WordFiles } from './adapters/word-files.ts';
@@ -26,6 +27,10 @@ export default implementDaemon(manifest, {
       warn,
     );
     const book = new WordBook(new WordFiles(kernel.state), projects, warn);
-    return { routes: ulRoutes(book, new WordPlaces(world)) };
+    return {
+      routes: ulRoutes(book, new WordPlaces(world), space => {
+        if (space.kind !== 'project') kernel.events.publish(UlWordsChanged, { kind: space.kind, id: space.id });
+      }),
+    };
   },
 });

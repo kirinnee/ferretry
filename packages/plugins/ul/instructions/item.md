@@ -1,3 +1,3 @@
-## Words on an item
+## Words (UL)
 
-Explain each word the owner may not know ONCE, with `fy ul set A12 "WORD|other name=meaning"`: every use of it in the item then shows the meaning, so do not explain it again in the sentence.
+Words the owner may not know: `fy ul set A12 "WORD|other name=meaning"`, each once. The item shows the meaning at the word; do not explain it in the sentence too.
