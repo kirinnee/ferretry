@@ -59,6 +59,8 @@ export interface RequestCard {
    * (a press in the last seconds); on their other devices it waits in the list.
    */
   readonly own?: true;
+  /** This device may not answer it (its access is limited), so its window never opens by itself here: it waits in the lists, and a press on it shows it. */
+  readonly notHere?: true;
   /** What the card is about, as a version (an etag): the half second of dead buttons starts again when it changes. Absent: the key says it. */
   readonly version?: string;
   /** The heading words. */

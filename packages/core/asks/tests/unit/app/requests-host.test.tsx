@@ -693,6 +693,20 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('opens no window by itself for a request this device may not answer: it waits in the line, whose Open shows it', async () => {
+    const machine = rig([card('a', { notHere: true })]);
+    const mounted = await mount(<Machine daemon="mnh" kind={machine.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBeNull();
+      await click(document.body.querySelector('[data-requests-bar] [data-requests-bar-open]'));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('opens exactly the card a notification tap or openRequest names (ask)', async () => {
     const world = rig([card('a'), code('c')]);
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -1627,6 +1641,11 @@ describe('the modal’s rules', () => {
       nameless.key,
     );
     expect(chooseCard({ ...base, cards: [one], currentKey: undefined, dismissed: new Set(['a']) })).toBeUndefined();
+    // One this device may not answer is never the next one, and holds none back; whoever asks for it sees it.
+    const elsewhere = { ...two, notHere: true as const };
+    expect(chooseCard({ ...base, cards: [elsewhere], currentKey: undefined })).toBeUndefined();
+    expect(chooseCard({ ...base, cards: [elsewhere, one], currentKey: undefined })).toBe('a');
+    expect(chooseCard({ ...base, cards: [elsewhere, one], currentKey: 'a', pinnedAsk: elsewhere.ask })).toBe('b');
   });
 });
 

@@ -553,7 +553,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const fire = (): void => {
       // Looked at again as it fires: a card or a tap that came in this very moment must never be closed for the done one.
       const now = live.current;
-      const waits = orderCards(now.cards).some(each => each.key !== leaveKey && !now.dismissed.has(each.key));
+      const waits = orderCards(now.cards).some(
+        each => each.key !== leaveKey && each.notHere !== true && !now.dismissed.has(each.key),
+      );
       if (now.currentKey !== leaveKey || now.settledKey !== leaveKey || now.pinnedAsk !== undefined || waits) return;
       // It stays while the person is on it: the pointer over it, a control reached by keyboard, or Details opened. Looked at again a moment later.
       const modal = document.querySelector('[data-requests-modal]');
