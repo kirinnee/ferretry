@@ -121,11 +121,13 @@ const SIGNALS: Readonly<Record<number, string>> = {
   11: 'SIGSEGV',
 };
 
+const OUT_OF_MEMORY = 'it was ended by the system, probably for lack of memory';
+
 /** What a host's exit says, in plain words (no signal names a person must decode alone). */
 function endedWith(code: number | null): string {
   if (code === null) return 'it was ended by the system';
   // SIGKILL (137) is not a crash of the host's own: nothing in it faulted. The system ended it, and out of memory is the usual reason.
-  if (code === 137) return 'it was ended by the system, probably for lack of memory';
+  if (code === 137) return OUT_OF_MEMORY;
   const signal = SIGNALS[code > 128 ? code - 128 : code];
   if (code > 128 && signal !== undefined) return `it crashed (${signal})`;
   return `it exited (code ${code})`;
@@ -145,6 +147,8 @@ export interface VoiceHostParts {
    * start. Asked before EACH start: the limits may have changed since the last.
    */
   readonly place?: () => Promise<string | undefined>;
+  /** The system ended the host, and memory is the usual reason: counted by `room-keeper.ts`. Told before any engine is. */
+  readonly ranOut?: () => void;
   /** How long an unused host lives (a test shortens it). */
   readonly idleMs?: number;
 }
@@ -189,7 +193,7 @@ class HostProcess {
       readonly ended: (reason: string | undefined) => void;
     },
     /** The host before this one, still ending: two never run at once, because the old one may still hold its models' memory. */
-    before?: Promise<void>,
+    private readonly before?: Promise<void>,
   ) {
     this.gone = new Promise(resolve => {
       this.setGone = () => {
@@ -224,6 +228,18 @@ class HostProcess {
       this.finish(error instanceof Error ? error.message : String(error));
       this.setGone();
     }
+  }
+
+  /** The process, once it was really started and until it is over or being ended: nobody looks at one that is on its way out. */
+  get pid(): number | undefined {
+    return this.over || this.wanted ? undefined : this.child?.pid;
+  }
+
+  /** Resolves when no host is on its way out any more, this one or the one it waits for; `undefined` when none is. */
+  get leaving(): Promise<void> | undefined {
+    if (this.isGone) return undefined;
+    if (this.over || this.wanted) return this.gone;
+    return this.child === undefined ? this.before : undefined;
   }
 
   private within(ms: number, sentence: string): () => void {
@@ -604,6 +620,37 @@ export class VoiceHost {
     }
   }
 
+  /** The process that runs now, if one does. */
+  get pid(): number | undefined {
+    return this.process?.pid;
+  }
+
+  /** Ends the host that runs now, in order, and every model with it; the next use starts another. */
+  async letGo(): Promise<void> {
+    const proc = this.process;
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    // Let go of first, as in {@link maybeIdle}: a use while it is still ending waits for a new host.
+    this.process = undefined;
+    await proc?.terminate();
+  }
+
+  /**
+   * Waits until a host that is on its way out is really gone, so that what its models left is not counted against the next one; at once when
+   * none is. One that is {@link spent} and only kept by an open download is on its way out too. {@link GONE_WAIT_MS} at most: what asked then
+   * looks at what is free as it is. Answers whether a download still keeps it then.
+   */
+  async settled(): Promise<{ readonly downloading: boolean }> {
+    const kept = this.spent && this.channels.size === 0 ? this.process?.gone : undefined;
+    const leaving = this.last?.leaving ?? kept;
+    if (leaving === undefined) return { downloading: false };
+    const late = Promise.withResolvers<void>();
+    const cancel = this.parts.clock.after(milliseconds(GONE_WAIT_MS), late.resolve);
+    const inTime = await Promise.race([leaving.then(() => true), late.promise.then(() => false)]);
+    cancel();
+    return { downloading: !inTime && this.putsOpen > 0 };
+  }
+
   /** Ends the host (the daemon is stopping), and waits for one that was already ending. */
   async terminate(): Promise<void> {
     this.cancelIdle?.();
@@ -641,6 +688,8 @@ export class VoiceHost {
         },
         ended: reason => {
           if (this.process === proc) this.process = undefined;
+          // First of all: the open calls are told why before their sound finds its codec gone.
+          if (reason === OUT_OF_MEMORY) this.parts.ranOut?.();
           for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
           told.resolve(reason ?? (this.stopping ? 'stopping' : 'idle'));
         },
