@@ -5,8 +5,7 @@
  */
 import { useCallback, useEffect, useRef } from 'react';
 
-/** In ms; an object so a test can shorten it. */
-export const NEW_WORDS = { ms: 5_000 };
+const NEW_WORDS_MS = 5_000;
 
 interface Stood {
   readonly item: string;
@@ -33,6 +32,6 @@ export function useWordsStood(item: string, etag: string | undefined): () => boo
   }, []);
   return useCallback(() => {
     const since = stood.current?.since;
-    return since === 'opened' || (typeof since === 'number' && performance.now() - since >= NEW_WORDS.ms);
+    return since === 'opened' || (typeof since === 'number' && performance.now() - since >= NEW_WORDS_MS);
   }, []);
 }

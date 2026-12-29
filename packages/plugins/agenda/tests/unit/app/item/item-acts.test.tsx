@@ -2,7 +2,7 @@
  * THE BUTTON OF AN ACT ON AN ITEM'S PAGE: one act at the bottom, several each in its own tab with a list that ticks itself. The press goes to the question itself
  * under the version that was read, waits for the machine, and is never kept to be sent later.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   ensureDom,
   interact,
@@ -14,7 +14,6 @@ import {
 } from '@ferretry/app/testing';
 import { forgetStoodPress, publishRequestFeed, RequestButtons, type RequestCard, STOOD_STILL } from '@ferretry/app';
 import { useEffect } from 'react';
-import { NEW_WORDS } from '../../../../app/hooks/use-words-stood.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
 import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -529,7 +528,13 @@ describe('a Request on an item', () => {
   /** The card goes while its yes is on its way. */
   let only: 'yes' | undefined;
   let daemon = '';
+  /** The page's clock, which a test moves on. */
+  let ahead = 0;
+  let clock: { mockRestore(): void } | undefined;
   beforeEach(() => {
+    const real = performance.now.bind(performance);
+    ahead = 0;
+    clock = spyOn(performance, 'now').mockImplementation(() => real() + ahead);
     answered = [];
     slow = undefined;
     only = undefined;
@@ -538,7 +543,7 @@ describe('a Request on an item', () => {
   });
   afterEach(() => {
     STOOD_STILL.ms = 500;
-    NEW_WORDS.ms = 5_000;
+    clock?.mockRestore();
     publishRequestFeed(daemon, undefined);
   });
   const card = (ask: string): RequestCard => ({
@@ -678,22 +683,34 @@ describe('a Request on an item', () => {
     expect(page.pressed).toEqual([]);
     expect(page.find('[data-answer]')?.textContent).toContain('Got it');
     await leave();
-    NEW_WORDS.ms = 30;
     const read = await show([waits('A12')]);
     await read.stands([waits('A12')], { etag: 'A9.v2' });
-    await new Promise(done => setTimeout(done, 60));
+    ahead += 5_000;
     await click(read.root, '[data-dock-request] [data-allow]');
     await read.stands([over('A12')], { etag: 'A9.v2' });
     expect(read.pressed).toHaveLength(1);
   });
 
+  it('a press that did not go through right after the words changed settles nothing: the next one counts by its own time', async () => {
+    slow = [];
+    const page = await show([waits('A12')]);
+    await page.stands([waits('A12')], { etag: 'A9.v2' });
+    // The passkey was put off: the press came to nothing, and the card stands as it was.
+    await click(page.root, '[data-dock-request] [data-allow]');
+    ahead += 5_000;
+    await click(page.root, '[data-dock-request] [data-allow]');
+    expect(slow).toHaveLength(2);
+    await interact(() => slow?.at(-1)?.());
+    await page.stands([over('A12')], { etag: 'A9.v2' });
+    expect(page.pressed).toHaveLength(1);
+  });
+
   it('words that came while the page was in the background begin to count when he is back', async () => {
-    NEW_WORDS.ms = 30;
     const page = await show([waits('A12')]);
     let sight = 'hidden';
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => sight });
     await page.stands([waits('A12')], { etag: 'A9.v2' });
-    await new Promise(done => setTimeout(done, 60));
+    ahead += 5_000;
     sight = 'visible';
     await interact(() => document.dispatchEvent(new Event('visibilitychange')));
     await click(page.root, '[data-dock-request] [data-allow]');

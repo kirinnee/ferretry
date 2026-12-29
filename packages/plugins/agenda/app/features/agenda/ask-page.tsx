@@ -630,9 +630,8 @@ export function AskPage({
   const [pressedOn, setPressedOn] = useState<AnsweredHere>(NOTHING_HERE);
   const wordsStood = useWordsStood(id, round.kind === 'ready' ? round.round.etag : undefined);
   const requestPressed = (request: string): void => {
-    // Words that have only just come under his finger are not read: they match nothing, so the item's Got it stays his own press.
-    if (round.kind === 'ready')
-      setPressedOn(before => pressedHere(before, wordsStood() ? round.round.etag : '', request));
+    // Words that have only just come under his finger are not read: nothing is noted, so the item's Got it stays his own press, unless he presses again later.
+    if (round.kind === 'ready' && wordsStood()) setPressedOn(before => pressedHere(before, round.round.etag, request));
   };
   const requestAnswered = (request: string, only?: 'yes'): void =>
     setPressedOn(before => answeredHere(before, request, only));
