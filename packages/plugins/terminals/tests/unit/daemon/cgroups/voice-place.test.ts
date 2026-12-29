@@ -160,7 +160,11 @@ describe('what ferrets and voice may take together', () => {
     [8, 4, 5, 2.4],
     [10, 6, 7, 3],
     [16, 12, 13, 3],
+<<<<<<< b6ca940834c312168aaf2c1247dd537647016e47
     [48, 44, 45, 3],
+=======
+    [48, 44, 45, 2.5],
+>>>>>>> 50666f692b43359845d572d95cad44c48f3ebe1c
   ] as const)
     it(`should be ${soft} / ${hard} GiB on a computer with ${gib} GiB, of that ${voice} for voice`, () => {
       const { fleet } = resolveLimits({}, { memoryCeilingBytes: gib * GIBIBYTE });
