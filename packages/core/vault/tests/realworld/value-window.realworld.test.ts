@@ -7,7 +7,7 @@ import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 import type { Page } from 'playwright-core';
 
-const scene = visualScene({ entry: 'fixtures/value-window.tsx', from: import.meta.dir, shots: 'VALUE_WINDOW' });
+const scene = visualScene({ entry: 'fixtures/value-window-scene.tsx', from: import.meta.dir, shots: 'VALUE_WINDOW' });
 
 /** Whether a part is whole on the screen and nothing lies over its middle: what Chrome finds at its corners is the part itself. */
 const inSight = (page: Page, selector: string): Promise<string> =>
