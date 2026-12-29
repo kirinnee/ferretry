@@ -104,6 +104,25 @@ describe('the watch card of ask:loops', () => {
     expect((await draw(client)).textContent).toContain('10 of 10 messages today: what it finds next waits in the Log.');
   });
 
+  test('the line over the buttons says what a yes allows: a command runs here, a GitHub watch reads through the account', async () => {
+    const lines: string[] = [];
+    for (const [kind, target] of [
+      ['command', './check-oak.sh'],
+      ['github', 'pine/ridge#4'],
+    ] as const) {
+      const row = watchRow({}, target);
+      const spec = { ...row.spec, probe: { ...row.spec.probe, kind }, rules: [{ kind: 'changed' as const }] };
+      const { client } = fakeClient({ [WATCH]: () => ({ ...row, spec }) });
+      lines.push((await draw(client)).querySelector('.fy-ask-card__line')?.textContent ?? '');
+      await mounted?.unmount();
+      mounted = null;
+    }
+    expect(lines).toEqual([
+      'Once approved, it runs this on this machine every time it is due, with no further ask.',
+      'Once approved, it reads this on GitHub through your account every time it is due, with no further ask.',
+    ]);
+  });
+
   test('makes hidden characters visible as escapes and never shows the raw character', async () => {
     const { client } = fakeClient({ [WATCH]: () => watchRow({}, 'echo safe\u202e dliub') });
     const root = await draw(client);

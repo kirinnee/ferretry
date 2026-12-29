@@ -141,6 +141,8 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
       )}
       {sent !== null ? null : (
         <RequestButtons
+          // Said beside the buttons it holds, wherever they stand.
+          note={wordsStand && tabsRead && !seen ? <span data-right-question-gate="">{READ_FIRST_WORDS}</span> : null}
           says={
             notice === null ? null : (
               <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
@@ -151,12 +153,6 @@ export function RightQuestionCard({ daemon, ask, tabs, tabsRead = true, surface,
         >
           {look => (
             <>
-              {/* Said beside the buttons it holds, wherever they stand. */}
-              {look === undefined && wordsStand && tabsRead && !seen ? (
-                <p className="m-0 mb-2 min-w-0 text-cell text-muted" data-right-question-gate="">
-                  {READ_FIRST_WORDS}
-                </p>
-              ) : null}
               <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
                 {look === undefined ? null : (
                   <li className="grid min-w-0" key="look">

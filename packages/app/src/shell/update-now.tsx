@@ -84,6 +84,24 @@ export function updateNowWords(view: UpdateDoorView, onStopPage = false): string
 export const sendsToTerminal = (view: UpdateDoorView): boolean =>
   view.note !== undefined || view.phase === 'failed' || (view.phase === 'asking' && view.slow);
 
+/** The press itself, where there is something to press; the words stand wherever the caller has room for them. */
+export function UpdateNowButton({ hold }: { readonly hold: UpdateDoorHold }) {
+  const { view, press } = hold;
+  const busy = view.phase === 'asking' || view.phase === 'updating';
+  if (!busy && view.phase !== 'failed' && !(view.phase === 'open' && view.door?.behind === true)) return null;
+  return (
+    <Button variant="primary" disabled={busy} onClick={press}>
+      {view.phase === 'asking'
+        ? 'Starting…'
+        : busy
+          ? 'Updating…'
+          : view.phase === 'failed'
+            ? 'Try again'
+            : 'Update now'}
+    </Button>
+  );
+}
+
 /** THE ONE PRESS: a machine on the preview takes the newest version. Drawn on the page of a machine that is behind and in Settings. */
 export function UpdateNow({
   hold,
@@ -92,25 +110,14 @@ export function UpdateNow({
   readonly hold: UpdateDoorHold;
   readonly onStopPage?: boolean;
 }) {
-  const { view, press } = hold;
-  const can = (view.phase === 'open' && view.door?.behind === true) || view.phase === 'failed';
+  const { view } = hold;
   const busy = view.phase === 'asking' || view.phase === 'updating';
   return (
     <div className="fy-updatenow" data-update-now={view.phase} aria-busy={busy}>
       <p className="fy-updatenow__words" role="status">
         {updateNowWords(view, onStopPage)}
       </p>
-      {can || busy ? (
-        <Button variant="primary" disabled={busy} onClick={press}>
-          {view.phase === 'asking'
-            ? 'Starting…'
-            : busy
-              ? 'Updating…'
-              : view.phase === 'failed'
-                ? 'Try again'
-                : 'Update now'}
-        </Button>
-      ) : null}
+      <UpdateNowButton hold={hold} />
       {view.note === undefined ? null : (
         <p className="fy-updatenow__note" role="alert">
           {view.note}

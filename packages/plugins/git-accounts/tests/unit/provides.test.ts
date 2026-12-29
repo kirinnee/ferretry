@@ -60,4 +60,17 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     'mergedByPerson',
     'mergedAtGithub',
   ]);
+  // The one setting it lends reads the person's choice and holds nothing secret.
+  expect(await provided.lookSetting?.()).toBe('unknown');
+});
+
+test('the setting it lends is what the person chose; a read that fails is not known, never On', async () => {
+  const lent = (looks: () => 'on' | 'ask' | 'off' | 'unknown') =>
+    gitAccountsProvides({} as never, {} as never, {} as never, {} as never, looks);
+  expect(await lent(() => 'on').lookSetting?.()).toBe('on');
+  expect(
+    await lent(() => {
+      throw new Error('settings gone');
+    }).lookSetting?.(),
+  ).toBe('unknown');
 });

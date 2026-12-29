@@ -53,6 +53,7 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     (agendaOn || (asked.status === 'ready' && asked.stale !== true)) &&
     read.status === 'ready' &&
     unchecked === 0 &&
+    !read.closed &&
     stillReadingKinds === 0 &&
     !othersPending;
   const known =
@@ -84,14 +85,15 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     (questions > 0 ? 1 : 0) +
     (unexplained > 0 ? 1 : 0) +
     (unchecked > 0 ? 1 : 0) +
-    (cannotCheck ? 1 : 0);
+    (cannotCheck ? 1 : 0) +
+    (read.closed ? 1 : 0);
   // A plain number says "this is all, and it is known now". Lines may stand on an older answer; the all-clear may not.
   const notFinal = read.status === 'ready' && (agendaOn || asked.status === 'ready') && (!sure || read.old);
   useNeeds(
     HOME_NEEDS_ID,
     !agendaOn && asked.status === 'failed'
       ? { failed: 'questions', drawn }
-      : read.status === 'failed' || unchecked > 0
+      : read.status === 'failed' || unchecked > 0 || read.closed
         ? // Its own line says so, with the button: the head's note would be a second copy. What stands is not known to be all.
           { reading: true, drawn }
         : read.status === 'reading' || (!agendaOn && asked.status === 'reading')
@@ -152,6 +154,14 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
           </Button>
         </NeedLine>
       )}
+      {read.closed ? (
+        <NeedLine
+          icon={<NavIcon name="inbox" />}
+          title="Some requests cannot be shown"
+          tone="quiet"
+          why="Their part of the app is closed until the app and this computer match. The line at the top of the page does that."
+        />
+      ) : null}
     </>
   );
 }

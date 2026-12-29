@@ -128,6 +128,7 @@ export const watchFacts = (over: Partial<WatchFacts> = {}): WatchFacts => ({
   alone: false,
   generation: 1,
   command: './check.sh',
+  github: false,
   everySec: 300,
   until: undefined,
   ...over,

@@ -56,12 +56,11 @@ export function fitRow(row: AskRow): AskRow {
 }
 
 /**
- * The ferrets whose board an ask is on: the one that raised it and the one it is about (an ask with neither is on no ferret's
- * board). The one rule of "this ferret's asks" for a list scope and for a reader that groups asks by ferret.
+ * The ferrets whose board an ask is on: the one that raised it, the one it is about, and the one in whose chat it stands (an ask with none is on no
+ * ferret's board). The one rule of "this ferret's asks" for a list scope and for a reader that groups asks by ferret.
  */
-export const ferretsOfAsk = (row: Pick<AskRow, 'from' | 'about'>): readonly string[] => [
-  ...(row.from === undefined ? [] : [row.from]),
-  ...(row.about.kind === 'ferret' && row.about.ref !== row.from ? [row.about.ref] : []),
+export const ferretsOfAsk = ({ from, about, chat }: Pick<AskRow, 'from' | 'about' | 'chat'>): readonly string[] => [
+  ...new Set([from, about.kind === 'ferret' ? about.ref : undefined, chat].filter(ferret => ferret !== undefined)),
 ];
 
 /**

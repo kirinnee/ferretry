@@ -469,6 +469,15 @@ describe('several kinds of request cards', () => {
     expect(view.total()).toBe('2|reading|');
   });
 
+  it('says that some cannot be shown where their part of the app is closed, and offers no try that cannot help', async () => {
+    const closed: RequestKind = { closed: true, list: async () => [] };
+    const view = await draw([listing([]), closed]);
+    expect(view.titles()).toEqual(['Some requests cannot be shown']);
+    // Never the all-clear: something may wait there.
+    expect(view.total()).toBe('1|reading|');
+    expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).not.toContain('Try again');
+  });
+
   it('reads the failed kind again when the person asks, and the line goes when it answers', async () => {
     let answer: 'fail' | 'ok' = 'fail';
     const flaky: RequestKind = {

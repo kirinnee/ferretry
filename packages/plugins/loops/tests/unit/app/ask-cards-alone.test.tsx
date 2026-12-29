@@ -33,6 +33,22 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     expect([...root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Stop']);
   });
 
+  test('a watch that reads GitHub says it reads, not that it runs', async () => {
+    for (const [state, said] of [
+      ['active', 'it reads on GitHub pine/ridge#4'],
+      ['stopped', 'it read on GitHub pine/ridge#4'],
+    ] as const) {
+      const row = watchRow({ approval: 'approved', startedAlone: true, state }, 'pine/ridge#4');
+      const spec = { ...row.spec, probe: { ...row.spec.probe, kind: 'github' }, rules: [{ kind: 'changed' as const }] };
+      const { client } = fakeClient({ [WATCH]: () => ({ ...row, spec }) });
+      const line = (await draw(client)).querySelector('[data-alone-line]')?.textContent ?? '';
+      expect(line).toContain(said);
+      expect(line).not.toContain('it runs');
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   test('Stop stops exactly the start that was shown (its digest), and the card reads again', async () => {
     let state = 'active';
     const { client, sent } = fakeClient({
