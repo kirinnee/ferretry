@@ -452,6 +452,9 @@ export async function openHarness(
       // A pane that cannot be read REJECTS (it is not "not held"): the caller decides what an unread pane allows.
       return ok(await heldAt(handle, text, ferret));
     },
+    // No pane is looked for: it is asked when the agent has ended.
+    neverSent: async (text: string): Promise<boolean> =>
+      (await ports.runner(ferret)?.neverSent?.(ferret, text)) === true,
     clearComposer: async (text: string): Promise<Result<RunnerComposerCleared, HarnessDeliveryFailure>> => {
       const found = pane();
       if (!found.ok) return found;

@@ -237,6 +237,10 @@ class FakeTerminal implements SendTerminal {
     return this.held.get(text);
   }
 
+  async neverSent(): Promise<boolean> {
+    return false;
+  }
+
   async clearComposer(): Promise<ComposerClearOutcome> {
     this.calls.push('clearComposer');
     return this.clearOutcome;

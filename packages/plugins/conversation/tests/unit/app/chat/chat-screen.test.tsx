@@ -38,6 +38,7 @@ const VIEW = 'GET /v1/ferrets/:ferretId';
 const LOG_PAGE = 'GET /v1/ferrets/:ferretId/log-page';
 const SENDS = 'GET /v1/ferrets/:ferretId/sends';
 const QUEUE = 'GET /v1/ferrets/:ferretId/queue';
+const SEND = 'POST /v1/ferrets/:ferretId/send';
 const QUESTION = 'GET /v1/ferrets/:ferretId/question';
 
 /** A client whose events the suite delivers by hand. */
@@ -175,6 +176,59 @@ const LOCKED = ['alpha'];
 const OPEN: readonly string[] = [];
 
 describe('the chat screen', () => {
+  test('a message a stop gave back stands there whole; one press sends it once under an id of its own, and the new one takes its place', async () => {
+    const client = daemon(() => '[10:20:00] assistant/message: I went on');
+    const sentAt = new Date().toISOString();
+    const queued = (id: string, state: string) => ({
+      v: 1,
+      id,
+      sender: 'human',
+      by: { kind: 'owner' },
+      text: 'and run the tests',
+      attachmentIds: [],
+      enqueuedAt: sentAt,
+      state,
+      stateAt: sentAt,
+      revision: 1,
+    });
+    const messages = [{ ...queued('waited-1', 'failed'), failure: 'the ferret is stopped, so nothing was typed' }];
+    client.on(QUEUE, () => ({ messages }));
+    // The ledger's own row of it was taken back: nothing was typed.
+    client.on(SENDS, () => ({
+      sends: [
+        {
+          v: 1,
+          sendId: 'waited-1',
+          acceptedAt: sentAt,
+          acceptedTurn: 1,
+          path: 'direct',
+          message: 'and run the tests',
+          attachmentIds: [],
+          senderKind: 'human',
+          fate: 'accepted',
+          withdrawn: true,
+        },
+      ],
+    }));
+    client.on(SEND, () => {
+      messages.push(queued('waited-1-again-1', 'queued') as never);
+      return { ferret: 'shared', disposition: 'queued', sendId: 'waited-1-again-1', fate: 'accepted' };
+    });
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    const again = () => [...view.container.querySelectorAll('button')].filter(each => each.textContent === 'Send again');
+    await waitFor(() => again().length === 1, 'the message that was not sent, with its button', text);
+    expect(text().split('and run the tests')).toHaveLength(2);
+
+    await runAsync(async () => {
+      again()[0]?.click();
+      again()[0]?.click();
+    });
+    await waitFor(() => client.callsTo(SEND).length > 0 && again().length === 0, 'the new message in its place', text);
+    expect(client.callsTo(SEND).map(call => (call.body as { sendId?: string }).sendId)).toEqual(['waited-1-again-1']);
+    expect(text().split('and run the tests')).toHaveLength(2);
+  });
+
   test('opens an ended ferret from the log when it has no live window', async () => {
     const client = daemon(() => '', true, new Date().toISOString());
     client.on(VIEW, () => ({ ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' }));

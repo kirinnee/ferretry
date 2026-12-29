@@ -240,6 +240,11 @@ export class FakeRunner implements Runner {
       throw new Error('the fake runner could not read the pane');
     return this.held;
   }
+  /** The texts this runner held and let go unsent, for `neverSent`. */
+  readonly unsent = new Set<string>();
+  async neverSent(_ferret: FerretId, text: string): Promise<boolean> {
+    return this.unsent.has(text);
+  }
   async clearComposer(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<RunnerComposerCleared> {
     this.#named('clearComposer', ferret);
     this.#fail();

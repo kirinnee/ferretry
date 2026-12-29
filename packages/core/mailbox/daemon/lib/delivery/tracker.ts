@@ -130,6 +130,8 @@ export interface SendTrackerPorts {
   readonly proofs?: SendProofGate;
   readonly terminal: Pick<SendTerminal, 'observe'> & {
     heldAt(id: SessionId, text: string, sendId: string): ReturnType<SendTerminal['heldAt']>;
+    /** Absent: nobody can say, and a send is judged from the transcript and the pane alone. */
+    neverSent?(id: SessionId, text: string, sendId: string): ReturnType<SendTerminal['neverSent']>;
   };
   readonly repository: Pick<SendRepository, 'read' | 'journal'>;
   readonly attempts: SendReattempter;
@@ -378,6 +380,10 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
         return;
       }
+      if (await this.letGoUnsent(id, record)) {
+        await this.settle(id, record, 'timed_out', 'not_delivered');
+        return;
+      }
       if (record.path === 'channel') {
         const look = await this.channelStep(id, record, verdict, claimed, now);
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
@@ -598,6 +604,17 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     });
     await this.ports.repository.journal(id, 'control.send_queued', { sendId: record.sendId, proof });
     return next ?? record;
+  }
+
+  /**
+   * A message the RUNNER held behind a turn, whose agent then ended: the runner knows it never sent it, so it is not "may have
+   * arrived". Asked at every look, before a pane is read: the ferret may be back, and the words must not be typed by themselves.
+   */
+  private async letGoUnsent(id: SessionId, record: SendRecord): Promise<boolean> {
+    if (record.fate !== 'queued' || record.queueProof !== 'pane') return false;
+    const text = record.matchText ?? record.message;
+    const asked = this.ports.terminal.neverSent?.(id, text, record.sendId);
+    return (await asked?.catch(() => false)) === true;
   }
 
   /** Where the pane holds this send right now. A held-for-revive record has no pane to look in. */

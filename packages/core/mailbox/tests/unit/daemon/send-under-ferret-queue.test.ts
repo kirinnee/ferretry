@@ -8,13 +8,16 @@ import { buildSendHalf, type SendHalfDeps } from '../../../daemon/send-half.ts';
 const ID = parseSessionId('session-1');
 const T0 = Date.UTC(2026, 10, 16, 18, 0, 0);
 const AGENT = { kind: 'agent' } as never;
+const PERSON = { kind: 'person' } as never;
 
 /**
  * The REAL send half over a Ferrets that lends the ferret's one mutation queue (`FerretsApi.exclusive`): a typed message,
  * an owner's answer to an ask included, waits behind whatever holds that queue (a stop, a resume) and a send to a stopped
  * ferret reaches its revive without taking the queue first (the revive's `resume` takes it itself).
  */
-function world(state: 'working' | 'stopped', withQueue = true) {
+function world(first: 'working' | 'stopped', withQueue = true) {
+  let state = first;
+  const accepted: string[] = [];
   const log: QueueEvent[] = [];
   const typed: string[] = [];
   let tailReads = 0;
@@ -59,7 +62,10 @@ function world(state: 'working' | 'stopped', withQueue = true) {
   };
   const ledger = {
     list: async () => [],
-    accept: async () => ({ created: true }),
+    accept: async (_id: string, row: { sendId: string }) => {
+      accepted.push(row.sendId);
+      return { created: true };
+    },
     settle: async () => undefined,
     withdraw: async () => undefined,
     revise: async () => undefined,
@@ -91,7 +97,8 @@ function world(state: 'working' | 'stopped', withQueue = true) {
     tail = tail.catch(() => undefined).then(() => held);
     return { release };
   };
-  return { send, typed, queueTaken, hold, tailReads: () => tailReads };
+  const stopped = (): void => void (state = 'stopped');
+  return { send, typed, accepted, stopped, queueTaken, hold, tailReads: () => tailReads };
 }
 
 const later = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 20));
@@ -115,6 +122,22 @@ describe('a typed send runs on the ferret mutation queue', () => {
     holding.release();
     await sending;
     should(typed.length).equal(1);
+  });
+
+  it('should name the button that sends it again when the ferret stopped while the message waited, and keep no row of it', async () => {
+    const { send, typed, accepted, stopped, hold } = world('working');
+    const stopping = hold();
+
+    const sending = send
+      .submit(ID, { sendId: 'waited-1', message: 'and the tests too', origin: PERSON })
+      .catch((error: unknown) => (error as Error).message);
+    await later();
+    stopped();
+    stopping.release();
+
+    should(await sending).match(/the ferret is stopped .* so nothing was typed\. Press Send again under it in the chat/u);
+    should(typed).deepEqual([]);
+    should(accepted).deepEqual([]);
   });
 
   it('should reach a revive without taking the ferret queue, which the revive takes itself', async () => {

@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import type { SendCancelEffectSchema } from '@ferretry/core-mailbox/contract';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { isSessionEndedTimeout } from './send-ledger.ts';
+import { isNotSent } from '../queue/not-sent.ts';
 import { WAIT_REASON_COPY } from '../queue/send-queue.ts';
 import { NOT_SURE_SENT_INLINE } from '../../contract/send-words.ts';
 
@@ -93,7 +94,7 @@ const queueBadge = (record: LedgerSendRecord): SendBadge | undefined => {
           detail: queue.failure ?? 'nothing proves it reached the agent, though it may have',
         };
       return {
-        label: 'failed',
+        label: isNotSent(record) ? 'not sent' : 'failed',
         tone: 'border-err-border bg-err-bg text-err',
         detail: queue.failure ?? 'it could not be delivered',
       };

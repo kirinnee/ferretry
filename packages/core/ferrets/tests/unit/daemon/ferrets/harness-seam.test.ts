@@ -283,6 +283,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'form',
     'heldAt',
     'interrupt',
+    'neverSent',
     'observe',
     'processIdentity',
     'queue',
@@ -495,6 +496,15 @@ describe('send path: the seam reaches the pane look and the composer acts throug
     await expect(f.seam.heldAt!('x')).rejects.toThrow();
     (f.runner as { heldAt?: unknown }).heldAt = undefined;
     expect(await f.seam.heldAt!('x')).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
+  });
+
+  test('send path neverSent is the runner’s own word, by the ferret; a runner that cannot say says no', async () => {
+    const f = await running();
+    f.runner.unsent.add('held and let go');
+    expect(await f.seam.neverSent!('held and let go')).toBe(true);
+    expect(await f.seam.neverSent!('other words')).toBe(false);
+    (f.runner as { neverSent?: unknown }).neverSent = undefined;
+    expect(await f.seam.neverSent!('held and let go')).toBe(false);
   });
 
   test('send path clearComposer and submitComposer answer the runner’s outcome, and its closed failures as refusals typed nothing', async () => {

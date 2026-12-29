@@ -433,6 +433,13 @@ export interface Runner {
    */
   heldAt?(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<RunnerHeldAt | undefined>;
   /**
+   * Additive (send path): whether this runner took exactly `text` into its own queue (`queue` answered `held`) and let it go
+   * UNSENT because the agent ended. Asked after the end, so by the ferret and never by a handle. `true` is proof that the agent never
+   * had it, so every doubt is `false`: a runner that has started anew, and a text it has since been given again. Reads only.
+   * Absent: the runner cannot say (a harness that keeps its own queue took the words with it).
+   */
+  neverSent?(ferret: FerretId, text: string): Promise<boolean>;
+  /**
    * Additive (send path, today's `TmuxSendTerminal.clearComposer`): erases `text` from the composer ONLY when the
    * composer holds exactly that and nothing else, one `C-u` at a time, reading the composer before each key; a person's
    * own draft is never erased (`foreign`). Like `deliver`, the runner guards every write with `kernel.act` on that pane

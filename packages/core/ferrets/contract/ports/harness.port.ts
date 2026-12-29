@@ -199,6 +199,8 @@ export interface FerretHarness {
    * when the pane cannot be read: that proves nothing either way.
    */
   heldAt?(text: string): Promise<Result<RunnerHeldAt | undefined, HarnessRefusal>>;
+  /** Additive (send path): the runner held `text` and let it go unsent as the agent ended (its `neverSent`). Every doubt is `false`. */
+  neverSent?(text: string): Promise<boolean>;
   /**
    * Additive (send path): erases `text` from the composer only when it holds exactly that (the runner's `clearComposer`).
    * Not wrapped in a second act here, for the reason `deliver` is not. Answers as `deliver` does for a refusal.

@@ -134,6 +134,7 @@ export function harnessSendTerminal(ferrets: Pick<FerretsApi, 'harness'>): SendT
       if (!held.ok) throw refusalAnswer(held.error, NO_PANE_TO_READ(ferret));
       return held.value;
     },
+    neverSent: async (ferret, text): Promise<boolean> => (await (await open(ferret)).neverSent?.(text)) === true,
     clearComposer: async (ferret, text): Promise<ComposerClearOutcome> => {
       const cleared = await (await open(ferret)).clearComposer?.(text);
       if (cleared === undefined) return off();
