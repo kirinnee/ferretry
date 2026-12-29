@@ -567,7 +567,8 @@ daemon is never sent it, an older screen ignores the frame.
   viewer that leaves, or moves to another page, takes its wish along.
 - **A page that is scrolled keeps moving on the screen.** A wheel, and a move with no button down, hold back no picture
   (`worker/passing-input.ts`). A press, a drag and every key do, until the page was looked at again, and on a page with a secret field, or one
-  that could not be looked at first, a scroll does too.
+  that could not be looked at first, a scroll does too. A scroll that waits takes in what follows it (`stream/joined-input.ts`), so a slow
+  page does not go on scrolling after the finger stopped.
 - **Every choice ends with one crisp picture** (JPEG quality 80, against 50 while the page moves) after the page stood still for
   150 ms. A page with a masked secret field is drawn as before.
 - Not measured on a small computer.
