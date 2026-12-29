@@ -111,7 +111,11 @@ describe('a run that worked keeps the form it typed into as shown', () => {
     should((await saveAnswer(made, 'save')).saved).equal(true);
     should(made.shown).eql([{ signIn: `si_${made.saves[0]?.id}`, origin: ORIGIN }]);
 
-    const declined = build({ accounts: [account], signIns: [signIn()], observer: true });
+    // A sign-in that covers the form is in the listing only from the second read on, so the run itself was not one a saved account opened.
+    const declined = build({
+      accountsFrom: { call: 2, accounts: [account], signIns: [signIn()] },
+      observer: true,
+    });
     await typedRun(declined);
     await saveAnswer(declined, 'not_now');
     should(declined.shown).eql([]);
