@@ -237,6 +237,8 @@ export interface BoardWorld {
   readonly watchEnabled: () => boolean;
   /** The owner's answer to an ask the board raised (a spec's yes, a topic's word): applied once by its answer id, however often it arrives. */
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
+  /** The answers of the question under a raise key that take the owner's words along. */
+  readonly wordsWith: (raiseKey: string) => readonly string[];
   /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
   readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
   /** Once after a start: a task whose loop stands still (Loops is off), or goes on again, says so, and its holder is told. */
@@ -1043,6 +1045,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     parents,
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     applyAnswer,
+    wordsWith: raiseKey => [specs, designs].flatMap(part => part.wordsWith(entryOfKey(raiseKey))),
     drainAnswers: async signal => await drainWithoutHalting(signal),
     droppedAsks: async () => await droppedAsks.look(),
     loopsStand: async () =>

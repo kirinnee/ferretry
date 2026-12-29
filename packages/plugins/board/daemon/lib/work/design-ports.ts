@@ -136,6 +136,8 @@ export interface DesignTold {
   readonly task: Task;
   readonly version: number;
   readonly words?: string;
+  /** What the owner wrote with the yes. It stands on the task as well (`owner-note.ts`). */
+  readonly note?: string;
   /** What the owner wrote on its pages and sends with this. */
   readonly comments?: readonly DesignComment[];
   /** How many comments were sent before and have no answer yet. */

@@ -139,7 +139,7 @@ export default implementDaemon(manifest, {
     const { service } = world;
     // An owner's answer to an ask the board raised (a spec's yes, a topic's word) reaches the board BEFORE Asks marks it answered;
     // a refusal leaves the ask open.
-    ctx.needs.asks.registerSource({ apply: world.applyAnswer });
+    ctx.needs.asks.registerSource({ apply: world.applyAnswer, wordsWith: world.wordsWith });
 
     // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
     kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));

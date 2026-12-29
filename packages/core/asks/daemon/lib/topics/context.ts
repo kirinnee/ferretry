@@ -17,7 +17,8 @@ export interface TopicsServiceDeps {
   readonly asks: Pick<
     AsksService,
     'answerAgenda' | 'addWords' | 'snoozeAgenda' | 'exclusive' | 'find' | 'patch' | 'document'
-  >;
+  > &
+    Partial<Pick<AsksService, 'wordsWith'>>;
   readonly clock: { now(): string };
   readonly publish: { changed(payload: { readonly ask: AskId }): void };
   /** What still runs on a topic, from each owner (`topic.activity`); a key nobody provides is `'unavailable'`. */

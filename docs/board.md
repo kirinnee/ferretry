@@ -1571,6 +1571,7 @@ pages:
 - **The yes names its version.** A version is written once and never changed. A new version closes the item of the one before, and a yes to an older one is refused.
 - **Approve** ends the Discovery `clear` and moves the task to its spec; a find-out is done, and the design is its result. The yes is written first: when the move is refused (a blocking
   question was opened meanwhile) the yes stays and the task waits.
+- **A yes with a word** (a spec's too, and a spec's "Not now"): the yes is to the version as it was shown, and the words change nothing in it. They stand whole on the task as a clarification of the owner's, and its ferret reads yes and words in one message, which says that a wish beyond that version needs a new one and a new yes. A refused or late yes writes neither.
 - **Change it** leaves the task in Discovery, and its ferret gets the words. The next version always comes back to the owner, whatever the topic says.
 - **A design that waits, or was sent back, holds its task**: no ferret moves it past Discovery (a find-out: to done), by no jump either. The owner's own hand does.
 - **Taking it back** frees the Discovery, but not from the owner: the spec then always asks them, and its item says that the design was taken back and why. A find-out is not done without them.

@@ -81,6 +81,7 @@ import {
   takesHisPress,
 } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
+import { withOwnerNote } from './owner-note.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import {
   CHANGE_FOR_LOOP,
@@ -232,6 +233,8 @@ export interface SpecTold {
   readonly version: number;
   /** His words of a change, whole (the note on the task is cut at 2,000 characters; the lead is not). */
   readonly words?: string;
+  /** What the owner wrote with the yes or the "Not now". It stands on the task as well (`owner-note.ts`). */
+  readonly note?: string;
   /** An approved task that stays at its spec: the tasks it still waits on (only the open ones; empty when something else holds it). */
   readonly waitsFor?: readonly TaskRef[];
   /** What the owner's yes also did to other tasks (`## Fits with the open work`), and what it left out and why. */
@@ -426,10 +429,10 @@ export class SpecService {
     return { lines: [...list.lines], total: list.total, cut: list.cut };
   }
 
-  /** `fy task approve`: the yes. WHO may say it is read from the stored spec, never claimed by the caller. */
+  /** `fy task approve`: the yes. WHO may say it is read from the stored spec, never claimed by the caller. `note`: what the owner wrote with it. */
   async approve(
     id: TaskId,
-    request: WorkApproveRequest,
+    request: WorkApproveRequest & { readonly note?: string },
     caller: BoardCaller,
     requestId?: string,
   ): Promise<WorkSpecResponse> {
@@ -452,7 +455,8 @@ export class SpecService {
       this.requireMaySay(held, decided, context.standing);
       neededOwner = decided.approver === 'owner';
       // A part of a task that is being built waits for it from the instant of the yes, so it never starts beside the ferret that builds it.
-      const joined = await this.withJoinWaits(held, spec.markdown ?? '', context);
+      const noted = withOwnerNote(held, request.note, `the yes to spec version ${String(spec.version)}`, context);
+      const joined = await this.withJoinWaits(noted, spec.markdown ?? '', context);
       return await this.approved(joined, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
@@ -478,6 +482,7 @@ export class SpecService {
         verb: 'approve',
         task: done.task,
         version: done.version,
+        ...(request.note === undefined ? {} : { note: request.note }),
         ...(waitsFor === undefined ? {} : { waitsFor }),
         ...(fits === undefined ? {} : { fits }),
         ...(requestId === undefined ? {} : { requestId }),
@@ -690,12 +695,18 @@ export class SpecService {
   /** The owner's "Not now" on one version of the spec: the task is parked, once per answer, and the question about it is over. */
   async park(
     id: TaskId,
-    request: { readonly version: number },
+    request: { readonly version: number; readonly note?: string },
     caller: BoardCaller,
     requestId: string,
   ): Promise<WorkSpecResponse> {
-    const done = await this.act(id, caller, requestId, { park: request }, async (held, context) => {
-      this.requireWaiting(held, request.version);
+    const done = await this.act(id, caller, requestId, { park: request }, async (current, context) => {
+      this.requireWaiting(current, request.version);
+      const held = withOwnerNote(
+        current,
+        request.note,
+        `the "Not now" to spec version ${String(request.version)}`,
+        context,
+      );
       const decided = await this.decide(held, held.work?.spec?.markdown ?? '');
       const reason = 'the owner said not now to its spec';
       const moved = stagedWork(held, { stage: 'parked', reason }, context.now, await waitingOn(held, this.ports));
@@ -710,7 +721,14 @@ export class SpecService {
     });
     // The owner said not now: the question was answered, and the Log says what came of it (not now), never "answered".
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'not-now').catch(() => undefined);
-    await this.effects.told?.({ verb: 'park', task: done.task, version: request.version, requestId });
+    const { version, note } = request;
+    await this.effects.told?.({
+      verb: 'park',
+      task: done.task,
+      version,
+      ...(note === undefined ? {} : { note }),
+      requestId,
+    });
     return done.response;
   }
 

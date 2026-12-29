@@ -253,6 +253,7 @@ const rigged = async (
       hooked.push(outcome);
       return outcome === undefined || outcome === 'applied' ? 'applied' : { refused: outcome.refused };
     },
+    wordsWith: raiseKey => wiring.wordsWith(entryOfKey(raiseKey)),
   });
   // The committed feed: the same answers, read after Asks recorded them, from a durable cursor.
   let log = { format: 1 as const, cursor: null as string | null, answered: {}, retrying: null };
@@ -893,6 +894,70 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect((await toldAbout(id(63))).map(line => line.text)).toEqual([
       'The owner parked &F63 for now: do not go on with it until the owner asks for it.',
     ]);
+  });
+
+  test('a yes with a word: the item says that it takes words, and yes and words reach the lead in ONE line and stand on the task', async () => {
+    const { world, reply, drain, agenda } = await raised(id(410), 'lead-410');
+    const read = await topics.readAgenda(agenda as never, { existing: false });
+    expect(read?.wordsWith).toEqual(['approve', 'change', 'not-now']);
+    const words = '  Make sure it is embedded.\nNot on the live shop. ';
+    await reply(agenda, 'approve', words, CLICK_1);
+    await drain();
+    await reply(agenda, 'approve', words, CLICK_1).catch(() => undefined);
+    await drain();
+    const told = await toldAbout(id(410));
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toStartWith('The owner approved the spec of &F410 (version 1): go on with it.');
+    expect(told[0]?.text).toEndWith(
+      'The yes is to version 1 as they saw it, so where their words ask for more than it holds, write a new version and ask again before you do that part.\n> Make sure it is embedded.\n> Not on the live shop.',
+    );
+    const task = world.store.cards.get(id(410));
+    // Whole on the task, as the owner's: its page, a started ferret's brief and the rounds read them there. The approved text is as it was.
+    expect(task?.clarifications).toEqual([
+      expect.objectContaining({
+        text: 'Make sure it is embedded.\nNot on the live shop.',
+        source: 'written with the yes to spec version 1',
+        by: expect.objectContaining({ kind: 'owner' }),
+      }),
+    ]);
+    expect(task?.work?.spec).toMatchObject({ version: 1, approved: { via: 'owner' } });
+    expect(task?.history.filter(event => event.type === 'clarified')).toHaveLength(1);
+    // Answered: nothing takes words any more.
+    expect((await topics.readAgenda(agenda as never, { existing: false }))?.wordsWith).toBeUndefined();
+  });
+
+  test('a yes with a word where the board starts the work, or nobody can be told: the words stand whole on the task', async () => {
+    const long = `${'keep the lid small. '.repeat(100)}and the hinge.`;
+    for (const [n, owner, options] of [
+      [411, 'lead-411', { dispatching: true }],
+      [412, 'not a ferret!', undefined],
+    ] as const) {
+      const { world, reply, drain, agenda } = await raised(id(n), owner, options);
+      await reply(agenda, 'approve', long);
+      await drain();
+      expect(world.store.cards.get(id(n))?.clarifications.map(each => each.text)).toEqual([long]);
+    }
+  });
+
+  test('a "Not now" with a word: the lead reads both, and the words stand on the task', async () => {
+    const { world, reply, drain, agenda } = await raised(id(413), 'lead-413');
+    await reply(agenda, 'not-now', 'After the fair.');
+    await drain();
+    expect((await toldAbout(id(413))).map(line => line.text)).toEqual([
+      'The owner parked &F413 for now: do not go on with it until the owner asks for it. They wrote with it:\n> After the fair.',
+    ]);
+    expect(world.store.cards.get(id(413))?.clarifications.map(each => each.source)).toEqual([
+      'written with the "Not now" to spec version 1',
+    ]);
+  });
+
+  test('a yes with a word to a version the lead has replaced writes nothing and tells nobody', async () => {
+    const { world, wiring, reply, drain, agenda } = await raised(id(414), 'lead-414');
+    await wiring.service.write(id(414), { markdown: spec().replace('said', 'said more') }, OWNER);
+    await reply(agenda, 'approve', 'Embedded, please.').catch(() => undefined);
+    await drain();
+    expect(await toldAbout(id(414))).toEqual([]);
+    expect(world.store.cards.get(id(414))?.clarifications).toEqual([]);
   });
 
   test('a replay, a second drain and the same click twice are still ONE line', async () => {
