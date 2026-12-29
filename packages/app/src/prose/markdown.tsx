@@ -336,7 +336,7 @@ function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'
       href={destination(target)}
       onClick={referenceClick(target, onClick)}
       {...rest}
-      target={target}
+      proved={target}
       // The transform that made this link wrote one text into it: the token, or a sent file's name.
       text={[children].flat().join('')}
     />

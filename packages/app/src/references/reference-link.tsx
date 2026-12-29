@@ -35,20 +35,20 @@ const MARKS = Object.fromEntries(
 ) as { readonly [Kind in ReferenceKindName]: ReturnType<typeof markOf> };
 
 export function ReferenceLink({
-  target,
+  proved,
   text,
   ...link
 }: Omit<ComponentPropsWithoutRef<'a'>, 'children'> & {
   /** What was proved. */
-  readonly target: ResolvedReference;
+  readonly proved: ResolvedReference;
   /** The token as it was written, or the name its proof gave it (a sent file's). */
   readonly text: string;
 }) {
   const { unsaid, head, tail } = referenceFace(text, useAddressesStay());
-  const kind = referenceKindName(target);
+  const kind = referenceKindName(proved);
   return (
     <a
-      {...{ [REFERENCE_ORIGIN_ATTRIBUTE]: referenceIdentity(target) }}
+      {...{ [REFERENCE_ORIGIN_ATTRIBUTE]: referenceIdentity(proved) }}
       {...(unsaid === '' ? {} : { 'aria-label': `${REFERENCE_KINDS[kind].word} ${head}${tail}` })}
       {...link}
     >

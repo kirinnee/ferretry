@@ -36,7 +36,7 @@ const KINDS = Object.keys(REFERENCE_KINDS) as ReferenceKindName[];
 
 const drawn = (kind: ReferenceKindName, stays = false): string => {
   const [target, text] = EVERY[kind];
-  const link = <ReferenceLink href="/there" target={target} text={text} title="Open it" />;
+  const link = <ReferenceLink href="/there" proved={target} text={text} title="Open it" />;
   return renderToStaticMarkup(stays ? <AddressesStay>{link}</AddressesStay> : link);
 };
 
