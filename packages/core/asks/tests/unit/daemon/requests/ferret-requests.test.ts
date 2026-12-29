@@ -46,7 +46,7 @@ const raise = (ferret: string, title: string, key: string) => {
       waiting: ferret,
       // A key the machine's own table calls a Request (a merge's yes): nothing else is one.
       raiseKey: `merge-press:${key}`,
-      request: { expiresAt: r.iso(minutes(10)), default: 'no', problemKey: key, yes: ['allow'] },
+      request: { expiresAt: r.iso(minutes(10)), default: 'deny', problemKey: key, yes: ['allow'] },
     } as RequestRaiseInput,
     { requestId: `fr-${seq}` },
   );
