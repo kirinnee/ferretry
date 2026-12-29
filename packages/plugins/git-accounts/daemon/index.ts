@@ -20,6 +20,7 @@ import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import type { GpgListen } from './adapters/gpg-socket.ts';
 import { SignedOutNotices } from './features/signed-out/notices.ts';
+import { MarkedAgain } from './lib/marked-again.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
@@ -209,7 +210,16 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         now: () => kernel.clock.now(),
         warn: message => kernel.log.warn(message),
       });
-      service.watchSignIn((id, refused) => void signedOut.changed(id, refused));
+      // A marked account is looked at again now and then: a short refusal must not leave the mark standing for days.
+      const markedAgain = new MarkedAgain({
+        after: (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
+        look: id => service.lookAgain(id),
+        stillMarked: id => service.isMarked(id),
+      });
+      service.watchSignIn((id, refused) => {
+        void signedOut.changed(id, refused);
+        markedAgain.marked(id, refused);
+      });
       const tokens = new TokenConnect({
         http,
         book,
@@ -272,6 +282,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         consent,
         asking,
         poke: async request => await pulls.current()?.poke(request),
+        refused: id => service.refusedByGh(id),
         // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
         mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
         help: args => service.help(args),
@@ -391,6 +402,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           // matches the books. A failure here is said and never stops the keys coming back.
           const signIn = service
             .restore()
+            .then(async () => {
+              // A recorded sign-out is looked at again over time even when the look at the start got no answer.
+              for (const account of await service.list())
+                if (account.needsReconnect === true) markedAgain.marked(account.id, true);
+            })
             .then(() => signedOut.reconcile())
             .catch(() => kernel.log.warn('git-accounts: the recorded sign-outs were not brought back at boot'));
           const booting = bootGitAccounts({

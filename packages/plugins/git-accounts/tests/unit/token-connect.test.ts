@@ -361,8 +361,12 @@ describe('when GitHub stops accepting the token', () => {
     const port = world.host.provided(GitAccountsPort);
     github.userStatus = 401;
     expect((await port.api('github-4242' as never, { method: 'GET', path: '/user' })).status).toBe(401);
-    const [flagged] = (await world.request('GET', '/v1/git-accounts')).json<Array<{ needsReconnect?: boolean }>>();
-    expect(flagged?.needsReconnect).toBe(true);
+    // The second look at the 401 settles on its own a moment later.
+    await until(
+      async () =>
+        (await world.request('GET', '/v1/git-accounts')).json<Array<{ needsReconnect?: boolean }>>()[0]
+          ?.needsReconnect === true,
+    );
     // The sign-out is written on the account, and said to the person.
     const recorded = async () =>
       (await world.request('GET', '/v1/git-accounts')).json<Array<{ signedOut?: { at: string } }>>()[0]?.signedOut;

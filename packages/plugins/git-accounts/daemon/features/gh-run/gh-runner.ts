@@ -88,6 +88,9 @@ export interface GhCaller {
   readonly ferret?: string;
 }
 
+/** What `gh` prints when GitHub answered 401: it says so, or it tells the person to sign `gh` in (which Ferretry never asks of anyone). */
+const GH_REFUSED_SIGN_IN = /HTTP 401\b|Bad credentials|gh auth login/iu;
+
 export interface GhRunnerDeps {
   readonly commonDirectory: CommonDirectory;
   /** The rules a FERRET's `gh` is judged by, read from the config file in effect NOW (called per run; never cached, never from a request). */
@@ -114,6 +117,8 @@ export interface GhRunnerDeps {
    * waits then); a runner built without it has no gate to read (tests).
    */
   readonly mergeOrder?: (repo: { readonly owner: string; readonly name: string }, number: number) => Promise<MergeHold>;
+  /** `gh` itself met a refused sign-in (its 401): the account is looked at once more and marked when GitHub still refuses (the same look as any 401). */
+  readonly refused?: (account: GitAccountId) => void;
   /** `PullsPort.poke` (P10): after a merge this tool ran, look at the repository now. Absent when the PR tool is off. Best effort. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
@@ -371,6 +376,15 @@ export class GhRunner {
           ...(consent === undefined ? {} : consentDetail(consent)),
           ...(yes === undefined ? {} : askDetail(yes.allowed)),
         });
+        if (result.exitCode !== 0 && GH_REFUSED_SIGN_IN.test(result.stderr)) {
+          // `gh` blames the sign-in and tells a person to run `gh auth login`, which is wrong inside Ferretry: the account is signed in again on its page.
+          this.deps.refused?.(account.id);
+          return {
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: `GitHub no longer accepts the sign-in of @${account.login}. Sign it in again in Settings › GitHub accounts.\n`,
+          };
+        }
         return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
       } catch (error) {
         // The seam under this one is narrower than this policy and says so in a sentence: pass that sentence on, cut to
