@@ -99,6 +99,53 @@ export function useStoodStill(
   return useRef<StoodStill>({ may, pressed: noteRequestPress }).current;
 }
 
+/** How long after the finger left a click may still come (a touch hands it in a moment later). */
+const CLICK_COMES_MS = 80;
+
+/**
+ * THE PRESS THAT NO BUTTON GETS: the finger goes down on a button, the page moves it away, and the browser gives the click to whatever holds both places. Nothing is
+ * pressed then, and nobody hears of it. `onSlipped` is told, only where the BUTTON went: a finger that slides off on purpose is silent, as ever.
+ */
+export function useSlippedPress(onSlipped: () => void): {
+  readonly down: (button: Element) => void;
+  /** A click came to one of the buttons: it has its own answer. */
+  readonly clicked: () => void;
+} {
+  const told = useRef(onSlipped);
+  told.current = onSlipped;
+  const stop = useRef<() => void>(() => undefined);
+  useEffect(() => () => stop.current(), []);
+  return useRef({
+    clicked: () => stop.current(),
+    down: (button: Element) => {
+      stop.current();
+      const from = button.getBoundingClientRect();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const up = (): void => {
+        const to = button.getBoundingClientRect();
+        const middle = (box: DOMRect): readonly [number, number] => [
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        ];
+        const [x, y] = middle(from);
+        const [nowX, nowY] = middle(to);
+        const hasMoved = Math.abs(nowX - x) > MOVED_PX || Math.abs(nowY - y) > MOVED_PX;
+        stop.current();
+        if (hasMoved) timer = setTimeout(() => told.current(), CLICK_COMES_MS);
+      };
+      // A scroll takes the finger away from the page (`pointercancel`): that was no press.
+      const away = (): void => stop.current();
+      document.addEventListener('pointerup', up, true);
+      document.addEventListener('pointercancel', away, true);
+      stop.current = () => {
+        clearTimeout(timer);
+        document.removeEventListener('pointerup', up, true);
+        document.removeEventListener('pointercancel', away, true);
+      };
+    },
+  }).current;
+}
+
 /** For tests: no button was pressed yet. */
 export function forgetStoodPress(): void {
   lastPress = Number.NEGATIVE_INFINITY;

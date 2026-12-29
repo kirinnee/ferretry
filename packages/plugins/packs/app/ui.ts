@@ -22,6 +22,7 @@ export {
   useScreenHref,
 } from '@ferretry/app';
 export {
+  ActionButton,
   Badge,
   type BadgeTone,
   BottomSheet,

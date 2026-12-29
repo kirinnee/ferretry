@@ -7,7 +7,8 @@ import {
   type AsksApiV2,
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
-import type { TaskId } from '../../contract/index.ts';
+import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import type { Task, TaskId } from '../../contract/index.ts';
 import type {
   AnsweredAsk,
   AskThread,
@@ -22,6 +23,9 @@ const BOARD_KEY_NAMESPACE = 'board.';
 export const isBoardKey = (key: string): boolean => key.startsWith(BOARD_KEY_NAMESPACE);
 /** The raise key of an entry (a spec's `spec:…`, a topic's `autonomy:…`): `board.<entry>`. */
 export const boardKeyOf = (entry: string): string => `${BOARD_KEY_NAMESPACE}${entry}`;
+/** The ferret that leads a task: whose chat has the board's question about it. Nobody, where a person or a device holds it. */
+export const leadOf = ({ owner }: Partial<Pick<Task, 'owner'>>): string | undefined =>
+  FerretIdSchema.safeParse(owner).success ? owner : undefined;
 /** The entry a raise key names; empty for a key that is not the board's. */
 export const entryOfKey = (key: string): string => (isBoardKey(key) ? key.slice(BOARD_KEY_NAMESPACE.length) : '');
 

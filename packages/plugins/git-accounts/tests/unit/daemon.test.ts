@@ -449,6 +449,7 @@ describe('listing, removing and the port', () => {
       'jobLog',
       'knownHostsFile',
       'list',
+      'lookSetting',
       'mergePull',
       'mergeReviewed',
       'mergedAtGithub',
@@ -1107,6 +1108,30 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
     advance(5_000);
     expect((await flows.poll(second.flowId)).status).toBe('done');
     expect(flows.liveDeviceCodes()).toBe(0);
+  });
+  test('a sign-in whose answer carries the renewal key and both ends keeps all of them, counted from the moment it was given', async () => {
+    const { flows, http, advance, book } = world();
+    http.answers = [
+      {
+        access_token: FAKE_TOKEN,
+        scope: 'read:user',
+        refresh_token: 'ghr_for_renewal',
+        expires_in: 28_800,
+        refresh_token_expires_in: 15_897_600,
+      },
+    ];
+    const started = await flows.start('github');
+    advance(5_000);
+    const done = await flows.poll(started.flowId);
+    expect(done.status).toBe('done');
+    const id = (done as { accountId: GitAccountId }).accountId;
+    expect(await book.credential(id)).toEqual({
+      access: FAKE_TOKEN,
+      refresh: 'ghr_for_renewal',
+      accessEndsAt: 1_005_000 + 28_800_000,
+      lifeMs: 28_800_000,
+      refreshEndsAt: 1_005_000 + 15_897_600_000,
+    });
   });
 });
 

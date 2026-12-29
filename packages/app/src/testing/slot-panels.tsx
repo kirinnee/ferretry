@@ -3,6 +3,8 @@ import { ShellContext, type ShellModel } from '../shell/context.tsx';
 import type { Authority } from '../shell/view-place.tsx';
 
 const OPEN: Authority = Object.freeze({ kind: 'open' });
+/** One list for every read: a new one at each would draw for ever. */
+const NONE_LOCKED: readonly string[] = [];
 
 /** One panel a suite places in a slot: the plugin and id it is declared under, and what it draws (its props in). */
 export interface PlacedPanel {
@@ -38,6 +40,7 @@ export function WithSlotPanels({
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
+      lockedDaemons: () => NONE_LOCKED,
       blockedLine: (_daemon: string, plugin: string) => blocked[plugin],
       // A page that asks what this device may do, with a client that names its machine: it may.
       authority: () => OPEN,

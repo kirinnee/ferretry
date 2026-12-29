@@ -2,6 +2,8 @@ import { daemonOfClient } from '@ferretry/app';
 import {
   type ChangeAuthority,
   changeRefusalExplanation,
+  ConfirmToSee,
+  isStepUpRefusal,
   Loading,
   SetupNote,
   useChangeAuthority,
@@ -25,6 +27,7 @@ import { HeldNote, type Outcome } from './outcome.tsx';
 type Reading =
   | { readonly kind: 'reading' }
   | { readonly kind: 'shown'; readonly document: ProxiesDocument }
+  | { readonly kind: 'confirm' }
   | { readonly kind: 'unavailable'; readonly sentence: string };
 
 const mayChange = (authority: ChangeAuthority | null): boolean => authority !== null && authority.kind !== 'refused';
@@ -40,16 +43,24 @@ export function ProxyTab({
 }) {
   const [reading, setReading] = useState<Reading>({ kind: 'reading' });
   const authority = useChangeAuthority(client);
-  const load = useCallback((): (() => void) => {
-    let current = true;
-    readProxies(client).then(
-      document => current && setReading({ kind: 'shown', document }),
-      (caught: unknown) => current && setReading({ kind: 'unavailable', sentence: reasonOf(caught) }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [client]);
+  const read = useCallback(
+    (press?: { readonly quiet: false }): (() => void) => {
+      let current = true;
+      readProxies(client, press).then(
+        document => current && setReading({ kind: 'shown', document }),
+        (caught: unknown) =>
+          current &&
+          setReading(
+            isStepUpRefusal(caught) ? { kind: 'confirm' } : { kind: 'unavailable', sentence: reasonOf(caught) },
+          ),
+      );
+      return () => {
+        current = false;
+      };
+    },
+    [client],
+  );
+  const load = useCallback(() => read(), [read]);
   useEffect(() => load(), [load]);
 
   // One write at a time against the digest it was read at; what is in effect is read again, never guessed.
@@ -72,6 +83,13 @@ export function ProxyTab({
   );
 
   if (reading.kind === 'reading') return <Loading kind="page" label="Checking this machine’s proxies…" />;
+  if (reading.kind === 'confirm')
+    return (
+      <ConfirmToSee
+        line="This machine wants your passkey before it shows its proxies."
+        onConfirm={() => void read({ quiet: false })}
+      />
+    );
   if (reading.kind === 'unavailable')
     return (
       <SetupNote tone="warn" name="proxy-unavailable" title="This machine’s proxy settings did not load">

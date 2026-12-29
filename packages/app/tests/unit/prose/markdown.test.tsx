@@ -223,11 +223,31 @@ describe('Markdown references', () => {
     );
     const [link] = anchorsOf(tree.root);
     should(link?.props.href).equal('/d/d1/ferrets/zoe/chat?topic=A12');
-    should(link?.findAll(each => each.props['data-topic-mark'] !== undefined).length).be.above(0);
+    should(link?.findAll(each => each.props['data-reference-mark'] === 'topic').length).be.above(0);
     link?.props.onClick(primaryClick());
     should(opened).deepEqual(['A12']);
     // Not a topic here, or topics are off (nobody proves it): the words stay words.
     should(anchorsOf(render(<Markdown onTopicOpen={() => undefined} text="see #T12" />).root)).have.length(0);
+  });
+
+  test('should draw a proved loop with its mark and hand it to its own opener, at the loop’s page', () => {
+    const opened: string[] = [];
+    const tree = render(
+      <Markdown
+        loopHref={id => `/d/d1/loop/${id}`}
+        loopReferenceResolver={id => id === 'L4'}
+        onLoopOpen={id => opened.push(id)}
+        text="see ~L4, not ~L5"
+      />,
+    );
+    const links = anchorsOf(tree.root);
+    should(links.map(link => link.props.href)).deepEqual(['/d/d1/loop/L4']);
+    links[0]?.props.onClick(primaryClick());
+    should(opened).deepEqual(['L4']);
+    // Without a page to open it is no link; without an address it keeps the reference's own.
+    should(anchorsOf(render(<Markdown loopReferenceResolver={() => true} text="see ~L4" />).root)).have.length(0);
+    const bare = render(<Markdown loopReferenceResolver={() => true} onLoopOpen={() => undefined} text="see ~L4" />);
+    should(anchorsOf(bare.root)).have.length(1);
   });
 
   test('should hand a proved surface reference to its opener, carrying daemon and session', () => {

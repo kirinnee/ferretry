@@ -42,9 +42,16 @@ const item = (over: Partial<DesignItem['body']> = {}, more: Partial<DesignItem> 
 });
 
 describe('the item about a design', () => {
+  test('a name too long for the first line is left out of it, never cut', () => {
+    const long = { ...task, title: 'a long name '.repeat(20) } as Task;
+    expect(designItemWords(item({}, { task: long })).premise).toBe(
+      'The design for a task waits for your yes: 2 pages.',
+    );
+  });
+
   test('says the version, how many pages, and lists them with their links', () => {
     const words = designItemWords(item());
-    expect(words.premise).toBe('The design for “Water the garden” waits for your yes: 2 pages.');
+    expect(words.premise).toBe('The design for the task “Water the garden” waits for your yes: 2 pages.');
     expect(words.tabs).toHaveLength(1);
     // Not `design`, `plan` or `spec`: the Agenda would take the list for the text the yes is for.
     expect(words.tabs[0]).toMatchObject({ id: 'pages', title: 'Its pages' });
@@ -117,6 +124,11 @@ describe('the line its ferret gets', () => {
   ] as const)('%p', (over, words) => {
     expect(told(over as Partial<DesignTold>)).toContain(words);
   });
+  test('what the owner wrote with the yes stands whole at its end, after the rule that the yes is to what was shown', () => {
+    expect(told({ note: 'Embedded.\nNot live.' })).toEndWith(
+      'The yes is to version 3 as they saw it, so where their words ask for more than it holds, write a new version and ask again before you do that part.\n> Embedded.\n> Not live.',
+    );
+  });
 });
 
 describe('the rules', () => {
@@ -141,6 +153,10 @@ describe('the rules', () => {
     expect(designHolds(task, 'spec', designStanding([row(1, 'waits')]), true)).toContain('waits for the owner');
     expect(designHolds(task, 'triage', designStanding([row(1, 'waits')]), false)).toBeUndefined();
     expect(designHolds(task, 'parked', designStanding([row(1, 'waits')]), false)).toBeUndefined();
+    expect(designHolds(task, 'discovery', designStanding([row(1, 'waits')]), false)).toBeUndefined();
+    // Nobody is asked about a dropped task, so its ferret is not told to wait for a yes.
+    const dropped = { ...task, dropped: { at: NOW, by: 'ferret', reason: 'x' } as never };
+    expect(designHolds(dropped, 'spec', designStanding([row(1, 'waits')]), false)).toContain('to its Discovery first');
   });
   test('a task that is done takes no new version of its design', () => {
     const done = boardTask({ work: { kind: 'make', stage: 'done', triage: triage() } });
@@ -149,6 +165,7 @@ describe('the rules', () => {
   });
   test('an entry names its task and version', () => {
     expect(parseDesignEntry(designEntry(task.id, 3))).toEqual({ id: task.id, version: 3 });
+    expect(parseDesignEntry(`${designEntry(task.id, 3)}:after-A7`)).toEqual({ id: task.id, version: 3 });
     expect(parseDesignEntry('spec:C12:v3')).toBeUndefined();
   });
 });

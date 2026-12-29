@@ -61,6 +61,7 @@ import {
   withDesignBlock,
   specOnOlder,
 } from './design-rules.ts';
+import { withOwnerNote } from './owner-note.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { rank, standsAt } from './step-back.ts';
 
@@ -303,7 +304,18 @@ export class DesignService {
 
   /** Whether the version the owner answered is still the one that waits. */
   async waitingFor(id: TaskId, version: number): Promise<boolean> {
+    const task = await this.ports.work.store.get(id);
+    if (task === undefined || task.dropped !== null) return false;
     return designStanding(await this.ports.designs.rows(id))?.waits?.version === version;
+  }
+
+  /** The task was dropped, which took its question back, and stands again: a version that still waits is asked about once more. What went wrong, if anything did. */
+  async back(id: TaskId, caller: BoardCaller): Promise<string | undefined> {
+    const task = await this.requireTask(id);
+    const waits = designStanding(await this.ports.designs.rows(id))?.waits;
+    return waits === undefined
+      ? undefined
+      : await this.ask(task, await this.requireRecord(task, waits.version), caller);
   }
 
   /** What the owner read is what is stored: every page and picture of the version is read again and compared with its sha-256 before a yes. */
@@ -327,19 +339,28 @@ export class DesignService {
   /** The yes. Nobody but the owner gives it: a version that needs none never waits. */
   async approve(
     id: TaskId,
-    request: DesignApproveRequest,
+    request: DesignApproveRequest & { readonly note?: string },
     caller: BoardCaller,
     requestId?: string,
+    /** When an answer on the agenda was given. */
+    answeredAt?: string,
   ): Promise<DesignWriteAnswer> {
     return await this.ports.work.serial.run(`board:design:${id}`, async () => {
-      const { version } = request;
+      const { version, note } = request;
       this.requireOwner(await this.requireTask(id), caller);
       if (await this.waitingFor(id, version)) await this.requireWhole(id, version);
       // Read before anything is written: a comment that cannot be read refuses the press, and never leaves a yes its ferret does not hear of.
       const comments = await this.ports.comments.waiting(id);
       const open = await this.ports.comments.openBeside(id, comments);
-      const settled = await this.settle(id, caller, version, 'approved', undefined, async standing =>
-        standing.inForce === undefined ? [] : [{ version: standing.inForce.version, from: 'approved', to: 'older' }],
+      const settled = await this.settle(
+        id,
+        caller,
+        version,
+        'approved',
+        undefined,
+        async standing =>
+          standing.inForce === undefined ? [] : [{ version: standing.inForce.version, from: 'approved', to: 'older' }],
+        note,
       );
       const later = settled.standing.inForce !== undefined && settled.standing.inForce.version !== version;
       await this.closeItem(id, version, 'approved');
@@ -352,9 +373,11 @@ export class DesignService {
         version,
         comments,
         open,
+        ...(note === undefined ? {} : { note }),
         ...(later || isPastSpec(settled.task) ? { later: true as const } : {}),
         ...(holds === undefined ? {} : { holds }),
         ...(requestId === undefined ? {} : { requestId }),
+        ...(answeredAt === undefined ? {} : { answeredAt }),
       });
       await this.ports.comments.markSent(id, comments, caller);
       await this.ports.comments.settleAnswered(id);
@@ -363,13 +386,29 @@ export class DesignService {
   }
 
   /** "Change it": the task stays in its Discovery, and its ferret gets the words. */
-  async change(id: TaskId, version: number, words: string, caller: BoardCaller, requestId: string): Promise<void> {
+  async change(
+    id: TaskId,
+    version: number,
+    words: string,
+    caller: BoardCaller,
+    requestId: string,
+    answeredAt?: string,
+  ): Promise<void> {
     await this.ports.work.serial.run(`board:design:${id}`, async () => {
       const comments = await this.ports.comments.waiting(id);
       const open = await this.ports.comments.openBeside(id, comments);
       const { task } = await this.settle(id, caller, version, 'changes', words);
       await this.closeItem(id, version, 'changes-asked');
-      await this.ports.told({ verb: 'change', task, version, words, comments, open, requestId });
+      await this.ports.told({
+        verb: 'change',
+        task,
+        version,
+        words,
+        comments,
+        open,
+        requestId,
+        ...(answeredAt === undefined ? {} : { answeredAt }),
+      });
       await this.ports.comments.markSent(id, comments, caller);
     });
   }
@@ -380,7 +419,8 @@ export class DesignService {
       const task = await this.requireTask(id);
       this.requireOwner(task, caller);
       const standing = designStanding(await this.ports.designs.rows(id));
-      if (standing?.waits?.version !== version) throw this.notWaiting(task, version);
+      // A dropped task is not put aside: that would bring it back.
+      if (standing?.waits?.version !== version || task.dropped !== null) throw this.notWaiting(task, version);
       if (standing.inForce === undefined && task.work.stage !== 'parked')
         await this.ports.move(task, 'parked', caller, requestId);
       await this.closeItem(id, version, 'not-now');
@@ -496,6 +536,7 @@ export class DesignService {
     to: 'approved' | 'changes',
     words: string | undefined,
     also: (standing: DesignStanding) => Promise<readonly DesignChange[]> = async () => [],
+    note?: string,
   ): Promise<{ readonly task: Task; readonly standing: DesignStanding }> {
     this.requireOwner(await this.requireTask(id), caller);
     const standing = designStanding(await this.ports.designs.rows(id));
@@ -517,11 +558,13 @@ export class DesignService {
       if (again && freed === held) return { task: null, result: held };
       const said = to === 'approved' ? 'approved design version' : 'asked for changes to design version';
       const text = `the owner ${said} ${String(version)}${words === undefined || words === '' ? '' : `: ${words}`}`;
+      const context = { now, actor: await this.ports.work.actorOf(caller) };
       const next = this.ports.work.valid(
-        withEvent(
-          freed,
-          { type: 'note', text: clipAtWord(text, NOTE_LENGTH) },
-          { now, actor: await this.ports.work.actorOf(caller) },
+        withOwnerNote(
+          withEvent(freed, { type: 'note', text: clipAtWord(text, NOTE_LENGTH) }, context),
+          note,
+          `the yes to design version ${String(version)}`,
+          context,
         ),
       );
       return { task: next, result: next };

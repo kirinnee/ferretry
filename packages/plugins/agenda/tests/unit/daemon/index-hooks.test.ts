@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2, AskArchivedV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import type { AccessBuzzApi } from '../../../contract/others.ts';
@@ -106,6 +106,21 @@ describe('ferret.changed', () => {
 });
 
 describe('asks.v2.answered', () => {
+  test('an answer to what the program asked about a ferret is seen on that ferret’s board; about the machine, on none', async () => {
+    const { host, store } = await world();
+    const board = store.view('board');
+    const refs = [
+      await board.raise(sampleRaise(1, { about: { kind: 'ferret', ref: 'f1' } }), { requestId: 'raise:1' as never }),
+      await board.raise(sampleRaise(2), { requestId: 'raise:2' as never }),
+    ];
+    for (const ref of refs) host.emit(AskAnsweredV2, { ask: ref, answerId: ANSWER_ID as never, raiser: 'board' });
+    await host.settle();
+    const { seen } = JSON.parse(host.state('agenda').files.get('seen.json') ?? '{}') as {
+      seen: Record<string, object>;
+    };
+    expect(Object.entries(seen).map(([ferret, asks]) => [ferret, Object.keys(asks)])).toEqual([['f1', ['A1']]]);
+  });
+
   test('a seen mark that cannot be written is a warning in words, and the wake-up is not lost to a throw', async () => {
     const { host, store, warnings } = await world();
     const ref = await raiseAsk(store, 'f1', 'e1');

@@ -44,15 +44,18 @@ const worst = (kind: 'make' | 'find-out'): DesignItem => ({
     decisions: Array.from({ length: 40 }, () => ({ page: 'p0', words: LONG.repeat(4) })),
   },
 });
-const world = (rows: Readonly<Record<string, string>> = {}, consumed = true) => {
+const world = (rows: Readonly<Record<string, string>> = {}, consumed = true, closeReason?: string) => {
   const raised: Raised[] = [];
   const notes: string[] = [];
   const asks = {
     raiseAgenda: async (input: Raised['input'], meta: { raiseKey?: string }) => void raised.push({ input, ...meta }),
-    find: async ({ state }: { state: string[] }) => ({
-      rows: Object.entries(rows).flatMap(([id, at]) => (state.includes(at) ? [{ id }] : [])),
+    find: async ({ state, keyPrefix }: { state: string[]; keyPrefix?: string }) => ({
+      rows:
+        keyPrefix === undefined
+          ? Object.entries(rows).flatMap(([id, at]) => (state.includes(at) ? [{ id, state: at }] : []))
+          : [],
     }),
-    show: async () => ({ version: 4 }),
+    show: async () => ({ version: 4, closeReason }),
     closeIfRevision: async (_id: string, _version: number, { note }: { note: string }) => {
       notes.push(note);
       return { consumed };
@@ -92,4 +95,16 @@ test('taking it back: an answer of the owner’s comes first, a long reason is c
   expect(await world({ A1: 'open' }, false).adapter.takeBack(F1, 1, 'x')).toBe('busy');
   expect(await world({ A1: 'answered' }).adapter.takeBack(F1, 1, 'x')).toBe('busy');
   expect(await world().adapter.takeBack(F1, 1, 'x')).toBe('none');
+});
+
+test.each([
+  ['open', undefined, []],
+  ['answered', 'approved', []],
+  ['answered', 'not-now', []],
+  ['dismissed', 'withdrawn', []],
+  ['dismissed', 'superseded', ['board.design:F1:v12:after-A10']],
+])('the same version raised again, when its last item is %s (%s)', async (state, reason, keys) => {
+  const { raised, adapter } = world({ A9: 'dismissed', A10: state }, true, reason);
+  await adapter.raise(worst('make'));
+  expect(raised.map(each => each.raiseKey)).toEqual(keys as string[]);
 });

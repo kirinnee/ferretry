@@ -19,6 +19,16 @@ describe('what the small card on an agenda item’s number says', () => {
     expect(askNumberFacts({ ...open, state: 'answered' })).toEqual({ stands: 'Answered', needsYou: false });
   });
 
+  it('says on its page what the program closed an item for, and Not needed only for the owner’s own', () => {
+    const closed = { ...open, state: 'dismissed' } as const;
+    const stands = (closeReason?: string) => openNumberFacts({ ...closed, closeReason }).stands;
+    expect(stands('approved')).toBe('Approved');
+    expect(stands('refused')).toBe('Refused');
+    expect(stands('withdrawn')).toBe('Closed');
+    expect(stands('dismissed')).toBe('Not needed');
+    expect(stands()).toBe('Not needed');
+  });
+
   it('says a Request that waits on the owner needs them, whatever its kind', () => {
     expect(requestNumberFacts({ ...open, type: 'input' })).toEqual({ needsYou: true });
     // A notice-kind Request would read "To read" as an ordinary row; under Requests it waits.

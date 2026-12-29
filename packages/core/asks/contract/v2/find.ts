@@ -78,6 +78,8 @@ export const AskRowSchema = z.strictObject({
   snoozedUntil: z.string().optional(),
   about: AskAboutSchema,
   from: z.string().max(128).optional(),
+  /** The ferret in whose chat an ask of the program ABOUT A TASK stands. It gives no right: who may answer goes by `from`. */
+  chat: z.string().min(1).max(128).optional(),
   raisedBy: RaisedBySchema,
   /**
    * The caller that raised it: a plugin id, or a ferret id (what the store's raiser column holds; the actor a transport

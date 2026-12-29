@@ -31,7 +31,13 @@ export const nobodyLeads = async (lead: YesStartsNeeds['lead'], task: Pick<Task,
 };
 
 /** `true`: nobody led the task, and the yes started a ferret, found who has it, or wrote on the task why it could not. */
-export type YesStarts = (task: Pick<Task, 'id' | 'owner'>, line: string, sendId: string) => Promise<boolean>;
+export type YesStarts = (
+  task: Pick<Task, 'id' | 'owner'>,
+  line: string,
+  sendId: string,
+  /** What a ferret that is started now hears in place of `line`: its brief says the rest already. */
+  started?: string,
+) => Promise<boolean>;
 
 const YES_STARTS = 'The owner’s yes starts a ferret on this task.';
 
@@ -39,12 +45,14 @@ const wordsOf = (error: unknown): string => (error instanceof Error ? error.mess
 
 export const yesStarts =
   (needs: YesStartsNeeds): YesStarts =>
-  async (task, line, sendId) => {
+  async (task, whole, sendId, started) => {
     if (!(await nobodyLeads(needs.lead, task))) return false;
     let ferret: string | undefined;
+    let line = whole;
     try {
       const first = await needs.noteOnce(task.id, YES_STARTS, `board.yes-starts.${sendId}`);
       ferret = first ? (await needs.start(task.id, `yes:${sendId}`)).ferret : await needs.holder(task.id);
+      if (first) line = started ?? whole;
     } catch (error) {
       await needs.note(
         task.id,

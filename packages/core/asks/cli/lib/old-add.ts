@@ -299,7 +299,7 @@ function itemOf(typed: Typed, topics: readonly OpenTopic[]): Item {
     // second topic of a title the ferret has open already.
     ...(open === undefined ? { newTopic: named } : { topic: topicReference(open.id).slice(1) }),
     title: named,
-    overview: [{ label: 'About', text: title === '' ? fill('what this is about') : clip(title, MAX_OVERVIEW_TEXT) }],
+    overview: [{ label: 'Context', text: title === '' ? fill('what this is about') : clip(title, MAX_OVERVIEW_TEXT) }],
     // The last paragraph says what they do; a Got it only tells.
     now: [
       short

@@ -57,6 +57,7 @@ import {
 } from './board-detail-sections.tsx';
 import { FromDiscovery, NextTasks, WhatItChanges } from './from-discovery.tsx';
 import { Situation } from './situation.tsx';
+import { TaskBringBack } from './task-bring-back.tsx';
 import { TaskStart } from './task-start.tsx';
 import { Facts, SpecVersions, TriageSection } from './work-sections.tsx';
 
@@ -195,9 +196,12 @@ function TaskHead({
         />
       )}
       {task.dropped === null ? null : (
-        <div className="fy-board-detail__quiet" data-state="dropped">
-          Dropped: {taskProse(task.dropped.reason)}
-        </div>
+        <>
+          <div className="fy-board-detail__quiet" data-state="dropped">
+            Dropped: {taskProse(task.dropped.reason)}
+          </div>
+          <TaskBringBack key={task.id} machine={machine} store={store} task={task} />
+        </>
       )}
       {notice === null ? null : (
         <p className="fy-board-detail__notice" role="status">

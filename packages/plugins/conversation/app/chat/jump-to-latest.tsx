@@ -29,7 +29,14 @@ export function JumpToLatest({
   readonly shown: boolean;
 }) {
   const pill = shown ? (
-    <button className="fy-jump-latest" data-jump-hosted={host === null ? undefined : ''} onClick={onJump} type="button">
+    <button
+      className="fy-jump-latest"
+      data-jump-hosted={host === null ? undefined : ''}
+      // For whoever would open something over this chat: its reader has scrolled up.
+      data-reader-above=""
+      onClick={onJump}
+      type="button"
+    >
       <ArrowDown aria-hidden="true" size={13} />
       {jumpToLatestLabel(count)}
     </button>

@@ -9,6 +9,7 @@ import {
   type VoiceEngineView,
   type VoiceRuntime,
   type VoiceSpan,
+  type VoiceStopWords,
   type VoiceTranscription,
   type VoiceTurn,
 } from '../../../contract/index.ts';
@@ -79,7 +80,11 @@ export interface EngineParts {
   /** Starts Google's speech child (a process of its own, so a fault in its library ends it and not the daemon). */
   readonly startGoogle?: () => GoogleThread;
   /** The keyword spotter of a playing reply (`keyword-engine.ts`), when this machine has one: it never touches the speech engine's own state. */
-  readonly keywords?: { open(): Promise<KeywordPort | undefined> };
+  readonly keywords?: {
+    open(): Promise<KeywordPort | undefined>;
+    lacking(): Promise<VoiceStopWords | undefined>;
+    fetchAgain(): void;
+  };
   /** The native engine's voice detector on a speech thread of its own (`detector-engine.ts`): absent or failing, the engine's own thread detects as before. */
   readonly detector?: Pick<DetectorEngine, 'detect' | 'unload'>;
   /** Called after an Install that ended without a failure (best effort: it never delays or fails the Install). Used to fetch the speaker model beside the engine. */
@@ -590,6 +595,8 @@ export class SpeechEngine implements VoiceEngineApi {
       (await missingOf(this.parts.files, better)).reduce((sum, file) => sum + file.bytes, 0) +
         (upgradeCompanion === undefined ? 0 : upgradeCompanion.model.bytes - (await upgradeCompanion.bytesOnDisk())) ||
       undefined;
+    // Said beside a working engine only; a folder that cannot be read says nothing about it (the view itself never fails for it).
+    const stopWords = state === 'ready' ? await this.parts.keywords?.lacking().catch(() => undefined) : undefined;
     return {
       state,
       machine: this.parts.machine(),
@@ -606,6 +613,7 @@ export class SpeechEngine implements VoiceEngineApi {
         : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.runtimeOf(kind, upgradable) } : {}),
       ...((await this.googleIsOurs(this.googlePick)) ? this.choiceView() : {}),
+      ...(stopWords === undefined ? {} : { stopWords }),
       ...(companion === undefined
         ? {}
         : { speaker: { label: companion.model.label, sizeBytes: companion.model.bytes, notice: companion.notice } }),
@@ -1059,6 +1067,11 @@ export class SpeechEngine implements VoiceEngineApi {
     this.nativeFailure = undefined;
     this.googleFailure = undefined;
     this.stops.clear();
+    return await this.view();
+  }
+
+  async fetchStopWords(): Promise<VoiceEngineView> {
+    this.parts.keywords?.fetchAgain();
     return await this.view();
   }
 

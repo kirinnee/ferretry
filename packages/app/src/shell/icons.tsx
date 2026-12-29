@@ -14,6 +14,7 @@ import {
   Cpu,
   Download,
   FileCog,
+  FileText,
   Folder,
   Gauge,
   GitPullRequest,
@@ -32,7 +33,10 @@ import {
   Mic,
   Monitor,
   Palette,
+  Paperclip,
+  PawPrint,
   PlugZap,
+  Repeat,
   Rocket,
   ScrollText,
   Server,
@@ -43,6 +47,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  SquareCheck,
   Stethoscope,
   Tag,
   Terminal,
@@ -118,6 +123,12 @@ export const ICONS: Readonly<Record<string, LucideIcon>> = {
   'wand-sparkles': WandSparkles,
   wifi: Wifi,
   zap: Zap,
+  // the icon before a reference (`references/reference-kinds.ts`), where no destination or tab above has it already
+  'file-text': FileText,
+  paperclip: Paperclip,
+  'paw-print': PawPrint,
+  repeat: Repeat,
+  'square-check': SquareCheck,
 };
 
 /** The icon the shell's own nav items carry (they are not plugin screens, so no manifest names one). */

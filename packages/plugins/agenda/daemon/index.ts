@@ -5,6 +5,7 @@ import {
   askBuzzPath,
   buzzBody,
   buzzTitle,
+  ferretsOfAsk,
   isOwner,
   REQUEST_PUSH_BODY,
   REQUEST_PUSH_TITLE,
@@ -366,8 +367,9 @@ export default implementDaemon(manifest, {
         'asks.v2.answered': async ({ ask }) => {
           const id = AskIdSchema.safeParse(ask);
           const shown = id.success ? await asks.show(id.data).catch(() => undefined) : undefined;
-          if (shown?.from === undefined) return;
-          await markSeenOnce(seen, shown.from, shown.id, clock.now()).catch(error =>
+          const [ferret] = shown === undefined ? [] : ferretsOfAsk(shown);
+          if (shown === undefined || ferret === undefined) return;
+          await markSeenOnce(seen, ferret, shown.id, clock.now()).catch(error =>
             warn(`seen mark failed: ${String(error)}`),
           );
         },

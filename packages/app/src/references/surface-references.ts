@@ -156,8 +156,8 @@ export const createSurfaceReferenceResolver = (
   const open = { terminal: keysOf(evidence.terminal?.terminals), browser: keysOf(evidence.browser?.pages) };
 
   return lookup => {
-    // A stored file is proved by Conversation's list of the ferret's files (the `attachment` proof hook), never from here.
-    if (lookup.surface === 'attachment') return undefined;
+    // A stored file is proved by Conversation's list of the ferret's files and a phone by the list of Devices (their own proof hooks), never from here.
+    if (lookup.surface === 'attachment' || lookup.surface === 'phone') return undefined;
     // No authoritative listing means no answer, in either direction.
     if (evidence[lookup.surface] === null) return undefined;
     if (!open[lookup.surface].has(lookup.key)) return { state: 'closed' } satisfies SurfaceProof;

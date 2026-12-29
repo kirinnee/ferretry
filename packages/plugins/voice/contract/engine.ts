@@ -56,6 +56,19 @@ export type VoiceRuntime = z.infer<typeof VoiceRuntimeSchema>;
  * page does not (`detail`, `measured`): `?detail=1`. Without it the answer holds none of them (the schemas are strict).
  */
 export const VOICE_DETAIL_QUERY = 'detail';
+/** A page that knows the `stopWords` field asks for it (`?stopWords=1`): the pages before it know `detail` and refuse an answer with this one. */
+export const VOICE_STOP_WORDS_QUERY = 'stopWords';
+
+/**
+ * The model that hears "stop" at once while a reply plays (the keyword spotter), when it is NOT on this machine and could be: still
+ * being downloaded, not there yet, or why its last download did not end: `failed` (no answer, or a broken one: worth another try), `moved`
+ * (the place it comes from is not where this build looks: only an update helps), `no_disk`. Absent: it is there, or this machine never uses it.
+ */
+export const VoiceStopWordsSchema = z.strictObject({
+  state: z.enum(['downloading', 'missing', 'failed', 'moved', 'no_disk']),
+  sizeBytes: z.number().int().positive(),
+});
+export type VoiceStopWords = z.infer<typeof VoiceStopWordsSchema>;
 
 /** Why an install or a load stopped: a plain sentence saying what to do, and the raw reason behind it for the (i). */
 export const VoiceFailureSchema = z.strictObject({
@@ -132,6 +145,8 @@ export const VoiceEngineViewSchema = z.strictObject({
       notice: z.string().min(1).max(1200),
     })
     .optional(),
+  /** Only to a page that asked ({@link VOICE_STOP_WORDS_QUERY}), and only while speech is ready. */
+  stopWords: VoiceStopWordsSchema.optional(),
 });
 export type VoiceEngineView = z.infer<typeof VoiceEngineViewSchema>;
 
@@ -197,6 +212,8 @@ export interface VoiceEngineApi {
    * install saved is deleted, a working engine is kept. Nothing running: nothing changes.
    */
   cancelInstall(): Promise<VoiceEngineView>;
+  /** The person's Try again for the stop words' model: starts its download in the background and answers at once. */
+  fetchStopWords(): Promise<VoiceEngineView>;
   /** Unloads, then deletes the downloaded files. */
   remove(): Promise<VoiceEngineView>;
   /** One whole take of 16 kHz mono samples in [-1, 1]. Loads the models first if they are not in memory. */
@@ -227,7 +244,8 @@ export class VoiceEngineError extends Error {
 /**
  * The hosts Install reaches (the manifest's `permissions.network`): the file hosts, the CDN Hugging Face redirects to, PyPI's file host
  * (Google's library, inside the `mediapipe` wheel), and GitHub's release download with the host it redirects to (the small Google model,
- * a published release of our litert-torch fork), and ModelScope (the keyword spotter's model files, by commit).
+ * a published release of our litert-torch fork), and ModelScope with the ONE host it sends the larger files on to (the keyword spotter's
+ * model files, by commit). A step to any other host is refused; every file is checked against its size and SHA-256 before it is used.
  */
 export const ENGINE_HOSTS = [
   'huggingface.co',
@@ -237,4 +255,5 @@ export const ENGINE_HOSTS = [
   'github.com',
   'release-assets.githubusercontent.com',
   'www.modelscope.cn',
+  'cdn-lfs-cn-1.modelscope.cn',
 ] as const;

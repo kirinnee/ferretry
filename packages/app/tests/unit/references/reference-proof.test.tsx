@@ -72,9 +72,11 @@ describe('the kinds, one owner each', () => {
       'task',
       'attention',
       'topic',
+      'loop',
       'skill',
       'terminal',
       'browser',
+      'phone',
       'attachment',
       'pull',
     ]);

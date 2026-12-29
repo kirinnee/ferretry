@@ -12,20 +12,26 @@
  */
 import { useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import { Badge, Button } from '@ferretry/app/ui';
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import { useState, useSyncExternalStore } from 'react';
+import type { PanelIntent, PluginClient } from '@ferretry/kernel/manifest';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PhoneView } from '../../contract/index.ts';
 import { usePhones } from '../hooks/use-phones.ts';
-import { KIND_WORDS } from '../lib/phone-model.ts';
+import { KIND_WORDS, PHONES_PANEL as PANEL, phoneTab as keyOf } from '../lib/phone-model.ts';
 import { PhoneScreen } from './phone-screen.tsx';
 
-const keyOf = (phone: PhoneView): string => `${phone.worker}/${phone.id}`;
-/** The shell's name for this panel; its tabs are `<panel>:<phone>`. */
-const PANEL = 'devices.phones';
 const none = (): string => '';
 const noListen = (): (() => void) => () => undefined;
 
-export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient; readonly pollMs?: number }) {
+export function PhonesPanel({
+  client,
+  pollMs,
+  intent,
+}: {
+  readonly client: PluginClient;
+  readonly pollMs?: number;
+  /** What the host just asked of this panel: "show-phone" shows the phone a pressed `%phone:` named, and opens it first when it is not open. */
+  readonly intent?: PanelIntent;
+}) {
   const phones = usePhones(client, pollMs);
   const [shown, setShown] = useState<string>();
   const [listing, setListing] = useState(false);
@@ -62,6 +68,24 @@ export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient;
       store?.select(`${PANEL}:${keyOf(phone)}`);
     }
   };
+
+  // A request waits for the next list (the panel may mount with it) and is over then, with the phone or without it: neither a phone that comes
+  // back an hour later nor a panel drawn anew opens one nobody asks for now.
+  const answered = useRef(0);
+  const waiting = useRef<{ readonly id: number; readonly list: readonly PhoneView[] | undefined }>(undefined);
+  const asked = intent?.action === 'show-phone' ? all.find(phone => keyOf(phone) === intent.target) : undefined;
+  const latest = useRef(show);
+  latest.current = show;
+  useEffect(() => {
+    if (intent?.action !== 'show-phone' || intent.id <= answered.current) return;
+    if (asked === undefined) {
+      if (waiting.current?.id !== intent.id) waiting.current = { id: intent.id, list: phones.phones };
+      if (waiting.current.list === phones.phones) return;
+    }
+    answered.current = intent.id;
+    if (store !== null && !store.claimIntent('show-phone', intent.id)) return;
+    if (asked !== undefined) void latest.current(asked);
+  }, [intent, asked, store, phones.phones]);
 
   if (phones.phones === undefined) {
     return (

@@ -5,18 +5,14 @@ import { ReferenceProofProvider } from './reference-proof.tsx';
 
 /**
  * THE PERSON'S OWN WORDS, LITERAL: no Markdown, line breaks and spaces kept (the bubble's own styling does that), exactly the
- * `<p>` there always was. TWO tokens are drawn as the chip every other message draws: an `%attachment:`, so the person sees the file's name where
- * they typed it ("what I mean" is a file, not a long id), and a `%pull:`, so the quote they have just sent leads to its lines from here too.
- * Every other sign stays plain text, as it always was: that is not this piece.
+ * `<p>` there always was, with every sign in them drawn as the chip every other message draws: what they pointed at can be
+ * pressed from their own message too. A sign nothing proves, and one written with a backslash before it, stays the letters it is.
  *
- * No such token in the words is exactly the `<p>` of before: no provider, no read. With one, only those tokens are offered
- * to the proof, so no other kind starts a read.
+ * No sign in the words is exactly the `<p>` of before: no provider, no read. With one, only the signs are offered to the
+ * proof, so nothing else in the words starts a read.
  */
 export function OwnText({ body }: { readonly body: string }) {
-  const tokens = findReferences(body).filter(
-    ({ reference }) =>
-      reference.kind === 'pull' || (reference.kind === 'surface' && reference.surface === 'attachment'),
-  );
+  const tokens = findReferences(body);
   if (tokens.length === 0) return <p>{body}</p>;
   const parts: ReactNode[] = [];
   let at = 0;

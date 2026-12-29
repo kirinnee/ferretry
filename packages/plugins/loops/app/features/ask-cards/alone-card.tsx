@@ -4,13 +4,13 @@
  * stops exactly the start it shows (the digest of the row read), so a card out of date stops nothing. When the watch is past running it says so
  * and has no button; when the yes was taken back (the ferret's mode changed) it says that the owner is asked now.
  */
+import { viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
 import { type LoopsAskCard, WatchEndpoints, type WatchRow } from '../../../contract/index.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { everyWords, refusalWords } from '../../lib/ask-words.ts';
-import { pacific } from '../../views/pacific.ts';
 import './ask-cards.css';
 import { VisibleText } from './visible-text.tsx';
 
@@ -87,11 +87,17 @@ export function AloneCard({
     >
       <p className="fy-ask-card__line" data-alone-line="">
         <VisibleText text={`${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`} /> started on its own: it{' '}
-        {past === undefined ? 'runs' : 'ran'}{' '}
+        {row.spec.probe.kind === 'github'
+          ? past === undefined
+            ? 'reads on GitHub'
+            : 'read on GitHub'
+          : past === undefined
+            ? 'runs'
+            : 'ran'}{' '}
         <code data-watch-target="" style={{ padding: 0 }}>
           <VisibleText text={row.spec.probe.target} />
         </code>{' '}
-        {everyWords(row.spec.everySec)}, {until === undefined ? 'until stopped' : `until ${pacific(until)} Pacific`}.
+        {everyWords(row.spec.everySec)}, {until === undefined ? 'until stopped' : `until ${viewerMoment(until)}`}.
       </p>
       {past === undefined ? (
         <div className="fy-ask-card__actions">

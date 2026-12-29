@@ -4,6 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { viewerMoment } from '@ferretry/app';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full, page, row, type AskWorld } from '../../../support/app/ask-world.ts';
@@ -96,7 +97,9 @@ describe('the control', () => {
     expect(root.querySelector('.fy-ask-parts')?.firstElementChild).toBe(box);
     const body = root.querySelector('.fy-changes__body') as HTMLElement;
     expect(body.hidden).toBe(false);
-    expect(body.querySelector('[data-changes-since]')?.textContent).toContain('Dec 18');
+    expect(body.querySelector('[data-changes-since]')?.textContent).toContain(
+      `How it was on ${viewerMoment(STAMP.at)}`,
+    );
     expect([...body.querySelectorAll('.fy-changes__label')].map(each => each.textContent)).toEqual([
       'Premise',
       'Tab: Status',

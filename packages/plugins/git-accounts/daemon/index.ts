@@ -12,7 +12,7 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
-import { ghRulesFrom } from './lib/gh-rules.ts';
+import { ghLookFrom, ghRulesFrom } from './lib/gh-rules.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
 import { SigningAgents, type listenSigningAgent } from './adapters/signing-agent.ts';
@@ -20,6 +20,7 @@ import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import type { GpgListen } from './adapters/gpg-socket.ts';
 import { SignedOutNotices } from './features/signed-out/notices.ts';
+import { signInParts } from './lib/sign-in-parts.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
@@ -47,8 +48,6 @@ import { type CommonDirectory, folderWantsGithub } from './lib/account-for-folde
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
 import { closedPushSettings } from './features/launch/closed-push-settings.ts';
 import { AccountLocks } from './lib/account-locks.ts';
-import { DeviceFlows } from './lib/device-flow.ts';
-import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 import { TokenConnect } from './lib/token-connect.ts';
 import { gitAccountsView } from './lib/accounts-view.ts';
@@ -89,13 +88,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       );
       const http = new FetchGithubHttp(kernel.fetch, async () => await kernel.clock.sleep(milliseconds(0)));
       const settings = () => kernel.config.file(GitAccountsConfigFile) ?? GitAccountsConfigSchema.parse({});
-      const flows = new DeviceFlows({
-        http,
-        book,
-        clientId: provider => forgeFor(provider).clientId(settings()),
-        nowMs: () => kernel.clock.nowMs(),
-        after: (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
-      });
+      const { flows, renewal, after } = signInParts({ http, book, kernel, settings });
       // The agents live in this plugin's own `downloads` folder: the same path on every run (a ferret outlives a restart).
       const runFolder = overrides.runFolder ?? rootRunFolder(kernel.roots.root('downloads'));
       // `gh` (a token), `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin) are found the same way: outside the state home, absolute.
@@ -202,6 +195,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => locks.run(id, work),
         () => ghRulesFrom(kernel.config),
         passes,
+        after,
+        renewal,
       );
       const signedOut = new SignedOutNotices({
         asks: () => asks.current(),
@@ -299,8 +294,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         log: kernel.log,
       });
       const repositories = repositoryService(service, kernel.clock); // the repositories an account may see; memory only
-      // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
-      // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
+      // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it, once the ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
       const reconcile = () => {
         void keyService.reconcile();
@@ -407,7 +401,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           });
           overrides.booted?.(booting);
         },
-        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, consent) },
+        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, consent, ghLookFrom(kernel.config)) },
       };
     },
   });

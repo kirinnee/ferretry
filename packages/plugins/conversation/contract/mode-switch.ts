@@ -171,12 +171,14 @@ const refusedWith = (reason: unknown): { readonly status: number; readonly says:
  * ONE PRESS, AND WHAT IS TRUE AFTER IT. A refusal (4xx) changed nothing and says why in the daemon's words. After anything else
  * that went wrong (no answer, one this app cannot read, a daemon that failed on the way) the switch may stand either way, so it is
  * READ AGAIN and that is what is said; and when that fails too, that nobody knows. What the checker found is never shown.
+ * `are`: the part's name is said of several ("Passive lessons were not switched").
  */
 export async function pressMode(
   part: string,
   next: boolean,
-  port: { readonly write: () => Promise<unknown>; readonly read: () => Promise<unknown> },
+  port: { readonly write: () => Promise<unknown>; readonly read: () => Promise<unknown>; readonly are?: true },
 ): Promise<ModePressed> {
+  const was = port.are === true ? 'were' : 'was';
   let refused: ReturnType<typeof refusedWith>;
   try {
     const answer = ModePatchResultSchema.safeParse(await port.write());
@@ -184,22 +186,41 @@ export async function pressMode(
   } catch (reason) {
     refused = refusedWith(reason);
     if (refused !== undefined && refused.status < 500)
-      return { kind: 'refused', says: `${part} was not switched: ${refused.says}` };
+      return { kind: 'refused', says: `${part} ${was} not switched: ${refused.says}` };
   }
   const now = await port.read().then(
     answer => ModeReadingSchema.safeParse(answer),
     () => undefined,
   );
   if (now?.success !== true)
-    return { kind: 'unsure', says: `It is not sure whether ${part} was switched. Look again before you press it.` };
+    return { kind: 'unsure', says: `It is not sure whether ${part} ${was} switched. Look again before you press it.` };
   const { enabled, note } = now.data;
   if (enabled === next) return { kind: 'switched', enabled, says: note };
   return {
     kind: 'refused',
     enabled,
-    says: refused === undefined ? `${part} was not switched. Try again.` : `${part} was not switched: ${refused.says}`,
+    says:
+      refused === undefined
+        ? `${part} ${was} not switched. Try again.`
+        : `${part} ${was} not switched: ${refused.says}`,
   };
 }
+
+/** The reading of a switch whose machine says only on or off. */
+export const plainReading = (part: string, enabled: boolean, are?: true): ModeReading => ({
+  enabled,
+  restartRequired: false,
+  note: `${part} ${are === true ? 'are' : 'is'} ${enabled ? 'on' : 'off'}.`,
+});
+
+/** The words on the page's own line, which begins with the ferret's name: "Zoe’s Work was not switched", "Zoe: It is not sure whether". */
+export const pressedLine = ({
+  kind,
+  says,
+}: ModePressed): { readonly kind: 'answer' | 'refused'; readonly says: string } =>
+  kind === 'switched'
+    ? { kind: 'answer', says: `: ${says}` }
+    : { kind: 'refused', says: kind === 'refused' ? `’s ${says}` : `: ${says}` };
 
 /** What a ferret reads of its own switch when it is refused: the words must reach the owner in the chat. */
 export const modeRefusal = (part: string, make: string, say: string): string =>

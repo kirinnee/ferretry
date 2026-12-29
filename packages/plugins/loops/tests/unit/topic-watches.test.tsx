@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { ScreenHrefProvider, viewerMoment } from '@ferretry/app';
 import {
   ensureDom,
   installManualClock,
@@ -205,7 +205,7 @@ describe('the Watches panel', () => {
     expect(first.getAttribute('data-state')).toBe('active');
     expect(first.textContent).toContain('Active. The window is open.');
     expect(first.querySelector('[data-quiet]')?.textContent).toContain(
-      'Checked 120 times, 1 wake. 119 quiet in a row since Dec 18',
+      `Checked 120 times, 1 wake. 119 quiet in a row since ${viewerMoment('2026-12-18T17:02:00.000Z')}`,
     );
     expect(first.querySelector('[data-last]')?.textContent).toContain('quiet.');
     expect(first.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);

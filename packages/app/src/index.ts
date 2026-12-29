@@ -126,7 +126,9 @@ export {
 export { openHeldRequest } from './shell/open-held-request.ts';
 export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
 export {
+  NOT_HERE_WORDS,
   REQUEST_WAITS,
+  RequestAnswer,
   RequestBody,
   RequestButtons,
   RequestHere,
@@ -135,6 +137,7 @@ export {
   useGuardedHere,
   useStillReading,
   useLiveAfter,
+  useRequestInFront,
 } from './shell/request-card.tsx';
 export { useRequestsMustWait, useRequestsWait } from './shell/request-wait.ts';
 export {
@@ -298,6 +301,7 @@ export { usePanelIntent } from './shell/panel-intent.ts';
 export {
   announcePanelReveal,
   type PanelRevealEvent,
+  showLoopHere,
   showPullHere,
   showTaskHere,
   showTopicHere,
@@ -459,6 +463,7 @@ export * from './references/reference-proof.ts';
 export * from './references/listed-proof.ts';
 export * from './references/asked-proof.ts';
 export * from './references/reference-demand.ts';
+export { ReferenceLink } from './references/reference-link.tsx';
 export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
 export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
@@ -487,6 +492,7 @@ export {
 
 // ─── shared browser facilities used by app halves ─────────────────────────────────────────────────────────────
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
+export { lastLineInSight, leadTo } from './ui/last-line.ts';
 export { readAskBeforeClosing, useAskBeforeClosing, writeAskBeforeClosing } from './ui/ask-before-closing.ts';
 export { type CloseAskRequest, CloseSurfaceAsk, useCloseSurfaceAsk } from './ui/close-surface-ask.tsx';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';
@@ -544,6 +550,14 @@ export { ChangesSince } from './prose/changes-since.tsx';
 export { type ChangeReads, changeReads, type DocumentVersions } from './prose/document-versions.ts';
 export { type LiveRead, useLiveRead } from './shared/use-live-read.ts';
 export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
+export {
+  COMING_DRAWING_ATTRIBUTE,
+  DRAWING_PLACE_ATTRIBUTE,
+  END_LOOKS,
+  END_STAYS_MS,
+  holdsDrawing,
+  whenEndStands,
+} from './prose/still-coming.ts';
 export {
   browserHeightStorage,
   deviceHeights,
@@ -619,6 +633,7 @@ export {
   type ViewerClock,
   viewerHour,
   viewerizeUtcStamps,
+  viewerMoment,
   viewerTime,
   viewerZoneLabel,
   viewerZoneName,

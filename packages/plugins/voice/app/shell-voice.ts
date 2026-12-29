@@ -132,6 +132,7 @@ const ROUTES: readonly {
   ['GET', '/v1/voice/engine'],
   ['POST', '/v1/voice/engine/install'],
   ['POST', '/v1/voice/engine/cancel'],
+  ['POST', '/v1/voice/engine/stop-words'],
   ['DELETE', '/v1/voice/engine'],
   ['GET', '/v1/voice/reply-voice'],
   ['POST', '/v1/voice/reply-voice/install'],

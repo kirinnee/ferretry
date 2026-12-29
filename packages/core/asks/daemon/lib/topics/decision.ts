@@ -8,7 +8,7 @@ interface DecisionReads {
 
 /**
  * WORK THAT STANDS STILL UNTIL THE OWNER DECIDES: an open item on the owner's turn that offers a choice (or a form) and is about a task. A plugin
- * stores such an item about the machine, from no ferret, so the task stands only in its links. A result that only wants a Got it is none,
+ * stores such an item from no ferret (it is about one, or about the machine), so the task stands only in its links. A result that only wants a Got it is none,
  * and neither is a ferret's own item (it has a lead).
  */
 export async function decisionOf(reads: DecisionReads, ref: AskRef): Promise<OwnerDecision | undefined> {

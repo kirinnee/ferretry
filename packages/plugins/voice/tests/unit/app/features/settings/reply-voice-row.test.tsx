@@ -51,6 +51,37 @@ describe('<ReplyVoiceRow>', () => {
     await mounted.unmount();
   });
 
+  it('Remove says what goes and what reads instead, and only the second press removes, once', async () => {
+    let removed = 0;
+    const remove = (): void => {
+      removed += 1;
+    };
+    const state = { ...stateOf(view({ state: 'ready' })), remove };
+    const mounted = await mount(<ReplyVoiceRow state={state} speechReady={false} />);
+    const find = (mark: string) => mounted.container.querySelector<HTMLButtonElement>(`[${mark}="reply"]`);
+    expect(find('data-voice-remove')?.textContent).toContain('Remove the reply voice from workbox');
+    await interact(() => find('data-voice-remove')?.click());
+    expect(removed).toBe(0);
+    expect(find('data-voice-remove-ask')?.textContent).toContain(
+      'This device’s own voice reads the replies until you install it again (164 MB).',
+    );
+    await interact(() => find('data-voice-remove-yes')?.click());
+    expect(removed).toBe(1);
+    expect(find('data-voice-remove-ask')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('with ElevenLabs reading the replies, Remove does not say the device takes over', async () => {
+    const mounted = await mount(
+      <ReplyVoiceRow state={stateOf(view({ state: 'ready' }))} speechReady={false} provider="elevenlabs" />,
+    );
+    await interact(() => mounted.container.querySelector<HTMLButtonElement>('[data-voice-remove="reply"]')?.click());
+    const words = mounted.container.querySelector('[data-voice-remove-ask="reply"]')?.textContent;
+    expect(words).toContain('You can install it again (164 MB).');
+    expect(words).not.toContain('own voice');
+    await mounted.unmount();
+  });
+
   it('draws nothing before the machine has answered', async () => {
     const mounted = await mount(<ReplyVoiceRow state={stateOf(null)} speechReady={false} />);
     expect(mounted.container.textContent).toBe('');

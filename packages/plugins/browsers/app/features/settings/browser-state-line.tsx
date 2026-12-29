@@ -1,8 +1,9 @@
-import { Button, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
+import { Button, ConfirmToSee, isStepUpRefusal, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { BrowserStateView, LOOPBACK_FIREWALL_STATES } from '../../../contract/index.ts';
 import { browsersApi, type CallClient } from '../../lib/clients.ts';
+import { useReadOnPress } from './use-read-on-press.ts';
 
 /** The one sentence the status line shows: whether the shared browser runs, and how its traffic leaves. */
 export const browserStateSentence = (view: BrowserStateView, savedProxy: boolean): string => {
@@ -34,6 +35,7 @@ const FIREWALL_TITLES: Record<(typeof LOOPBACK_FIREWALL_STATES)[number], string>
 type Reading =
   | { readonly kind: 'reading' }
   | { readonly kind: 'shown'; readonly view: BrowserStateView }
+  | { readonly kind: 'confirm' }
   | { readonly kind: 'unavailable' };
 
 /** What the status line says while the machine's feed is down (today's words). */
@@ -44,40 +46,57 @@ export function BrowserStateLine({
   client,
   savedProxy,
   online = true,
+  presses,
+  onConfirm,
 }: {
   readonly client: CallClient;
   /** A proxy is saved, so a stopped browser's next start uses it. */
   readonly savedProxy: boolean;
   /** The machine answers (its feed is live): while it does not, nothing is read and the line says so. */
   readonly online?: boolean;
+  /** How often "Confirm it’s you to see this" was pressed on this page, and the press itself. */
+  readonly presses: number;
+  readonly onConfirm: () => void;
 }) {
   const [reading, setReading] = useState<Reading>({ kind: 'reading' });
-  const load = useCallback((): (() => void) => {
-    let current = true;
-    setReading({ kind: 'reading' });
-    browsersApi(client)
-      .state()
-      .then(
-        view => {
-          if (current) setReading({ kind: 'shown', view });
-        },
-        () => {
-          if (current) setReading({ kind: 'unavailable' });
-        },
-      );
-    return () => {
-      current = false;
-    };
-  }, [client]);
-  useEffect(() => (online ? load() : undefined), [online, load]);
+  const load = useCallback(
+    (pressed: boolean): (() => void) => {
+      let current = true;
+      setReading({ kind: 'reading' });
+      browsersApi(client)
+        .state(pressed ? { quiet: false } : undefined)
+        .then(
+          view => {
+            if (current) setReading({ kind: 'shown', view });
+          },
+          (caught: unknown) => {
+            if (current) setReading({ kind: isStepUpRefusal(caught) ? 'confirm' : 'unavailable' });
+          },
+        );
+      return () => {
+        current = false;
+      };
+    },
+    [client],
+  );
+  useReadOnPress(load, presses, online);
 
+  if (online && reading.kind === 'confirm')
+    return (
+      <SetupSection title="Status" name="browser-status">
+        <ConfirmToSee
+          line="This machine wants your passkey before it says whether its browser is running."
+          onConfirm={onConfirm}
+        />
+      </SetupSection>
+    );
   const words = !online
     ? BROWSER_OFFLINE_WORDS
     : reading.kind === 'reading'
       ? 'Checking the browser…'
-      : reading.kind === 'unavailable'
-        ? 'This machine did not say whether its browser is running.'
-        : browserStateSentence(reading.view, savedProxy);
+      : reading.kind === 'shown'
+        ? browserStateSentence(reading.view, savedProxy)
+        : 'This machine did not say whether its browser is running.';
   return (
     <SetupSection title="Status" name="browser-status">
       <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -96,7 +115,7 @@ export function BrowserStateLine({
           busyLabel="Checking…"
           icon={<RefreshCw size={16} aria-hidden="true" />}
           disabled={!online}
-          onClick={() => void load()}
+          onClick={() => void load(false)}
         >
           Refresh
         </Button>

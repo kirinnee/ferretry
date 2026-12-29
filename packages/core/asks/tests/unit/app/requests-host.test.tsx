@@ -693,6 +693,20 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('opens no window by itself for a request this device may not answer: it waits in the line, whose Open shows it', async () => {
+    const machine = rig([card('a', { notHere: true })]);
+    const mounted = await mount(<Machine daemon="mnh" kind={machine.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBeNull();
+      await click(document.body.querySelector('[data-requests-bar] [data-requests-bar-open]'));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('opens exactly the card a notification tap or openRequest names (ask)', async () => {
     const world = rig([card('a'), code('c')]);
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -1627,6 +1641,11 @@ describe('the modal’s rules', () => {
       nameless.key,
     );
     expect(chooseCard({ ...base, cards: [one], currentKey: undefined, dismissed: new Set(['a']) })).toBeUndefined();
+    // One this device may not answer is never the next one, and holds none back; whoever asks for it sees it.
+    const elsewhere = { ...two, notHere: true as const };
+    expect(chooseCard({ ...base, cards: [elsewhere], currentKey: undefined })).toBeUndefined();
+    expect(chooseCard({ ...base, cards: [elsewhere, one], currentKey: undefined })).toBe('a');
+    expect(chooseCard({ ...base, cards: [elsewhere, one], currentKey: 'a', pinnedAsk: elsewhere.ask })).toBe('b');
   });
 });
 
@@ -2326,7 +2345,7 @@ describe('the window that comes by itself', () => {
     }
   });
 
-  it('does not come and go without end: a card the page takes and loses again at once waits in the line; one it had for a while opens again', async () => {
+  it('comes again for a card the page took and lost at once, and does not come and go without end: the second time it rests far longer', async () => {
     POPUP.pauseMs = 0;
     const world = rig([card('a')]);
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -2347,9 +2366,24 @@ describe('the window that comes by itself', () => {
       expect(shown()).toBe('a');
       await takes(5_000);
       expect(shown()).toBe('a');
+      const putOff = sessionStorage.length;
+      // The first time it rests, with the line in its place, and then the window stands again: the words that came may have pushed the card out of sight for good.
       await takes(20);
       expect(shown()).toBeNull();
       expect(bar()).not.toBeNull();
+      await interact(() => clock.advance(3_900));
+      await settle();
+      expect(shown()).toBeNull();
+      await interact(() => clock.advance(200));
+      await settle();
+      expect(shown()).toBe('a');
+      // The second time in a row it rests eight times as long: the two would take it from each other in every frame.
+      await takes(20);
+      await interact(() => clock.advance(31_000));
+      await settle();
+      expect(shown()).toBeNull();
+      expect(bar()).not.toBeNull();
+      expect(sessionStorage.length, 'nothing was put off for good').toBe(putOff);
       // It does not stand in the way of another: that one opens by itself.
       await interact(() => world.raise(card('b')));
       await settle();
@@ -2359,6 +2393,35 @@ describe('the window that comes by itself', () => {
       // A press still opens it.
       await openBar();
       expect(['a', 'b']).toContain(shown() ?? 'none');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('says nothing of a card that rests: another one, answered meanwhile, counts alone and offers no Next', async () => {
+    POPUP.pauseMs = 0;
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      setSystemTime(new Date(NOW));
+      let release = (): void => undefined;
+      await interact(() => {
+        release = holdRequestOnScreen('m', 'A1');
+      });
+      await settle();
+      await interact(() => release());
+      await settle();
+      expect(shown()).toBeNull();
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(shown()).toBe('b');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('');
+      // Its rest is over: it is counted again.
+      await interact(() => clock.advance(4_100));
+      await settle();
+      expect(shown()).toBe('b');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 of 2');
     } finally {
       await mounted.unmount();
     }
