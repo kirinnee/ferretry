@@ -428,11 +428,7 @@ describe('the Requests modal', () => {
           await interact(() => clock.advance(500));
           await click(openIt());
           await settle();
-          expect([shown(), line()?.textContent, openIt()?.textContent]).toEqual([
-            'a',
-            'Clears what you typed.',
-            'Open anyway',
-          ]);
+          expect([shown(), line()?.textContent]).toEqual(['a', 'Press again. This clears what you typed.']);
           await click(openIt());
           expect(shown(), 'a second tap of the same finger clears nothing').toBe('a');
           await interact(() => clock.advance(500));

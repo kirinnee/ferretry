@@ -165,14 +165,15 @@ function RunsOut({
   return (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
       <div className="flex min-w-0 flex-1 flex-col md:flex-row md:gap-3">
-        {children}
+        {/* The words of a second press need the whole room. */}
+        {warned ? null : children}
         <p
           className="m-0 flex min-w-0 text-meta text-warn md:flex-1"
           data-requests-runs-out={card.key}
           title={barWords(card.title)}
         >
           {warned ? (
-            <span className="truncate">Clears what you typed.</span>
+            <span>Press again. This clears what you typed.</span>
           ) : (
             <>
               <span className="truncate">
@@ -185,13 +186,14 @@ function RunsOut({
         </p>
       </div>
       <button
+        aria-label={`Open: ${barWords(card.title)}`}
         className="kt-btn shrink-0"
         data-requests-open-now=""
         disabled={!live || isSending()}
         onClick={press}
         type="button"
       >
-        {warned ? 'Open anyway' : 'Open it'}
+        Open
       </button>
     </div>
   );

@@ -83,7 +83,7 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   never reads the queue.
 - **Order.** One queue, the oldest first and a new Request always at the end, whatever it is about. The open one is never
   replaced or moved by a new one. A code keeps its place too: while it waits behind another card, the window says how long it
-  has left ("Also waiting: …, 4 min left") and **Open it** opens it at once. A Request past
+  has left ("Also waiting: …, 4 min left") and **Open** beside it opens it at once. A Request past
   `pending` (delivering, delivered, refused, expired, cancelled) stays on screen while it is the one shown, so it can say
   what happened, and is never offered next.
 - **One modal at a time, app-wide.** Every open dialog makes the page inert, so two machines' modals would lock each other
