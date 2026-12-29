@@ -28,6 +28,7 @@ interface Ask {
   readonly ask?: string;
   readonly ferret: string;
   readonly why: string;
+  readonly undo?: { readonly etag: string; readonly kind: string; readonly leftMs: number; readonly passkey: boolean };
 }
 const wishSettings = async (changes: readonly Record<string, unknown>[], why = 'The big build needs more room') =>
   await daemon.call('POST', '/v1/agent/tools', { tool: 'config_ask', input: { changes, why } }, asFerret());
@@ -131,9 +132,30 @@ describe('a ferret asks for a setting', () => {
 
   test('the yes of the person writes exactly that, in effect at once; the no holds', async () => {
     const open = (await asks()).find(each => each.phase === 'open');
+    const was = limits();
     const yes = await daemon.call('POST', '/v1/config/asks/answer', { id: open?.id, etag: open?.etag, answer: 'yes' });
     expect(JSON.parse(yes.text), yes.text).toEqual({ outcome: 'allowed', restartNeeded: false });
     expect(limits()).toContain('memoryMax: 40G');
+    // For ten seconds the daemon keeps what the file said, and a press puts it back, through the same writer; no text of it is on the card.
+    const taking = (await asks()).find(each => each.id === open?.id);
+    expect(taking?.undo, JSON.stringify(taking)).toMatchObject({ kind: 'undo', leftMs: expect.any(Number) });
+    expect(JSON.stringify(taking)).not.toContain(was === '' ? 'memoryMax: 40G' : was);
+    const undone = await daemon.call('POST', '/v1/config/asks/undo', {
+      id: open?.id,
+      etag: taking?.undo?.etag,
+      answer: 'undo',
+    });
+    expect(JSON.parse(undone.text), undone.text).toMatchObject({ outcome: 'undone', restartNeeded: false });
+    expect(limits()).toBe(was);
+    expect((await asks()).find(each => each.id === open?.id)?.undo).toBeUndefined();
+    expect(
+      (await daemon.call('POST', '/v1/config/asks/undo', { id: open?.id, etag: taking?.undo?.etag, answer: 'undo' }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await daemon.call('POST', '/v1/config/asks/undo', { id: open?.id, etag: 'x', answer: 'undo' }, asFerret()))
+        .status,
+    ).toBe(403);
     const status = await daemon.call('GET', '/v1/config/status');
     expect((JSON.parse(status.text) as { pending: unknown[] }).pending).toEqual([]);
     await wishSettings([{ path: 'agenda.yaml', key: ['deadlineWarnHours'], value: 5 }], 'You asked to be told earlier');

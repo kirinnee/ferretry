@@ -40,10 +40,10 @@ import {
   type CONFIG_ASK_TOOL,
   ConfigAskInputSchema,
   FerretAskAnswerBodySchema,
-  FerretUndoBodySchema,
   type PLUGIN_ASK_TOOL,
   PluginAskInputSchema,
 } from '../contract/ferret-ask.ts';
+import { FerretUndoBodySchema } from '../contract/ferret-undo.ts';
 import {
   AGENT_CONFIG_TOOL_OF,
   AgentConfigCallSchema,
