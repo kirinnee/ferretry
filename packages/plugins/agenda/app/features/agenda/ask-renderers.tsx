@@ -70,6 +70,14 @@ export const contextStandsFirst = (
   ask: Pick<AskFull, 'type' | 'raiseKey'> & { readonly raiser?: string | undefined },
 ): boolean => raiserOf(ask) === 'loops' && ask.raiseKey?.startsWith('loops.watch:') === true;
 
+/**
+ * Whether the item stays in front of the owner after their yes: its card then says what the yes has begun, and until when it can still be changed (the
+ * day the first old ferrets go). Any other item an approval closes leaves its page by itself.
+ */
+export const staysAfterYes = (
+  ask: Pick<AskFull, 'type' | 'raiseKey'> & { readonly raiser?: string | undefined },
+): boolean => raiserOf(ask) === 'ferrets' && ask.raiseKey?.startsWith(FERRETS_DUE_PREFIX) === true;
+
 /** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
 const slotFor = (
   raiser: string,
