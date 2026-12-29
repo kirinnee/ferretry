@@ -919,7 +919,7 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
     plain lines in the context: Asks carries no `cards` rows.) It is information, so **Got it** dismisses the whole item, and it
     carries `cards` (below): each task gets its own **Open**, **Start a ferret** and **Close**, on one line (a phone's width
     holds the three; a screen reader hears "Open task &B1", "Start a ferret on &B1", "Close task &B1"). That was the app
-    before 5.0: no page of 5.0 draws these three buttons, and a Start button on the task's page is still to come.
+    before 5.0: no page of 5.0 draws these three buttons. Starting one is on the task's own page ([board.md](board.md#start-a-ferret-on-a-task)).
     - **`cards`** is a structured field on an `info` item (1 to 12 rows, each `{ task: { id }, line }`, strict; refused
       on any other kind). The daemon sets it only for a machine that reports `agenda.cards.1`; an older app drops the
       unknown field and reads the same lines from the context instead, so nothing is lost. An app that draws `cards`

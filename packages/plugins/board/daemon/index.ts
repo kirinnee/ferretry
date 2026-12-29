@@ -115,6 +115,7 @@ export default implementDaemon(manifest, {
       asks: ctx.needs.asks,
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
+      runtimes: () => ctx.uses.runtimes.current(),
       conversation: () => ctx.uses.conversation.current(),
       // `card.moving`: takers say yes or no to a task changing lanes, asked by the service at its one write, whatever
       // moved the task; the first no wins, with its reason.
@@ -154,6 +155,7 @@ export default implementDaemon(manifest, {
         await service.act(id, request, caller, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
+      startState: world.startState,
     };
 
     const api: BoardApi = {
