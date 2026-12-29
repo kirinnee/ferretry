@@ -134,10 +134,10 @@ describe('the code card', () => {
     const { mounted, calls } = await card(codePage({ pictured: true }));
     expect(mounted.container.querySelector('[data-input-shot]')).toBeNull();
     expect(calls.filter(call => call.route === SHOT_ROUTE)).toHaveLength(0);
-    await click(q(mounted.container, '[data-input-show-page] button'));
+    await click(q(mounted.container, '[data-input-show-page]'));
     await settle();
     expect(q(mounted.container, '[data-input-shot] img').getAttribute('src')).toContain(PNG);
-    await click(q(mounted.container, '[data-input-show-page] button'));
+    await click(q(mounted.container, '[data-input-show-page]'));
     expect(mounted.container.querySelector('[data-input-shot]')).toBeNull();
   });
 

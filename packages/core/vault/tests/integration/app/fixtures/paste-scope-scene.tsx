@@ -3,10 +3,13 @@
  * can go), over FAKE data: the REAL `InputCard` over a recording client. The "Into" row names the secret, its scope and
  * that it is new; `?replace=1` draws the amber "replaces the value" case.
  *
+ * With `?window=<kind>` it draws the Requests window over a card that takes a value instead (`value-window.tsx`).
+ *
  *   ?theme=<family>-<mode>   ?style=<style id>   ?replace=1   ?scope=machine
  */
 import { createRoot } from 'react-dom/client';
 import { InputCard } from '../../../../app/features/input/input-card.tsx';
+import { ValueWindow } from './value-window.tsx';
 import { COPY_SOURCE, pasteRequest, recordingClient } from '../../../support/app/input-fixtures.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -34,12 +37,19 @@ const request = pasteRequest({
 });
 const { client, calls } = recordingClient(async () => ({}));
 // The test reads what the press sent.
-(window as unknown as { __calls: unknown[] }).__calls = calls;
+const record = (made: unknown[]): void => {
+  (window as unknown as { __calls: unknown[] }).__calls = made;
+};
+record(calls);
 
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    <div className="mx-auto max-w-xl p-4" data-scene-ready="">
-      <InputCard client={client as never} now={NOW} onDone={() => undefined} request={request} />
-    </div>,
+    params.has('window') ? (
+      <ValueWindow onCalls={record} params={params} />
+    ) : (
+      <div className="mx-auto max-w-xl p-4" data-scene-ready="">
+        <InputCard client={client as never} now={NOW} onDone={() => undefined} request={request} />
+      </div>
+    ),
   );
