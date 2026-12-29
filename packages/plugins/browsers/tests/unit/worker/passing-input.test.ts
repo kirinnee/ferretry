@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import type { BrowserInputEvent } from '../../../contract/wire/browser.ts';
-import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
+import { BrowserCapture, LOOK_AGAIN_MS } from '../../../daemon/worker/capture/index.ts';
 import { PASSING_RUN_MS, PassingRuns, passesOver } from '../../../daemon/worker/passing-input.ts';
 
 const mouse = (type: string, buttons?: number): BrowserInputEvent =>
@@ -72,6 +72,9 @@ function screen() {
     capture,
     page,
     held,
+    later: (milliseconds: number) => {
+      now += milliseconds;
+    },
     /** Every look at the page takes as long as `work`. */
     whileLooking: (work: () => Promise<void>) => {
       looking = work;
@@ -143,11 +146,18 @@ describe('a picture of a page that has no secret field', () => {
 
   it('is not scrolled past when it cannot be looked at, or when a secret field came', async () => {
     const on = screen();
+    let looks = 0;
     on.whileLooking(async () => {
+      looks += 1;
       throw new Error('the page is gone');
     });
-    expect(await on.capture.passable(on.page)).toBe(false);
+    // Not looked at again for every step of the scroll, only a second later
+    for (let n = 0; n < 5; n += 1) expect(await on.capture.passable(on.page)).toBe(false);
+    expect(looks).toBe(1);
     on.whileLooking(async () => undefined);
+    on.later(LOOK_AGAIN_MS - 1);
+    expect(await on.capture.passable(on.page)).toBe(false);
+    on.later(1);
     expect(await on.capture.passable(on.page)).toBe(true);
     on.emit('DOM.childNodeInserted', { node: { nodeType: 1, attributes: [] } });
     await expect(on.frame()).rejects.toThrow('no clean inspection');
