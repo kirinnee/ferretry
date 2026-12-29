@@ -482,6 +482,21 @@ describe('the row of answers', () => {
     expect(answered).toEqual(['no']);
   });
 
+  it('does not count the end while a picture of the card is still loading: it has no height yet', async () => {
+    const card = cardOf();
+    list([{ ...card, render: props => [<img alt="" key="form" />, <div key="card">{card.render(props)}</div>] }]);
+    const page = await docked();
+    const picture = page.find('img') as HTMLImageElement;
+    let isLoaded = false;
+    Object.defineProperty(picture, 'complete', { get: () => isLoaded });
+    await interact(() => sees(1));
+    await wait(200);
+    expect(page.find('[data-yes]')).toBeNull();
+    isLoaded = true;
+    await wait(70);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
+  });
+
   it('stops a yes that a kind draws before the end was seen', async () => {
     list([twoAnswers(true)]);
     const page = await docked();

@@ -186,7 +186,7 @@ export function RequestBody({
   const isWindow = surface === 'window';
   /** The page's word that the machine lists it no more; the window's `live` is only its count. */
   const isOver = given === false && !isWindow;
-  const { end, seen, tell } = useEndSeen(isAway && !isOver, what, isWindow);
+  const { end, seen, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
   const look = useCallback((): void => end.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [end]);
   const waits = useRef(false);
   waits.current = isAway && !seen;
@@ -301,7 +301,7 @@ function useInFront(box: RefObject<HTMLElement | null>, wanted: boolean, inWindo
  * not enough: while a page still builds, the card can stand in sight until the words above it come and push it down. Never how MUCH of the card: a long one
  * on a low screen would never be enough.
  */
-function useEndSeen(wanted: boolean, version: string, inWindow: boolean) {
+function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, version: string, inWindow: boolean) {
   const end = useRef<HTMLSpanElement>(null);
   const inFront = useInFront(end, wanted, inWindow);
   const [seenFor, setSeenFor] = useState<string | undefined>();
@@ -310,9 +310,15 @@ function useEndSeen(wanted: boolean, version: string, inWindow: boolean) {
   const reads = readers > 0;
   useEffect(() => {
     if (!inFront || reads) return undefined;
-    const timer = setTimeout(() => setSeenFor(version), STOOD_STILL.ms);
+    // A picture has its height only once it is loaded, and then the end moves down: until then this is not the end.
+    const count = (): void => {
+      const isLoading = [...(card.current?.querySelectorAll('img') ?? [])].some(each => !each.complete);
+      if (isLoading) timer = setTimeout(count, STOOD_STILL.ms);
+      else setSeenFor(version);
+    };
+    let timer = setTimeout(count, STOOD_STILL.ms);
     return () => clearTimeout(timer);
-  }, [inFront, reads, version]);
+  }, [card, inFront, reads, version]);
   return { end, seen: seenFor === version, tell };
 }
 
