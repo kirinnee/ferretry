@@ -1,6 +1,7 @@
 import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserInputFacts, BrowserInputValue } from '../../target/lib/contracts.ts';
-import { documentsIn, FRAME_UNREAD, PageFrames } from './frames.ts';
+import { documentsIn, PageFrames } from './frames.ts';
+import { WorkerRefused } from '../refusals.ts';
 import type { CaptureValues } from './values.ts';
 
 export interface CaptureRect {
@@ -27,7 +28,6 @@ const SENSITIVE =
   '[type="password" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i]';
 /** What a page without either of them answers with one search. */
 const SENSITIVE_OR_FRAME = `${SENSITIVE}, ${[...FRAMES].join(', ').toLowerCase()}`;
-const CHANGED = 'withheld: related pages changed during sensitive field inspection; try again';
 const MAX_NODES = 200_000;
 const MAX_RECTS = 2048;
 
@@ -137,10 +137,10 @@ export class CaptureFields {
       elements.map(async ({ session, node }) => {
         const { frameId } = (
           await session.send('DOM.describeNode', node).catch(() => {
-            throw new Error(FRAME_UNREAD);
+            throw new WorkerRefused('frame-unread');
           })
         ).node;
-        if (frameId !== undefined && !read.has(frameId)) throw new Error(FRAME_UNREAD);
+        if (frameId !== undefined && !read.has(frameId)) throw new WorkerRefused('frame-unread');
       }),
     );
   }
@@ -155,7 +155,7 @@ export class CaptureFields {
   }
 
   private async frameSessions(): Promise<CDPSession[]> {
-    if (this.page.isClosed()) throw new Error('a related page closed during sensitive field inspection');
+    if (this.page.isClosed()) throw new WorkerRefused('page-changed');
     return await this.frames.sessions();
   }
 
@@ -185,7 +185,7 @@ export class CaptureFields {
       const documents = documentsIn(before.frameTree);
       const later = documentsIn(after.frameTree);
       for (const [frame, document] of later) {
-        if (documents.has(frame) && documents.get(frame) !== document) throw new Error(CHANGED);
+        if (documents.has(frame) && documents.get(frame) !== document) throw new WorkerRefused('page-changed');
         present.add(`${frame}:${document ?? ''}`);
       }
       const strings = snapshot.strings;
@@ -203,7 +203,7 @@ export class CaptureFields {
         if (count > MAX_NODES) throw new Error('this page is too large to check for sensitive fields');
         const frameId = word(document.frameId);
         // A frame that came during the look.
-        if (!documents.has(frameId) && later.has(frameId)) throw new Error(CHANGED);
+        if (!documents.has(frameId) && later.has(frameId)) throw new WorkerRefused('page-changed');
         read.add(frameId);
         const shown = new Set(nodes.contentDocumentIndex?.index ?? []);
         const inputs = new Map<number, string>();
@@ -304,7 +304,7 @@ export class CaptureFields {
 
 async function boxOf(session: CDPSession, backendNodeId: number): Promise<CaptureRect> {
   const { model } = await session.send('DOM.getBoxModel', { backendNodeId }).catch(() => {
-    throw new Error('a field or frame left the page while it was measured; try again');
+    throw new WorkerRefused('page-changed');
   });
   return rectOf(model.border);
 }
