@@ -39,7 +39,7 @@ async function placement(limits: LimitsConfig) {
   });
   return {
     subject: new LimitsPlacement(
-      planner,
+      Object.assign(planner, { voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }) }),
       {} as never,
     ),
     commands,
@@ -80,5 +80,6 @@ describe('placing a ferret child over the real launch planner on a host that can
     should(open.ok && open.value.kind).equal('open');
     should(refused.ok).be.false();
     if (!refused.ok) should(refused.error).match(/cannot be applied: the user’s systemd manager does not answer/u);
+    should(await (await placement({})).subject.voiceRoom()).deepEqual({ bytes: 0, cores: 1, hard: false });
   });
 });

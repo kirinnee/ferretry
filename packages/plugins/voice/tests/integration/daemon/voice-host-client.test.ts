@@ -882,6 +882,40 @@ describe('a host whose own handles misbehave', () => {
   });
 });
 
+describe('a host and its memory', () => {
+  test('one the system ended is told before the call that waited is, so an open call can say why', async () => {
+    const order: string[] = [];
+    const host = hostOf({ ranOut: () => void order.push('ran out') });
+    const channel = open(host);
+    channel.onEnd(() => void order.push('the engine'));
+    await failureOf(channel.call(speak('OOMKILL'))).then(() => order.push('the call'));
+    expect(order).toEqual(['ran out', 'the engine', 'the call']);
+  });
+
+  test('one the system ended for memory is counted, one that crashed or was let go is not; the next use starts another', async () => {
+    let ranOut = 0;
+    const host = hostOf({ ranOut: () => void (ranOut += 1) });
+    expect(host.pid).toBeUndefined();
+    const first = await open(host).call(speak('one'));
+    expect(host.pid).toBe(first.pid);
+    await failureOf(open(host).call(speak('SEGV')));
+    expect([ranOut, host.pid]).toEqual([0, undefined]);
+    await failureOf(open(host).call(speak('OOMKILL')));
+    expect(ranOut).toBe(1);
+    const third = await open(host).call(speak('three'));
+    // Nobody looks at a host that is on its way out: one ending must not be counted twice.
+    const going = host.letGo();
+    expect(host.pid).toBeUndefined();
+    await going;
+    expect(await gone(third.pid)).toBe(true);
+    expect([ranOut, host.pid]).toEqual([1, undefined]);
+    const fourth = await open(host).call(speak('four'));
+    expect(fourth.pid).not.toBe(third.pid);
+    await host.terminate();
+    expect(await gone(fourth.pid)).toBe(true);
+  });
+});
+
 describe('the place of a host', () => {
   const told = (slice: () => string | undefined) => {
     const starts: (string | undefined)[] = [];
@@ -940,14 +974,16 @@ describe('the place of a host', () => {
     const clock = fixedClock();
     const late = Promise.withResolvers<string | undefined>();
     const host = hostOf({ spawn, clock, place: async () => await late.promise });
-    let told = false;
-    const waiting = failureOf(open(host).call(speak('one'))).finally(() => (told = true));
+    let answered = false;
+    const waiting = failureOf(open(host).call(speak('one'))).finally(() => (answered = true));
     await Bun.sleep(5);
     await clock.advance(19_000);
     await Bun.sleep(5);
-    expect(told).toBe(false);
+    expect(answered).toBe(false);
     await clock.advance(1_000);
-    expect((await waiting).message).toBe('The reply voice stopped: this computer did not make its place ready in time.');
+    expect((await waiting).message).toBe(
+      'The reply voice stopped: this computer did not make its place ready in time.',
+    );
     late.resolve('ferretry_fleet-voice.slice');
     await Bun.sleep(5);
     expect(starts).toEqual([]);

@@ -41,6 +41,8 @@ export interface ReplyEngineParts {
   readonly http: HttpPort;
   readonly files: EnginePathsPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** Room in memory for the voice, asked right before it is loaded (`room-keeper.ts`): a refusal in one sentence, or what to call when the load is over. */
+  readonly room?: (model: 'reply-native' | 'reply-wasm') => Promise<() => void>;
   /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
   readonly idle?: () => Duration;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
@@ -732,7 +734,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         // A load that was given up says nothing about the engine that has taken its place: only the current one is blamed.
         if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
         // The native library failed to start here: the WebAssembly files, when they are there, carry on.
-        if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+        if (error instanceof VoiceEngineError && (error.code === 'not_ready' || error.code === 'no_memory'))
+          throw error;
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
         if (wasStopped(error) && this.nativeFailure === undefined) throw error;
         this.nativeFailure ??= reasonFor(error);
@@ -798,7 +801,11 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         },
       ];
     }
-    if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
+    const loaded = await this.parts.room?.(kind === 'native' ? 'reply-native' : 'reply-wasm');
+    if (generation !== this.generation) {
+      loaded?.();
+      throw new VoiceEngineError('not_ready', SUPERSEDED);
+    }
     const thread = this.parts.start(kind);
     thread.onEnd(stopped => {
       if (this.loaded?.thread === thread) {
@@ -830,6 +837,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         engine: kind,
       });
       throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: error });
+    } finally {
+      loaded?.();
     }
   }
 }

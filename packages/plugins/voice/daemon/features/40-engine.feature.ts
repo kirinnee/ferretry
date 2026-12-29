@@ -54,6 +54,7 @@ export default {
       files,
       keywords,
       detector,
+      room: async model => await built(f.late.room, 'room keeper').take(model),
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
       native: built(f.late.native, 'native parts'),
@@ -86,6 +87,6 @@ export default {
     stay.add(engine, { hears: true });
     stay.add(keywords);
     f.late.engine = engine;
-    return { routes: engineRoutes(engine), port: { engine } };
+    return { routes: engineRoutes(engine, () => built(f.late.room, 'room keeper').pressed()), port: { engine } };
   },
 } satisfies VoiceFeature;
