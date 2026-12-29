@@ -8,6 +8,7 @@ import {
   GITHUB_TOKENS_URL,
   MAX_GH_OUTPUT_BYTES,
   type GitAccount,
+  type GitAccountListed,
   type GitAccountId,
   type GitAccountKeys,
   type GitAccountRemoved,
@@ -100,13 +101,14 @@ export class GitAccountsService {
     });
   }
 
-  async list(): Promise<readonly GitAccount[]> {
+  async list(): Promise<readonly GitAccountListed[]> {
     return await Promise.all(
-      (await this.book.list()).map(async account => {
+      (await this.book.list()).map(async (account): Promise<GitAccountListed> => {
         if (this.#refused.has(account.id) || account.signedOut !== undefined)
           return { ...account, needsReconnect: true as const };
-        const ends = await this.renewal?.keyEnds(account.id);
-        return ends === undefined ? account : { ...account, keyEnds: ends };
+        return (await this.renewal?.renewsItself(account.id)) === true
+          ? { ...account, renewsItself: true as const }
+          : account;
       }),
     );
   }

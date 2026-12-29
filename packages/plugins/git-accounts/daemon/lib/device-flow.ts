@@ -268,7 +268,6 @@ export class DeviceFlows {
       ...(given.refresh_token_expires_in === undefined
         ? {}
         : { refreshEndsAt: now + given.refresh_token_expires_in * 1000 }),
-      ...(given.refresh_token === undefined && given.expires_in === undefined ? { noEnd: true as const } : {}),
     };
   }
 
