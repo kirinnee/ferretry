@@ -4,6 +4,7 @@ import type { CallContext } from '@ferretry/kernel/contract';
 import type { CauseActor } from '../../contract/causes.ts';
 import type { FerretId } from '../../contract/index.ts';
 import type { ResumeActor } from '../lib/session/resume/types.ts';
+import type { TagSetter } from '../lib/ferret-tags/index.ts';
 
 /** The code an agent asking for a ferret that is not its own, or its helper's, is refused with (today's). */
 export const NOT_OWN_FERRET_CODE = 'not_own_session';
@@ -34,6 +35,20 @@ export function resumeActorOf(call: CallContext): ResumeActor {
   if (credential?.tokenClass === 'device') return 'device';
   if (call.actor === 'admin-cli' || call.actor === 'admin-ui') return call.actor;
   return 'unknown';
+}
+
+/**
+ * Who a tag on this call is set BY, kept with the tag: an agent (naming its ferret when it has one), the device that asked, or
+ * the host. From Gate's standing alone, never from the request: a tag says for good whether a person set it.
+ */
+export function tagSetterOf(call: CallContext): TagSetter {
+  if (callerIsAgent(call)) {
+    const ferret = callerFerret(call);
+    return { by: 'agent', ...(ferret === undefined ? {} : { ferret }) };
+  }
+  const { credential } = call;
+  if (credential?.tokenClass === 'device') return { by: 'device', device: credential.deviceId };
+  return { by: 'host' };
 }
 
 /**

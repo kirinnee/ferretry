@@ -164,7 +164,7 @@ function FerretRowView({
           data-sbar-stopped={isStopped(ferret) ? '' : undefined}
           {...gesture}
           ref={link}
-          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
+          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}${ferret.tags === undefined ? '' : `\nTags: ${ferret.tags.join(', ')}`}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
           to={ferretChatHref(daemon, ferret.id)}
           {...(onNavigate === undefined ? {} : { onNavigate })}
         >
@@ -204,6 +204,11 @@ function FerretRowView({
               </span>
             </span>
             <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
+            {ferret.tags?.map(tag => (
+              <span className="fy-sbar__tag" data-sbar-tag={tag} key={tag}>
+                {tag}
+              </span>
+            ))}
             {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
                 `minPercent` (a tiny chip when a window runs high); below it the number lives in the info pane. */}
             {ferret.runtime === undefined ? null : (

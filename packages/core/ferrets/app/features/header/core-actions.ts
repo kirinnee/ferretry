@@ -13,7 +13,7 @@
  *   - Go back to the earlier conversation: the daemon refuses it every time (not built), so it has no row either.
  */
 
-import { Copy, KeyRound, Pencil, Pin, PinOff, Play, RotateCw, Square } from 'lucide-react';
+import { Copy, KeyRound, Pencil, Pin, PinOff, Play, RotateCw, Square, Tag } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
 import type { FerretActionContribution, FerretActionFormHost } from './registry.ts';
@@ -35,11 +35,13 @@ export interface CoreActionContext {
   readonly askStop: () => void;
   readonly resume: () => Promise<void>;
   readonly renderRename: (host: FerretActionFormHost) => ReactNode;
+  readonly renderTags: (host: FerretActionFormHost) => ReactNode;
 }
 
 /** The ids other surfaces open by. */
 export const FERRET_ACTION_IDS = {
   rename: 'rename',
+  tags: 'tags',
   copyId: 'copy-id',
   pin: 'pin',
   move: 'move-login',
@@ -79,6 +81,21 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
             title: `Rename ${context.name}`,
             icon: Pencil,
             render: context.renderRename,
+          }
+        : null,
+  },
+  {
+    group: 'ferret',
+    order: 20,
+    build: context =>
+      context.canControl
+        ? {
+            kind: 'form',
+            id: FERRET_ACTION_IDS.tags,
+            label: 'Tags…',
+            title: `Tags of ${context.name}`,
+            icon: Tag,
+            render: context.renderTags,
           }
         : null,
   },

@@ -102,6 +102,12 @@ export interface FerretPromptRead {
   readonly turnStateAt?: string | undefined;
 }
 
+/** Tags to add and to remove, as they were typed. */
+export interface TagChange {
+  readonly add?: readonly string[];
+  readonly remove?: readonly string[];
+}
+
 export interface ISessionApi {
   list(): Promise<readonly FerretSummary[]>;
   /** One ferret, by id or name; the daemon resolves the name. */
@@ -139,6 +145,8 @@ export interface ISessionApi {
   resume(reference: string, message?: string): Promise<StartAnswer>;
   /** A new first name, a new task title, or both. */
   rename(reference: string, change: RenameChange): Promise<FerretSummary>;
+  /** Puts tags on one ferret and takes them off, answering it as it is then. */
+  tag(reference: string, change: TagChange): Promise<FerretSummary>;
   signal(reference: string, kind: SignalKind, message?: string, options?: SignalOptions): Promise<SignalAnswer>;
 }
 

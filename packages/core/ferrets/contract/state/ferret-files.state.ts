@@ -4,6 +4,7 @@ import { InstantSchema } from '@ferretry/std';
 import { FerretTitleSchema, FerretTitleSourceSchema, FerretWaitingSchema, FerretWorkingSchema } from '../ids.ts';
 import { StartOptionsSchema } from '../port.ts';
 import { AgentPinsDocumentSchema, FerretPinsDocumentSchema } from '../pins.ts';
+import { FerretTagsDocumentSchema } from '../tags.ts';
 import { LAUNCH_SWITCH_VARIABLES } from '../instructions-report.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../view/ferret-view.ts';
 
@@ -103,6 +104,16 @@ export const AgentPinsFile = defineState({
   store: 'json',
   format: 1,
   schema: AgentPinsDocumentSchema,
+  mode: 0o600,
+});
+
+/** The tags every ferret carries (`fy tag`): `state/ferrets/tags.json`, by ferret id. A damaged one reads as no tags. */
+export const FerretTagsFile = defineState({
+  name: 'tags',
+  path: 'tags.json',
+  store: 'json',
+  format: 1,
+  schema: FerretTagsDocumentSchema,
   mode: 0o600,
 });
 
