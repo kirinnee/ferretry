@@ -84,7 +84,8 @@ function world(options: Options = {}) {
   };
   const tool = new SignInTool({
     accounts: { listing: async () => options.listing ?? listing() },
-    links: { links: async () => options.links ?? [] },
+    // By default the sign-in was seen signed out here: the graph's route is the cleared one, so today's road is reachable.
+    links: { links: async () => options.links ?? [out(5)] },
     choice: { of: async () => ({ defaults: {} }) as never },
     switchOf: handle => switches[handle] ?? 'ask-first',
     profileOf: async () => 'agent',
@@ -154,7 +155,7 @@ describe('a saved account on the one request', () => {
     should(stopped.seen.need).equal(1);
     const failed = new SignInTool({
       accounts: { listing: async () => listing() },
-      links: { links: async () => [] },
+      links: { links: async () => [out(5)] },
       choice: { of: async () => ({ defaults: {} }) as never },
       switchOf: () => 'ask-first',
       profileOf: async () => 'agent',
@@ -334,10 +335,10 @@ describe('a live grant', () => {
 
 describe('the route of the graph does not stop a saved account that never signed in here', () => {
   it('should open the one request for an account with no edge at all, Ask first and Use automatically', async () => {
-    const ask = world();
+    const ask = world({ links: [] });
     should(await ask.tool.run('f1', { site: 'plain.example.com' })).eql(ONE);
     should(ask.seen.need).equal(0);
-    const auto = world({ switches: { PLAIN: 'auto' } });
+    const auto = world({ switches: { PLAIN: 'auto' }, links: [] });
     should(await auto.tool.run('f1', { site: 'plain.example.com' })).eql(ONE);
     should(auto.seen.machine).eql([]);
     should(auto.seen.need).equal(0);
@@ -360,7 +361,7 @@ describe('the route of the graph does not stop a saved account that never signed
   });
 
   it('should stop at the route when the page shows no step and the route is not cleared, as it always did', async () => {
-    const w = world({ fresh: () => NO_STEP });
+    const w = world({ fresh: () => NO_STEP, links: [] });
     should(await w.tool.run('f1', { site: 'plain.example.com' })).match({ status: 'stopped', step: 'run' });
     should(w.seen.need).equal(0);
   });
