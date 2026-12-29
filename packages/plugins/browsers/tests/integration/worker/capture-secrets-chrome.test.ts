@@ -779,6 +779,35 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await blackAt((await client.screenshot(pageId)).screenshotBase64);
     await client.navigate(pageId, `${ORIGIN}/clean`);
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
+    await client.closePage(pageId);
+    // What is short is taken out of its own field, here in a frame of another site and in one with a placeholder, and stays everywhere else.
+    const { raw, field: framed } = await opened('type="text" autocomplete="cc-csc"', 'cross');
+    await framed.fill('739');
+    await raw.evaluate(() =>
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div style="position:absolute;top:420px"><input id="code" aria-label="Code" placeholder="3 figures" autocomplete="cc-csc" value="582"><input id="date" aria-label="Date" autocomplete="cc-exp" value="12 / 31"><input aria-label="Empty" autocomplete="cc-csc"><input aria-label="Order" value="58213"><p>Price 582, 739 left, sale until 12 / 31 in 2031</p></div>',
+      ),
+    );
+    for (const mode of ['snapshot', 'a11y'] as const) {
+      const { text } = await client.read(pageId, { mode });
+      const line = (name: string): string[] => {
+        const lines = text.split('\n');
+        const at = lines.findIndex(each => each.includes(`textbox "${name}"`));
+        return lines.slice(at, at + 3);
+      };
+      expect(line('Code').join('\n')).toMatch(/3 figures[\s\S]*text: "\[redacted\]"/u);
+      expect(line('Date')[0]).toContain('"[redacted]"');
+      expect(line('Empty')[0]).not.toContain('[redacted]');
+      expect(line('Order')[0]).toContain('58213');
+      expect(text).toContain('Price 582, 739 left, sale until 12 / 31 in 2031');
+      expect(text).not.toMatch(/textbox[^\n]*: "?(?:739|582|12 \/ 31)"?$/mu);
+    }
+    expect((await client.read(pageId, { mode: 'snapshot' })).text).toMatch(/textbox[^\n]*: "\[redacted\]"/u);
+    const answers = async (source: string) => (await client.evaluate(pageId, { source })).text;
+    expect(await answers('() => document.querySelector("#code").value')).toBe('"[redacted]"');
+    expect(await answers('() => document.querySelector("#date").value')).toBe('"[redacted]"');
+    expect(await answers('() => 582')).toBe('582');
   });
 
   it('plain field: an order number and a phone number stay, a number built like a card and a code a person types do not', async () => {
