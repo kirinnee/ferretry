@@ -21,12 +21,11 @@ const DOCUMENTED = [
   { id: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)' },
 ] as const satisfies HarnessRuntimeModels['choices'];
 
-/** The documented example model; a runtime with no pinned model starts on it. */
-const DEFAULT_MODEL = 'gemini-3.8-flash';
-
 /** The models a machine sign-in runtime offers: the same list whatever the (absent) login. */
 export function antigravityModels(): HarnessRuntimeModels {
-  return { choices: DOCUMENTED.map(model => ({ ...model })), default: DEFAULT_MODEL };
+  // Google names no recommended or default model for the CLI (the headless docs only show an example), so nothing is pinned: a start
+  // with no model starts on the tool's own default, and the page says so.
+  return { choices: DOCUMENTED.map(model => ({ ...model })), ownDefault: true };
 }
 
 /**

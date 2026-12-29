@@ -4,6 +4,7 @@ import { FileProofs, identityOfEtag } from '../adapters/file-proofs.ts';
 import { StateVerifiedMemo } from '../adapters/state-verified-memo.ts';
 import { VoiceHost, voiceHostCommand } from '../adapters/voice-host-client.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from '../lib/native/catalog.ts';
+import { Stay } from '../lib/engine/stay.ts';
 import type { VoiceFeature } from './types.ts';
 
 /**
@@ -39,6 +40,7 @@ export default {
     f.late.native = native;
     f.late.host = host;
     f.late.proofs = proofs;
+    f.late.stay = new Stay();
     return undefined;
   },
 } satisfies VoiceFeature;

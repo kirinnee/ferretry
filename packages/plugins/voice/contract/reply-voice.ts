@@ -36,7 +36,7 @@ export const ReplyVoiceViewSchema = z.strictObject({
   /** Everything Install downloads, in bytes. */
   sizeBytes: z.number().int().nonnegative(),
   doneBytes: z.number().int().nonnegative(),
-  /** Whether the voice is in memory now. It is unloaded after ten idle minutes. */
+  /** Whether the voice is in memory now. It is unloaded after ten idle minutes, or one minute after the last call. */
   loaded: z.boolean(),
   failure: VoiceFailureSchema.optional(),
   selfTest: ReplyVoiceSelfTestSchema.optional(),
@@ -52,6 +52,10 @@ export interface ReplySpeech {
   readonly samples: Float32Array;
   /** The milliseconds it took to turn the text into these samples. */
   readonly speakMs: number;
+  /** Which engine made them (`native` or `wasm`), for the stream's end-of-call counts. Optional: a voice that does not say leaves it out. */
+  readonly engine?: string;
+  /** How many times normal speed it was made at (1 is normal), for the same counts. Optional: a voice that does not say leaves it out. */
+  readonly pace?: number;
 }
 
 /** The reply voice seen from the daemon: the voice stream and the routes. */

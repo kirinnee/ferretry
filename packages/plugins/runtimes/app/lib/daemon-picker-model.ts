@@ -40,6 +40,7 @@ export interface AccountPickerOption {
   readonly kind: PickerAccount['kind'];
   readonly harnessDisplayName?: string;
   readonly requiresModel?: true;
+  readonly ownDefault?: true;
   /** The login it uses; its health is that login's status. */
   readonly credentialId: string;
   readonly credentialStore?: PickerAccount['credentialStore'];
@@ -125,6 +126,7 @@ const accountPickerOption = (
   kind: account.kind,
   ...(account.harnessDisplayName === undefined ? {} : { harnessDisplayName: account.harnessDisplayName }),
   ...(account.requiresModel === true ? { requiresModel: true as const } : {}),
+  ...(account.ownDefault === true ? { ownDefault: true as const } : {}),
   credentialId: account.credentialId,
   ...(account.credentialStore === undefined ? {} : { credentialStore: account.credentialStore }),
   defaultModel: account.defaultModel,

@@ -142,7 +142,7 @@ export function antigravityHarness(
       mcpServers: [],
       resume: 'session/resume',
       permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
-      // The only agent held so far. Another harness says it only after its own try with the real agent.
+      // Said only after a try with the real agent (`agents-go-on.realworld.test.ts` holds the other makers' rows).
       runsOn: true,
       ...(choice === undefined ? {} : { config: choice }),
     };
