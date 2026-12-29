@@ -248,8 +248,11 @@ describe('an item projects to the plain version of the build before it', () => {
     };
     expect(ItemPageBodySchema.parse(page)).toEqual(page as never);
     const item = itemOfRead({ topic: 'A1', agenda, page } as never);
-    expect(item.overview).toEqual([{ label: 'My idea', text: 'A gate that shuts.' }]);
-    expect(item.now).toBe('The fence is new.\n\nIt shuts.\n\nBased on: The old gate was measured.\n\nPress Got it.');
+    expect(item.overview).toEqual([
+      { label: 'My idea', text: 'A gate that shuts.' },
+      { label: 'Where we are', text: 'It shuts.' },
+    ]);
+    expect(item.now).toBe('The fence is new.\n\nBased on: The old gate was measured.\n\nPress Got it.');
     expect(ItemDocumentSchema.parse(item)).toMatchObject({ overview: item.overview, now: item.now });
   });
 
@@ -348,12 +351,14 @@ describe('what a ferret is refused for, in a sentence that names the field and t
   };
   test('a missing, empty or over-long part', () => {
     expect(problem({ overview: undefined })).toBe('ACCEPTED');
-    expect(problem({ overview: 'a gate' })).toContain('overview is 1 to 3 lines of {label, text}');
-    expect(problem({ overview: [] })).toContain('overview is empty: write 1 to 3 lines');
+    expect(problem({ overview: 'a gate' })).toContain('overview is 1 to 3 cards of {label, text}');
+    expect(problem({ overview: [] })).toContain('overview is empty: write 1 to 3 cards');
     const line = (label: string, text = 'x') => ({ label, text });
-    expect(problem({ overview: [line('A'), line('B'), line('C'), line('D')] })).toContain('at most 3 lines');
+    expect(problem({ overview: [line('A'), line('B'), line('C'), line('D')] })).toContain('at most 3 cards');
     expect(problem({ overview: [line('Now'), line('now')] })).toContain('its own label');
-    expect(problem({ overview: ['You wanted: a gate'] })).toContain('a line of overview is {label, text}');
+    expect(problem({ overview: ['You wanted: a gate'] })).toContain('a card of overview is {label, text}');
+    expect(problem({ overview: [line('Context', '> make it nice')] })).toContain('stand in its `more`');
+    expect(problem({ overview: [{ ...line('Context'), more: 'make it nice' }] })).toBe('ACCEPTED');
     expect(problem({ overview: [line('A'.repeat(24), 'x'.repeat(240))] })).toBe('ACCEPTED');
     expect(problem({ overview: [line('A'.repeat(25))] })).not.toBe('ACCEPTED');
     expect(problem({ overview: [line('A', 'x'.repeat(241))] })).not.toBe('ACCEPTED');

@@ -29,20 +29,6 @@ export function wordsRead(text: string): number {
   return spaced + Math.ceil(east / 2);
 }
 
-/** What a line over the tabs has room for on the pages of today; the schema takes more already (`MAX_OVERVIEW_TEXT`). */
-const SHOWN_LABEL = 16;
-const SHOWN_TEXT = 90;
-
-/** What no page shows yet is not taken from a ferret: its words would be lost without a sentence. `undefined` when the lines over the tabs are whole. */
-export function linesProblem({ overview }: Pick<ItemDocument, 'overview'>): string | undefined {
-  if (overview === undefined) return 'overview is 1 to 3 lines of {label, text}';
-  if (overview.some(({ label, text }) => label.length > SHOWN_LABEL || text.length > SHOWN_TEXT))
-    return `a line of overview is short: its label up to ${SHOWN_LABEL} characters, its text up to ${SHOWN_TEXT}`;
-  return overview.some(line => line.more !== undefined)
-    ? 'a line of overview is {label, text}: no page shows its `more` yet, so say it in now or in a tab'
-    : undefined;
-}
-
 /** The sentence for an item whose first tab is too long; `undefined` when it fits. */
 export function firstTabProblem(item: Pick<ItemDocument, 'now'>): string | undefined {
   const total = wordsRead(item.now);

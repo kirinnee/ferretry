@@ -49,7 +49,7 @@ const ReplySchema = z.object({
 
 const PageSchema = z.object({
   type: z.string(),
-  overview: z.array(z.object({ label: z.string(), text: z.string() })).optional(),
+  overview: z.array(z.object({ label: z.string(), text: z.string(), more: z.string().optional() })).optional(),
   need: z.string().optional(),
   leftOut: z.array(z.string()),
   basis: z.string().optional(),
@@ -145,7 +145,7 @@ export interface MaskedWhole {
   readonly idea: boolean;
   readonly title: Masked;
   /** The short lines over its tabs. */
-  readonly overview: readonly { readonly label: Masked; readonly text: Masked }[];
+  readonly overview: readonly { readonly label: Masked; readonly text: Masked; readonly more?: Masked | undefined }[];
   /** The first tab, whole. */
   readonly now: Masked;
   /** What it asks: the last paragraph of `now`. */
@@ -237,6 +237,7 @@ export async function maskWhole(whole: WholeAgenda, clean: Clean): Promise<Maske
                   overview: await all(page.overview, async line => ({
                     label: await mask(line.label),
                     text: await mask(line.text),
+                    more: await maskMaybe(line.more),
                   })),
                 }),
             need: await maskMaybe(page.need),
@@ -350,7 +351,9 @@ function overviewOf(item: MaskedWhole, who: WholeContext): string {
     `Waiting since: ${who.waitingSince} (${ago(who.now, who.waitingSince)}).`,
     ...(item.answeredInChat ? [] : ['Only the Ferretry app can answer this one.']),
     ...field('The question', question),
-    ...item.overview.filter(line => line.text !== question).flatMap(line => field(line.label, line.text)),
+    ...item.overview
+      .filter(line => line.text !== question)
+      .flatMap(line => [...field(line.label, line.text), ...field(`${line.label}, in their words`, line.more)]),
     ...(item.options.length === 0 ? [] : ['Options:']),
     ...item.options.map(option => `- ${option.label}${option.detail === undefined ? '' : ` — ${option.detail}`}`),
     ...(item.recommended === undefined

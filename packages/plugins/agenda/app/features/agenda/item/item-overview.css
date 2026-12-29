@@ -1,26 +1,56 @@
-/* THE LINES OVER THE TABS (item-overview.tsx): a label and one short line each, the labels in one column. Tokens only. */
-.fy-item-overview {
+/* THE CARDS OVER THE TABS (item-overview.tsx): one under the other, a colour by the card's name for its edge and its ground. The words keep the full text colour. */
+.fy-item-cards {
   display: grid;
-  grid-template-columns: fit-content(8.5rem) minmax(0, 1fr);
-  gap: 2px var(--gap-md);
-  margin: 0;
-  font-size: max(14px, var(--text-sm));
-  line-height: 1.5;
+  gap: 6px;
   max-width: var(--ask-measure, 75rem);
 }
-.fy-item-overview__line {
-  display: contents;
-}
-.fy-item-overview dt {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.fy-item-overview dd {
-  margin: 0;
+.fy-item-card {
+  --card: var(--seg-around);
   min-width: 0;
+  padding: 7px 12px 8px;
+  border: 1px solid color-mix(in srgb, var(--card) 62%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 14%, var(--surface));
+  font-size: 15px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.fy-item-card[data-tone='need'] {
+  --card: var(--seg-need);
+}
+.fy-item-card[data-tone='where'] {
+  --card: var(--ok);
+}
+.fy-item-card[data-tone='context'] {
+  --card: var(--seg-where);
+}
+.fy-item-card[data-tone='premise'] {
+  --card: var(--seg-based);
+}
+.fy-item-card[data-tone='risk'] {
+  --card: var(--err);
+}
+.fy-item-card__name {
+  margin: 0;
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
 }
 /* Three classes: the margin of prose is written with two, and a build for older browsers writes that rule once more as strong as three. */
-.fy-item-overview .fy-item-overview__line .fy-work-prose p {
+.fy-item-cards .fy-item-card .fy-work-prose p {
   margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+}
+/* A target may be a finger tall; the card is not taller for it. */
+.fy-item-card > .fy-ask-part__more {
+  margin-block: -12px;
+}
+.fy-item-card__more {
+  margin: 4px 0 0;
+  padding: 0 0 0 10px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--card) 62%, transparent);
+  white-space: pre-line;
 }
