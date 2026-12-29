@@ -239,15 +239,15 @@ describe('the speech model row', () => {
       (panel.querySelector('[data-setting-row="Speech on this machine"] [data-setting-info]') as HTMLElement).click(),
     );
     const sentence = (): string => panel.querySelector('[data-voice-engine-memory]')?.textContent ?? '';
-    expect(sentence()).toContain('1.8 GB');
+    expect(sentence()).toContain('about 2 GB');
     expect(sentence()).not.toContain('440');
     await interact(() =>
       (panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement).click(),
     );
     await settle();
-    expect(sentence()).toContain('transcriber measured about 440 MiB');
+    expect(sentence()).toContain('uses about 1 GB of memory');
     expect(sentence()).toContain('voice detection');
-    expect(sentence()).not.toContain('1.8 GB');
+    expect(sentence()).not.toContain('about 2 GB');
   });
 
   test('picking the model the file already names writes nothing; a file that names none takes the pick', async () => {
