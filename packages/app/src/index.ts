@@ -193,6 +193,15 @@ export { type BackgroundRead, type RereadClient, type RereadSource, useReread, w
 
 // ─── a call or a dictation that runs, so that nothing opens by itself over it ───────────────────────────────────────
 export { holdDeviceBusy, useDeviceBusy } from './busy/device-busy.ts';
+// ─── "your answer did not count", said wherever the person is (one function writes the words) ──────────────────────
+export {
+  dismissNotCounted,
+  type NotCounted,
+  type NotCountedBy,
+  type NotCountedKind,
+  notCountedWords,
+  tellNotCounted,
+} from './notices/not-counted.tsx';
 
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
