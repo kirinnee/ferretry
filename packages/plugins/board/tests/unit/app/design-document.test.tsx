@@ -920,6 +920,21 @@ describe('what is new for the reader', () => {
     expect(w.read).toEqual(['a:a']);
   });
 
+  it('does not count a page whose end is in sight while its last line is not, and counts it once that is', async () => {
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    await show(w);
+    const text = must(find('.fy-work-doc__end').previousElementSibling, 'the text before its end');
+    // It has a size, and none of its lines is on the screen.
+    text.getBoundingClientRect = () =>
+      ({ width: 300, height: 900, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    text.getBoundingClientRect = () => new DOMRect();
+    await interact(() => clock.advance(END_SEEN_MS));
+    await settle();
+    expect(w.read).toEqual(['a:a']);
+  });
+
   it('reads an end under buttons that stand beside the version: those are no foot', async () => {
     const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
     await show(w);
