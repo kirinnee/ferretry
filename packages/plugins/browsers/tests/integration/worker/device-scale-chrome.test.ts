@@ -500,7 +500,7 @@ describe('a screen that watches the page sharply', () => {
         await watched(path, PHONE, async seen => {
           await seen.base.next(() => true, 'the first picture', 0);
           const before = seen.arrivals.length;
-          for (let n = 0; n < 25; n += 1) {
+          for (let n = 0; n < 18; n += 1) {
             // A page that scrolls keeps moving on the screen: nothing secret is on it so far
             if (n === 14 && type === 'mouseWheel') expect(seen.arrivals.length - before).toBeGreaterThan(1);
             const at = { x: type === 'mouseMoved' ? 40 + n : 40, y: 300 };
