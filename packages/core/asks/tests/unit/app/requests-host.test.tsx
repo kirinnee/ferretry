@@ -159,6 +159,7 @@ beforeEach(() => {
   POPUP.pauseMs = Number.POSITIVE_INFINITY;
   POPUP.liveAfterMs = 0;
   forgetKeysAndPresses();
+  forgetPageQuiet();
   window.sessionStorage.clear();
   const date = Date.now;
   clock = installManualClock();
@@ -167,6 +168,7 @@ beforeEach(() => {
 afterEach(() => {
   Object.assign(POPUP, POPUP_AT_START);
   forgetKeysAndPresses();
+  forgetPageQuiet();
   window.sessionStorage.clear();
   setSystemTime();
   clock.restore();
