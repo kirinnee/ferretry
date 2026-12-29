@@ -381,15 +381,18 @@ test('in its item the answers stay in sight while the pages are read', async () 
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     await page.goto(itemUrl);
-    const answers = page.locator('[data-ask-at-foot]');
+    const answers = page.locator('.fy-ask-foot [data-answer="approve"], .fy-ask-reply [data-answer="approve"]');
     await answers.waitFor({ timeout: 90_000 }).catch(async (error: unknown) => {
       await shot(page, `no-item-${width}`);
       throw error;
     });
-    // What the task has to read stands in the item by itself; the design, which the yes is for, is open.
+    // What the task has to read stands in the item by itself; it opens on "Now", and Approve waits for the design to be read.
     const tabs = page.locator('[data-item-tab]');
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
-    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Overview', 'Discovery', 'Design']);
+    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Now', 'Discovery', 'Design']);
+    expect(await tabs.nth(0).getAttribute('aria-selected')).toBe('true');
+    expect(await answers.isDisabled(), 'no yes to what was not opened').toBe(true);
+    await page.locator('[data-plan-open]').click();
     expect(await tabs.nth(2).getAttribute('aria-selected')).toBe('true');
     await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
     expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
@@ -440,7 +443,7 @@ test('in its item the answers stay in sight while the pages are read', async () 
     }
     // What a press asks for stands over the answers, and they stay in sight with it.
     await page.locator('[data-answer="change"]').click();
-    await page.locator('[data-ask-at-foot] textarea').waitFor();
+    await page.locator('.fy-dock-note textarea').waitFor();
     await free('Approve, with words to write');
     await shot(page, `item-change-${width}`);
   }
@@ -525,7 +528,7 @@ test('a comment stands at its words, is sent and answered, and a second window w
   await shot(phone, 'comment-kept-390');
   // The same comments stand in the item, and one is written there: nobody has to leave it.
   await phone.goto(await itemAddress());
-  await phone.locator('[data-ask-at-foot]').waitFor({ timeout: 90_000 });
+  await phone.locator('[data-plan-open]').click({ timeout: 90_000 });
   await phone.locator('[data-comment-add]').click();
   await box(phone).fill('Who carries the water?');
   await done(phone, 'Keep').click();
@@ -634,9 +637,10 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     await page.goto(asks);
     await tab('Plans').waitFor({ timeout: 90_000 });
     expect(await tabs.allInnerTexts()).toEqual(all);
-    expect(await tab('Spec').getAttribute('aria-selected')).toBe('true');
+    expect(await tab('Now').getAttribute('aria-selected')).toBe('true');
     const approve = page.locator('[data-answer="approve"]');
-    await page.locator('[data-ask-at-foot]').waitFor();
+    await page.locator('[data-plan-open]').click();
+    expect(await tab('Spec').getAttribute('aria-selected')).toBe('true');
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
     await tab('Spec').evaluate(each => each.scrollIntoView({ block: 'center' }));
     await pictures('spec-asks');
