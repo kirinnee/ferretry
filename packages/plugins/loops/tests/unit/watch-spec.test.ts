@@ -87,8 +87,12 @@ describe('config/watch.yaml: a raise of a limit waits for the owner, a cut does 
 
   test('a larger maxProbes or brokenAfter is held, with its sentence; a smaller one or the same is not', () => {
     const base = settings({});
-    expect(WATCH_CONFIG.loosens(base, settings({ maxProbes: 8 }))).toEqual(['maxProbes goes up from 4 to 8']);
-    expect(WATCH_CONFIG.loosens(base, settings({ brokenAfter: 50 }))).toEqual(['brokenAfter goes up from 3 to 50']);
+    expect(WATCH_CONFIG.loosens(base, settings({ maxProbes: 8 }))).toEqual([
+      'the limit of watches that look at once goes up from 4 to 8',
+    ]);
+    expect(WATCH_CONFIG.loosens(base, settings({ brokenAfter: 50 }))).toEqual([
+      'the number of failed looks after which a watch says it is broken goes up from 3 to 50',
+    ]);
     expect(WATCH_CONFIG.loosens(base, settings({ maxProbes: 2, brokenAfter: 1 }))).toEqual([]);
     expect(WATCH_CONFIG.loosens(base, base)).toEqual([]);
   });

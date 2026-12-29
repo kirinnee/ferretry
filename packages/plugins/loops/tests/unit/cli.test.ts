@@ -13,7 +13,7 @@ interface Sent {
 }
 
 const WRITE = { id: 'L1', slug: 'rounds', outcome: 'applied', sentences: [] };
-const HELD = { id: 'L1', slug: 'rounds', outcome: 'held', sentences: ['brief changed'] };
+const HELD = { id: 'L1', slug: 'rounds', outcome: 'held', sentences: ['what the ferret is told to do changes'] };
 
 function rig(answer: unknown = WRITE) {
   const sent: Sent[] = [];
@@ -113,7 +113,7 @@ describe('fy loop: what it says', () => {
     const held = rig(HELD);
     await held.run('loop edit', ['L1'], { brief: 'x' });
     expect(held.out.join('')).toContain('waiting for the owner: ~L1 (rounds)');
-    expect(held.out.join('')).toContain('- brief changed');
+    expect(held.out.join('')).toContain('- what the ferret is told to do changes');
     const applied = rig();
     await applied.run('loop stop', ['L1']);
     expect(applied.out.join('')).toBe('stopped: ~L1 (rounds)\n');
