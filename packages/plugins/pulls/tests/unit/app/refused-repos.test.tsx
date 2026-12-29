@@ -3,6 +3,7 @@ import { ScreenHrefProvider, useRouter } from '@ferretry/app';
 import { ensureDom, interact, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { type ReactNode, useState } from 'react';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
+import { ProjectRuns } from '../../../app/features/list/project-ci.tsx';
 import { OverviewOpenPulls, OverviewRepositories } from '../../../app/features/overview/overview-parts.tsx';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { NOW, overview, PROJECT, pull, view } from '../../fixtures/pulls-list-views.ts';
@@ -170,5 +171,68 @@ describe('the Overview when GitHub refuses a repository', () => {
       'No open PRs.',
     );
     await whole.unmount();
+  });
+});
+
+describe('the CI page when GitHub refuses a repository', () => {
+  const read = {
+    ...quiet,
+    main: {
+      branch: 'main',
+      commits: [{ sha: 'a'.repeat(7), line: 'Fix it', at: '2026-02-03T11:00:00Z' }],
+      ci: 'passing',
+      lookedAt: '2026-02-03T11:59:00Z',
+    },
+  };
+  const runs = (answer: unknown) => (
+    <RouterProvider>
+      <ScreenHrefProvider href={href}>
+        <ProjectRuns
+          client={clientOf(answer)}
+          daemon="box"
+          nowMs={NOW}
+          onNavigate={() => undefined}
+          project={PROJECT}
+        />
+      </ScreenHrefProvider>
+    </RouterProvider>
+  );
+
+  it('two linked, one read and one refused: the refused one is named above the list, never left silent', async () => {
+    const mounted = await mount(
+      runs(overview(view({ repos: [read], unreadable: [{ repo: VAULT, code: 'pulls_denied' }] }))),
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-ci-mains]') !== null,
+      'the read repository',
+      interact,
+    );
+    expect(refusedOf(mounted.container, 'acme/vault').textContent).toContain('This account cannot see acme/vault');
+    await mounted.unmount();
+  });
+
+  it('with none read it says so and names the refused ones', async () => {
+    const mounted = await mount(
+      runs(overview(view({ repos: [], unreadable: [{ repo: VAULT, code: 'pulls_signed_out' }] }))),
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-runs-empty]') !== null, 'the empty line', interact);
+    expect(mounted.container.querySelector('[data-runs-empty]')?.textContent).toBe(
+      'No repository could be read, so there are no runs to show.',
+    );
+    expect(refusedOf(mounted.container, 'acme/vault').textContent).toContain('Connect the account again');
+    await mounted.unmount();
+  });
+});
+
+describe('a single sign-on refusal on a screen', () => {
+  it('says to allow the sign-in for the organization, with the link, and not that Ferretry is not allowed', async () => {
+    const mounted = await listOf(
+      overview(view({ repos: [], unreadable: [{ repo: VAULT, code: 'pulls_sso_needed' }] })),
+    );
+    const line = refusedOf(mounted.container, 'acme/vault');
+    expect(line.textContent).toContain('acme asks for single sign-on');
+    expect(line.textContent).not.toContain('has not allowed Ferretry');
+    expect(must(line.querySelector('a'), 'the link').getAttribute('href')).toBe('https://github.com/orgs/acme/sso');
+    await mounted.unmount();
   });
 });

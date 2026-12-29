@@ -20,7 +20,9 @@ describe('why GitHub refused a read: three different things, three different wor
     expect(whyRefused(404, { message: 'Not Found' })).toBe('cannot-see');
     expect(whyRefused(403, { message: 'Resource not accessible by personal access token' })).toBe('cannot-see');
     expect(whyRefused(403, ORG_BODY)).toBe('org-blocked');
-    expect(whyRefused(403, { message: 'Resource protected by organization SAML enforcement.' })).toBe('org-blocked');
+    // Single sign-on is its own reason: the cure is to allow the sign-in for the organization, not to ask an owner to allow Ferretry.
+    expect(whyRefused(403, { message: 'Resource protected by organization SAML enforcement.' })).toBe('sso-needed');
+    expect(whyRefused(403, { message: 'Must authenticate through single sign-on' })).toBe('sso-needed');
     expect(whyRefused(403, undefined)).toBe('cannot-see');
   });
 
@@ -31,6 +33,7 @@ describe('why GitHub refused a read: three different things, three different wor
   test('each reason has its own code; the two old codes keep their meaning', () => {
     expect(codeOfRefusal('signed-out', 401)).toBe(PULLS_CODES.signedOut);
     expect(codeOfRefusal('org-blocked', 403)).toBe(PULLS_CODES.orgBlocked);
+    expect(codeOfRefusal('sso-needed', 403)).toBe(PULLS_CODES.ssoNeeded);
     expect(codeOfRefusal('cannot-see', 404)).toBe(PULLS_CODES.notFound);
     expect(codeOfRefusal('cannot-see', 403)).toBe(PULLS_CODES.denied);
   });
@@ -48,6 +51,15 @@ describe('why GitHub refused a read: three different things, three different wor
     // The one thing to do is a link to where the organization's owner allows it.
     expect(org?.link?.href).toBe('https://github.com/organizations/acme/settings/oauth_application_policy');
     expect(refusedWords(PULLS_CODES.notFound, REPO)?.text).toBe(cannotSee);
+  });
+
+  test('single sign-on says to allow the sign-in for the organization, with the link, and is never "Ferretry is not allowed"', () => {
+    const sso = refusedWords(PULLS_CODES.ssoNeeded, REPO);
+    expect(sso?.text).toContain('acme asks for single sign-on');
+    expect(sso?.text).toContain('Configure SSO');
+    expect(sso?.text).not.toContain('has not allowed Ferretry');
+    expect(sso?.text).not.toContain('does not change that');
+    expect(sso?.link?.href).toBe('https://github.com/orgs/acme/sso');
   });
 
   test('without a repository the words still say it, and a code that is not a refusal has no refusal words', () => {
