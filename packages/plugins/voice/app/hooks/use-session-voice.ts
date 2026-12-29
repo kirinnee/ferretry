@@ -5,7 +5,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { LiveLines, PendingLine } from '../lib/voice-mode/live-lines.ts';
-import { createSessionVoice, createWaitingMeter } from '../lib/voice-mode/session-voice.ts';
+import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
+import { chooseLocalVoice } from '../lib/voice-chat/voice-choice.ts';
+import { createSessionVoice, createWaitingMeter, type DeviceCall, findLocalVoice } from '../lib/voice-mode/session-voice.ts';
 
 /** The lines that waited for a stream when it was lost, for the next stream's lines to say. */
 interface LineCarry {
@@ -15,19 +17,44 @@ interface LineCarry {
   readonly give: (lines: LiveLines | undefined) => void;
 }
 
-export function useSessionVoice(machine: string) {
+const after = (fn: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+};
+
+/** Whether this device can read by itself: it has a voice that keeps the text on it. */
+const hasLocalVoice = (speaker: SpeakerPort): boolean => {
+  try {
+    return speaker.supported && chooseLocalVoice(speaker.voices(), 'en-US') !== null;
+  } catch {
+    return false;
+  }
+};
+
+export function useSessionVoice(machine: string, speaker: SpeakerPort) {
   const [gone, setGone] = useState<false | 'stopped' | 'installing'>(false);
   const [catchingUp, setCatchingUp] = useState(false);
+  /** This device has the call, by the call's own decision. */
+  const [deviceCall, setDeviceCall] = useState<DeviceCall | null>(null);
   const voice = useMemo(
     () =>
-      createSessionVoice((broken, reason) => {
-        // The machine's voice stopped: nothing is spoken (the browser's voice never takes over), the text stays in the chat and the next
-        // message tries the machine's voice again; it speaking again ends the sentence.
-        console.info('[voice-mode] reply voice', { broken, ...(reason === undefined ? {} : { reason }) });
-        setGone(broken ? (reason === 'installing' ? 'installing' : 'stopped') : false);
+      createSessionVoice({
+        onBroken: (broken, reason) => {
+          // The machine's voice stopped: nothing is spoken (the browser's voice never takes over), the text stays in the chat and the next
+          // message tries the machine's voice again; it speaking again ends the sentence.
+          console.info('[voice-mode] reply voice', { broken, ...(reason === undefined ? {} : { reason }) });
+          setGone(broken ? (reason === 'installing' ? 'installing' : 'stopped') : false);
+        },
+        onDevice: call => {
+          console.info('[voice-mode] this device reads', call ?? 'no more');
+          setDeviceCall(call);
+        },
+        findVoice: found => findLocalVoice(() => hasLocalVoice(speaker), after, found),
+        after,
       }),
-    [],
+    [speaker],
   );
+  useEffect(() => () => voice.end(), [voice]);
   const waiting = useMemo(() => createWaitingMeter(setCatchingUp), []);
   const carry = useMemo(() => {
     let held: readonly PendingLine[] = [];
@@ -62,6 +89,7 @@ export function useSessionVoice(machine: string) {
   }, [carry]);
   return {
     voice,
+    deviceCall,
     waiting,
     catchingUp,
     carry: carry as LineCarry,

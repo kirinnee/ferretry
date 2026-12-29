@@ -4,6 +4,7 @@ import {
   type ReplyVoiceView,
   ReplyVoiceViewSchema,
   VOICE_DETAIL_QUERY,
+  VOICE_PACE_QUERY,
   VOICE_STOP_WORDS_QUERY,
   type VoiceEngineView,
   VoiceEngineViewSchema,
@@ -28,6 +29,7 @@ const call = (asked: boolean): CallContext =>
           ? [
               [VOICE_DETAIL_QUERY, ['1']],
               [VOICE_STOP_WORDS_QUERY, ['1']],
+              [VOICE_PACE_QUERY, ['1']],
             ]
           : [],
       ),
@@ -83,6 +85,7 @@ const ENGINE_VIEWS: readonly [string, unknown][] = [
 ];
 const REPLY_VIEWS: readonly [string, unknown][] = [
   ['ready, and held to the speed it keeps up with', { ...base, state: 'ready', keepsUpTo: 2.1 }],
+  ['ready, and too slow to speak', { ...base, state: 'ready', tooSlow: true }],
   [
     'ready on a fallback, with its reason',
     {
@@ -186,4 +189,17 @@ describe('the reasons kept for the (i)', () => {
   test('nothing found is no detail at all', () => {
     expect(detailOf([undefined, ''])).toEqual({});
   });
+});
+
+test('a page from between the two, which knows `detail` and refuses `tooSlow`, is not sent it', async () => {
+  const view = ReplyVoiceViewSchema.parse({ ...base, state: 'ready', keepsUpTo: 2.1, tooSlow: true });
+  const routes = replyVoiceRoutes({
+    view: async () => view,
+    install: async () => view,
+    cancelInstall: async () => view,
+    remove: async () => view,
+  });
+  const { tooSlow, ...known } = view;
+  expect(tooSlow).toBe(true);
+  expect(JSON.parse((await routes['GET /v1/voice/reply-voice'](between)).body)).toEqual(known);
 });

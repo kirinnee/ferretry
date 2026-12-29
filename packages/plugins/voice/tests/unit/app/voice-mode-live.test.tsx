@@ -116,7 +116,7 @@ function rig() {
     get supported() {
       return phone.supported;
     },
-    voices: () => [],
+    voices: () => [{ id: 'own', name: 'Own', lang: 'en-US', local: true, isDefault: true }],
     unlock: () => undefined,
     speak: request => void said.push(request.segments.join(' ')),
     stop: () => {
@@ -353,7 +353,8 @@ describe('V4: voice mode speaks while the ferret works', () => {
     ).toBe(true);
     expect(r.said).toEqual(['Heard on the phone.']);
     expect(r.lineFrames()).toEqual([]);
-    expect(said(r).sentence).toContain("This device cannot play desk's voice, so its own voice reads the replies.");
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(said(r).sentence).toContain("This device cannot play desk's voice. This device's own voice reads this call.");
   });
 
   test("B5-12 RED→GREEN (before: no way to choose this phone's own voice): when the person chose it, the machine is sent no line and no failure is said", async () => {
