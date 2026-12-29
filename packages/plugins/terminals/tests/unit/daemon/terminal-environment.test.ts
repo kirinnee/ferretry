@@ -150,6 +150,7 @@ describe('the terminal environment: the file', () => {
     'FY_SESSION_TOKEN',
     'FY_SESSION_ID',
     'FY_SESSION_BOARD_CAPABILITY',
+    'DSH_FERRETRY_SESSION',
     'FY_SESSION_MODE',
     'FY_SESSION_ANYTHING',
     'FY_TOKEN',

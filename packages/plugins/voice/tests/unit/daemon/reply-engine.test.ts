@@ -356,7 +356,7 @@ describe('the reply voice: use', () => {
     last?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
-    expect([threads[0]?.why, threads[1]?.why]).toEqual(['install', 'idle']);
+    expect([threads[0]?.why, threads[1]?.why]).toEqual(['tested', 'idle']);
     expect((await engine.view()).loaded).toBe(false);
     await engine.speak('Two.');
     expect(threads).toHaveLength(3);

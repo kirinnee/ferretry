@@ -80,6 +80,32 @@ describe('GAP(deliver) a relaunch whose pointer does not reach the pane types it
     });
   }
 
+  test('the pane is said to be starting, so a screen drawn anew under a key is looked at again, as at a first start', async () => {
+    const w = await world();
+    const id = await started(w, 'Build the thing.');
+    await w.service.stop(id as never, 'now');
+
+    expect((await revive(w, id)).ok).toBe(true);
+
+    const [first, again] = w.runner.deliveries.map(entry => entry.delivery);
+    expect(first?.starting).toBe(true);
+    expect(again?.text).toContain('turn-002');
+    expect(again?.starting).toBe(true);
+  });
+
+  test('a pointer that did not get into the pane leaves its closed reason in the log, once, with nothing the pane said', async () => {
+    const w = await world();
+    const id = await started(w, 'Build the thing.');
+    await w.service.stop(id as never, 'now');
+    const logged: unknown[] = [];
+    w.ports.untyped = fields => void logged.push(fields);
+    refuse(w, { kind: 'unconfirmed', stranded: false }, 99);
+
+    expect((await revive(w, id)).ok).toBe(false);
+
+    expect(logged).toEqual([{ ferret: id, failure: 'unconfirmed', error: 'FakeRunnerFailure' }]);
+  });
+
   test('a rejection that says nothing about the keys is never typed again, and its text is never quoted', async () => {
     const w = await world();
     const id = await started(w, 'Build the thing.');

@@ -16,7 +16,7 @@ import {
 
 export { SPEAKER_ASK_SENTENCE };
 
-/** The lock mark's sentence: `learning` and `locked` only (`off` and a missing key say nothing; `unavailable` is a note, once). */
+/** The lock mark's sentence: `learning` and `locked` only (`off` and a missing key say nothing; the others are a note, once). */
 const LOCK_SENTENCES = {
   learning: 'Learning your voice…',
   locked: 'Locked to your voice',
@@ -25,8 +25,15 @@ const LOCK_SENTENCES = {
 /** After "It's me" the voiceprint is learned again from the person's next turns: say so, and what to do. */
 const RELEARN_SENTENCE = 'Learning your voice — say a sentence';
 
-/** The note for a machine that cannot run the lock: said once per voice-mode session (the machine logs why). */
-export const UNAVAILABLE_SENTENCE = '"Only my voice" can\'t run on this machine, so every voice is heard.';
+/** Why every voice is heard although the person asked for one, and `joined`: the end of `coming`, once the lock holds their voice. */
+export type SpeakerNote = 'unavailable' | 'coming' | 'failed' | 'joined';
+/** The notes' words: each is said once per voice-mode session (the machine logs why). */
+export const NOTE_SENTENCES: Readonly<Record<SpeakerNote, string>> = {
+  unavailable: '"Only my voice" doesn\'t run in this call, so every voice is heard.',
+  coming: '"Only my voice" is still being downloaded. Until then this call hears every voice.',
+  failed: '"Only my voice" could not be downloaded, so this call hears every voice. Ferretry tries again later.',
+  joined: 'From now on only your voice is heard.',
+};
 
 /** Why, on the chip of a turn that was not sent. */
 export const NOT_SENT_LABELS: Readonly<Record<NotSentCode, string>> = {
@@ -51,13 +58,13 @@ export interface SpeakerView {
   readonly status: string | null;
   /** The lock state the status stands for (a hook for the page's own markup). */
   readonly lock: SpeakerSnapshot['lock'] | null;
-  /** The machine cannot run the lock. */
-  readonly unavailable: boolean;
+  /** Why the lock does not run in this call, or not yet; `null` when it does, or was not asked for. */
+  readonly note: Exclude<SpeakerNote, 'joined'> | null;
   /** The open question's id, unless the person has already answered it here. */
   readonly ask: number | null;
 }
 
-export const HIDDEN: SpeakerView = { status: null, lock: null, unavailable: false, ask: null };
+export const HIDDEN: SpeakerView = { status: null, lock: null, note: null, ask: null };
 
 /**
  * `speaker` is the snapshot's key (or `undefined` when it has none); `answered` are the ask ids this stream was already answered.
@@ -80,7 +87,8 @@ export function speakerView(
   return {
     status,
     lock: speaker.lock,
-    unavailable: speaker.lock === 'unavailable',
+    note:
+      speaker.lock === 'unavailable' || speaker.lock === 'coming' || speaker.lock === 'failed' ? speaker.lock : null,
     ask: asking && speaker.ask !== undefined && !answered.has(speaker.ask) ? speaker.ask : null,
   };
 }

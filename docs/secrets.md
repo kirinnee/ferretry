@@ -693,7 +693,8 @@ admin token. In order:
 2. **`FY_SESSION_TOKEN`** (or the older `FY_SESSION_BOARD_CAPABILITY`) **holds a `fys_` value** → `fy` asks
    the daemon's public `GET /v1/health` once per daemon per process. If it lists `session.credential.1`,
    every request carries `Authorization: Bearer fys_…` and `~/.ferretry/api-token` is **never opened**. This
-   holds with or without `FY_SESSION_ID`: a ferret that drops its session id is still itself.
+   holds with or without `FY_SESSION_ID`: a ferret that drops its session id is still itself. In a dsh ferret the value comes as
+   `DSH_FERRETRY_SESSION`, which `fy` asks last (below).
 3. **Inside a ferret with neither** → `fy` presents nothing: a command that needs a credential refuses in one sentence, before it sends anything. Any one variable a launch leaves is enough to
    know (`FY_SESSION_ID`, `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_QUESTION_FILE`, `FY_MEDIA_DIR`, or a credential variable with something
    else in it), because a harness may drop some of them from its agent's shell. It stops an accident, not intent: a command
@@ -738,6 +739,15 @@ admin token. In order:
   from the shell its commands run in — `FY_SESSION_TOKEN` included. Ferretry does not override that choice.
   A launch hands a ferret only that name, so with those excludes on a Codex ferret's `fy` refuses (step 3): leave them
   off (measured on Codex 0.156.1, whose default strips nothing).
+- **dsh shells.** dsh hands its children no variable with `KEY`, `PASSWORD`, `SECRET` or `TOKEN` in its name, always, so `FY_SESSION_TOKEN` never
+  reaches the shell of a dsh ferret. Codex strips it only when its person asked for that, so there we leave it; here every dsh ferret would be
+  mute. So Ferretry uses the way dsh has for this: a plugin may add `DSH_*` variables to each shell call. A launch writes a small plugin into the
+  ferret's own dsh home (`ferretry-shell.mjs`, and its line in `cordis.patch.yml`), anew every time. The file holds no value: the plugin reads
+  `FY_SESSION_TOKEN` from dsh's own environment, takes it only when it starts with `fys_`, and hands it to the shell as
+  `DSH_FERRETRY_SESSION`. The shell gets this ferret's own credential and nothing more; an MCP server gets neither name (tried with dsh
+  0.2.2-rc.5). When a dsh does not take the plugin, the ferret starts all the same, the daemon's log says so, and `fy` refuses with a sentence
+  that names it. **Known:** a ferret that prints its environment sends this credential to the maker of its model, as in every harness. It works
+  on this machine only and ends with the ferret.
 - **Codex copies its shell environment into a file.** At every start Codex writes `shell_snapshots/<id>.sh` into the ferret's own
   Codex home (`state/codex/agent-homes/<ferret>/`, mode 664), one `declare -x NAME=…` line per variable. A login's own KEY
   (the provider's `env_key`, or `OPENAI_API_KEY` / `CODEX_API_KEY` of a plain API-key login, as its template says with a

@@ -46,6 +46,7 @@ const CREDENTIAL_VARIABLES: ReadonlySet<string> = new Set([
   'FY_TOKEN',
   'FY_SESSION_TOKEN',
   'FY_SESSION_BOARD_CAPABILITY',
+  'DSH_FERRETRY_SESSION',
 ]);
 
 /** Optional launch settings the daemon half may add to the two it always sets. */

@@ -1,6 +1,9 @@
 import { expect, it } from 'bun:test';
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
+import { LONE_TARGET, loneBrowser } from '../../support/lone-page.ts';
+
+const alone = loneBrowser();
 
 type Tab = 'first' | 'survivor';
 type State = 'active' | 'frozen';
@@ -17,6 +20,7 @@ function twoTabs(
     pages: () => [...sessions.keys()],
     on: () => undefined,
     newCDPSession: async (page: Page) => sessions.get(page),
+    browser: () => alone,
   } as unknown as BrowserContext;
 
   const addTab = (name: Tab) => {
@@ -28,7 +32,9 @@ function twoTabs(
     } as unknown as Page;
     lifecycle.set(name, 'active');
     const session = {
+      on: () => undefined,
       async send(method: string, { state }: { state: State } = { state: 'active' }) {
+        if (method === 'Target.getTargetInfo') return LONE_TARGET;
         if (method === 'Animation.enable') throw new Error(INSPECTION_FAILURE);
         expect(method).toBe('Page.setWebLifecycleState');
         commands.push([name, state]);
@@ -194,6 +200,7 @@ it('a frozen live frame is withheld when a password field appears between the fi
     pages: () => [page],
     on: () => undefined,
     newCDPSession: async () => session,
+    browser: () => alone,
   } as unknown as BrowserContext;
   const page = { context: () => context, isClosed: () => false, on: () => undefined } as unknown as Page;
   let flipped = false;

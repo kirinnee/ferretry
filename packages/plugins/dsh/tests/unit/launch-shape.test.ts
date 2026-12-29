@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { acpArgv, assertDshArgv, DSH_TAILS, versionArgv } from '../../daemon/lib/argv.ts';
 import {
   DSH_HOME_ENV,
@@ -6,11 +9,13 @@ import {
   isolatedCommand,
   isolatedEnvironment,
   SETTABLE_NAMES,
+  SHELL_CREDENTIAL,
   UNSET,
 } from '../../daemon/lib/environment.ts';
 import { DSH_API_KEY_VARIABLE } from '../../contract/index.ts';
 import { mcpServers } from '../../daemon/lib/mcp.ts';
 import { patchLayer } from '../../daemon/lib/home.ts';
+import { SHELL_PLUGIN_TEXT } from '../../daemon/shell-plugin.ts';
 
 const HOME = '/state/dsh/agent-homes/f1';
 const NODE = '/opt/node-24.23.0/node';
@@ -102,6 +107,58 @@ describe('the environment', () => {
     for (const value of Object.values(env)) expect(value.startsWith(HOME)).toBe(true);
     for (const bad of ['relative/home', '/a/../b', '/a/./b', '/a//b', '/', '/a/b/', '/a;b'])
       expect(() => isolatedEnvironment(bad)).toThrow('canonical absolute private home');
+  });
+});
+
+describe('the plugin that lets the shell speak', () => {
+  interface Registered {
+    readonly variables: Record<string, unknown>;
+    readonly resolve: () => Record<string, string>;
+  }
+  /** Runs the very text a launch writes, as dsh does: it is loaded from a file beside the patch layer. */
+  const taken = async (token: string | undefined): Promise<{ registered: Registered[]; note: string | undefined }> => {
+    const folder = await mkdtemp(join(tmpdir(), 'fy-dsh-plugin-'));
+    const before = process.env.FY_SESSION_TOKEN;
+    try {
+      const file = join(folder, 'ferretry-shell.mjs');
+      await writeFile(file, SHELL_PLUGIN_TEXT);
+      if (token === undefined) delete process.env.FY_SESSION_TOKEN;
+      else process.env.FY_SESSION_TOKEN = token;
+      const plugin = (await import(file)) as { inject: string[]; apply: (ctx: unknown) => void };
+      expect(plugin.inject).toEqual(['shellEnv']);
+      const registered: Registered[] = [];
+      plugin.apply({ shellEnv: { register: (one: Registered) => void registered.push(one) } });
+      return { registered, note: await readFile(join(folder, 'ferretry-shell-ready'), 'utf8').catch(() => undefined) };
+    } finally {
+      if (before === undefined) delete process.env.FY_SESSION_TOKEN;
+      else process.env.FY_SESSION_TOKEN = before;
+      await rm(folder, { recursive: true, force: true });
+    }
+  };
+
+  test('hands the shell this ferret’s own credential under dsh’s name, and says that it did', async () => {
+    const { registered, note } = await taken('fys_made-up');
+    expect(registered).toHaveLength(1);
+    expect(Object.keys(registered[0]?.variables ?? {})).toEqual([SHELL_CREDENTIAL]);
+    expect(registered[0]?.resolve()).toEqual({ [SHELL_CREDENTIAL]: 'fys_made-up' });
+    expect(note).toBe('ready\n');
+  });
+
+  test.each([undefined, '', 'the-owners-token', ' fys_made-up'])(
+    'hands over nothing that is no ferret’s credential: %p',
+    async token => {
+      expect(await taken(token)).toEqual({ registered: [], note: undefined });
+    },
+  );
+
+  test('holds names and no value, is named beside the patch layer, and its variable is never inherited', () => {
+    expect(SHELL_PLUGIN_TEXT.match(/fys_/gu)).toHaveLength(1);
+    expect(SHELL_PLUGIN_TEXT).toContain("startsWith('fys_')");
+    expect(Bun.YAML.parse(patchLayer('deepseek-v4-flash'))).toContainEqual({
+      insert: [{ id: 'ferretry-shell', name: './ferretry-shell.mjs' }],
+    });
+    expect(UNSET as readonly string[]).toContain(SHELL_CREDENTIAL);
+    expect(SETTABLE_NAMES).not.toContain(SHELL_CREDENTIAL);
   });
 });
 

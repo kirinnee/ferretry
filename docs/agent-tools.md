@@ -505,7 +505,8 @@ release. It is also a **bearer class** of its own, `session`, beside the admin a
   revoke a **running** ferret's credential at once — [Cutting a ferret off](#cutting-a-ferret-off).
 - **A child never inherits it.** Every session, a sub-ferret included, is minted its own credential, and a
   pane is handed only its own (`FY_SESSION_TOKEN` is derived from the session's own stored value at each
-  launch). The daemon drops `FY_SESSION_TOKEN`, `FY_SESSION_BOARD_CAPABILITY` and `FY_SESSION_ID` from its
+  launch). The daemon drops `FY_SESSION_TOKEN`, `FY_SESSION_BOARD_CAPABILITY`, `DSH_FERRETRY_SESSION` (the name dsh's
+  shell has it under, [secrets](secrets.md#what-a-ferrets-fy-presents)) and `FY_SESSION_ID` from its
   own environment at boot, and unsets them from its tmux server's global environment (a server outlives the
   daemon that started it), so a daemon started from inside a ferret's pane cannot pass that ferret's
   credential to the tmux server, its panes or its terminals.

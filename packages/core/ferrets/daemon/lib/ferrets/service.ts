@@ -15,7 +15,7 @@ import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
 import { ASK_KINDS, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
-import { ApiError } from '@ferretry/kernel/contract';
+import { ApiError, isFerretCredentialName } from '@ferretry/kernel/contract';
 import { applicableInstructions } from './launch-sections.ts';
 import type { LaunchBasis } from './launch-basis.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
@@ -462,7 +462,7 @@ export interface FerretsPorts {
   machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
-  /** Keeps why a start's first turn did not get into its pane, in closed words (`untyped-start.ts`): never a pane's or an error's text. */
+  /** Keeps why a turn did not get into the pane opened for it (a start or a relaunch), in closed words (`untyped-start.ts`): never a pane's or an error's text. */
   untyped?(fields: UntypedStart['fields']): void;
   /** Says, in a closed word and the ferret's id only, what a resume did about a first task a refused start left owed. */
   owedFirst?(ferret: FerretId, outcome: OwedFirstTask): void;
@@ -475,7 +475,8 @@ export interface FerretsPorts {
  * A login defines a provider (a base URL, a token); it never moves the ferret's home or forges its identity.
  */
 const LOGIN_ENV_RESERVED: ReadonlySet<string> = new Set(['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']);
-const loginEnvAllowed = (name: string): boolean => !LOGIN_ENV_RESERVED.has(name) && !name.startsWith('FY_');
+const loginEnvAllowed = (name: string): boolean =>
+  !LOGIN_ENV_RESERVED.has(name) && !name.startsWith('FY_') && !isFerretCredentialName(name);
 
 /**
  * What a launch asks of the ferret's private session files, before the harness is asked for anything.
@@ -3284,7 +3285,7 @@ export class FerretsService
       await typePointer(
         runner,
         handle,
-        turn.instruction,
+        { text: turn.instruction },
         () => this.registry.get(ferret)?.handle === handle,
         ms => this.pause(ms),
         ferret,
@@ -3315,13 +3316,15 @@ export class FerretsService
       await typePointer(
         runner,
         handle,
-        turn.instruction,
+        // The pane was opened for this very turn and may still be drawing its first screen, as at a first start.
+        { text: turn.instruction, starting: true },
         () => this.registry.get(ferret)?.handle === handle,
         ms => this.pause(ms),
         ferret,
       );
       tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
-    } catch {
+    } catch (error) {
+      this.ports.untyped?.(untypedStart(ferret, error).fields);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',

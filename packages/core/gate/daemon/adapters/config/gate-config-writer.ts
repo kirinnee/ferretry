@@ -1,11 +1,11 @@
 import type { ConfigFilesWriter, ConfigFileDef } from '@ferretry/kernel/contract';
 import {
   type GateConfig,
-  grantWidenedSentence,
+  type LooseningKey,
+  looseningKeyOf,
   SETTING_MOVED_SENTENCE,
   type SecuritySettingField,
   type SecuritySettings,
-  securityLoosenedPrefix,
 } from '../../../contract/index.ts';
 import type { GrantAxisChange } from '../../lib/grants/service.ts';
 
@@ -53,7 +53,7 @@ export class GateConfigWriter {
       { grants },
       ['grants'],
       true,
-      widening.map(change => grantWidenedSentence(change.capability, change.axis)),
+      widening.map(change => `grants.${change.capability}.${change.axis}` as const),
       () => true,
     );
   }
@@ -68,21 +68,27 @@ export class GateConfigWriter {
     widening: readonly SecuritySettingField[],
     mayStill: () => boolean,
   ): Promise<void> {
-    await this.write({ security: changed }, ['security'], false, widening.map(securityLoosenedPrefix), mayStill);
+    await this.write(
+      { security: changed },
+      ['security'],
+      false,
+      widening.map(field => `security.${field}` as const),
+      mayStill,
+    );
   }
 
   private async write(
     patch: Record<string, unknown>,
     within: readonly string[],
     deep: boolean,
-    allowed: readonly string[],
+    allowed: readonly LooseningKey[],
     mayStill: () => boolean,
   ): Promise<void> {
     const writer = this.writer();
     if (writer === undefined)
       throw new GateConfigNotSaved('this daemon has no config writer for gate.yaml, so nothing was saved');
     // The kernel judges the merged result against what is in effect, in its own turn. Its yes is given ONLY to a sentence
-    // about what Gate has really allowed for this request; anything else is refused: nothing is written or left waiting.
+    // about what Gate has really allowed for this request, found by its key; anything else is refused: nothing is written or left waiting.
     const outcome = await writer.write(
       this.target,
       { patch, within, ...(deep ? { deep: true as const } : {}) },
@@ -92,7 +98,11 @@ export class GateConfigWriter {
           ? {}
           : {
               judge: (sentences: readonly string[]) =>
-                mayStill() && sentences.every(s => allowed.some(prefix => s.startsWith(prefix))),
+                mayStill() &&
+                sentences.every(sentence => {
+                  const key = looseningKeyOf(sentence);
+                  return key !== undefined && allowed.includes(key);
+                }),
             }),
       },
     );

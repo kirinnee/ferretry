@@ -16,6 +16,7 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
+import { seconds } from '@ferretry/std';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { DSH_VERSION } from '../../contract/index.ts';
@@ -270,6 +271,42 @@ describe('dsh launches', () => {
     return { result: result.value, run: run as RunSpec };
   }
 
+  test('the shell’s plugin is written anew at every launch, and a dsh that did not take it is said in the log, never the reason a ferret does not start', async () => {
+    const f = await fixture();
+    const PLUGIN = 'f1/ferretry-shell.mjs';
+    const NOTE = 'f1/ferretry-shell-ready';
+    const missed = () => f.host.logs.filter(line => line.message.includes('lets its shell speak'));
+    /** A look runs beside the start and beside the clock: a few turns of the loop and it has read the note. */
+    const looked = async () => {
+      for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    };
+    await f.harness.prepareHome(f.spec);
+    const plugin = f.host.rootText('agent-homes', PLUGIN);
+    expect(plugin).toContain('DSH_FERRETRY_SESSION');
+    // What an ended ferret left in its own home: other code in the plugin, and the word that it had loaded.
+    f.host.putRoot('agent-homes', PLUGIN, 'left behind');
+    f.host.putRoot('agent-homes', NOTE, 'ready\n');
+    await started(f);
+    expect(f.host.rootText('agent-homes', PLUGIN)).toBe(plugin as string);
+    await looked();
+    // The start has answered already; a dsh that loads the plugin a breath later is not called mute.
+    expect(missed()).toEqual([]);
+    f.host.putRoot('agent-homes', NOTE, 'ready\n');
+    await f.host.clock.advance(seconds(10));
+    await looked();
+    expect(missed()).toEqual([]);
+    // One that never does is, once, after the second look.
+    await started(f);
+    await looked();
+    await f.host.clock.advance(seconds(9));
+    await looked();
+    expect(missed()).toEqual([]);
+    await f.host.clock.advance(seconds(1));
+    await looked();
+    expect(missed()).toMatchObject([{ level: 'warn', fields: { ferret: f.spec.ferret } }]);
+    await f.host.stop();
+  });
+
   test('start runs the closed ACP command on the acp runner, with the home and telemetry set and foreign variables unset', async () => {
     const f = await fixture();
     const { result, run } = await started(f, undefined, { effort: 'high', model: 'deepseek-v4-pro' });
@@ -449,6 +486,7 @@ describe('dsh home, transcript and sending', () => {
         config: { mode: 'DISABLED', exporter: { url: 'http://127.0.0.1:9/v1/logs' } },
       },
       { id: 'acp', config: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } },
+      { insert: [{ id: 'ferretry-shell', name: './ferretry-shell.mjs' }] },
     ]);
     await f.harness.prepareHome(f.spec);
     expect(Bun.YAML.parse(f.host.rootText('agent-homes', 'f1/cordis.patch.yml') ?? '')).toContainEqual({

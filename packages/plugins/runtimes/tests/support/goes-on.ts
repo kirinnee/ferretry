@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { FERRET_CREDENTIAL_NAMES } from '@ferretry/kernel/contract';
 import { type FreshDaemon, startFreshDaemon } from './fresh-daemon.ts';
 import { type SlowModel, startSlowModel } from './slow-model.ts';
 import { cardOf, inChat, runFiles, stateOf, waitFor } from './stand-in-agy.ts';
@@ -45,8 +46,6 @@ export interface GoesOnAgent {
   readonly asks: boolean;
   /** Its question about a long command keeps its Allow for as long as the card shows the command whole. */
   readonly longCommands?: true;
-  /** `false`: the program takes the ferret's own token out of its shell, so no `fy` there can speak; its last row ends it by a Stop. */
-  readonly speaks?: false;
 }
 
 function goesOnRig(agents: readonly GoesOnAgent[], models: readonly string[]) {
@@ -165,199 +164,198 @@ export function goesOn(agents: readonly GoesOnAgent[], models: readonly string[]
   beforeAll(rig.up);
   afterAll(rig.down);
 
-  describe.each([...agents])(
-    'a $name ferret whose daemon goes away while it works',
-    ({ name, asks, longCommands, speaks }) => {
-      let ferret = '';
-      let agent: { pid: number; start: number } | undefined;
-      const said = (word: string): string => `${word}-${name}-OMEGA`;
+  describe.each([...agents])('a $name ferret whose daemon goes away while it works', ({ name, asks, longCommands }) => {
+    let ferret = '';
+    let agent: { pid: number; start: number } | undefined;
+    const said = (word: string): string => `${word}-${name}-OMEGA`;
 
-      const asked = async (calls: number): Promise<number> =>
-        await waitFor(
-          rig.here(),
-          'the model was asked',
-          async () => rig.here().model.asked.length,
-          count => count >= calls,
-        );
-      const idle = async (): Promise<string> =>
-        await waitFor(
-          rig.here(),
-          'the ferret is idle',
-          async () => await stateOf(rig.here(), ferret),
-          state => state === 'idle',
-        );
-      /** The answer stands in the chat, once, and the model was asked for it once. */
-      const answeredOnce = async (word: string, calls: number): Promise<void> => {
-        await waitFor(
-          rig.here(),
-          'the reply is in the chat',
-          async () => ({
-            count: await inChat(rig.here(), said(word)),
-            state: await stateOf(rig.here(), ferret),
-            asked: rig.here().model.asked.length - calls,
-            chat: await rig.chatOf(ferret),
-          }),
-          seen => seen.count >= 1,
-        );
-        await idle();
-        expect(await inChat(rig.here(), said(word))).toBe(1);
-        expect(rig.here().model.asked.length).toBe(calls + 1);
-      };
-      const sends = async (message: string): Promise<void> => {
-        await rig.post(`/v1/ferrets/${ferret}/send`, { message });
-      };
-      const allows = async (requestId: string): Promise<void> => {
-        await rig.post(`/v1/ferrets/${ferret}/permission`, { kind: 'choice', requestId, number: 1 });
-      };
+    const asked = async (calls: number): Promise<number> =>
+      await waitFor(
+        rig.here(),
+        'the model was asked',
+        async () => rig.here().model.asked.length,
+        count => count >= calls,
+      );
+    const idle = async (): Promise<string> =>
+      await waitFor(
+        rig.here(),
+        'the ferret is idle',
+        async () => await stateOf(rig.here(), ferret),
+        state => state === 'idle',
+      );
+    /** The answer stands in the chat, once, and the model was asked for it once. */
+    const answeredOnce = async (word: string, calls: number): Promise<void> => {
+      await waitFor(
+        rig.here(),
+        'the reply is in the chat',
+        async () => ({
+          count: await inChat(rig.here(), said(word)),
+          state: await stateOf(rig.here(), ferret),
+          asked: rig.here().model.asked.length - calls,
+          chat: await rig.chatOf(ferret),
+        }),
+        seen => seen.count >= 1,
+      );
+      await idle();
+      expect(await inChat(rig.here(), said(word))).toBe(1);
+      expect(rig.here().model.asked.length).toBe(calls + 1);
+    };
+    const sends = async (message: string): Promise<void> => {
+      await rig.post(`/v1/ferrets/${ferret}/send`, { message });
+    };
+    const allows = async (requestId: string): Promise<void> => {
+      await rig.post(`/v1/ferrets/${ferret}/permission`, { kind: 'choice', requestId, number: 1 });
+    };
 
-      it('is stopped in the middle of an answer: the same agent goes on, the reply is there once and whole', async () => {
-        const { daemon, model } = rig.here();
-        const calls = model.asked.length;
-        model.saysInTwo(`ALPHA-${name}-`, 'OMEGA');
-        const started = await rig.post(
-          '/v1/ferrets',
-          { folder: daemon.project, mode: 'auto', prompt: 'Say a long word.', runtime: rig.runtimeOf(name) },
-          201,
-        );
-        ferret = started.id as string;
-        await asked(calls + 1);
-        agent = await waitFor(
+    it('is stopped in the middle of an answer: the same agent goes on, the reply is there once and whole', async () => {
+      const { daemon, model } = rig.here();
+      const calls = model.asked.length;
+      model.saysInTwo(`ALPHA-${name}-`, 'OMEGA');
+      const started = await rig.post(
+        '/v1/ferrets',
+        { folder: daemon.project, mode: 'auto', prompt: 'Say a long word.', runtime: rig.runtimeOf(name) },
+        201,
+      );
+      ferret = started.id as string;
+      await asked(calls + 1);
+      agent = await waitFor(
+        rig.here(),
+        'its run file is there',
+        async () => await rig.agentOf(ferret),
+        found => found !== undefined,
+      );
+      await daemon.restart();
+      expect(await rig.agentOf(ferret)).toEqual(agent);
+      model.release();
+      await answeredOnce('ALPHA', calls);
+    });
+
+    it('is killed and comes back as a second build: the next message reaches the same agent, answered once', async () => {
+      const { daemon, model } = rig.here();
+      const calls = model.asked.length;
+      model.saysInTwo(`BETA-${name}-`, 'OMEGA');
+      await sends('And the next one.');
+      await asked(calls + 1);
+      await daemon.restart(undefined, { signal: 'SIGKILL', executable: await rig.secondBuild(`build-${name}`) });
+      expect(await rig.agentOf(ferret)).toEqual(agent);
+      model.release();
+      await answeredOnce('BETA', calls);
+      // One conversation all along: the model still has the first answer.
+      expect(model.asked.at(-1)?.body).toContain(said('ALPHA'));
+    });
+
+    it('wants to run a command while no daemon is there: it runs once, after the yes where it asks', async () => {
+      const { daemon, model } = rig.here();
+      const calls = model.asked.length;
+      const mark = path.join(daemon.project, `ran-${name}.txt`);
+      model.runs(`echo ran >> '${mark}'`, true);
+      await sends('Leave a mark.');
+      await asked(calls + 1);
+      // Back on the first build, whose client is the one on PATH: the next agent starts there.
+      await daemon.restart(
+        async () => {
+          model.release();
+          await Bun.sleep(2_000);
+        },
+        { executable: path.join(daemon.bin, 'fyd') },
+      );
+      if (asks) {
+        const card = await waitFor(
           rig.here(),
-          'its run file is there',
-          async () => await rig.agentOf(ferret),
+          'the question is a card',
+          async () => await cardOf(rig.here(), ferret),
           found => found !== undefined,
         );
-        await daemon.restart();
-        expect(await rig.agentOf(ferret)).toEqual(agent);
-        model.release();
-        await answeredOnce('ALPHA', calls);
-      });
+        expect(await readFile(mark, 'utf8').catch(() => '')).toBe('');
+        await allows(card?.id ?? '');
+      }
+      await asked(calls + 2);
+      await idle();
+      expect(await readFile(mark, 'utf8')).toBe('ran\n');
+      expect(await rig.agentOf(ferret)).toEqual(agent);
+    });
 
-      it('is killed and comes back as a second build: the next message reaches the same agent, answered once', async () => {
+    if (longCommands === true)
+      it('asks about a long command with an Allow while the card shows it whole, and only then', async () => {
         const { daemon, model } = rig.here();
-        const calls = model.asked.length;
-        model.saysInTwo(`BETA-${name}-`, 'OMEGA');
-        await sends('And the next one.');
-        await asked(calls + 1);
-        await daemon.restart(undefined, { signal: 'SIGKILL', executable: await rig.secondBuild(`build-${name}`) });
-        expect(await rig.agentOf(ferret)).toEqual(agent);
-        model.release();
-        await answeredOnce('BETA', calls);
-        // One conversation all along: the model still has the first answer.
-        expect(model.asked.at(-1)?.body).toContain(said('ALPHA'));
-      });
-
-      it('wants to run a command while no daemon is there: it runs once, after the yes where it asks', async () => {
-        const { daemon, model } = rig.here();
-        const calls = model.asked.length;
-        const mark = path.join(daemon.project, `ran-${name}.txt`);
-        model.runs(`echo ran >> '${mark}'`, true);
-        await sends('Leave a mark.');
-        await asked(calls + 1);
-        // Back on the first build, whose client is the one on PATH: the next agent starts there.
-        await daemon.restart(
-          async () => {
-            model.release();
-            await Bun.sleep(2_000);
-          },
-          { executable: path.join(daemon.bin, 'fyd') },
-        );
-        if (asks) {
+        const seen: unknown[] = [];
+        const wanted: unknown[] = [];
+        // Around the longest title a card holds (6 characters of it are the tool's), and around the longest input it shows (14 are its JSON).
+        for (const length of [114, 115, 130, 200, 486, 487]) {
+          const end = ` > long-${length}.txt`;
+          const start = `echo ${length}`;
+          const command = `${start}${'a'.repeat(length - start.length - end.length)}${end}`;
+          const whole = length <= 486;
+          const calls = model.asked.length;
+          model.runs(command, false, true);
+          await sends(`Run the one of ${length}.`);
           const card = await waitFor(
             rig.here(),
-            'the question is a card',
+            `the question about ${length} characters is a card`,
             async () => await cardOf(rig.here(), ferret),
-            found => found !== undefined,
+            // The card is Ferrets' record of the last look: the one answered before may still stand there.
+            found => found?.what?.includes(`${start}a`) === true,
           );
-          expect(await readFile(mark, 'utf8').catch(() => '')).toBe('');
           await allows(card?.id ?? '');
+          await asked(calls + 2);
+          await idle();
+          const ran = await readFile(path.join(daemon.project, end.slice(3)), 'utf8').catch(() => '');
+          seen.push({
+            length,
+            tool: card?.tool,
+            rows: card?.options.map(option => option.kind),
+            whole: card?.what === JSON.stringify({ command }),
+            ran: ran !== '',
+          });
+          wanted.push({
+            length,
+            tool: length === 114 ? `bash: ${command}` : 'bash',
+            rows: whole ? ['allow', 'deny'] : ['deny', 'deny'],
+            whole,
+            ran: whole,
+          });
         }
-        await asked(calls + 2);
-        await idle();
-        expect(await readFile(mark, 'utf8')).toBe('ran\n');
-        expect(await rig.agentOf(ferret)).toEqual(agent);
+        expect(seen).toEqual(wanted);
       });
 
-      if (longCommands === true)
-        it('asks about a long command with an Allow while the card shows it whole, and only then', async () => {
-          const { daemon, model } = rig.here();
-          const seen: unknown[] = [];
-          const wanted: unknown[] = [];
-          // Around the longest title a card holds (6 characters of it are the tool's), and around the longest input it shows (14 are its JSON).
-          for (const length of [114, 115, 130, 200, 486, 487]) {
-            const end = ` > long-${length}.txt`;
-            const start = `echo ${length}`;
-            const command = `${start}${'a'.repeat(length - start.length - end.length)}${end}`;
-            const whole = length <= 486;
-            const calls = model.asked.length;
-            model.runs(command, false, true);
-            await sends(`Run the one of ${length}.`);
-            const card = await waitFor(
-              rig.here(),
-              `the question about ${length} characters is a card`,
-              async () => await cardOf(rig.here(), ferret),
-              // The card is Ferrets' record of the last look: the one answered before may still stand there.
-              found => found?.what?.includes(`${start}a`) === true,
-            );
-            await allows(card?.id ?? '');
-            await asked(calls + 2);
-            await idle();
-            const ran = await readFile(path.join(daemon.project, end.slice(3)), 'utf8').catch(() => '');
-            seen.push({
-              length,
-              tool: card?.tool,
-              rows: card?.options.map(option => option.kind),
-              whole: card?.what === JSON.stringify({ command }),
-              ran: ran !== '',
-            });
-            wanted.push({
-              length,
-              tool: length === 114 ? `bash: ${command}` : 'bash',
-              rows: whole ? ['allow', 'deny'] : ['deny', 'deny'],
-              whole,
-              ran: whole,
-            });
-          }
-          expect(seen).toEqual(wanted);
-        });
-
-      if (speaks === false)
-        it('is stopped by a person after all that: its end leaves no run behind', async () => {
-          await rig.post(`/v1/ferrets/${ferret}/stop`, {});
-          await waitFor(
-            rig.here(),
-            'its run is over',
-            async () => await rig.agentOf(ferret),
-            found => found === undefined,
-          );
-        });
-      else
-        it('speaks to the new daemon as itself from its shell, and its end leaves no run behind', async () => {
-          rig.here().model.runs('fy signal done "SAID AFTER"');
-          await sends('Say you are done.');
-          const at = `/v1/ferrets/${ferret}`;
-          await waitFor(
-            rig.here(),
-            'the ferret is done',
-            async () => {
-              const card = asks ? await cardOf(rig.here(), ferret) : undefined;
-              // The card is Ferrets' record of the last look: one just answered may still stand there, and is then refused as gone.
-              if (card !== undefined)
-                await rig
-                  .here()
-                  .daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: card.id, number: 1 });
-              return (await rig.here().daemon.call('GET', at)).json?.finishedAt as string | undefined;
-            },
-            finished => finished !== undefined,
-          );
-          expect((await rig.here().daemon.call('GET', `${at}/result`)).text).toContain('SAID AFTER');
-          await waitFor(
-            rig.here(),
-            'its run is over',
-            async () => await rig.agentOf(ferret),
-            found => found === undefined,
-          );
-        });
-    },
-  );
+    it('speaks to the new daemon as itself from its shell, and its end leaves no run behind', async () => {
+      // Its shell also shows what it was given: the credential is there under one name of a ferret's, and masked in the chat.
+      const own = path.join(rig.here().daemon.project, `${name}-own`);
+      // Short on purpose: Copilot's title is the command itself, and a card whose title is cut has no Allow.
+      rig.here().model.runs(`env > ${name}-own; env; fy signal done "SAID AFTER"`);
+      await sends('Say you are done.');
+      const at = `/v1/ferrets/${ferret}`;
+      await waitFor(
+        rig.here(),
+        'the ferret is done',
+        async () => {
+          const card = asks ? await cardOf(rig.here(), ferret) : undefined;
+          // The card is Ferrets' record of the last look: one just answered may still stand there, and is then refused as gone.
+          if (card !== undefined)
+            await rig.here().daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: card.id, number: 1 });
+          return {
+            finished: (await rig.here().daemon.call('GET', at)).json?.finishedAt as string | undefined,
+            chat: await rig.chatOf(ferret),
+          };
+        },
+        seen => seen.finished !== undefined,
+      );
+      expect((await rig.here().daemon.call('GET', `${at}/result`)).text).toContain('SAID AFTER');
+      const given = (await readFile(own, 'utf8')).split('\n');
+      const held =
+        FERRET_CREDENTIAL_NAMES.map(key => given.find(line => line.startsWith(`${key}=`))).find(Boolean) ?? '';
+      const credential = held.slice(held.indexOf('=') + 1);
+      expect(credential.startsWith('fys_') && credential.length > 20).toBe(true);
+      expect(await inChat(rig.here(), credential)).toBe(0);
+      await waitFor(
+        rig.here(),
+        'its run is over',
+        async () => await rig.agentOf(ferret),
+        found => found === undefined,
+      );
+      // The ferret has ended: what its shell printed opens nothing any more.
+      const late = await fetch(`${rig.here().daemon.url}${at}`, { headers: { authorization: `Bearer ${credential}` } });
+      expect(late.status).toBe(401);
+    });
+  });
 }

@@ -345,6 +345,7 @@ describe('a ferret launch carries its login’s environment', () => {
         CODEX_HOME: '/elsewhere/.codex',
         FY_SESSION_ID: 'forged',
         FY_SESSION_TOKEN: 'forged',
+        DSH_FERRETRY_SESSION: 'forged',
         FY_ANYTHING: 'forged',
         KEEP: 'kept',
       }),
@@ -357,6 +358,7 @@ describe('a ferret launch carries its login’s environment', () => {
     expect(names).not.toContain('CLAUDE_CONFIG_DIR');
     expect(names).not.toContain('CODEX_HOME');
     expect(names).not.toContain('FY_ANYTHING');
+    expect(names).not.toContain('DSH_FERRETRY_SESSION');
     expect(f.asked[0]?.FY_SESSION_TOKEN).not.toBe('forged');
     expect(f.asked[0]?.FY_SESSION_ID).not.toBe('forged');
     expect(f.asked[0]?.KEEP).toBe('kept');

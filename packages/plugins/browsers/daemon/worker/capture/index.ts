@@ -118,13 +118,15 @@ export class BrowserCapture {
     return window;
   }
 
+  private contextChanged(context: BrowserContext): void {
+    this.contextEpochs.set(context, (this.contextEpochs.get(context) ?? 0) + 1);
+    this.frameWindow(context).invalidate();
+  }
+
   private watchContext(context: BrowserContext): void {
     if (this.contextEpochs.has(context)) return;
     this.contextEpochs.set(context, 0);
-    const changed = () => {
-      this.contextEpochs.set(context, (this.contextEpochs.get(context) ?? 0) + 1);
-      this.frameWindow(context).invalidate();
-    };
+    const changed = () => this.contextChanged(context);
     const watch = (page: Page) => {
       page.on('close', changed);
       page.on('crash', changed);
@@ -156,10 +158,17 @@ export class BrowserCapture {
     let fields = this.fields.get(page);
     if (fields === undefined) {
       const context = page.context();
-      fields = new CaptureFields(page, () => this.guardSession(page), this.masks(page), {
-        mark: () => this.protectedContexts.add(context),
-        held: () => this.protectedContexts.has(context),
-      });
+      fields = new CaptureFields(
+        page,
+        () => this.guardSession(page),
+        this.masks(page),
+        {
+          mark: () => this.protectedContexts.add(context),
+          held: () => this.protectedContexts.has(context),
+        },
+        () => this.contextChanged(context),
+        this.wait,
+      );
       this.fields.set(page, fields);
     }
     return fields;
