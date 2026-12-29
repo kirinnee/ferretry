@@ -590,6 +590,8 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 - **A Stop with limits off finds a program only below the ferret.** With limits on, everything a ferret started stands in its group and a Stop ends
   it there. Without that group a Stop ends what stands below the ferret's pane, and what that starts while the Stop is on. A program that had
   detached itself before (`setsid`, and its parent ended), or one started during the Stop whose parent ended at once, stands nowhere a Stop can look.
+- **A done is a Stop.** `fy signal done` is answered when the ferret has been stopped, and the program that asked is one of the ferret's: it
+  ends with it. A command that stands after it (`fy signal done && …`) does not run; whatever has to happen comes before the done.
 - **A Stop leaves the person's own browser running.** When a ferret opened a page and no browser ran, the browser stands below the ferret. A program
   there that took a desktop's group (`app-….scope`, as Chrome does) is left with all it started, and the daemon's log names it. A browser that a
   test or a tool drives (`--headless`, `--remote-debugging-…`, `--enable-automation`) and one that takes no such group are ended with the ferret.
