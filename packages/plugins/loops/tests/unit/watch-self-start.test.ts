@@ -315,15 +315,15 @@ describe('what is told and checked about a watch that began on its own', () => {
       task: 'F1',
       spec: row.spec,
       lead: row.lead,
-      folder: r.folderOf(row.lead as never)!,
+      folder: r.folderOf()!,
       generation: row.generation,
       alone: true,
     } as never;
-    expect(await r.timer.stillApproved(approved, r.folderOf(row.lead as never)!)).toBe(true);
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(true);
     r.setAlive('waiting');
-    expect(await r.timer.stillApproved(approved, r.folderOf(row.lead as never)!)).toBe(false);
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
     r.setAlive('alive');
     r.setMode('ask');
-    expect(await r.timer.stillApproved(approved, r.folderOf(row.lead as never)!)).toBe(false);
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
   });
 });
