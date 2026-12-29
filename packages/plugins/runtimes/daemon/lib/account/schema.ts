@@ -252,6 +252,8 @@ const CredentialSchema = z
     store: CredentialStoreSchema.default('ferretry'),
     /** Display only (C9): what tells two logins with one email apart. */
     label: NonEmptyString.optional(),
+    /** A signed-in login only: the address its sign-in goes to in place of its maker, as Logins gives it. */
+    address: NonEmptyString.optional(),
     ...CLONE_ORIGIN_SHAPE,
     /** Switched off without deleting it (`./disabled.ts`): every runtime on it refuses to start, ferrets already on it keep going. */
     disabled: DisabledSchema.optional(),

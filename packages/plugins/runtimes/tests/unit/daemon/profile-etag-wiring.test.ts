@@ -67,8 +67,13 @@ async function realWorld(world: FleetWorld) {
     log: { warn: () => undefined },
     state: { read: async () => ({ ok: true, value: undefined }), update: async () => ({ ok: true, value: undefined }) },
     identity: { daemonId: 'fy_daemon_testid', daemonName: 'work-mac' },
+    hostFacts: { launchedClient: async () => undefined },
+    processes: {},
     config: port,
-  } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity' | 'state'> & {
+  } as unknown as Pick<
+    KernelPorts,
+    'roots' | 'paths' | 'clock' | 'log' | 'identity' | 'state' | 'hostFacts' | 'processes'
+  > & {
     config: Pick<KernelPorts['config'], 'writeAll' | 'collection' | 'file' | 'etag'>;
   };
   const assembly = fileAssembly({ kernel, needs, hooks: { provider: () => 'unavailable' } }, new FleetPublication());

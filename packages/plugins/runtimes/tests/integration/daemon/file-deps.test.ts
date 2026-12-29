@@ -164,6 +164,18 @@ describe('the catalogue’s collaborators over the fleet folder', () => {
 
     expect(await deps.wrappersCurrent?.(plan('echo one\n', true))).toBe(true);
     expect(await deps.wrappersCurrent?.(plan('echo changed\n'))).toBe(false);
+    // The same launch files, but a home where an address change waits: that one has to be looked at again.
+    const home = join(directory, 'homes', 'one');
+    const waits = {
+      operations: [
+        { kind: 'settings', onePair: { home } },
+        ...(plan('echo one\n') as { operations: object[] }).operations,
+      ],
+    };
+    expect(await deps.wrappersCurrent?.(waits as never)).toBe(true);
+    await mkdir(join(home, '.fy'), { recursive: true });
+    await writeFile(join(home, '.fy', 'settle-first'), '');
+    expect(await deps.wrappersCurrent?.(waits as never)).toBe(false);
     await rm(join(bin, 'one'));
     expect(await deps.wrappersCurrent?.(plan('echo one\n'))).toBe(false);
   });

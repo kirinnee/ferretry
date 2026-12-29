@@ -17,6 +17,7 @@ import type { AccountDocumentReading, FleetCatalogServiceDeps } from '../lib/ser
 import { type RuntimeRename, SESSION_STATUSES, type SessionStatus } from '../lib/service/foreign.ts';
 import type { FleetPublication } from '../lib/service/publication.ts';
 import type { RuntimeConfigWriter } from '../lib/service/ports.ts';
+import type { OpenWindows } from '../lib/service/windows.ts';
 import {
   ABSENT_DOCUMENT_REVISION,
   FleetApplyAfterConfigError,
@@ -26,6 +27,7 @@ import {
 } from '../lib/provisioning.ts';
 import { hostFolderOf, supportedKinds } from '../lib/harness-kind.ts';
 import type { ClaudeStatuslineCommand } from '../lib/account/adapt.ts';
+import { waitingMarkOf } from '../lib/account/one-pair.ts';
 import type { AdapterHost, ConfigFilesPort, HostFiles, SharedHistoryPooling } from './ports.ts';
 import { FileFleetProvisioner } from './file-provisioner.ts';
 import { readPublishedManifest } from './manifest-file.ts';
@@ -192,6 +194,11 @@ export interface FileFleetCatalogOptions {
   readonly modelCatalogs?: FleetCatalogServiceDeps['modelCatalogs'];
   /** Where Logins keeps each Ferretry-kept login: how a person-run wrapper is signed in. Absent: no Ferretry-kept login is reachable. */
   readonly loginStores?: FleetCatalogServiceDeps['loginStores'];
+  /** What the store of each signed-in login holds, and `fy` by its full path for the launch files. */
+  readonly signInKinds?: FleetCatalogServiceDeps['signInKinds'];
+  readonly fyProgram?: FleetCatalogServiceDeps['fyProgram'];
+  /** Which windows run in the runtimes' homes now. Absent: none does. */
+  readonly windows?: OpenWindows;
   /** Writes the configuration documents of a change. GAP(kernel): plugins have no config write port. */
   readonly configWriter: RuntimeConfigWriter;
   readonly locate: FleetCatalogServiceDeps['locate'];
@@ -215,6 +222,8 @@ export interface FileFleetCatalogOptions {
   readonly publication: FleetPublication;
   /** Says one plain line (the daemon log): an unreadable manifest is being rebuilt. */
   readonly say?: (sentence: string) => void;
+  /** What each harness's own plugin hands Runtimes, read live. Absent: no plugin gives any. */
+  readonly kits?: FleetCatalogServiceDeps['kits'];
 }
 
 /**
@@ -239,6 +248,7 @@ export function configThenFleet(
 ): FleetCatalogServiceDeps['provisioner'] {
   return {
     preview: async plan => await inner.preview(plan),
+    ...(inner.homeStanding === undefined ? {} : { homeStanding: inner.homeStanding.bind(inner) }),
     apply: async (plan, documents = []) => {
       const inFleet = documents.filter(document => disk.contains(document.path));
       const inConfig = documents.filter(
@@ -270,13 +280,19 @@ export function configThenFleet(
   };
 }
 
-/** Whether every launcher script a plan would write under `binDirectory` already holds exactly that content. */
+/**
+ * Whether every launcher script a plan would write under `binDirectory` already holds exactly that content, and no home has a change of its
+ * address or key lines waiting: such a home is looked at again by each publish.
+ */
 async function wrappersCurrent(
   files: Pick<HostFiles, 'readText'>,
   binDirectory: string,
   operations: FleetModelApplyPlan['operations'],
 ): Promise<boolean> {
   for (const operation of operations) {
+    if (operation.kind === 'settings' && operation.onePair !== undefined)
+      if ((await files.readText(waitingMarkOf(operation.onePair.home)).catch(() => undefined)) !== undefined)
+        return false;
     if (operation.kind !== 'file' || relative(binDirectory, operation.path).startsWith('..')) continue;
     const onDisk = await files.readText(operation.path).catch(() => undefined);
     if (onDisk !== operation.content) return false;
@@ -345,6 +361,9 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
     loginChanges: options.loginChanges,
     ...(options.modelCatalogs === undefined ? {} : { modelCatalogs: options.modelCatalogs }),
     ...(options.loginStores === undefined ? {} : { loginStores: options.loginStores }),
+    ...(options.signInKinds === undefined ? {} : { signInKinds: options.signInKinds }),
+    ...(options.fyProgram === undefined ? {} : { fyProgram: options.fyProgram }),
+    ...(options.windows === undefined ? {} : { windows: options.windows }),
     configWriter: options.configWriter,
     provisioner: configThenFleet(
       new FileFleetProvisioner(
@@ -355,6 +374,9 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
         // since a load can republish and that must queue behind this apply rather than run inside it (S67).
         async mutate => await options.publication.publishing(mutate),
         options.say,
+        undefined,
+        harness => options.kits?.().get(harness)?.onePair,
+        options.windows,
       ),
       options.configWriter,
       options.config,

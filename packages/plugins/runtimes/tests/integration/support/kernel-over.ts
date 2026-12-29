@@ -29,13 +29,18 @@ export const kernelOver = (world: FleetWorld) => {
       daemonName: 'work-mac',
       binaries: { client: 'fy', daemon: 'fyd' },
     },
+    hostFacts: { launchedClient: async () => undefined },
+    processes: {},
     config: {
       writeAll: async () => ({ kind: 'written' as const }),
       collection: () => new Map(),
       file: () => undefined,
       etag: async () => 'absent',
     },
-  } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity' | 'state'> & {
+  } as unknown as Pick<
+    KernelPorts,
+    'roots' | 'paths' | 'clock' | 'log' | 'identity' | 'state' | 'hostFacts' | 'processes'
+  > & {
     config: Pick<KernelPorts['config'], 'writeAll' | 'collection' | 'file' | 'etag'>;
   };
   return { kernel, warned };

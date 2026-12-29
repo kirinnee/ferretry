@@ -6,6 +6,7 @@ import { flagOn, flagText, positional, writeFlags } from '../fleet/account-comma
 import { type AccountCommandDeps, AccountCommandError } from '../fleet/account-ports.ts';
 import { parseReason, parseUntil } from '../fleet/disable-until.ts';
 import { supportedHarnessKeys } from '../../../contract/harness-words.ts';
+import { SETTLE_EXIT } from '../../../contract/settle-exit.ts';
 import { renderRuntime, renderRuntimeList } from './render.ts';
 
 /** One runtime by its stored name, else by the name the owner gave it (ignoring case), or a refusal naming the list command. */
@@ -85,6 +86,19 @@ export async function runtimeAdd(deps: AccountCommandDeps, invocation: VerbInvoc
     destructive: false,
     options: writeFlags(options),
   });
+}
+
+/**
+ * `runtime settle <name> --pid <pid>`: what a launch file runs before it starts its tool. It says nothing when all is well; the exit code
+ * is the answer (`SETTLE_EXIT`), and a refusal is one sentence.
+ */
+export async function runtimeSettle(deps: AccountCommandDeps, invocation: VerbInvocation): Promise<void> {
+  const pid = Number(flagText(invocation.options, 'pid'));
+  if (!Number.isSafeInteger(pid) || pid <= 1)
+    throw new AccountCommandError('A start file runs this by itself: say its --pid.');
+  const settled = await deps.gateway.settle(positional(invocation, 0, 'runtime to settle'), pid);
+  if (settled.outcome === 'refused') deps.out.error(settled.reason);
+  deps.out.setExitCode(SETTLE_EXIT[settled.outcome]);
 }
 
 /** `runtime show <name>`: one runtime, its stack, models and fixed layer. */

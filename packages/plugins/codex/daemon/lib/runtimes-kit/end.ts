@@ -1,4 +1,4 @@
-import type { KitEndInput, KitFerretChange, RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
+import type { KitEndHost, KitEndInput, KitFerretChange, RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
 import { CodexAppServerSupervisor } from './codex-runtime.ts';
 import { RuntimeEndSupervision } from './runtime-end-supervision.ts';
 
@@ -26,12 +26,7 @@ async function follow(input: KitEndInput, change: KitFerretChange): Promise<void
       host === undefined
         ? undefined
         : {
-            supervisor: new CodexAppServerSupervisor({
-              inventory: host.inventory,
-              host: { fleet: host.fleet, processes: host.processes },
-              homesDirectory: host.homesDirectory,
-              sleep: host.sleep,
-            }),
+            supervisor: supervisorOf(host),
             wrapperOf: runtime => host.wrapperOf(runtime),
           },
     ...(input.warn === undefined ? {} : { warn: input.warn }),
@@ -39,5 +34,16 @@ async function follow(input: KitEndInput, change: KitFerretChange): Promise<void
   }).onChanged(change);
 }
 
-/** Codex's follow-up of a stopped ferret. */
-export const codexEndKit: RuntimesHarnessKit = { onFerretChanged };
+const supervisorOf = (host: KitEndHost): CodexAppServerSupervisor =>
+  new CodexAppServerSupervisor({
+    inventory: host.inventory,
+    host: { fleet: host.fleet, processes: host.processes },
+    homesDirectory: host.homesDirectory,
+    sleep: host.sleep,
+  });
+
+/** Codex's follow-up of a stopped ferret, and of a closed window whose app-server pair still holds the sign-in it had. */
+export const codexEndKit: RuntimesHarnessKit = {
+  onFerretChanged,
+  endLeftovers: async (host, wrapper) => void (await supervisorOf(host).afterSessionEnded(wrapper)),
+};

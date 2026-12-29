@@ -63,6 +63,48 @@ drives, and every place that picks a login for one CLI offers only logins with a
 fits a Claude-only and a Codex-only profile alike: the runtime runs the CLI the profile is scoped to. See
 [provider-presets.md](provider-presets.md).
 
+### The address belongs to the login
+
+One runtime goes to one place, and the login says which:
+
+- **A signed-in login** (`store: host` or `ferretry`, or a one-year token) goes to its maker. To send it to a gateway, set
+  **Address** on the login's page (`address: https://…` in its file). The sign-in itself is then sent there, so the page says
+  so before Save. Written by anyone but the owner, a new, a changed and a removed address waits for the owner, in a new file too. The free read of what is left, a check and a
+  renewal go to the maker as before. An address is `https` (plain `http` only on this computer), with no name, password, query or
+  `${secret:…}` in it. A login whose variables name an address has none beside them.
+- **A login with an address of its own** (a preset, or a base URL among its variables) goes there.
+- **A login with only a key** goes where the profile says, or to the maker when it says nothing. A Codex sign-in that holds an API key
+  is one of these. When it holds both a key and an account, the one Codex itself would send counts.
+
+What a Codex sign-in holds is looked at again at each start, in a terminal too: sign in with an account in place of the key, and the
+address of the profile is not used from the next start on. When Ferretry cannot read the sign-in and it matters, nothing is started, and it says
+what to do: put the address on the login, or, if its sign-in file is damaged, sign in to it again. A Codex home named elsewhere by
+`CODEX_HOME` is not read, so there only the address on the login helps.
+
+What a profile's Settings say about an address or a key is not used beside the first two. The one exception is a profile that
+brings a whole pair beside a signed-in login: then the login is not sent, only what the profile brings is. A pair is an address with
+`ANTHROPIC_AUTH_TOKEN` or a filled `apiKeyHelper` for Claude Code, and a chosen provider with a table and a base URL of its own for
+Codex, which does not ask for the OpenAI sign-in. `ANTHROPIC_API_KEY` never makes a pair, with nobody signed in as well: Claude Code asks
+about that key and has a switch for it, and with the key off it would send the account. The runtime's page, its start in a terminal and one
+notice on the agenda say so, with what keeps the gateway working: name the key `ANTHROPIC_AUTH_TOKEN` (it goes out as `authorization`), or let
+`apiKeyHelper` print it (it goes out as `x-api-key` too).
+The runtime's page and New ferret name what is not used, by name and never by value. The profile's file is never changed, and
+a line such a runtime's own settings file still holds from before is taken out of it and named on the page. When Ferretry cannot
+prove that it wrote the line, the file goes aside first, as it was: `settings.json.before-<time>` beside it (`config.toml.before-…`
+for Codex), readable by its owner only, never replaced; the page and the daemon's log say where, and it is yours to delete. A line
+nobody can account for beside a login with only a key stays, and is named there too. Claude Code's `--settings` flag brings a whole
+settings document, so beside the first two it is not used at all. A project's own settings are the project's
+([secrets.md](secrets.md)). A ferret takes a changed address when it is started again.
+
+A tool a person started in a terminal reads its settings while it runs, so a settings file with an address or a key in it, before or after a
+change, is not touched while a window of that runtime is open, whoever changes it. The runtime's page says that the change waits. A start in a
+terminal settles it first: with another window still open nothing is started, and the sentence names the program to close. Ferretry
+asks the computer which programs run there and remembers none, so a crash leaves nothing behind. Where it cannot tell (a program may
+hide this), the file stays as it is; a ferret can be started from Ferretry all the same, because it has a home of its own.
+
+A launch file asks Ferretry when a change waits, and when the home's own settings file holds a word that may name an address
+(`_BASE_URL`, `CLAUDE_CODE_USE_` and a few more), an address for traces among them. Such a start in a terminal needs a running Ferretry.
+
 ## Where state lives
 
 The configuration is **one human-editable YAML file per building block** under `<FY_HOME>/config/` —

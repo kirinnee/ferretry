@@ -57,6 +57,16 @@ describe('ClientRuntimesGateway', () => {
     should(sent[3]?.init?.query).eql({ names: '1' });
   });
 
+  it('should ask to settle one runtime for one start file, and read the answer whole', async () => {
+    const { sent, fake } = client({ [ROUTES.settle]: { outcome: 'refused', reason: 'a window is open' } });
+    should(await new ClientRuntimesGateway(fake).settle('work', 4711)).eql({
+      outcome: 'refused',
+      reason: 'a window is open',
+    });
+    should(sent[0]?.route).equal('POST /v1/runtimes/settle');
+    should(sent[0]?.init?.body).eql({ name: 'work', pid: 4711 });
+  });
+
   it('should stage one change and apply exactly the proposal it was given', async () => {
     // Arrange
     const change = { kind: 'runtime.remove', name: 'old' } as const;

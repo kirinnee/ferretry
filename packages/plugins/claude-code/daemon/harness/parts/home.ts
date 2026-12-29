@@ -174,6 +174,6 @@ export const homePart = (core: ClaudeCore): Serves<'homeFor' | 'prepareHome'> =>
   },
 
   async prepareHome(spec: LaunchSpec): Promise<HomePlan> {
-    return await prepareHomeFrom(core, spec, await launchInputs(core, spec.runtime));
+    return await prepareHomeFrom(core, spec, await launchInputs(core, spec.runtime, spec.login));
   },
 });

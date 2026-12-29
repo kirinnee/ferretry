@@ -97,6 +97,8 @@ function world(home: string) {
     { pid: 4400, uid: 0, commandLine: `${packages}/bin/codex app-server`, environment: { CODEX_HOME: home } },
     { pid: 4500, commandLine: '/usr/bin/vim notes.txt' },
     { pid: 1000, commandLine: `${packages}/bin/codex app-server` },
+    { pid: 4600, commandLine: `/bin/bash ${home.replace('/homes/codex-a', '/bin/work')} --search`, openForSeconds: 2 },
+    { pid: 4700, commandLine: 'codex', hidden: true, openForSeconds: 9000 },
   ];
   return testProcessTable({ processes, self: 1000, ancestors: [999] });
 }
@@ -141,6 +143,9 @@ async function cases(
   const scopedPackages: OwnFolder = { root: scopedHome, path: at(scopedHome, 'packages/app-server-daemon') };
   const scopedBin = runtimes.roots.root('fleet', { subfolder: 'bin' });
   const scopedOutside: OwnFolder = { root: scopedBin, path: at(scopedBin, 'tools') };
+  await fleet.writeText(at(fleet, 'bin/work'), '#!/bin/sh\n');
+  const launcher: OwnFolder = { root: fleet, path: at(fleet, 'bin/work') };
+  const scopedLauncher: OwnFolder = { root: scopedBin, path: at(scopedBin, 'work') };
   const p = runtimes.processes;
   const out: (readonly [string, Answer])[] = [
     ['usersOf a scoped fleet home folder', await answer(() => p.usersOf('CODEX_HOME', scopedPackages))],
@@ -161,6 +166,15 @@ async function cases(
     ['terminate pid 1', await answer(() => p.terminate(1, packages))],
     ['terminate the app server', await answer(() => p.terminate(4242, packages))],
     ['terminate it again', await answer(() => p.terminate(4242, packages))],
+    ['programsOn the home', await answer(() => p.programsOn('CODEX_HOME', home, { named: ['codex'], launcher }))],
+    [
+      'programsOn with a folder as launch file',
+      await answer(() => p.programsOn('CODEX_HOME', home, { named: ['codex'], launcher: packages })),
+    ],
+    [
+      'programsOn through a scoped handle',
+      await answer(() => p.programsOn('CODEX_HOME', home, { named: ['codex'], launcher: scopedLauncher })),
+    ],
     ['usersOf after the signal', await answer(() => p.usersOf('CODEX_HOME', home))],
     ['an undeclared plugin', await answer(() => stranger.processes.usersOf('CODEX_HOME', home))],
     ['a declared plugin with runtimes’ handle', await answer(() => borrower.processes.terminate(4243, packages))],

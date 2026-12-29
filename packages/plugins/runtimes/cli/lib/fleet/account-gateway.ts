@@ -15,6 +15,9 @@ import {
   ProposalApplyRequestSchema,
   type RuntimeCatalog,
   RuntimeCatalogSchema,
+  type RuntimeSettled,
+  RuntimeSettledSchema,
+  RuntimeSettleRequestSchema,
   WITH_NAMES,
   type SetupScan,
   SetupScanSchema,
@@ -27,6 +30,7 @@ export const ROUTES = {
   components: 'GET /v1/runtimes/components',
   profiles: 'GET /v1/runtimes/profiles',
   runtimes: 'GET /v1/runtimes',
+  settle: 'POST /v1/runtimes/settle',
   propose: 'POST /v1/runtimes/proposals',
   apply: 'POST /v1/runtimes/proposals/:proposalId/apply',
   scan: 'GET /v1/runtimes/setup/scan',
@@ -58,6 +62,11 @@ export class ClientRuntimesGateway implements IRuntimesGateway {
 
   async runtimes(): Promise<RuntimeCatalog> {
     return RuntimeCatalogSchema.parse(await this.client.call(ROUTES.runtimes, { query: WITH_NAMES }));
+  }
+
+  async settle(name: string, pid: number): Promise<RuntimeSettled> {
+    const body = RuntimeSettleRequestSchema.parse({ name, pid });
+    return RuntimeSettledSchema.parse(await this.client.call(ROUTES.settle, { body }));
   }
 
   async stage(change: AccountChange): Promise<AccountChangeView> {

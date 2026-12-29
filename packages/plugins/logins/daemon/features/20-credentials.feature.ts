@@ -2,6 +2,7 @@ import { AnthropicUsageProbe, quotaFetch } from '../adapters/credentials/anthrop
 import { CodexUsageProbe } from '../adapters/credentials/codex-usage-probe.ts';
 import { readHostClaudeAccount, readHostClaudeCredential } from '../adapters/credentials/host-claude-file.ts';
 import { readHostSignInUsage } from '../adapters/credentials/host-sign-in-usage.ts';
+import { readSignInKinds } from '../adapters/credentials/store-kinds.ts';
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
@@ -128,6 +129,15 @@ export default {
     late.catalog = catalog;
     late.status = status;
     late.credentials = credentials;
+    late.signInKinds = async () =>
+      await readSignInKinds({
+        roots: kernel.roots,
+        userHome: () => kernel.paths.home(),
+        hasKeychain: () => kernel.selfCounters.platform === 'darwin',
+        entries: async () => (await catalog.entries()).entries,
+        owned: store,
+        accountSource: entry => catalog.emailSource(entry),
+      });
     const view: SharedLoginsApi['get'] = async id => (await credentials.list()).logins.find(login => login.id === id);
     late.view = view;
     // Only a sign-in: a key's quota is Usage's to read.
