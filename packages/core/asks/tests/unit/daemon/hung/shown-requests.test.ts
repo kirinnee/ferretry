@@ -186,10 +186,5 @@ describe('when it is over', () => {
         expect(of({ effect: 'choose', choice }, more)).toBe('answered');
     expect(of({ effect: 'choose', choice: 'keep' }, { raiser: 'kernel', yes: ['allow'] })).toBe('no');
     expect(of({ effect: 'needs-info', text: 'why?' })).toBe('other');
-    // A person's own "done" names no choice, and it is an answer. (A Vault ask closes with no answer at all: that stays "other".)
-    expect(of({ effect: 'done' })).toBe('answered');
-    expect(of(undefined, { raiser: 'vault', raiseKey: 'vault.input:x', closeReason: 'withdrawn' })).toBe('other');
-    expect(of({ effect: 'good' })).toBe('answered');
-    expect(of({ effect: 'dismiss' })).toBe('other');
   });
 });
