@@ -31,6 +31,12 @@ import { yesWords } from '../../lib/yes-end.ts';
 /** After a code and the grants, before the held settings: a ferret is held up by it. */
 const RIGHT_RANK = 0.6;
 
+/** A decided card stays this long to say what was sent, then the window leaves by itself when nothing else waits. */
+const DECIDED_STAYS_MS = 3_000;
+
+/** What a decided card says in place of its buttons. */
+export const sentWords = (label: string): string => `Sent: ${label}`;
+
 /** The most questions one machine's window reads at once; the rest are still on their own pages. */
 const MOST_CARDS = 20;
 
@@ -128,6 +134,8 @@ function Words({
 export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, onRefresh }: CardProps) {
   const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** The answer that was taken: once it was, nothing is left to press and the card says what was sent. */
+  const [sent, setSent] = useState<string | null>(null);
   const text = allowedText(ask, tabs);
   /** The text that was read to its end: a different text is not read, whatever was seen before it. */
   const [readText, setReadText] = useState<string | null>(null);
@@ -141,12 +149,13 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
   const allowed = tabsRead && seen && whole;
   const strong = answers.find(answer => !NO_LABELS.includes(answer.label));
-  const press = async (key: string, send: () => Promise<unknown>): Promise<void> => {
-    if (sending !== null) return;
+  const press = async (key: string, label: string, send: () => Promise<unknown>): Promise<void> => {
+    if (sending !== null || sent !== null) return;
     setSending(key);
     setNotice(null);
     try {
       await send();
+      setSent(label);
       onDone();
     } catch (failure) {
       // A question that moved, ended or may not be answered from here says so; the list is read again, so a rewritten one is shown anew.
@@ -180,38 +189,45 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
           {READ_FIRST_WORDS}
         </p>
       ) : null}
-      <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-        {answers.map(answer => {
-          const gives = NO_LABELS.includes(answer.label);
-          const tone = answerTone(right, answer.label);
-          return (
-            <li className="min-w-0" key={answer.key}>
-              <Button
-                busy={sending === answer.key}
-                busyLabel="Sending…"
-                className="min-h-[44px] w-full justify-start text-left"
-                data-right-question-answer={answer.label}
-                data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
-                data-right-question-tone={tone}
-                disabled={sending !== null || (!gives && !allowed)}
-                onClick={() => void press(answer.key, () => give(ask, answer.body('')))}
-                type="button"
-                variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
-              >
-                {answer.label}
-              </Button>
-              {details.get(answer.label) === undefined ? null : (
-                <p
-                  className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
-                  data-right-question-reach=""
+      {sent === null ? null : (
+        <p className="m-0 min-w-0 break-words text-ui text-muted" data-right-question-sent="" role="status">
+          {sentWords(sent)}
+        </p>
+      )}
+      {sent !== null ? null : (
+        <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
+          {answers.map(answer => {
+            const gives = NO_LABELS.includes(answer.label);
+            const tone = answerTone(right, answer.label);
+            return (
+              <li className="min-w-0" key={answer.key}>
+                <Button
+                  busy={sending === answer.key}
+                  busyLabel="Sending…"
+                  className="min-h-[44px] w-full justify-start text-left"
+                  data-right-question-answer={answer.label}
+                  data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
+                  data-right-question-tone={tone}
+                  disabled={sending !== null || (!gives && !allowed)}
+                  onClick={() => void press(answer.key, answer.label, () => give(ask, answer.body('')))}
+                  type="button"
+                  variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
                 >
-                  {details.get(answer.label)}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                  {answer.label}
+                </Button>
+                {details.get(answer.label) === undefined ? null : (
+                  <p
+                    className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
+                    data-right-question-reach=""
+                  >
+                    {details.get(answer.label)}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {notice === null ? null : (
         <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
           {notice}
@@ -254,6 +270,8 @@ export function rightQuestionKind(
             // The version of the words this card shows: a rewritten question is a new card, and its half second of dead buttons starts again.
             version: `${String(ask.version)}${tabsRead ? '' : '-unread'}`,
             title: plainTitle(ask.title),
+            // A decided card says what was sent and leaves by itself, so the window does not stand over the page on a question already answered.
+            leaveAfterMs: DECIDED_STAYS_MS,
             render: hooks => (
               <RightQuestionCard
                 ask={ask}

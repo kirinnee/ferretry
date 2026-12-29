@@ -193,6 +193,31 @@ describe('the card', () => {
     expect(done).toBe(1);
   });
 
+  it('a taken answer says what was sent in place of the buttons, and a second press goes nowhere', async () => {
+    const sent: unknown[] = [];
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A3 as AskFull}
+        give={async (_ask, body) => void sent.push(body)}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    await interact(() =>
+      mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.click(),
+    );
+    expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Sent: No');
+    expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('every card the kind lists leaves by itself a few seconds after it was decided', async () => {
+    const cards = await rightQuestionKind('made-up', scripted([MERGE, GH, TOOL]).client as never, fleetIn({})).list();
+    expect(cards).toHaveLength(3);
+    for (const card of cards) expect(card.leaveAfterMs).toBe(3000);
+  });
+
   it('a refusal is said in the daemon’s words, the list is read again, and the card is not done', async () => {
     let done = 0;
     let refreshed = 0;
