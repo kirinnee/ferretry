@@ -718,7 +718,7 @@ describe('M3 a resume tells its caller what it typed for the message (ResumeOpti
       [{ kind: 'unconfirmed', stranded: true }, true],
       [{ kind: 'unconfirmed', stranded: false }, true],
       [undefined, true],
-      [{ kind: 'composer_occupied' }, false],
+      [{ kind: 'composer_occupied', draft: '' }, false],
       [{ kind: 'not_ready', why: 'exited' }, false],
     ] as const) {
       const w = await world();
