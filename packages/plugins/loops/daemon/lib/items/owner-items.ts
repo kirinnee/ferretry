@@ -318,15 +318,14 @@ export class OwnerItems {
 
   /** Whether the owner refused this watch's question ("Not needed" or a dismissed item): a watch he turned away never starts by itself. */
   private async refused(asks: ItemsAsks, watch: WatchFacts): Promise<boolean> {
-    for (let time = 1; time <= MAX_ASKED; time += 1) {
+    for (let time = 1; ; time += 1) {
       const known = await this.known(asks, watchAskKey(watch.task, watch.digest, time));
       if (known === 'dismissed') {
         await this.deps.watches.turnedAway(watch.task);
         return true;
       }
-      if (known === 'none') return false;
+      if (known === 'none' || time >= MAX_ASKED) return false;
     }
-    return false;
   }
 
   /**

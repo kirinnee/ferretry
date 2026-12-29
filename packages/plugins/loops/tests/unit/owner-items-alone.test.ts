@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { aloneAskKey, loopsAskCardOf } from '../../contract/index.ts';
+import { aloneItemTitle, watchClosedWords } from '../../daemon/lib/items/texts.ts';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
 // The raiser these words belong to: ../../daemon/lib/items/owner-items.ts (the quiet line of a watch its ferret started alone, point 176)
 
@@ -52,5 +53,22 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     };
     await r.items.reconcile();
     expect(r.raised.map(item => item.key.split(':')[0])).toEqual(['loops.alone']);
+  });
+});
+
+describe('the words of the quiet line and of the closing note', () => {
+  test('the title names the task, clipped; a task without a title still says what happened', () => {
+    expect(aloneItemTitle('Fix the oak check')).toBe('A watch started: Fix the oak check');
+    expect(aloneItemTitle(undefined)).toBe('A ferret started a watch on its own');
+    expect(aloneItemTitle('   ')).toBe('A ferret started a watch on its own');
+    expect(aloneItemTitle('word '.repeat(60)).length).toBeLessThan(120);
+  });
+
+  test('the note to a lead whose watch began on its own says nobody was asked; a person’s yes still says the owner approved', () => {
+    const own = watchClosedWords('F12', 'approved', true);
+    expect(own).toContain('runs on its own');
+    expect(own).toContain('nobody was asked');
+    expect(own).not.toContain('approved by the owner');
+    expect(watchClosedWords('F12', 'approved')).toContain('approved by the owner');
   });
 });
