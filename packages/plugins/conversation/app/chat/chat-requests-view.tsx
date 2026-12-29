@@ -4,7 +4,7 @@
  * from the machine's own record, once it is over. A press here is the same press as in the window; the window never opens over a card that stands in sight.
  */
 import type { FerretRequest } from '@ferretry/core-asks/contract/v2';
-import { requestEnd } from '@ferretry/core-asks/contract/v2';
+import { nameTheFerret, requestEnd } from '@ferretry/core-asks/contract/v2';
 import { expectRequestOnScreen, RequestHere, RequestLine, useRequestFeed } from '@ferretry/app';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -16,6 +16,8 @@ interface Place {
   readonly plan: ChatRequestPlan;
   /** Reads this ferret's Requests again (a press here counted). */
   readonly refresh: () => void;
+  /** What this chat calls its ferret: the stored title of a Request names none. */
+  readonly ferretName?: string | undefined;
 }
 
 const ChatRequestsContext = createContext<Place | null>(null);
@@ -24,14 +26,16 @@ export function ChatRequestsProvider({
   daemon,
   plan,
   refresh,
+  ferretName,
   children,
 }: {
   readonly daemon: string;
   readonly plan: ChatRequestPlan;
   readonly refresh: () => void;
+  readonly ferretName?: string | undefined;
   readonly children: ReactNode;
 }) {
-  const place = useMemo(() => ({ daemon, plan, refresh }), [daemon, plan, refresh]);
+  const place = useMemo(() => ({ daemon, plan, refresh, ferretName }), [daemon, plan, refresh, ferretName]);
   return <ChatRequestsContext.Provider value={place}>{children}</ChatRequestsContext.Provider>;
 }
 
@@ -47,7 +51,12 @@ function ChatRequest({ request }: { readonly request: FerretRequest }) {
   const end = request.state === 'open' ? undefined : requestEnd(request, clockOf);
   const over =
     end === undefined ? undefined : (
-      <RequestLine title={request.title} words={end.words} who={end.who} when={end.when} />
+      <RequestLine
+        title={nameTheFerret(request.title, place.ferretName)}
+        words={end.words}
+        who={end.who}
+        when={end.when}
+      />
     );
   return (
     <div className="fy-chat-request" data-chat-request={request.id}>
