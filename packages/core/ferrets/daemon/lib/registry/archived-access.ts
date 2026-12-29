@@ -68,7 +68,7 @@ export function archivedAccess(deps: {
 /**
  * The service as the port and the routes see it, with the one rule an archived ferret needs: a call that WRITES (or opens the
  * seam a message or a turn is written through) to a ferret that left memory brings it back FIRST, so the call finds the
- * record it always found. A read (`get`, `list`, `summary`, `mayTouch`, ...) is not in the set and brings nothing back: it is
+ * record it always found. A read (`get`, `list`, `summary`, `mayTouch`, `prompt`, ...) is not in the set and brings nothing back: it is
  * answered from the record on disk. A start naming an archived lead brings the lead back too.
  */
 export function revivingService<Service extends object>(
@@ -88,7 +88,6 @@ export function revivingService<Service extends object>(
     'markStalled',
     'harness',
     'turns',
-    'prompt',
   ]);
   return new Proxy(service, {
     get: (target, key) => {
@@ -96,6 +95,12 @@ export function revivingService<Service extends object>(
       if (typeof member !== 'function') return member;
       const name = String(key);
       const starts = name === 'start';
+      // An open page asks this every few seconds: a read. Only a deleted ferret is refused here, as every door refuses it.
+      if (name === 'prompt')
+        return async (...args: unknown[]) => {
+          await reviveForWrite(args[0] as FerretId, 'GET');
+          return await Reflect.apply(member, target, args);
+        };
       if (!starts && !writes.has(name)) return member.bind(target);
       return async (...args: unknown[]) => {
         const named = starts

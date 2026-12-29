@@ -106,6 +106,8 @@ interface World {
   readonly free: { bytes: number | undefined };
   readonly fault: { finish: number };
   readonly purged: { done: boolean };
+  /** How often the writer's door of the ferret was asked for. */
+  readonly doors: { asked: number };
   readonly later: (() => void)[];
   readonly pace: RelayPace;
   readonly uploads: () => Uploads;
@@ -122,15 +124,18 @@ async function world(smallBytes?: number): Promise<World> {
   let counter = 0;
   const fault = { finish: 0 };
   const purged = { done: false };
+  const doors = { asked: 0 };
   const later: (() => void)[] = [];
   const pace = new RelayPace(() => clock.now);
   const needs: UploadNeeds = {
     state: state as never,
-    doorOf: async () =>
-      faulty(
+    doorOf: async () => {
+      doors.asked += 1;
+      return faulty(
         fileDoor(root, async () => free.bytes),
         fault,
-      ),
+      );
+    },
     store: store as never,
     nowMs: () => clock.now,
     randomHex: () => {
@@ -151,6 +156,7 @@ async function world(smallBytes?: number): Promise<World> {
     free,
     fault,
     purged,
+    doors,
     later,
     pace,
     uploads: () => new Uploads(needs, smallBytes),
@@ -439,6 +445,22 @@ describe('the upload door', () => {
     expect(await readdir(`${w.folder}/attachments/large/${view.id}`)).toEqual(['other-name.mov']);
     const listed = await uploads.list('F1');
     expect(listed.filter(file => file.id === view.id)).toMatchObject([{ filename: 'other-name.mov', present: true }]);
+  });
+
+  test('the list asks for the door of a ferret only when it has a large file: the door brings an archived ferret back', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(4);
+    await w.store.upload('F1', { filename: 'small.txt', mime: 'text/plain', bytes });
+    expect((await uploads.list('F1')).map(file => file.filename)).toEqual(['small.txt']);
+    expect(w.doors.asked).toBe(0);
+    const large = pattern(2 * MIB);
+    const one = await begin(uploads, large);
+    await send(uploads, one.uploadId, large);
+    await finishAll(uploads, one.uploadId);
+    w.doors.asked = 0;
+    expect((await uploads.list('F1')).filter(file => file.present)).toHaveLength(2);
+    expect(w.doors.asked).toBe(1);
   });
 
   test('a file that is still there is answered done from its record, as before', async () => {

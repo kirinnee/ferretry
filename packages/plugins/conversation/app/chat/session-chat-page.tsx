@@ -102,6 +102,7 @@ import { ModesMenu } from '../toolbar/modes-menu.tsx';
 import { RowSlotProvider } from './row-slots.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { Transcript } from './transcript.tsx';
+import { UnsentWords } from './unsent-words.tsx';
 import type { TranscriptEntry } from './transcript-entries.ts';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 import { TranscriptUnboundNotice } from './transcript-unbound-notice.tsx';
@@ -586,7 +587,14 @@ export function SessionChatPage({
         <div className="flex min-w-0 items-center" data-ferret-header="">
           <div className="min-w-0 flex-1">
             <ChatTurnContext.Provider value={toolbarTurn}>
-              <PanelSlot daemon={daemonId} quietWhenOff slot="ferret.toolbar" subject={ferretId} />
+              {/* A ferret deleted under the open page: the head is drawn anew, so it reads again and offers no Resume. */}
+              <PanelSlot
+                daemon={daemonId}
+                key={deleted ? 'deleted' : 'ferret'}
+                quietWhenOff
+                slot="ferret.toolbar"
+                subject={ferretId}
+              />
             </ChatTurnContext.Provider>
           </div>
           <ModesMenu daemon={daemonId} ferret={ferretId} moved={session.movedTo !== undefined} />
@@ -608,9 +616,12 @@ export function SessionChatPage({
       {/* Independent failures, ONE line: an unprovable transcript never hides that the session itself could not be read, because
           the notice carries the read's own sentence behind its ⓘ. A read failure alone is its own one line. */}
       {deleted ? (
-        <p className="m-0 px-3 py-1 text-ui text-fg" data-session-deleted="" role="status">
-          {DELETED_WORDS}
-        </p>
+        <>
+          <p className="m-0 px-3 py-1 text-ui text-fg" data-session-deleted="" role="status">
+            {DELETED_WORDS}
+          </p>
+          {askId === undefined ? <UnsentWords daemonId={daemonId} ferretId={ferretId} /> : null}
+        </>
       ) : transcriptUnbound ? (
         <TranscriptUnboundNotice issue={refreshError} onCheckAgain={() => onRefresh?.()} />
       ) : refreshError !== null ? (
@@ -755,6 +766,9 @@ export function SessionChatPage({
                       ? 'This ferret was deleted, so nothing can be sent to it.'
                       : 'This ferret could not be read, so nothing can be sent to it until it can.'}
                   </p>
+                ) : null}
+                {deleted && askId !== undefined ? (
+                  <UnsentWords daemonId={daemonId} ferretId={ferretId} item={askId} />
                 ) : null}
                 {restUnderAsk === undefined ? null : (
                   <EndedUnderAsk

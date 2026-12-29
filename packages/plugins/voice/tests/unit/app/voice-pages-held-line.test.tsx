@@ -4,10 +4,12 @@ import { interact, mount, must, noteClientDaemon, ShellContext } from '@ferretry
 import type { ComponentProps } from 'react';
 import { voiceSurfaces } from '../../../app/surfaces.tsx';
 
+const NO_DAEMONS = { daemons: [], selected: null };
+
 /** A shell that knows no machine and no hook: the pages ask it whether theirs is away. */
 const BARE_SHELL = {
   runtime: {
-    daemons: new Map(),
+    daemons: { get: () => undefined, subscribe: () => () => undefined, snapshot: () => NO_DAEMONS },
     appHook: () => undefined,
     deviceSync: () => undefined,
     linkProvision: () => undefined,

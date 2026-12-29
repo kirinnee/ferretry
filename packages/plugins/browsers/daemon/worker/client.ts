@@ -888,7 +888,9 @@ export class BrowserWorkerClient implements BrowserAutomation {
       case 'failure':
         this.pending
           .get(event.id)
-          ?.reject(new BrowserTransportError('upstream_failed', `browser action failed: ${event.message}`, 502));
+          ?.reject(
+            new BrowserTransportError('upstream_failed', `browser action failed: ${event.message}`, 502, event.refusal),
+          );
         this.pending.delete(event.id);
         return;
       default:

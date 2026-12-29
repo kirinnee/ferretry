@@ -57,6 +57,8 @@ export const STT_SETTINGS_FORMAT = 1;
 export const MAX_DICTIONARY_LINES = 200;
 export const MAX_DICTIONARY_LINE_LENGTH = 160;
 export const MAX_ENHANCEMENT_MODEL_CHARS = 120;
+/** More computers than a browser can be paired with; the oldest yes goes first. */
+const MAX_COMPUTERS = 50;
 
 export const ENHANCEMENT_PROVIDERS = [
   { id: 'local', label: 'On-device word correction' },
@@ -164,6 +166,12 @@ export interface SttSettings {
   readonly engine: DictationEngineId | null;
   /** Review the finished text first, or insert it straight away. Push-to-talk follows it too. */
   readonly afterDictation: AfterDictationId;
+  /**
+   * The computers, by daemon id (names change), the person said yes to dictating on from this device, where no speech engine fits it.
+   * Each is asked for once, before the first word. Choosing an engine empties the list, because the choice may have been made for the
+   * promise that nothing leaves the device; unpairing a computer takes it out ({@link SttSettingsStore.forgetComputer}).
+   */
+  readonly dictateOnComputers: readonly string[];
 }
 
 export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
@@ -177,6 +185,7 @@ export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
   shortcut: DEFAULT_DICTATION_SHORTCUT,
   engine: null,
   afterDictation: 'review',
+  dictateOnComputers: Object.freeze([]) as readonly string[],
 });
 
 const SHORTCUT_MODIFIERS = ['Meta', 'Control', 'Alt', 'Shift'] as const;
@@ -234,6 +243,12 @@ const parseModel = (value: unknown): string => {
   return model === '' ? DEFAULT_STT_SETTINGS.enhancementModel : model;
 };
 
+/** Anything but a list of ids is no yes at all, so the person is asked. */
+const parseComputers = (value: unknown): readonly string[] =>
+  Array.isArray(value) && value.every((id): id is string => typeof id === 'string' && id !== '')
+    ? value.slice(-MAX_COMPUTERS)
+    : [];
+
 /** Defensive parse. Never throws, always returns a usable record. */
 export const parseSttSettings = (raw: string | null): SttSettings => {
   if (raw === null) return DEFAULT_STT_SETTINGS;
@@ -255,6 +270,7 @@ export const parseSttSettings = (raw: string | null): SttSettings => {
     shortcut: parseDictationShortcut(parsed.shortcut),
     engine: parseEngine(parsed.engine),
     afterDictation: parseAfterDictation(parsed.afterDictation),
+    dictateOnComputers: parseComputers(parsed.dictateOnComputers),
   };
 };
 
@@ -312,11 +328,24 @@ export class SttSettingsStore {
 
   /** Partial update; unspecified fields keep their current value. */
   update(patch: SttSettingsPatch): SttSettings {
-    const next = normaliseSttSettings({ ...this.#snapshot, ...patch, format: STT_SETTINGS_FORMAT });
+    const askAgain = 'engine' in patch ? { dictateOnComputers: [] } : {};
+    const next = normaliseSttSettings({ ...this.#snapshot, ...askAgain, ...patch, format: STT_SETTINGS_FORMAT });
     this.#snapshot = next;
     this.#persisted = this.#persist(next);
     for (const listener of [...this.#listeners]) listener();
     return next;
+  }
+
+  /** The person said yes to dictating on this computer. */
+  agreeToComputer(daemon: string): void {
+    if (!this.#snapshot.dictateOnComputers.includes(daemon))
+      this.update({ dictateOnComputers: [...this.#snapshot.dictateOnComputers, daemon] });
+  }
+
+  /** The computer was unpaired: its yes goes too, so pairing it again asks again. */
+  forgetComputer(daemon: string): void {
+    if (this.#snapshot.dictateOnComputers.includes(daemon))
+      this.update({ dictateOnComputers: this.#snapshot.dictateOnComputers.filter(id => id !== daemon) });
   }
 
   /**

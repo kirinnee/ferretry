@@ -158,8 +158,12 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   /** Whether the last question read FAILED: the summary's status cannot say it changed, so a refresh retries it. */
   const questionFailed = useRef(false);
   const history = useMemo<TranscriptHistoryControl>(
-    () => ({ status: log.history, loadOlder: press => void log.control.loadOlder(press) }),
-    [log.history, log.control],
+    () => ({
+      // Older messages of a deleted ferret can not be loaded: nothing is offered, and no failure is said that no try can cure.
+      status: deleted && log.history !== 'start' ? 'unavailable' : log.history,
+      loadOlder: press => void log.control.loadOlder(press),
+    }),
+    [deleted, log.history, log.control],
   );
 
   useEffect(() => {

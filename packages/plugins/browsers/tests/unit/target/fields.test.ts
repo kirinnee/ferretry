@@ -305,7 +305,10 @@ describe('observeInputFields', () => {
     should(
       world.session('frame-target').calls.find(call => call.method === 'DOM.getNodeForLocation')?.params,
     ).containEql({ x: 60, y: 32 });
-    should(world.session('page-target').count('DOM.getNodeForLocation')).equal(0);
+    // The page around it is asked at the same place, for the frame.
+    should(
+      world.session('page-target').calls.find(call => call.method === 'DOM.getNodeForLocation')?.params,
+    ).containEql({ x: 360, y: 232 });
   });
 
   it('falls back to the page session for a frame that shares its process', async () => {

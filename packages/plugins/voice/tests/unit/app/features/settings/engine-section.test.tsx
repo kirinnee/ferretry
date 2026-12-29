@@ -236,6 +236,25 @@ describe('the engine sentences', () => {
     expect(activeEngineNote('unknown' as never)).toBe('This engine is active: audio never leaves this device.');
   });
 
+  it('says that dictation goes to the computer where no engine fits this device, chosen or not', async () => {
+    const chosen =
+      'This engine does not fit this device. Dictation here goes to Studio only, encrypted, and is never stored.';
+    const unchosen =
+      'No speech engine fits this device. Your voice goes to Studio only, encrypted, and is never stored.';
+    expect(activeEngineNote('parakeet-tdt-110m', 'phone', 'Studio')).toBe(chosen);
+    const view = await mount(<EngineSection {...props({ value: 'parakeet-tdt-110m', computer: 'Studio' })} />);
+    const note = (): HTMLElement => must(view.container.querySelector<HTMLElement>('p[role="status"]'), 'the note');
+    expect([note().textContent, note().dataset.tone]).toEqual([chosen, 'warn']);
+    // The shield belongs to the promise that nothing leaves.
+    expect(note().querySelector('svg')).toBeNull();
+    await view.render(<EngineSection {...props({ computer: 'Studio' })} />);
+    expect(note().textContent).toBe(unchosen);
+    await view.render(<EngineSection {...props({ value: 'parakeet-tdt-110m' })} />);
+    expect(note().textContent).toContain('never leaves this device');
+    expect(note().querySelector('svg')).not.toBeNull();
+    await view.unmount();
+  });
+
   it('names what a device dictates with until it chooses, and says so while nothing is chosen', async () => {
     expect(defaultEngineNote('phone')).toContain('Parakeet 110M');
     const view = await mount(<EngineSection {...props({ deviceClass: 'phone' })} />);
