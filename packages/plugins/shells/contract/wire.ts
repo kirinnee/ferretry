@@ -28,7 +28,7 @@ export type PinnedNixpkgs = z.infer<typeof PinnedNixpkgsSchema>;
  */
 export const ShellItemSchema = z
   .strictObject({
-    description: z.string().max(300).optional(),
+    description: z.string().max(301).optional(),
     flake: z.string().min(1).optional(),
     packages: z.array(PackageAttrSchema).min(1).optional(),
     /** A package list builds on this nixpkgs; absent means the one Ferretry pinned at install. */
