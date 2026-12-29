@@ -2567,9 +2567,9 @@ so it opens nothing on the real site; a false page is the owner's to notice (the
 
 **`oneSite`.** A run that worked says `oneSite: true` when every address a value was TYPED at (the origins of the steps the Vault typed; a person's step does not count) is the same site as the first, by the same `sameSite` as fact 4; one single address is one site. Two names under a public ending (`a.pages.dev`, `b.pages.dev`) are two. Otherwise the word is left out, and Accounts may sign in only at the password's address.
 
-### The two doors
+### The three doors
 
-Both ends in the same drive; **the ferret never decides that a page is a sign-in**: the daemon's reader does.
+All end in the same drive; **the ferret never decides that a page is a sign-in**: the daemon's reader does.
 
 1. **`browser_request_input` on a ferret's own page** (`daemon/tools/sign-in-doors.ts`, `SignInDoors.offer`). After the page is resolved
    and before a request is raised, the reader reads the step. A run opens only if **all** hold: the reader is sure of the step; the page is
@@ -2583,6 +2583,21 @@ Both ends in the same drive; **the ferret never decides that a page is a sign-in
    answer is `waiting` on the one request. A page with no sign-in step is `stopped`, with one sentence that asks for the address of the
    login page itself. The window closes at the end and the profile stays signed in. A page that needs a press has no ferret to give it to
    in this window: before a value it ends `stopped`; after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is kept.
+
+3. **A saved account whose session ran out** (`SignInDoors.whole`, called by the recovery of `daemon/tools/recovery.ts`). `sign_in` asks only
+   while the graph does not hold the account as signed in, so after the first time it answers "signed in", the ferret opens the site and
+   finds the login page. Accounts' `next` then says `whole: true` on its `raise` only when ALL hold: the step is the site's OWN password
+   sign-in (no provider leg), the account holds a password, its switch is Ask first, the strength is the app's and no live grant of THIS
+   ferret in THIS profile covers it (the just-in-time grants answer, `JustInTimeGrants.askedFirst`: no second rule lives in Accounts'
+   recovery). Anything that cannot be read is no. Browsers opens the Vault's run (`openSignIn` with `signIn`) only on the ferret's own
+   page (never the machine's window), when nothing was carded or handed over in this recovery and the page is at the address the ferret
+   opened; the recovery **lends** the profile's turn it already holds (nobody begins a second one) and releases it once, at the end. The
+   owner answers the one request with one press on the saved account, and the ferret is told one sentence: wait with `input_wait`, the tab
+   is closed to you until it ends. The run's end is the recovery's answer: `worked` is `answered` (the page is read again and ends as
+   today on the observer's fresh proof, which the Vault's signed-in report gives); every other end (Stop, the time, the ferret, a page
+   that moved) is `refused` and ends the recovery. A run that ended before any value was typed is not offered again on the same
+   document. Not opened (a refusal, no Vault, a script ran, a secure ferret, another profile): the card is raised exactly as before, and
+   there are never two requests. Use automatically, Never, the passkey or off strength, a provider leg and a live grant stay as they were.
 
 While a run holds a tab, a ferret's call on it is refused at once with "The owner is signing in on this tab (…); it is closed to you until
 the sign-in ends", from the first typed value until the end. The profile's sign-in turn (`beginSignIn`) is taken as for a recovery; if it
