@@ -34,6 +34,7 @@ import {
   startFerret,
 } from './new-ferret-draft.ts';
 import { MoreOptions } from './more-options.tsx';
+import { startsOnWords } from './starts-on-words.ts';
 import { openForm, useKeptForm } from './use-kept-form.ts';
 import { type FolderRead, LOADING_FOLDERS, readRecentFolders } from './recent-folders.ts';
 import { type AccountSlotProps, ShellAccountSlot } from './shell-account-slot.tsx';
@@ -140,14 +141,6 @@ const catalogModelNote = (account: ChosenFerretAccount, model: string): string =
     : account.requiresModel
       ? 'This runtime has no default model.'
       : startsOnWords(account);
-
-/** What a blank model box starts on, in one sentence: the default the picker shows, else the tool's own; never a promise about a model that is not named. */
-const startsOnWords = (account: Pick<ChosenFerretAccount, 'defaultModel' | 'ownDefault'>): string =>
-  account.defaultModel !== null
-    ? `Starts on ${account.defaultModel} unless you pick another.`
-    : account.ownDefault === true
-      ? "Starts on the tool's own default unless you pick another."
-      : 'Used unless you pick another.';
 
 /** The two modes as the Mode picker lists them: the word the whole product uses, and what it means to the person starting one. */
 const MODES = [

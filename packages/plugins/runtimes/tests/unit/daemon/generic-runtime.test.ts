@@ -628,6 +628,24 @@ test('a malformed login id in a native runtime change returns a typed refusal', 
   expect(await f.api.get(RuntimeIdSchema.parse('custom'))).toBeUndefined();
 });
 
+test('a tool that names no default and says so starts on its own: a start with no model is allowed, and the list says it', async () => {
+  const f = await fixture();
+  f.models({ choices: [{ id: 'provider/model', label: 'Model' }], ownDefault: true });
+  expect(await f.start({ model: undefined })).toMatchObject({ allow: true });
+  const row = (await f.host.request('GET', '/v1/runtimes'))
+    .json<{ runtimes: { name: string; discovery: { default?: string; ownDefault?: true } }[] }>()
+    .runtimes.find(row => row.name === 'custom');
+  expect(row?.discovery.default).toBeUndefined();
+  expect(row?.discovery.ownDefault).toBe(true);
+  // a named default still wins over the flag, and a model that is not offered is still refused
+  f.models({ choices: [{ id: 'provider/model', label: 'Model' }], default: 'provider/model', ownDefault: true });
+  const named = (await f.host.request('GET', '/v1/runtimes'))
+    .json<{ runtimes: { name: string; discovery: { default?: string; ownDefault?: true } }[] }>()
+    .runtimes.find(row => row.name === 'custom');
+  expect(named?.discovery).toMatchObject({ default: 'provider/model' });
+  expect(named?.discovery.ownDefault).toBeUndefined();
+});
+
 test('a native default is used only on an exact discovery match; absent metadata is never invented', async () => {
   const f = await fixture();
   f.models({ choices: [{ id: 'provider/model', label: 'Model' }], default: 'removed/model' });
