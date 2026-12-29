@@ -248,6 +248,19 @@ describe('a notice from Ferretry itself', () => {
     );
   });
 
+  test('leads to the ferret it names', () => {
+    const navigated: string[] = [];
+    const view = render(
+      <ReferenceSurfaceProvider surface={proved(navigated)}>
+        <TranscriptRow entry={{ id: 'n', kind: 'system', text: 'Your message to :torrey did not reach it.' }} />
+      </ReferenceSurfaceProvider>,
+    );
+    const link = view.root.findByType('a');
+    run(() => link.props.onClick({ button: 0, preventDefault: () => undefined, currentTarget: null }));
+    expect(navigated).toHaveLength(1);
+    expect(navigated[0]).toContain('mvb0sw7d-27f71326');
+  });
+
   test('omits the clock when the record had none', () => {
     const view = render(<TranscriptRow entry={{ id: 'n', kind: 'system', text: 'A notice.' }} />);
     expect(view.root.findAllByType('time')).toHaveLength(0);

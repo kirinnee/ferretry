@@ -24,7 +24,7 @@ import type { DaemonConnection } from '../composer/seam.ts';
 import { RowBodySlot } from './row-slots.tsx';
 import { TranscriptAttachmentGallery } from '../composer/attachment-gallery.tsx';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
-import { Markdown, type ReferenceSurface, useReferenceSurface } from '@ferretry/app';
+import { Markdown, useReferenceSurface } from '@ferretry/app';
 import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import { readOwnMessageFiles, showsStoredPicture } from './own-message-files.ts';
@@ -332,14 +332,6 @@ function HandoffDraftBody({ draft }: { readonly draft: HandoffDraft }) {
   );
 }
 
-/** Of the links this chat can draw, a person's own words get the pull request's: a quote they sent leads to its lines (`own-text.tsx`). */
-const pullsOnly = ({
-  pullReferenceResolver,
-  pullHref,
-  onPullOpen,
-  referenceAnswers,
-}: ReferenceSurface): ReferenceSurface => ({ pullReferenceResolver, pullHref, onPullOpen, referenceAnswers });
-
 /**
  * A handed-over message's words: Markdown, or what the panels of `conversation.row-body` draw for them (the agenda
  * cards a burst of answers reads as) — a batch is several paragraphs, so it travels as a file. A hand-over belongs to
@@ -358,7 +350,7 @@ function HandoffText({
 }) {
   const surface = useReferenceSurface();
   // The slot draws what the OWNER said (a pick, a reply on an item) as a card: another ferret's words are never offered to it.
-  if (peer) return <Markdown className="fy-handoff-text" text={text} />;
+  if (peer) return <Markdown className="fy-handoff-text" text={text} {...surface} />;
   // A typed message keeps the literal words it has without a file, and is offered to the panels as its own row.
   if (own !== undefined)
     return (
@@ -371,7 +363,7 @@ function HandoffText({
     );
   return (
     <RowBodySlot
-      fallback={<Markdown className="fy-handoff-text" text={text} {...pullsOnly(surface)} />}
+      fallback={<Markdown className="fy-handoff-text" text={text} {...surface} />}
       id="handoff"
       onItsWay={onItsWay}
       text={text}
