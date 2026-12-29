@@ -52,7 +52,9 @@ turns and compact-at, the Mailbox harness seam, forks, folder listing, restarts)
   un-marked, kept in memory and retained in the session store, and nothing is announced; the registry itself refuses to
   evict a held record that is not `stopped`.
 - **Reads** of an archived ferret (`GET /v1/ferrets/:id`, a pin, the agenda context) are answered from its documents on
-  disk and bring nothing back, **and so is a read of its transcript** (Context, the chat, the commands filler): they go through
+  disk and bring nothing back, **and so is a read of its transcript** (Context, the chat, the commands filler) and of what it is
+  stopped on (`FerretsApi.prompt`, which an open page asks again and again: a page left open must not hold its ferret back from the
+  archive). The transcript ones go through
   `FerretsApi.reading`, which builds the transcript members from the record on disk, never through `harness`, whose other
   members write. **A write brings it back:** a non-GET route naming it, a `FerretsApi` call that writes
   (resume, attach, rename, the Mailbox harness seam, ...), or any write to its session files; the record is read by id,

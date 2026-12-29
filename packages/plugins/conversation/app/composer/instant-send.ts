@@ -202,6 +202,24 @@ export const showBox = (scope: DaemonFerretScope, box: LiveBox): (() => void) =>
   };
 };
 
+/** Who shows saved words without a box (the page of a deleted ferret), told when words come back into the saved draft. */
+const backs = new Map<string, Set<() => void>>();
+
+/** Calls `listener` whenever words of this scope have come back into its saved draft; the returned call ends it. */
+export const onWordsBack = (scope: DaemonFerretScope, listener: () => void): (() => void) => {
+  const key = holdKey(scope);
+  const mine = backs.get(key) ?? new Set();
+  mine.add(listener);
+  backs.set(key, mine);
+  return () => {
+    mine.delete(listener);
+    if (mine.size === 0 && backs.get(key) === mine) backs.delete(key);
+  };
+};
+const tellBack = (scope: DaemonFerretScope): void => {
+  for (const listener of [...(backs.get(holdKey(scope)) ?? [])]) listener();
+};
+
 /**
  * A send that did not go gives its words back, in front of what was typed since: into the box on screen for that scope —
  * the sending composer's or the one that took its place — else the saved draft. Saved at once, not by the box's 400 ms
@@ -213,6 +231,7 @@ export const giveWordsBack = (store: HoldStore, scope: DaemonFerretScope, words:
   const text = now.trim() === '' ? words : `${words}\n${now}`;
   store.save(scope, text);
   box?.write(text);
+  tellBack(scope);
   return text;
 };
 
@@ -272,6 +291,7 @@ export const recoverHeldWords = (
   const text = base.includes(held) ? base : base.trim() === '' ? held : `${held}\n${base}`;
   store.save(scope, text);
   letGo();
+  tellBack(scope);
   return text;
 };
 

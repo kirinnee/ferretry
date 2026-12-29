@@ -52,7 +52,7 @@ export async function turns(
 
 /**
  * What the ferret's pane is asking right now (`FerretsApi.prompt`), masked. The same `mayTouch` rule as `harness`.
- * `undefined` for a ferret this daemon does not know; `{}` when nothing is recorded, `{ unreadable: true }` when it could not be read (a failed read is never an empty one).
+ * `undefined` for a ferret this daemon does not know; `{}` when nothing is recorded (an archived ferret has no pane, and is not brought back to say so), `{ unreadable: true }` when it could not be read (a failed read is never an empty one).
  */
 export async function prompt(
   { registry, ports, requireMayTouch }: FerretsCore,
@@ -60,7 +60,11 @@ export async function prompt(
   caller?: FerretId,
 ): Promise<FerretPrompt | undefined> {
   await ports.ready?.();
-  if (registry.get(ferret) === undefined) return undefined;
+  if (registry.get(ferret) === undefined) {
+    if (!registry.lineage.isArchived(ferret) || registry.lineage.isPurged(ferret)) return undefined;
+    requireMayTouch(caller, ferret);
+    return {};
+  }
   requireMayTouch(caller, ferret);
   return (await ports.promptState?.(ferret).catch(() => undefined)) ?? { unreadable: true };
 }
