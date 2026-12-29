@@ -104,7 +104,7 @@ describe('dictating on the machine when no engine fits (V-6a)', () => {
     const machine = fakeMachine();
     const view = await harness({ machine: machine.voice, voices: null });
     expect(view.handle().supported).toBe(true);
-    expect(view.handle().dictatingOn).toBe('Dictating on Studio');
+    expect(view.handle().dictatingOn).toBe('Studio');
     expect(machine.opened()).toBe(0);
 
     await interact(() => view.handle().start());
@@ -181,7 +181,7 @@ describe('dictating on the machine when no engine fits (V-6a)', () => {
       deviceMemoryGb: 0.5,
       settings: settingsWith({ engine: 'parakeet-tdt-110m' }),
     });
-    expect(view.handle().dictatingOn).toBe('Dictating on Studio');
+    expect(view.handle().dictatingOn).toBe('Studio');
     await view.unmount();
   });
 });
