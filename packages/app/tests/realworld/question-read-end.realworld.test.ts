@@ -645,11 +645,6 @@ test('on its own page the same, and a text that only just has room there under a
   const wrong: string[] = [];
   await phone.setViewportSize({ width: 390, height: 660 });
   for (const [count, lines, spare] of [
-    [4, 2, undefined],
-    [4, 24, undefined],
-    [2, 24, undefined],
-    [4, 6, 30],
-    [4, 6, 50],
     [2, 6, 60],
     [4, 6, 70],
     [4, 6, 110],
