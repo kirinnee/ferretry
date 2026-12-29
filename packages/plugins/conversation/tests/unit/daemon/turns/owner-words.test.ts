@@ -325,8 +325,7 @@ describe('the owner’s words from the queue and the send ledger', () => {
   });
 
   test('ownerPartOf: a cut by a lead is still the lead’s, the owner’s cut note is not the owner’s words', () => {
-    const banner =
-      '[message · action from ferret tomi (session mveq0r0r-ddd75d7b) — not from the owner] To reply: fy send tomi "<reply>"\n';
+    const banner = '[message from ferret tomi] ';
     expect(ownerPartOf(`${banner}stop that${carriedNote(cutByFerretNote('tomi'))}`)).toBeNull();
     expect(ownerPartOf(`stop that${carriedNote(CUT_NOTES.owner)}`)).toBe('stop that');
   });
