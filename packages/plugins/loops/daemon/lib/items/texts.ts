@@ -103,7 +103,7 @@ export const aloneItemWhy = (): string =>
   'Its ferret may run this on its own, so nobody was asked. Stop ends it with one press.';
 export const aloneItemContext = (facts: { readonly everySec: number; readonly until: string | undefined }): string =>
   [
-    'Its check runs on this machine. What it runs is on the card.',
+    'Its check runs on this machine. What it runs is shown below.',
     `How often: every ${String(facts.everySec)} seconds.`,
     facts.until === undefined
       ? 'Until: stopped.'
