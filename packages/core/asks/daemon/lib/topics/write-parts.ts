@@ -23,6 +23,7 @@ import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
 import { insertMessage } from '../store/statements.ts';
+import { insertOffer } from '../hung/statements.ts';
 import { existingPatch, keepingGoal, projectionOfTopic } from './existing.ts';
 import {
   type ObjectDb,
@@ -150,6 +151,9 @@ async function insertObjectOf(
       at,
       ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
     }),
+    ...(options.offer === undefined
+      ? []
+      : [insertOffer(options.offer.ferret, options.offer.kind, options.offer.thing, id)]),
     // The reason it is a new one is its first message, written with it.
     ...(options.near?.reason === undefined
       ? []
@@ -253,7 +257,7 @@ export async function replacedOf(
       const result = { etag: next, changed: true };
       const at = clock.now();
       const statements = [
-        ...rewriteObject({ id: row.id, version: row.version, write, reopen, turn, at }),
+        ...rewriteObject({ id: row.id, version: row.version, write, reopen, turn, at, by }),
         ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
       ];
       let done = await store.commit({

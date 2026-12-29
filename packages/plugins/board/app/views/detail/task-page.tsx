@@ -7,8 +7,8 @@
  */
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
-import { Link, MessageSquare } from 'lucide-react';
-import { type ReactNode, useId, useMemo, useState } from 'react';
+import { ChevronRight, Link, MessageSquare } from 'lucide-react';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import {
   discoveriesOf,
   formatTaskRef,
@@ -19,7 +19,8 @@ import {
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
-import { useDesignAsked } from '../../hooks/use-doc-place.ts';
+import { useTabAsked } from '../../hooks/use-doc-place.ts';
+import { useStartState } from '../../hooks/use-start-state.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
@@ -27,7 +28,6 @@ import { taskAsker } from '../../lib/board-human.ts';
 import { runningOn } from '../../lib/board-model.ts';
 import { WORK_KIND_HINT } from '../../lib/board-work-lanes.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
-import type { DaemonId } from '../../lib/machine.ts';
 import { agendaAskPath, ferretPath, taskPagePath } from '../../lib/paths.ts';
 import { laneWords } from '../../lib/discovery-links.ts';
 import { taskFields } from '../../lib/task-fields.ts';
@@ -57,6 +57,7 @@ import {
 } from './board-detail-sections.tsx';
 import { FromDiscovery, NextTasks, WhatItChanges } from './from-discovery.tsx';
 import { Situation } from './situation.tsx';
+import { TaskStart } from './task-start.tsx';
 import { Facts, SpecVersions, TriageSection } from './work-sections.tsx';
 
 /** No project order known yet: the repos of a many-repo card are told apart by name. */
@@ -68,19 +69,32 @@ const activityIcon = (task: TaskView, verify: boolean) =>
 
 /** Title, stage, who, and what can be done with the page itself. */
 function TaskHead({
+  store,
+  machine,
   task,
   names,
   onNavigate,
-  daemonId,
 }: {
+  readonly store: BoardDetailProps['store'];
+  readonly machine: BoardDetailProps['machine']['connection'];
   readonly task: TaskView;
   readonly names: BoardDetailProps['names'];
   readonly onNavigate: BoardDetailProps['onNavigate'];
-  readonly daemonId: DaemonId;
 }): ReactNode {
-  const [notice, setNotice] = useState<string | null>(null);
+  const { daemonId } = machine;
+  const { state: holding, again } = useStartState(store, machine, task);
   const category = laneCategoryOf(task.lane);
-  const worker = task.assignee ?? task.owner;
+  // What is built waits for its merge or for the owner to try it, not for a ferret.
+  const nobody =
+    category === 'shipped' ||
+    category === 'verify' ||
+    holding === null ||
+    holding.state === 'held' ||
+    holding.state === 'over'
+      ? null
+      : holding;
+  const [notice, setNotice] = useState<string | null>(null);
+  const worker = holding?.state === 'held' ? holding.ferret : (task.assignee ?? task.owner);
   const pr = livePrs(task)[0] ?? null;
   const copyLink = (): void => {
     const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
@@ -141,18 +155,45 @@ function TaskHead({
         <span className="fy-board-detail__pill" data-pill="lane" data-static="">
           {laneWords(task, laneNameOf(task.lane))}
         </span>
-        <span className="fy-board-detail__who" data-meta="assignee">
-          <Avatar name={names(worker)} /> {names(worker)}
-        </span>
-        <span className="fy-board-detail__activity" data-activity={task.activity}>
-          <BoardIcon name={activityIcon(task, category === 'verify')} size={13} /> {activityText(task, category)}
-        </span>
+        {nobody !== null ? (
+          <span data-meta="nobody">Nobody is on it</span>
+        ) : holding?.state === 'held' ? (
+          <button
+            className="fy-board-detail__has"
+            data-meta="held"
+            onClick={() => onNavigate(ferretPath(daemonId, holding.ferret))}
+            type="button"
+          >
+            <Avatar name={holding.name} /> <span>{holding.name} has it</span>{' '}
+            <ChevronRight aria-hidden="true" size={14} />
+          </button>
+        ) : (
+          <span className="fy-board-detail__who" data-meta="assignee">
+            <Avatar name={names(worker)} /> {names(worker)}
+          </span>
+        )}
+        {nobody !== null ? null : (
+          <span className="fy-board-detail__activity" data-activity={task.activity}>
+            <BoardIcon name={activityIcon(task, category === 'verify')} size={13} /> {activityText(task, category)}
+          </span>
+        )}
         {pr === null ? null : (
           <TextLink className="fy-board-detail__metalink" data-meta="pr" href={pr.url}>
             <BoardIcon name={prIconName(pr)} size={13} /> {pr.repo}#{pr.number}
           </TextLink>
         )}
       </div>
+      {nobody === null ? null : (
+        <TaskStart
+          key={task.id}
+          machine={machine}
+          onAnswered={again}
+          onNavigate={onNavigate}
+          state={nobody}
+          store={store}
+          task={task}
+        />
+      )}
       {task.dropped === null ? null : (
         <div className="fy-board-detail__quiet" data-state="dropped">
           Dropped: {taskProse(task.dropped.reason)}
@@ -176,6 +217,8 @@ export function TaskPage({
   projectName,
   onNavigate,
   tab: beside = false,
+  openOn,
+  onOpenedOn,
 }: BoardDetailProps & { readonly task: TaskView }): ReactNode {
   const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const { daemonId } = machine.connection;
@@ -196,9 +239,20 @@ export function TaskPage({
 
   const design = useDesign(store, machine.connection, task);
   const read = designIn(design);
-  const { asked, leave } = useDesignAsked(!beside);
+  const { asked, leave } = useTabAsked(!beside);
+  // Beside a chat a press can ask for one tab of it (`openOn`): each press is taken once and then let go, so the reader's own pick after it stands.
+  const [picked, setPicked] = useState<string | undefined>(openOn?.tab);
+  const [taken, setTaken] = useState(openOn);
+  if (taken !== openOn) {
+    setTaken(openOn);
+    if (openOn !== undefined) setPicked(openOn.tab);
+  }
+  useEffect(() => {
+    if (openOn !== undefined) onOpenedOn?.();
+  }, [openOn, onOpenedOn]);
   // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
-  const designed = design.kind === 'here' || design.kind === 'failed' || (asked && design.kind === 'reading');
+  const designed =
+    design.kind === 'here' || design.kind === 'failed' || ((asked ?? picked) === 'design' && design.kind === 'reading');
 
   const triage = useMemo(() => triageView(task.work), [task.work]);
   const texts = useMemo(
@@ -247,12 +301,13 @@ export function TaskPage({
       task.work.kind === 'find-out',
     );
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
-  const [picked, setPicked] = useState<TaskTabKey>(first);
-  const wanted = asked || (picked === 'discovery' && designed) ? 'design' : picked;
-  const current = keys.includes(wanted) ? wanted : first();
+  const [begun] = useState(first);
+  const chosen = picked ?? begun;
+  const wanted = asked ?? (chosen === 'discovery' && designed ? 'design' : chosen);
+  const current = keys.find(key => key === wanted) ?? first();
   const pick = (key: TaskTabKey): void => {
     setPicked(key);
-    if (key !== 'design') leave();
+    if (key !== asked) leave();
   };
   const base = useId();
 
@@ -387,7 +442,7 @@ export function TaskPage({
 
   return (
     <div className="fy-board-detail__content">
-      <TaskHead daemonId={daemonId} names={names} onNavigate={onNavigate} task={task} />
+      <TaskHead machine={machine.connection} names={names} onNavigate={onNavigate} store={store} task={task} />
       <div className="fy-board-detail__top">
         {asks.open.length === 0 ? null : (
           <div data-section="asks">

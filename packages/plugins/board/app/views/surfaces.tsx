@@ -22,6 +22,7 @@ import { useBoardTask, useTaskReferenceProof } from '../hooks/use-board.ts';
 import { useWayBack } from '../hooks/use-way-back.ts';
 import { embedSpecOf } from '../lib/embed-lanes.ts';
 import { ferretNamer } from '../lib/board-present.ts';
+import type { BoardTaskState } from '../lib/board-store.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { navigateTo } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
@@ -35,6 +36,7 @@ import { specGate } from './spec-gate.tsx';
 import { topicTasks, topicHealthLine } from './topic-tasks.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
+import { TaskLine } from './task-line.tsx';
 import { TaskReferences } from './task-references.tsx';
 import { type BoardRuntime, boardRuntimeOf } from './runtime.ts';
 import { MACHINE, useCallsigns, useFerrets, useNamedMachines, useProjectNames } from './surface-hooks.ts';
@@ -151,27 +153,51 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
 
 /**
  * `reference:&` — a `&F12` written anywhere: a link when the task exists on this machine, plain text when not. A place that NAMES a task
- * for a reader (an item's Tasks row) asks for its title (`as: 'title'`): the link then says the title, and the code only while none is known.
+ * for a reader asks for its title (`as: 'title'`): the link then says the title, and the code only while none is known. A place that LISTS
+ * tasks (the folded Tasks of an item) asks for the Table's own line (`as: 'row'`): name, type and status, by the Board's one rule and live.
  */
 const taskReferenceRenderer = (runtime: BoardRuntime): AppComponent<RendererProps> =>
   function TaskReference({ value }: RendererProps): ReactNode {
     const written = String(typeof value === 'string' ? value : ((value as { id?: unknown } | null)?.id ?? ''))
       .replace(/^&/u, '')
       .toUpperCase();
-    const byTitle = (value as { as?: unknown } | null)?.as === 'title';
+    const as = (value as { as?: unknown } | null)?.as;
+    const row = as === 'row';
     const known = TASK_ID_PATTERN.test(written);
-    const state = useBoardTask(runtime.store, THIS_MACHINE, known ? written : 'F1', { beat: false });
+    const state = useBoardTask(runtime.store, THIS_MACHINE, known ? written : 'F1', { beat: row });
     const read = useMemo(() => (state.task === null ? [] : [state.task]), [state.task]);
     const proves = useTaskReferenceProof(runtime.store, THIS_MACHINE, read);
     if (!known) return <>{`&${written}`}</>;
+    if (row) return <TaskRow id={written} state={state} />;
     // Syntax is not proof: it links only when the task is one of this machine's, and reads as plain text otherwise.
     if (!proves(written)) return <>{formatTaskRef({ id: written })}</>;
     return (
       <RouteLink onNavigate={navigateTo} title={state.task?.title} to={taskPagePath(written)}>
-        {(byTitle ? state.task?.title : undefined) ?? formatTaskRef({ id: written })}
+        {(as === 'title' ? state.task?.title : undefined) ?? formatTaskRef({ id: written })}
       </RouteLink>
     );
   };
+
+/** A task's line in a list that is not the Board's: one that is gone, or cannot be read, keeps its line and says so. */
+function TaskRow({ id, state }: { readonly id: string; readonly state: BoardTaskState }): ReactNode {
+  const { task } = state;
+  const ref = formatTaskRef({ id });
+  return (
+    <div className="fy-table" data-task-row={id}>
+      {task === null ? (
+        <p className="fy-table__note" role="note">
+          {state.missing
+            ? `${ref} is not on this machine’s board, or you may not see it.`
+            : state.status === 'error'
+              ? `${ref} could not be read.`
+              : `Reading ${ref}…`}
+        </p>
+      ) : (
+        <TaskLine onNavigate={navigateTo} task={task} to={taskPagePath(id)} />
+      )}
+    </div>
+  );
+}
 
 /** `reference:&board` — a `task` or `board` block in chat: the mini board and its lanes, drawn from the board. */
 const taskEmbedRenderer = (runtime: BoardRuntime): AppComponent<RendererProps> =>

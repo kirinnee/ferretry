@@ -25,6 +25,7 @@
 import {
   type BackgroundViewProps,
   daemonSettingsHref,
+  publishHeldFiles,
   type RequestCard,
   type RequestKind,
   useOptionalRouter,
@@ -32,12 +33,13 @@ import {
   useRegisterRequestKind,
 } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ConfigChanged } from '../../contract/index.ts';
 import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
+import { askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
 import { type AskSetPasskey, heldSetCard, type Mark } from './held-set-request.tsx';
 
 /** What the card did last. */
@@ -51,9 +53,20 @@ type Doing =
 export const UNKNOWN_AUTHOR =
   "Who made it is not known: it was made outside Ferretry's agent door, or before this daemon last started.";
 
+/** The one line in sight (not folded) about what No also does; the whole sentence stands under Details. */
+export const NO_ALSO_TAKES_BACK = 'No also takes back everything else saved in this file since.';
+
+/**
+ * Whether the card KNOWS that nothing else is in the waiting version: only the daemon can say so (`alone`: its claim of this write is
+ * known and nothing waited in the file when it began). Who made the edit is no proof: a ferret may have written over the person's own save
+ * or another ferret's edit, and the person's own save may sit over another of theirs. Without the word (an older daemon, a restart) the
+ * line stands in sight.
+ */
+const knowsNoLaterChange = (pending: ConfigPending): boolean => pending.alone === true;
+
 /** What the card says when the change moved after it was first shown. */
 export const EDITED_WORDS =
-  'This change was edited since you opened it. Look at it again before you decide: Allow and Refuse stay off until you do.';
+  'This change was edited since you opened it. Look at it again before you decide: Allow and No stay off until you do.';
 
 /** What Refuse drops besides the loosening the card names: the whole waiting version goes, so a save that waits with it goes too. */
 export const REFUSE_ALSO_DROPS =
@@ -67,6 +80,9 @@ export const NOT_CONFIRMED = 'No passkey was confirmed, so this change still wai
 
 /** How long the card says what was decided before the window closes by itself. */
 const DECIDED_STAYS_MS = 3_000;
+
+/** After Allow: short. The program does not know which file takes hold at once and which only after a start, so it says the safe thing. */
+const SAVED_SAYS = 'Saved. Some changes count only after a restart.';
 
 /** The shell's passkey prompt for putting one held edit into effect: `true` once the person confirmed. */
 export type AskPasskey = (path: string) => Promise<boolean>;
@@ -130,48 +146,29 @@ export function HeldChangeCard({
         role="status"
         data-held-change-decided={doing.act}
       >
-        {doing.act === 'refuse'
-          ? 'Refused. The earlier version stays in effect.'
-          : `${pending.removal === true ? 'The removal of' : 'The change to'} ${pending.path} is saved; what it names takes hold when the daemon or a ferret next reads it (a daemon restart or the next launch may be needed).`}
+        {doing.act === 'refuse' ? 'Refused. The earlier version stays in effect.' : SAVED_SAYS}
       </p>
     );
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
-      <p className="m-0 break-words text-ui leading-base text-fg">
-        {pending.removal === true ? 'The removal of ' : 'A change to '}
-        <strong>{pending.path}</strong> loosens what this machine allows, so it is held. The earlier version stays in
-        effect until you decide.
+      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-asked="">
+        {askedBy(pending)}
       </p>
-      <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6">
-        {pending.changes.map(change => (
-          <li key={change} className="break-words text-ui leading-base text-fg">
-            {change}
-          </li>
-        ))}
-      </ul>
+      {titleSaysIt(pending) ? null : (
+        <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" data-held-change-list="">
+          {pending.changes.map(change => (
+            <li key={change} className="break-words text-ui leading-base text-fg">
+              {change}
+            </li>
+          ))}
+        </ul>
+      )}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
-      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-author="">
-        {pending.madeByLine ?? UNKNOWN_AUTHOR}
-      </p>
       {edited ? (
         <p className="m-0 break-words text-ui leading-base text-err" role="alert" data-held-change-edited="">
           {EDITED_WORDS}
         </p>
       ) : null}
-      {reviewTo === undefined ? null : (
-        <RouteLink
-          to={reviewTo}
-          className="w-fit text-cell text-accent"
-          data-held-change-review=""
-          onNavigate={to => {
-            setLooked(true);
-            onLooked?.(pending.etag);
-            router?.navigate(to);
-          }}
-        >
-          Review {pending.path} in Settings › Files
-        </RouteLink>
-      )}
       {edited && !looked ? (
         <Button
           type="button"
@@ -185,7 +182,55 @@ export function HeldChangeCard({
           I have looked at the change as it is now
         </Button>
       ) : null}
-      <span className="flex min-w-0 flex-wrap items-center gap-2">
+      {knowsNoLaterChange(pending) ? null : (
+        <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
+          {NO_ALSO_TAKES_BACK}
+        </p>
+      )}
+      <details className="min-w-0" data-held-change-details="">
+        <summary className="cursor-pointer text-cell text-fg-muted">Details</summary>
+        <div className="mt-2 flex flex-col gap-2">
+          <p className="m-0 break-words text-cell leading-base text-fg">
+            File: <strong>{pending.path}</strong>
+            {pending.removal === true ? ' (to be removed)' : ''}
+          </p>
+          <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" data-held-change-exact="">
+            {pending.changes.map(change => (
+              <li key={change} className="break-words text-cell leading-base text-fg">
+                {change}
+              </li>
+            ))}
+          </ul>
+          <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-author="">
+            {pending.madeByLine ?? UNKNOWN_AUTHOR}
+          </p>
+          <p className="m-0 break-words text-cell leading-base text-fg-muted">{REFUSE_ALSO_DROPS}</p>
+          {reviewTo === undefined ? null : (
+            <RouteLink
+              to={reviewTo}
+              className="w-fit text-cell text-accent"
+              data-held-change-review=""
+              onNavigate={to => {
+                setLooked(true);
+                onLooked?.(pending.etag);
+                router?.navigate(to);
+              }}
+            >
+              Review {pending.path} in Settings › Files
+            </RouteLink>
+          )}
+        </div>
+      </details>
+      {doing.status === 'failed' ? (
+        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-change-failed="">
+          {doing.sentence}
+        </span>
+      ) : null}
+      {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
+      <span
+        className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
+        data-held-change-actions=""
+      >
         {noAllow ? null : (
           <Button
             type="button"
@@ -206,17 +251,9 @@ export function HeldChangeCard({
           disabled={busy || !mayDecide}
           onClick={() => decide('refuse')}
         >
-          {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : 'Refuse'}
+          {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
         </Button>
       </span>
-      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
-        {REFUSE_ALSO_DROPS}
-      </p>
-      {doing.status === 'failed' ? (
-        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-change-failed="">
-          {doing.sentence}
-        </span>
-      ) : null}
     </section>
   );
 }
@@ -351,9 +388,12 @@ export function heldChangeCard(
     key,
     ...(pending.ask === undefined ? {} : { ask: pending.ask }),
     pending: true,
+    ...(pending.ownSave === true ? { own: true as const } : {}),
+    // The key already holds the version (path and etag): a new text under a finger is a new card.
+    version: pending.etag,
     rank: 1,
     raisedAt,
-    title: `Held change to ${pending.path}`,
+    title: questionOf(pending),
     leaveAfterMs: DECIDED_STAYS_MS,
     render: ({ onDone, onRefresh }) => (
       <HeldChangeCard
@@ -384,8 +424,12 @@ export function heldChangeKind(
   askSetPasskey?: AskSetPasskey,
 ): RequestKind {
   const reviewTo = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'kernel', 'files');
+  let newest = 0;
   return {
     list: async () => {
+      const mine = ++newest;
+      // Two reads can be out at once and the older one can answer last: only the newest says what waits.
+      // A read that fails says nothing: the last answer stands, or a page would take the change for decided.
       const status = await readConfigStatus(client);
       const bySet = new Map<string, ConfigPending[]>();
       for (const pending of status.pending)
@@ -395,22 +439,35 @@ export function heldChangeKind(
       // A maker's files are ONE card when there are two or more; one file stands as it always did.
       const together = (pending: ConfigPending): boolean =>
         pending.set !== undefined && (bySet.get(pending.set)?.length ?? 0) > 1;
+      // Every held file with the name of the card that decides it, for the pages' own lines (`WaitsForYourOk`): its ask, or its key
+      // when it has none (not raised yet, or a machine whose Agenda is off). The window finds a card by either.
+      const held = new Map<string, string>();
+      const cardFor = (card: RequestCard, files: readonly ConfigPending[]): RequestCard => {
+        for (const file of files) held.set(file.path, card.ask ?? card.key);
+        return card;
+      };
       const single = status.pending
         .filter(pending => !together(pending))
-        .map(pending => heldChangeCard(client, pending, reviewTo, daemon, askPasskey, warningsOf(pending.path)));
+        .map(pending =>
+          cardFor(heldChangeCard(client, pending, reviewTo, daemon, askPasskey, warningsOf(pending.path)), [pending]),
+        );
       const sets = [...bySet]
         .filter(([, files]) => files.length > 1)
         .map(([set, files]) =>
-          heldSetCardOf(
-            client,
-            daemon ?? '',
-            set,
+          cardFor(
+            heldSetCardOf(
+              client,
+              daemon ?? '',
+              set,
+              files,
+              reviewTo,
+              askSetPasskey,
+              files.flatMap(file => warningsOf(file.path)),
+            ),
             files,
-            reviewTo,
-            askSetPasskey,
-            files.flatMap(file => warningsOf(file.path)),
           ),
         );
+      if (daemon !== undefined && mine === newest) publishHeldFiles(daemon, held);
       return [...sets, ...single];
     },
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),
@@ -448,5 +505,6 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
     [client, daemon, askPasskey, askSetPasskey],
   );
   useRegisterRequestKind(daemon, 'config-held', kind);
+  useEffect(() => () => publishHeldFiles(daemon, undefined), [daemon]);
   return null;
 }

@@ -8,12 +8,14 @@ import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { FunctionComponent } from 'react';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
 import { boardTask, COUNTS, PROJECT } from './board-support.ts';
+import { specTask } from './work-detail-support.ts';
 
 ensureDom();
 const PANEL = 'board.cards-of-ferret';
 const cards = [
   boardTask('F1', { title: 'Paint the garden door', owner: 'ferret-1' }),
   boardTask('F2', { title: 'Buy the paint', owner: 'ferret-1' }),
+  specTask({ id: 'F3', title: 'Sand the door' }, { spec: { version: 1, bytes: 9, markdown: '# Sanding' } }),
 ];
 const client = {
   call: async (route: string, asked: { params?: Record<string, string>; query?: Record<string, string> } = {}) => {
@@ -63,7 +65,7 @@ const draw = async (store: WorkspaceInstances, standing?: PanelProps['intent']) 
     show: async (target: string, action = 'show-task') => {
       asked += 1;
       const id = asked;
-      if (action === 'show-task') await interact(() => store.select(`${PANEL}:${target}`));
+      if (action === 'show-task') await interact(() => store.select(`${PANEL}:${target.split('/')[0]}`));
       await mounted.render(scene({ id, action, target }));
     },
   };
@@ -92,6 +94,36 @@ describe('a task opened beside the chat', () => {
     await show('F1');
     await until(() => shownTask(root) === '&F1', 'the first task again');
     expect(store.list().map(tab => tab.key)).toEqual([`${PANEL}:F1`, `${PANEL}:F2`]);
+  });
+
+  it('opens on the tab a press asks for, each time, and on its own choice for one it has not got', async () => {
+    const store = new WorkspaceInstances();
+    const { root, show } = await draw(store);
+    const on = (): string | null | undefined => root.querySelector('[data-task-page]')?.getAttribute('data-task-page');
+    await show('F3/history');
+    await until(() => shownTask(root) === '&F3', 'the task');
+    expect(on()).toBe('history');
+    await show('F3/spec');
+    await until(() => on() === 'spec', 'its spec');
+    expect(store.list().map(tab => tab.key)).toEqual([`${PANEL}:F3`]);
+    await interact(() => must(root.querySelector<HTMLElement>('[data-task-tab="history"]'), 'History').click());
+    expect(on()).toBe('history');
+    await show('F3/spec');
+    await until(() => on() === 'spec', 'its spec again');
+    await show('F3');
+    expect(on()).toBe('spec');
+    // Drawn anew (another tab and back) it opens on the task's own choice: the press was taken, and is not taken again.
+    await show('F3/history');
+    await until(() => on() === 'history', 'its history');
+    await show('F1');
+    await until(() => shownTask(root) === '&F1', 'another task');
+    await show('F3');
+    await until(() => shownTask(root) === '&F3', 'the task again');
+    expect(on()).toBe('spec');
+    await show('F1/nothing');
+    await until(() => shownTask(root) === '&F1', 'the other task');
+    expect(on()).not.toBe('nothing');
+    expect(on()).toBeTruthy();
   });
 
   it('closes by its tab, and the list is there on the panel’s own tab', async () => {

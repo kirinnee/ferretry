@@ -36,6 +36,7 @@ import {
   type HarnessGate,
   HARNESS_OPEN,
   INTERRUPT_UNAVAILABLE,
+  isArchivedFerret,
   SEND_UNAVAILABLE,
   STRANDED_SENTENCE,
   TypingHeld,
@@ -64,6 +65,23 @@ const consumerPlugin = (id: string) =>
     }),
     { build: () => ({}) },
   );
+
+test('a ferret is archived when it stopped here and has left the live list, and only then', async () => {
+  const ferret = ferretId('lantern');
+  const asked = async (known: Partial<FerretSummary> | undefined, live: readonly FerretId[]) =>
+    await isArchivedFerret(
+      {
+        get: async () => (known === undefined ? undefined : ({ id: ferret, ...known } as FerretSummary)),
+        list: async () => live.map(id => ({ id }) as FerretSummary),
+      },
+      ferret,
+    );
+  expect(await asked({ state: 'stopped' }, [])).toBe(true);
+  expect(await asked({ state: 'stopped' }, [ferret])).toBe(false);
+  expect(await asked({ state: 'idle' }, [])).toBe(false);
+  expect(await asked({ state: 'stopped', machine: 'another' } as Partial<FerretSummary>, [])).toBe(false);
+  expect(await asked(undefined, [])).toBe(false);
+});
 
 const OPEN: HarnessGate = HARNESS_OPEN;
 /** Both actions held back: what a gate that is not open answers. */

@@ -8,10 +8,8 @@ export const TRACK_ASK_COMMAND = `fy agenda add --file - <<'E'
 type: choice
 newTopic: "Small questions"
 title: "Track this on the board?"
-about: not-needed
-where: "FILL IN: what you are doing"
-need: "Say if this gets a task."
-context: "FILL IN: what this work is, what happened until now, why it needs a task"
+overview: [{label: "Now", text: "FILL IN: what you are doing"}]
+now: "FILL IN: what this work is, what happened until now, why it needs a task\\n\\nSay if this gets a task."
 options: [{label: "Yes", detail: "I make one task for it"}, {label: "No", detail: "I go on without a task"}]
 recommended: "Yes"
 why: "FILL IN: why it needs a task"

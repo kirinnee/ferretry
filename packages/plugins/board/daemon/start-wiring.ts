@@ -4,14 +4,21 @@
  */
 import { FerretIdSchema, type FerretsApi, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/contract';
+import { type RuntimesApi, runtimeWords } from '@ferretry/plugin-runtimes/contract';
 import type { TaskId, TaskRef, TaskStartResponse } from '../contract/index.ts';
 import type { SqliteFerretFocus } from './adapters/store/focus-store.ts';
 import {
+  type AlertAbout,
   type BoardCaller,
+  BoardError,
   type BoardService,
+  type FerretNames,
   ferretStartOf,
   ownerDelegation,
+  startedPast,
   startOnTask,
+  startStateOf,
+  takenBefore,
   type StartOnTaskPorts,
   TaskStartRefused,
 } from './lib/board/index.ts';
@@ -30,11 +37,16 @@ export interface StartWiringNeeds {
   readonly serial: KeyedSerial;
   readonly ferrets: FerretsApi;
   readonly projects: () => ProjectsApi | undefined;
+  readonly names: Pick<FerretNames, 'nameOf'>;
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
+  /** Whether the task's spec or design waits for the owner's yes, and whether that yes itself starts a ferret. */
+  readonly waitsForYes: (id: TaskId) => Promise<'no' | 'waits' | 'starts'>;
+  readonly runtimes: () => Pick<RuntimesApi, 'default' | 'catalog'> | undefined;
   readonly log: { readonly warn: (message: string) => void };
 }
 
 export const startWiring = (needs: StartWiringNeeds) => {
-  const { service, stack, work, focus, serial, ferrets, projects, log } = needs;
+  const { service, stack, work, focus, serial, ferrets, projects, names, tell, log } = needs;
   const startResults = new Map<string, TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
@@ -92,11 +104,53 @@ export const startWiring = (needs: StartWiringNeeds) => {
       startResults.set(key, result);
       if (startResults.size > KEPT_START_KEYS) startResults.delete(startResults.keys().next().value as string);
     },
+    // Only a word: a lead that stopped since is not started for it.
+    tellLead: async (lead, ferret, task) =>
+      await names
+        .nameOf(ferret)
+        .then(name =>
+          tell(lead, startedPast(task, name), `started:${task.id}:${ferret}`, { task: task.id, start: false }),
+        )
+        .catch((error: unknown) => log.warn(`the lead of ${task.id} was not told of its start: ${String(error)}`)),
     stop: async (ferret, reason) => {
       log.warn(`stopping ferret ${ferret}: ${reason}`);
       await ferrets.stop(FerretIdSchema.parse(ferret), 'now');
     },
     bin: 'fy',
   };
-  return async (id: TaskId, caller: BoardCaller, key?: string) => await startOnTask(startPorts, id, caller, key);
+  const nameOf = async (ferret: string): Promise<string> => await names.nameOf(ferret);
+  return {
+    start: async (id: TaskId, caller: BoardCaller, key?: string) => await startOnTask(startPorts, id, caller, key),
+    // In the start's own line: a start whose answer was lost may still be on its way, and is waited for.
+    takenBefore: async (id: TaskId, own?: string) =>
+      await startPorts.exclusive(
+        id,
+        async () => await takenBefore({ ...startPorts, waitsForYes: needs.waitsForYes, nameOf }, id, own),
+      ),
+    startState: async (id: TaskId) =>
+      await startStateOf(
+        {
+          ...startPorts,
+          waitsForYes: needs.waitsForYes,
+          // Runtimes off, or a read that fails: nobody can say, and the page lets a person choose.
+          startsOn: async () => {
+            const runtimes = needs.runtimes();
+            const chosen = await runtimes?.default().catch(() => undefined);
+            if (runtimes === undefined || chosen === undefined) return undefined;
+            const words = runtimeWords(await runtimes.catalog().catch(() => []), undefined);
+            return words.get(chosen)?.name ?? chosen;
+          },
+          nameOf,
+          refusal: async task =>
+            await service.requireHandOver(task).then(
+              () => undefined,
+              (error: unknown) => {
+                if (error instanceof BoardError) return error.message;
+                throw error;
+              },
+            ),
+        },
+        id,
+      ),
+  };
 };

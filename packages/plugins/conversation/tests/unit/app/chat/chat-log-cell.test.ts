@@ -43,7 +43,7 @@ describe('every layer of the chat log shares its one cell', () => {
 
   it('wraps the conversation in a real element, never a `contents` box that cannot hold a grid area', () => {
     const page = read('plugins/conversation/app/chat/session-chat-page.tsx');
-    const log = page.slice(page.indexOf('<div className="fy-chat-log">'));
+    const log = page.slice(page.indexOf('<div className="fy-chat-log" '));
     expect(log.indexOf('className="fy-chat-log__messages"')).toBeGreaterThan(0);
     expect(log.slice(0, log.indexOf('<Transcript'))).not.toContain('className="contents"');
   });

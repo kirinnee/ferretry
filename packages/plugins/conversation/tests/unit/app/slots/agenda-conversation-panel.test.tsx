@@ -68,16 +68,11 @@ describe('the open ask’s conversation (slot agenda.conversation)', () => {
     await mounted.unmount();
   });
 
-  test('hands on who gets an answer, for the line above the shut box of a stopped one', async () => {
-    for (const [answersGoTo, line] of [
-      ['ferret', 'Your answer above starts it again'],
-      ['plugin', 'is stopped. To write to it'],
-      [undefined, 'so it takes no messages now'],
-    ] as const) {
-      const { mounted } = await open({ ferret: 'f1', ask: 'A3', answersGoTo }, { state: 'stopped' });
-      expect(mounted.container.querySelector('[data-ask-ferret-ended]')?.textContent).toContain(line);
-      await mounted.unmount();
-    }
+  test('the box of a stopped ferret’s item is open, and the line over it says what Send does', async () => {
+    const { mounted } = await open({ ferret: 'f1', ask: 'A3', answersGoTo: 'ferret' }, { state: 'stopped' });
+    expect(mounted.container.querySelector('[data-ask-ferret-ended]')?.textContent).toContain('starts it again');
+    expect(mounted.container.querySelector('textarea:disabled')).toBeNull();
+    await mounted.unmount();
   });
 
   test('draws the conversation embedded: not the whole ferret page', async () => {

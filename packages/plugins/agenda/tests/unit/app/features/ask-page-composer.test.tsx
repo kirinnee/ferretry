@@ -27,6 +27,8 @@ interface Box {
   more: boolean;
   /** What it says of them; absent: a box that cannot say them as words. */
   extras?: { readonly words: string } | { readonly wait: string };
+  /** The words stand in it while another box has its place on the screen; asked once, it is back in sight. */
+  away?: boolean;
   /** How often the page asked to be closed. */
   closed: number;
   /** What the composer says of itself. */
@@ -77,6 +79,11 @@ const open = async (
     draft: () => box.draft,
     holdsMore: () => box.more,
     extras: () => box.extras ?? { wait: 'not now' },
+    unseen: () => {
+      if (box.away !== true) return undefined;
+      box.away = false;
+      return 'It is in the box again: press once more to send both.';
+    },
     clearExtras: () => {
       box.more = false;
     },
@@ -339,7 +346,7 @@ describe('the composer under an open ask', () => {
     const { ends, said, halves } = await drawn('gh-ask:leave:1');
     expect(said).toHaveLength(4);
     // The plain yes and the no share one line, so that all four are seen at once on a phone.
-    expect(halves).toEqual(['Allow once', 'No']);
+    expect(halves).toEqual(['Allow this command', 'No']);
     expect(ends.some(end => said[2]?.includes(end))).toBe(true);
     expect(said[3]).toBe('For todayThe same, until midnight.');
     const short = await drawn('gh-ask:1');
@@ -1203,6 +1210,20 @@ describe('words typed on an item a ferret raised', () => {
       },
     ]);
     expect(box.more, 'the file leaves the box with the answer').toBe(false);
+  });
+
+  it('words that are out of sight never go with a pressed option unseen: the press brings them back and says so, the next one sends both', async () => {
+    const { root, type, posts, box } = await open(ITEM, undefined, colour());
+    await type('Only the left half.');
+    box.away = true;
+    await click(root, '[data-answer="green"]');
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('press once more to send both');
+    expect(posts()).toEqual([]);
+    expect(box.draft).toBe('Only the left half.');
+    await click(root, '[data-answer="green"]');
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'green', text: 'Only the left half.' } },
+    ]);
   });
 
   it('too long beside a pressed option: how much is too much, and nothing leaves', async () => {

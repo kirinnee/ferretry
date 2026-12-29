@@ -6,7 +6,13 @@ import type {
   ScreenProps,
   SettingsProps,
 } from '@ferretry/kernel/manifest';
-import { type BackgroundViewProps, type ProseProps, provideToShell, type ShellProvides } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  type MarkdownDiffProps,
+  type ProseProps,
+  provideToShell,
+  type ShellProvides,
+} from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import {
@@ -180,6 +186,10 @@ export default provideToShell(
       await import('./hypermedia/dh-styles.ts');
       return (await import('./hypermedia/demoting-prose.tsx')).DemotingProse;
     }) as NonNullable<ShellProvides['prose']>,
+    // How a changed Markdown file is drawn as a diff (Durian's own viewer, loaded at the press of Rendered).
+    markdownDiff: lazyComponent<MarkdownDiffProps>(
+      async () => (await import('./hypermedia/md-diff.tsx')).default,
+    ) as NonNullable<ShellProvides['markdownDiff']>,
     // Settings › Appearance (S4): this device's conversation width and the key to a message's marks. No machine, no client.
     deviceSettings: {
       'chat-width': deviceSetting('chat-width'),

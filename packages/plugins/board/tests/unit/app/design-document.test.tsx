@@ -116,6 +116,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     store: new DaemonBoardStore(
       fakePort({
         card: async () => ({ card }),
+        startState: async () => ({ state: 'yes', starts: 'Garden Claude' }),
         designOf: async (_daemon, _id, version) => {
           if (version !== undefined) return own.versions.get(version) ?? null;
           if (own.now instanceof Error) throw own.now;
@@ -575,6 +576,8 @@ describe('a task’s design', () => {
     const root = await show(w, { approve: 'host', onActions });
     expect(places).toHaveLength(1);
     expect(places[0]?.childNodes).toHaveLength(0);
+    // What the yes does stands over the host's buttons.
+    expect(places[0]?.previousElementSibling?.textContent).toBe('Your yes starts a ferret, with Garden Claude.');
     // Under the count and the next page, in the part that stays in sight at every width.
     expect(places[0]?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
     expect(find('.fy-work-doc').dataset.foot).toBe('always');
@@ -1002,6 +1005,17 @@ describe('the design on the page of its task', () => {
     await settle();
     expect(window.location.search).toBe('');
     expect(tabsOf(document).open).toBe('history');
+  });
+
+  it('opens on any tab its address names, and on its own choice for one it has not got', async () => {
+    const at = { task: specTask() as TaskView };
+    expect((await page(world(null, []), { ...at, search: '?tab=history' })).open).toBe('history');
+    await openTab(document, 'spec');
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(tabsOf(document).open).toBe('spec');
+    await view?.unmount();
+    expect((await page(world(null, []), { ...at, search: '?tab=plans' })).open).toBe('spec');
   });
 
   it('beside a chat reads no address and writes none', async () => {

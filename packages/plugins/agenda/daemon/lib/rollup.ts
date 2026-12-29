@@ -1,4 +1,4 @@
-import type { AsksApiV2, AskItem, AskRow } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, type AskItem, type AskRow, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_OPEN_DEFAULT_LIMIT,
   AGENDA_OPEN_SUMMARY,
@@ -39,8 +39,11 @@ export class AgendaRollup {
     const summary = query.view === AGENDA_OPEN_SUMMARY;
     const byFerret = new Map<string, AskRow[]>();
     const read = await readRows(this.asks, { state: ['open'], in: 'machine', requests: 'none', sort: '-at' });
-    const cut = read.truncated ? ({ truncated: true } as const) : {};
-    for (const row of read.rows) {
+    // The merge, push, GitHub-command and tool questions are Requests now, but an assistant connected to Ferretry still finds and lists them
+    // (it answers "in the app", as it always did): they are read beside the rest, and no other Request is (a held setting, a code, a sign-in).
+    const requests = await readRows(this.asks, { state: ['open'], in: 'machine', requests: 'only', sort: '-at' });
+    const cut = read.truncated || requests.truncated ? ({ truncated: true } as const) : {};
+    for (const row of [...read.rows, ...requests.rows.filter(each => isRightQuestionRow(each))]) {
       // A topic asks for nothing, so it is no item (docs/topics.md § Topic).
       if (row.from === undefined || row.type === 'topic') continue;
       byFerret.set(row.from, [...(byFerret.get(row.from) ?? []), row]);

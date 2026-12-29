@@ -58,6 +58,7 @@ export function WorkProse({
   docKey,
   fileKey,
   illustrations,
+  mergeCards,
   heights = deviceHeights,
   postProcessing,
 }: {
@@ -71,6 +72,8 @@ export function WorkProse({
   readonly fileKey?: string;
   /** The page may draw diagrams, charts and inline pictures through Conversation's narrower page door (`ProseProps.illustrations`). Absent: such a block stays code. */
   readonly illustrations?: boolean;
+  /** A ferret's own words, which may hold a merge card (`ProseProps.mergeCards`). Absent: none. */
+  readonly mergeCards?: boolean;
   /** Where this device remembers heights. Absent: the browser's own storage. */
   readonly heights?: RenderedHeights;
   /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
@@ -106,6 +109,7 @@ export function WorkProse({
             {...(postProcessing === undefined ? {} : { postProcessing })}
             {...(fileKey === undefined ? {} : { fileKey })}
             {...(illustrations === true ? { illustrations } : {})}
+            {...(mergeCards === true ? { mergeCards } : {})}
             text={text}
           />
         </ReferenceSurfaceProvider>

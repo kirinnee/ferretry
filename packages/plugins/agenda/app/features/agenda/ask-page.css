@@ -929,6 +929,17 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+/* "Details" beside a merge box: Git accounts' own words, whole, closed until they are wanted. */
+.fy-ask-need__more > summary {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
 /* A tab of a program's question holds what was too long for the card: a line that ran out to the side would be a part nobody saw. */
 .fy-ask-need__facts :is(pre, code),
 .fy-ask-part[data-ask-part='tab'][data-program] :is(pre, code) {
@@ -1111,6 +1122,16 @@
   color: var(--fg);
   font-size: inherit;
 }
+/* What follows the answer of an item with a page: one small line under the answers. */
+.fy-ask-after {
+  margin: var(--gap-sm) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-ask-after__name {
+  font-weight: var(--weight-strong);
+}
 /* A note travelling with a Yes or a No is a note: ordinary weight and size, under the answer. */
 .fy-your-answer__text[data-note] {
   font-size: 16px;
@@ -1130,48 +1151,6 @@
 /* A notice's Got it at the end of its first card: a little room under the words. */
 .fy-ask-part__box > .fy-ask-need {
   margin-top: 12px;
-}
-
-/* "Said before, 3": one quiet line, closed; a press opens the earlier answers in place. */
-.fy-said-before {
-  font-size: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.fy-said-before__toggle {
-  align-self: flex-start;
-  background: none;
-  border: 0;
-  padding: 4px 0;
-  min-height: 44px;
-  font: inherit;
-  color: var(--muted, inherit);
-  text-decoration: underline;
-  cursor: pointer;
-}
-/* An arrow after the line that turns when the list is open, so a press is seen to have done something. */
-.fy-said-before__toggle::after {
-  content: '';
-  display: inline-block;
-  margin-left: 8px;
-  width: 6px;
-  height: 6px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 0.15s;
-}
-.fy-said-before__toggle[aria-expanded='true']::after {
-  transform: rotate(45deg);
-}
-.fy-said-before__list > :first-child {
-  scroll-margin-top: 12px;
-}
-.fy-said-before__list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
 }
 
 /* "3 questions below": one quiet line at the foot of the need's card; a press jumps to the questions. */

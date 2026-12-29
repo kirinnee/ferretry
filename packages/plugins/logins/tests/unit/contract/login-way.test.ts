@@ -39,3 +39,13 @@ describe('how a tool gets its login, in one plain line', () => {
     });
   });
 });
+
+describe('a tool that signs in from the app and takes a key too', () => {
+  it('says both, the sign-in first, whichever its ferrets spend now', () => {
+    for (const machine of [true, undefined])
+      expect(loginWayOf({ machine, ownSignIn: true, accepts: ['api-key'] })).toEqual({
+        words: 'Signs in with your own account, or uses an API key',
+        action: 'sign-in',
+      });
+  });
+});

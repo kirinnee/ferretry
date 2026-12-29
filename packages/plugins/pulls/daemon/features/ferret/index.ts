@@ -4,7 +4,7 @@ import { ApiError, queryValues } from '@ferretry/kernel/contract';
 import { serveEndpoints } from '@ferretry/kernel/manifest';
 import type { FerretsApi, LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
-import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
+import type { ProjectId, ProjectsApi } from '@ferretry/plugin-projects/contract';
 import {
   FERRET_PULL_WORDS,
   FerretFolderSchema,
@@ -14,6 +14,7 @@ import {
   type WatchOverview,
   FerretPullEndpoints,
   isUsableBranch,
+  MERGE_CARD_INSTRUCTION,
   PR_FLOW_INSTRUCTION,
   PR_FLOW_PART_ID,
 } from '../../../contract/index.ts';
@@ -140,19 +141,30 @@ async function withMain(deps: Pick<FerretPullDeps, 'watched'>, answer: FerretPul
  * GitHub account that still exists. A ferret anywhere else is given nothing new. Never required: a failure here leaves
  * the launch as it was.
  */
-export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accounts'>): LaunchPartSource => ({
+export const prFlowLaunchParts = (deps: {
+  readonly projects: Pick<ProjectsApi, 'list' | 'ownershipOfFolder' | 'mergeConsent'>;
+  readonly accounts: FerretPullDeps['accounts'];
+}): LaunchPartSource => ({
   async parts(spec): Promise<readonly LaunchPart[]> {
     const accounts = await deps.accounts.list();
     const ownership = await deps.projects.ownershipOfFolder(spec.folder);
+    const projects = await deps.projects.list();
     const verdict = scopeOfFolder(
       spec.folder,
-      await deps.projects.list(),
+      projects,
       id => accounts.some(account => account.id === id),
       ownership.commonDirectory,
       ownership.home,
     );
     // `no-repo` is reached only after the account check, so it still means "linked".
-    const linked = verdict.ok || verdict.why === 'no-repo';
-    return linked ? [{ kind: 'instruction', id: PR_FLOW_PART_ID, text: PR_FLOW_INSTRUCTION }] : [];
+    if (!verdict.ok && verdict.why !== 'no-repo') return [];
+    const project = projectOfFolder(spec.folder, projects, ownership.commonDirectory, ownership.home)?.id;
+    // Not read is not said: a card would stand without its Merge.
+    const merging =
+      project === undefined
+        ? 'never'
+        : await deps.projects.mergeConsent(project as ProjectId).catch(() => 'never' as const);
+    const text = merging === 'never' ? PR_FLOW_INSTRUCTION : `${PR_FLOW_INSTRUCTION}\n${MERGE_CARD_INSTRUCTION}`;
+    return [{ kind: 'instruction', id: PR_FLOW_PART_ID, text }];
   },
 });

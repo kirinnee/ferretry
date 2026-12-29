@@ -160,7 +160,7 @@ async function writeLayoutFile(
   const answer = (await kernel.call('PUT /v1/config/file', {
     body: { path: LAYOUT_FILE, text, etag: file.etag },
   })) as { readonly outcome?: unknown } | null;
-  if (answer?.outcome === 'pending') throw new Error('The machine is holding that change until you confirm it.');
+  if (answer?.outcome === 'pending') throw new Error('Not in effect yet: that change waits for your OK.');
 }
 
 /** The bindings of the two layout settings, over this device's own store and the layout it sits on. */

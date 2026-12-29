@@ -12,7 +12,12 @@ import { join, relative } from 'node:path';
 const ROOT = new URL('../../', import.meta.url).pathname;
 const THE_PLACE = 'daemon/tell-lead.ts';
 /** The files that may ask for a line: the answer to a design, the answer to a plan, and the wiring of the waiting lines. */
-const ASK_FOR_IT = ['daemon/design-wiring.ts', 'daemon/lead-lines-wiring.ts', 'daemon/spec-wiring.ts'];
+const ASK_FOR_IT = [
+  'daemon/design-wiring.ts',
+  'daemon/lead-lines-wiring.ts',
+  'daemon/spec-wiring.ts',
+  'daemon/yes-starts.ts',
+];
 /** The ways to reach Asks' `tell`: a member read off the Asks api, a Pick of it, or a destructuring of it. */
 const REACHES_ASKS_TELL = [
   /\basks\??\.tell\b/u,
@@ -28,7 +33,7 @@ const sources = (dir: string): readonly string[] =>
   });
 
 describe('Asks’ tell inside the board package', () => {
-  test('only daemon/tell-lead.ts reaches it, and only the three that follow an answer of the owner use that', () => {
+  test('only daemon/tell-lead.ts reaches it, and only the four that follow an answer of the owner use that', () => {
     const files = sources(ROOT);
     expect(files.length).toBeGreaterThan(100);
     const reaching = files

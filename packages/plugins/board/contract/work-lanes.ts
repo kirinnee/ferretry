@@ -246,6 +246,17 @@ export const workLaneOfTask = (task: {
     onRounds: task.onRounds,
   });
 
+/** Triaged, moved to its spec, and nobody has written a word of the plan yet. */
+export const isPlanOwed = ({ work }: { readonly work: WorkBlock }): boolean =>
+  work.stage === 'spec' && work.triage !== undefined && work.spec === undefined;
+
+/**
+ * Whether nobody has begun a task that stands in Spec: its plan is owed and no ferret is on it. Its triage put it there, so it waits as one in
+ * Triage does: nobody holds it, and its clock is Triage's. Its lane stays Spec.
+ */
+export const isUnbegun = (task: { readonly work: WorkBlock; readonly assignee: string | null }): boolean =>
+  task.assignee === null && isPlanOwed(task);
+
 /** The spec version a PR linked NOW is linked under: the stored spec's, none for a task with no spec. */
 export const linkedUnder = (work: WorkBlock): { readonly specVersion?: number } =>
   work.spec === undefined ? {} : { specVersion: work.spec.version };

@@ -12,6 +12,12 @@ export const HOOK_SIGNAL_LIMIT = { reports: 30, windowMs: 60_000 } as const;
  */
 export const HOOK_CONVERSATION_LIMIT = { reports: 60, windowMs: 60_000 } as const;
 
+/**
+ * How often one ferret's hooks may ASK (one per message that goes in, one per commit, push or pull request). Over it the answer is
+ * "nothing to say": a script that commits a hundred times is never stopped by the counting.
+ */
+export const HOOK_ASK_LIMIT = { reports: 120, windowMs: 60_000 } as const;
+
 /** Past this many ferrets held, a report first drops the windows that have ended (a ferret that stopped leaves one behind). */
 const PRUNE_ABOVE = 64;
 

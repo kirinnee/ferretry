@@ -5,6 +5,8 @@ import { insertRequest } from '../requests/statements.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey, pruneVersions } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
+import { onItemSql, wakeHung } from '../hung/statements.ts';
+import { keepWords } from './keep-words.ts';
 
 /** What the two objects write: the ask row's own columns, and the document the row has no column for. */
 export interface ObjectWrite {
@@ -126,13 +128,13 @@ export function insertObject(input: {
       expectChanges: 1,
     },
     ...(write.request === undefined ? [] : [insertRequest(id, write.request)]),
-    ...versionOf(id, 1, at, write),
+    ...versionOf(id, 1, at, write, input.from ?? input.raiser),
     ...(input.raiseKey === undefined ? [] : [insertKey(input.raiser, input.raiseKey, id)]),
   ];
 }
 
 /** The words of one version (what the Log reads: an old premise moves there when the topic is rewritten). */
-function versionOf(id: number, version: number, at: string, write: ObjectWrite): Statement[] {
+function versionOf(id: number, version: number, at: string, write: ObjectWrite, by: string): Statement[] {
   return [
     {
       sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
@@ -141,10 +143,17 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite):
         version,
         at,
         summaryOf(write.premise),
-        JSON.stringify({ title: write.title, why: write.premise, context: write.context, document: write.document }),
+        JSON.stringify({
+          title: write.title,
+          why: write.premise,
+          context: write.context,
+          document: write.document,
+          ...(write.kind === 'agenda' ? { by } : {}),
+        }),
       ],
     },
-    pruneVersions(id),
+    // An agenda keeps what was said on it (History); a topic's old pages are only good for "What changed".
+    ...(write.kind === 'agenda' ? keepWords(id) : [pruneVersions(id)]),
   ];
 }
 
@@ -161,6 +170,8 @@ export function rewriteObject(input: {
   /** Whose turn an agenda is from now on; absent: a reopened one is its owner's, any other keeps its turn. */
   readonly turn?: 'owner' | 'ferret' | undefined;
   readonly at: string;
+  /** Who writes it. */
+  readonly by: string;
 }): Statement[] {
   const { id, version, write, at } = input;
   // A topic written again after it was archived is back as of now (`closed_at` then says when, so the pruning's clock restarts); an
@@ -197,7 +208,9 @@ export function rewriteObject(input: {
       params: [JSON.stringify(write.document), at, actionOf(write), id],
       expectChanges: 1,
     },
-    ...versionOf(id, version + 1, at, write),
+    ...versionOf(id, version + 1, at, write, input.by),
+    // Its ferret has read what the person wrote: the buttons of what it still shows are back.
+    ...(write.kind === 'agenda' ? [wakeHung(id)] : []),
   ];
 }
 
@@ -369,7 +382,7 @@ export const planAgendasOf = (
   return {
     sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action
         FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
-        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ' AND a.state = ?'}${
+        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ` AND a.state = ?${state === 'open' ? ` AND NOT ${onItemSql('a.id')}` : ''}`}${
           before === undefined
             ? ''
             : place === undefined

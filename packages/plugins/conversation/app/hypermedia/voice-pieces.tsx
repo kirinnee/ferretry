@@ -14,6 +14,8 @@ interface PieceProps {
   readonly plugins?: PostProcessingTarget;
   /** The text is a file's (see `HypermediaProseProps`). */
   readonly fileKey?: string;
+  /** A ferret's own words, which may hold a merge card (see `HypermediaProseProps`); never in a line said aloud. */
+  readonly mergeCards?: boolean;
 }
 
 /**
@@ -36,6 +38,7 @@ export function VoicePieces({
   terms,
   plugins,
   fileKey,
+  mergeCards,
   Document,
 }: PieceProps & { readonly Document: ComponentType<PieceProps> }) {
   const pieces = useMemo(
@@ -49,16 +52,23 @@ export function VoicePieces({
     ...(plugins === undefined ? {} : { plugins }),
     ...(fileKey === undefined ? {} : { fileKey }),
   };
+  const cards = mergeCards === true ? { mergeCards } : {};
   // A message with no `<voice>` is ONE Document. One that has the tag is drawn from its parsed pieces even when none holds a
   // spoken word yet (an opener alone, an empty block): the tag itself is never drawn, not even for the moment before words arrive.
-  if (pieces === null) return <Document arriving={arriving} text={text} {...own} />;
+  if (pieces === null) return <Document arriving={arriving} text={text} {...own} {...cards} />;
   const lines = pieces.flatMap(piece => (piece.kind === 'voice' ? [piece] : []));
   const last = pieces.at(-1);
   return (
     <>
       {pieces.map((piece, index) =>
         piece.kind === 'voice' ? null : (
-          <Document arriving={arriving && index === pieces.length - 1} key={piece.start} text={piece.text} {...own} />
+          <Document
+            arriving={arriving && index === pieces.length - 1}
+            key={piece.start}
+            text={piece.text}
+            {...own}
+            {...cards}
+          />
         ),
       )}
       {lines.map(line => (

@@ -61,6 +61,8 @@ export const taskBesidePath = (taskId: string, ferret: string): string => {
 /** A ferret's chat, owned by Conversation (`ferrets/:ferret/chat`). */
 export const ferretPath = (_daemonId: DaemonId | undefined, ferret: string): string =>
   `${daemonPrefix()}/ferrets/${encodeURIComponent(ferret)}/chat`;
+/** Ferrets' New ferret page with a folder filled in (`/new?folder=`). */
+export const newFerretPath = (folder: string): string => `${daemonPrefix()}/new?folder=${encodeURIComponent(folder)}`;
 /** One ask in the Agenda, opened at its ferret's agenda (`agenda/:ferret/:ask`, the screen a buzz lands on). */
 export const agendaAskPath = (ferret: string, ask: string, daemon?: string): string =>
   `${daemonAddress(daemon)}/agenda/${encodeURIComponent(ferret)}/${encodeURIComponent(ask)}`;

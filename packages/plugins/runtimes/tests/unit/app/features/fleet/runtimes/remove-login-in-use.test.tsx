@@ -1,3 +1,5 @@
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -81,6 +83,7 @@ const open = async ({ data, routes, defaultRuntime = null }: Options) => {
     },
     calls,
   );
+  noteClientDaemon(client, 'logins-machine');
   const view = await mountView(
     <RemoveLoginInUse
       client={client}
@@ -359,8 +362,19 @@ describe('removing a login a runtime still uses', () => {
     expect(view.events).toEqual([]);
     expect(said(view.view)).toContain('A budget is removed.');
     expect(said(view.view)).toContain('Claude · work moved to Claude · spare.');
-    expect(said(view.view)).toContain('The login waits for your confirmation.');
+    expect(said(view.view)).toContain('The login stays until you allow it.');
     expect(said(view.view)).not.toContain('is gone');
+    // One Decide for this login's own file; once it is allowed and the login is gone, the card hears it.
+    await interact(() => publishHeldFiles('logins-machine', new Map([['logins/claude-work.yaml', 'A3']])));
+    expect(view.view.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+    await click(view.view.container, '[data-held-decide-button]');
+    expect(requestOpens.take('logins-machine')).toBe('A3');
+    expect(view.events).toEqual([]);
+    view.state.credentials = logins(spare);
+    await interact(() => publishHeldFiles('logins-machine', new Map()));
+    await settle();
+    expect(view.events).toEqual(['removed']);
+    await interact(() => publishHeldFiles('logins-machine', undefined));
   });
 
   it('lost answer: never says removed; reads again and says the runtime moved and the login is still here', async () => {

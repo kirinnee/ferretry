@@ -627,6 +627,20 @@ test('U0c a revive asks for the fast mode the session is ON now (the chip’s an
   expect(f.harness.launched.at(-1)?.options?.fast).toBe(true);
 });
 
+test('a revive asks for the effort that was picked, and for none where nobody picked one', async () => {
+  const efforts = async (options: { readonly effort?: string }) => {
+    const f = fixture();
+    const started = await f.service.start({ folder: '/work', by: 'owner', options }, PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    const id = started.ok ? started.value : f.id;
+    await f.service.stop(id, 'now');
+    await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
+    return f.harness.launched.map(spec => spec.effort);
+  };
+  expect(await efforts({ effort: 'high' })).toEqual(['high', 'high']);
+  expect(await efforts({})).toEqual([undefined, undefined]);
+});
+
 /** What each `start.decide` was asked, and a decision that refuses fast mode the way Codex's does for an unverified model. */
 function fastDecisions(f: ReturnType<typeof fixture>, refuseFast: 'unservable' | 'other' | false) {
   const asked: { by: string; model?: string; fast?: boolean; login?: string }[] = [];

@@ -504,6 +504,9 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "intoDefault": {
+                "type": "boolean"
+              },
               "mergeSha": {
                 "anyOf": [
                   {

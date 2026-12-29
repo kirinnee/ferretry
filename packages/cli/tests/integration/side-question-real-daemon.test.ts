@@ -9,7 +9,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * acknowledge (a Got it), a long answer sits on a page of the topic, and the item says it in a sentence or two. The commands below
  * are the ones `plugins/agenda/instructions/agenda.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
  * `fyd` as a made-up ferret: `fy agenda add --file` (type: got-it, on its topic), `fy agenda show <id> --yaml` and
- * `fy agenda put <id> --file f --still-true …` with the answer in `where`. (No topic fits: the small-questions flow, `small-questions-real-daemon.test.ts`.)
+ * `fy agenda put <id> --file f` with the answer in `now`. (No topic fits: the small-questions flow, `small-questions-real-daemon.test.ts`.)
  */
 
 setDefaultTimeout(180_000);
@@ -45,9 +45,10 @@ const THIRD_WHERE = 'He asked again, and a Tuesday leaves two days to fix what b
 const GOT_IT = (topic: string): string => `type: got-it
 topic: ${topic}
 title: Why the launch is a Tuesday
-about: He asked beside the work why the launch is a Tuesday.
-where: ${FIRST_WHERE}
-need: "Press Got it."
+overview:
+  - {label: You wanted, text: "He asked beside the work why the launch is a Tuesday."}
+now: |
+  ${FIRST_WHERE}
 tabs: not-needed
 after: Nothing; he can close it.
 `;
@@ -82,7 +83,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect(rule).toContain('Ask anew on that same item (`put`), not beside it.');
   });
 
-  it('ends as an item he can acknowledge, answered by put with the answer in where, the long part on a page of the topic', async () => {
+  it('ends as an item he can acknowledge, answered by put with the answer in now, the long part on a page of the topic', async () => {
     const transcript: string[] = [];
     const fy = async (actor: string, args: string[]) => {
       const ran = await daemon.fy(actor, args);
@@ -126,20 +127,12 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('got-it');
     expect((await fy('sq-lead', ['agenda', 'all'])).out).toContain('Why the launch is a Tuesday');
 
-    // About an item that is open: show --yaml, the answer in `where`, put with the fields that still hold named.
+    // About an item that is open: show --yaml, the answer in `now`, put.
     const yaml = await fy('sq-lead', ['agenda', 'show', id, '--yaml']);
     expect(yaml.code).toBe(0);
     const second = yaml.out.replace(FIRST_WHERE, SECOND_WHERE);
     expect(second).not.toBe(yaml.out);
-    const answered = await fy('sq-lead', [
-      'agenda',
-      'put',
-      id,
-      '--file',
-      await file('a2.yaml', second),
-      '--still-true',
-      'about,need',
-    ]);
+    const answered = await fy('sq-lead', ['agenda', 'put', id, '--file', await file('a2.yaml', second)]);
     expect([answered.code, answered.err]).toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('Thursday clashes');
 
@@ -154,15 +147,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     let third = closed.out.replace(SECOND_WHERE, THIRD_WHERE);
     if (!/^type: got-it/mu.test(third)) third = `type: got-it\n${third}`;
     expect(third).toContain(THIRD_WHERE);
-    const again = await fy('sq-lead', [
-      'agenda',
-      'put',
-      id,
-      '--file',
-      await file('a3.yaml', third),
-      '--still-true',
-      'about,need',
-    ]);
+    const again = await fy('sq-lead', ['agenda', 'put', id, '--file', await file('a3.yaml', third)]);
     expect([again.code, again.err]).toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('two days to fix');
     expect((await fy('sq-lead', ['agenda', 'all'])).out).not.toContain('1 Got it answered');

@@ -243,7 +243,7 @@ describe('Your MCP servers: picking', () => {
     await press(harness);
 
     expect(daemon.bodies(ADOPT).at(-1)).toEqual({ id: ID('a'), layer: 'global', name: 'acme-two' });
-    expect(text()).toContain('acme-two waits for you to confirm: It waits.');
+    expect(text()).toContain('acme-two waits for your OK: It waits.');
   });
 
   it('adds a tool’s own server into the picked profile alone, by one request', async () => {

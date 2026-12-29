@@ -46,6 +46,7 @@
  * sends the transcript anywhere, and audio cannot leave through either path.
  */
 
+import { holdDeviceBusy } from '@ferretry/app';
 import type { IFyApiClient } from '../shell-voice.ts';
 import { CLEANUP_PROVIDERS, type CleanupTrace } from '../../contract/index.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -485,6 +486,9 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   const keeperRef = useRef<((words: string) => void) | undefined>(undefined);
   const phaseRef = useRef<DictationPhase>('idle');
   phaseRef.current = phase;
+  // From the press on the mic until the words are placed or dropped, nothing opens by itself over it; a box that goes frees the device.
+  const underWay = phase !== 'idle' && phase !== 'error';
+  useEffect(() => (underWay ? holdDeviceBusy('dictation') : undefined), [underWay]);
   const reviewRef = useRef<DictationReview | null>(null);
   reviewRef.current = review;
   const liveWordsRef = useRef<LiveWords>(NO_LIVE_WORDS);

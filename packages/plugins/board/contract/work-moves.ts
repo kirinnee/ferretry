@@ -7,7 +7,7 @@
  * claim discovery ended, only record how it ended.
  */
 import { z } from 'zod';
-import { CardResponseSchema } from './wire.ts';
+import { CardResponseSchema, MAX_TASK_BRIEF_LENGTH } from './wire.ts';
 import { CardTitleSchema } from './card-vocabulary.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
 import { MAX_ANSWER_LENGTH, MAX_NEXT_CHANGE, MAX_NEXT_TASKS, MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
@@ -37,6 +37,14 @@ export const WorkTriageRequestSchema = z.strictObject({
 });
 export type WorkTriageRequest = z.infer<typeof WorkTriageRequestSchema>;
 export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;
+
+/** `fy task triage --new` (`POST /v1/board/triage`): the task is made from the owner's own words and triaged in one step. */
+export const WorkTriageNewRequestSchema = WorkTriageRequestSchema.omit({ lessRisk: true, loop: true }).extend({
+  /** The words of the wish, as they stand in a message of the owner's; absent: the newest message that asks for something. */
+  ask: z.string().trim().min(1).max(MAX_TASK_BRIEF_LENGTH).optional(),
+});
+export type WorkTriageNewRequest = z.infer<typeof WorkTriageNewRequestSchema>;
+export type WorkTriageNewRequestInput = z.input<typeof WorkTriageNewRequestSchema>;
 
 /**
  * What discovery found, recorded on the task while it stands in `discovery`: assumptions it settled (by their text) and

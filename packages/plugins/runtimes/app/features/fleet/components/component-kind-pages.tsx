@@ -8,10 +8,12 @@
  * plugin, so those are written as their file (`./tool-item-pages.tsx`), and not offered where no file editor is drawn.
  */
 
-import { Loading } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { AccountChange, ComponentKind, ComponentView } from '../../../../contract/index.ts';
 import { InstructionBody } from '../profiles/instruction-text.tsx';
+import { supportedHarnessKeys } from '../../../../contract/harness-words.ts';
 import { Button } from '../../../ui.ts';
 import { ChangeApplyPanel, useAccountChanges } from '../shell/apply-change-panel.tsx';
 import type { MachineTabProps } from '../shell/machine-tab.ts';
@@ -64,8 +66,8 @@ const KIND_PLURAL_TITLE: Readonly<Record<ComponentKind, string>> = {
   modelSets: 'Model sets',
 };
 
-const HELD = 'Saved. It waits for your confirmation before it is in effect.';
-const DELETE_HELD = 'The delete waits for your confirmation. Until then the item stays in effect.';
+const HELD = 'Saved, but not in effect yet.';
+const DELETE_HELD = 'Not deleted yet: the item stays in effect until you allow it.';
 
 type Page =
   | { readonly kind: 'list' }
@@ -134,6 +136,16 @@ export function ComponentKindPages({
           {saved}
         </p>
       )}
+      {harnessBound(kind)
+        ? supportedHarnessKeys().map(harness => (
+            <WaitsForYourOk
+              key={harness}
+              daemon={daemonOfClient(client)}
+              file={`${harness}/${kind}/`}
+              onAnswered={() => void reload()}
+            />
+          ))
+        : null}
       {page.kind === 'list' ? (
         <ListPage {...shared} />
       ) : page.kind === 'new' ? (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ReactTestRenderer } from 'react-test-renderer';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
 import { render, run, runAsync } from '@ferretry/app/testing';
 import type { DialogLearnAnswer } from '../../../contract/dialog-rules.ts';
 import { WardenDialogRules, WardenDialogRulesView } from '../../../app/features/warden/warden-dialog-rules.tsx';
@@ -114,6 +115,21 @@ describe('the card over a daemon', () => {
       </WardenClientContext.Provider>
     );
   }
+
+  it('should draw the one Decide line for ITS OWN file (warden-dialogs.yaml), and none for warden.yaml, which the settings card above draws', async () => {
+    // The walk of 28 Dec: this card asked about warden.yaml, so a held rules file had no line and a held warden.yaml had two.
+    const calls: string[] = [];
+    const renderer = render(<Over calls={calls} />);
+    await settle();
+    run(() => publishHeldFiles('ws', new Map([['warden.yaml', 'A3']])));
+    expect(text(renderer)).not.toContain('Waiting for your OK');
+    run(() => publishHeldFiles('ws', new Map([['warden-dialogs.yaml', 'A4']])));
+    expect(text(renderer)).toContain('Waiting for your OK');
+    run(() => renderer.root.findByProps({ 'data-held-decide-button': '' }).props.onClick());
+    expect(requestOpens.take('ws')).toBe('A4');
+    run(() => publishHeldFiles('ws', undefined));
+    run(() => renderer.unmount());
+  });
 
   it('should propose, then save on the owner’s yes, and say so', async () => {
     // Arrange

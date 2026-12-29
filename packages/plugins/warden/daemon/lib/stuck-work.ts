@@ -26,7 +26,13 @@
  *
  * Pure: the board, the open asks, the fleet and the memory arrive through the arguments.
  */
-import { formatTaskRef, type TaskView, workLaneName, workLaneStaleAfterMs } from '@ferretry/plugin-board/contract';
+import {
+  formatTaskRef,
+  isUnbegun,
+  type TaskView,
+  workLaneName,
+  workLaneStaleAfterMs,
+} from '@ferretry/plugin-board/contract';
 import { leadOf } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
 import { wardenTeammateToken } from './prompt.ts';
@@ -168,7 +174,8 @@ const taskFerret = (view: Pick<TaskView, 'owner' | 'assignee'>): string => view.
 
 const stuckTasks = (tasks: readonly TaskView[], held: boolean, woken = false): readonly Stuck[] =>
   tasks.flatMap(view => {
-    const periodMs = workLaneStaleAfterMs(view.lane);
+    // One that nobody has begun rests on Triage's clock, as Board reads it.
+    const periodMs = workLaneStaleAfterMs(isUnbegun(view) ? 'new' : view.lane);
     if ((!held && !woken && view.activity !== 'stale') || periodMs === null) return [];
     return [
       {

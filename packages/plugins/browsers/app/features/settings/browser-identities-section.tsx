@@ -14,7 +14,7 @@ import { mayChange, type SaveOutcome } from './browser-mode-section.tsx';
 import './browser-identities.css';
 
 /** Said on an identity the file names and the daemon does not yet run with: it loosens, so the owner confirms it first. */
-export const IDENTITY_WAITS_WORDS = 'Waits for you: saved, but not in effect until you confirm it.';
+export const IDENTITY_WAITS_WORDS = 'Not in use yet';
 
 /** How often the list is read again while an identity is starting: a launch that settles (opened or failed) has no event to say so. */
 const STARTING_READ_MS = 1000;
@@ -216,7 +216,6 @@ export function BrowserIdentitiesSection({
                 ]}
               />
               <BrowserIdentityPool
-                client={client}
                 identity={row.identity}
                 setting={document.config.identities?.[row.identity]}
                 mayChange={mayChange(authority)}
@@ -310,18 +309,13 @@ export function BrowserIdentitiesSection({
           </p>
         )}
         <p className="m-0 max-w-xl text-meta leading-base text-muted">
-          A proxy of its own is held for you to confirm, because it sees every site this identity visits. Leave it empty
-          to use the machine’s.
+          A proxy of its own needs your OK, because it sees every site this identity visits. Leave it empty to use the
+          machine’s.
         </p>
       </div>
       {outcome?.kind === 'refused' ? (
         <SetupNote live tone="warn" name="browser-identities-refusal">
           {outcome.sentence}
-        </SetupNote>
-      ) : null}
-      {outcome?.kind === 'pending' ? (
-        <SetupNote live tone="warn" name="browser-identities-held">
-          {IDENTITY_WAITS_WORDS}
         </SetupNote>
       ) : null}
       {/* The ONE Save bar, as the mode and proxy sections have: what is typed is saved by it, never by a button of its own. */}

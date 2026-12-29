@@ -49,7 +49,7 @@ export const lastAnswered = (rounds: readonly AgendaRound[]): number =>
 /**
  * What a round asks, in words, for "is this the question they already answered?". A choice is its title and its need ("Paint the door?", then
  * "Paint the window?", with the same Yes / No: two questions). A form is its fields alone, so it has none; but one answered in the owner's own
- * words left every field empty, and may be put again once its ferret says something new in `where` or `need` (their words may have asked back).
+ * words left every field empty, and may be put again once its ferret says something new in `now` (their words may have asked back).
  */
 export const questionOf = (
   type: AgendaAction['type'],

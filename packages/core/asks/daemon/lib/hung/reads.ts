@@ -1,0 +1,85 @@
+import {
+  HUNG_ACTS_READ,
+  type AnswerInput,
+  type AskId,
+  type HungAct,
+  hungThingOf,
+  requestSaid,
+  type ShownRequest,
+} from '../../../contract/v2/index.ts';
+import { idText } from '../store/rows.ts';
+import type { HeldDb, ShownDb } from './statements.ts';
+
+/** What each yes and no is called where it is pressed. Everything else that was said is `other`: the ferret goes on with it. */
+const YES: ReadonlySet<string> = new Set(['approve']);
+const NO: ReadonlySet<string> = new Set(['not-now']);
+
+const saidOf = (answer: AnswerInput | undefined): 'yes' | 'no' | 'other' => {
+  if (answer === undefined || answer.effect === 'dismiss') return 'other';
+  if (answer.effect === 'approve') return 'yes';
+  if (answer.effect === 'reject') return 'no';
+  return YES.has(answer.choice ?? '') ? 'yes' : NO.has(answer.choice ?? '') ? 'no' : 'other';
+};
+
+function actOf(row: HeldDb): HungAct | undefined {
+  const thing = hungThingOf({ raiser: row.raiser, raiseKey: row.raise_key });
+  if (thing === undefined) return undefined;
+  const base = { id: idText(row.id), ...thing, asked: row.version, title: row.title };
+  if (row.state === 'open') return { ...base, state: row.rests === 1 ? 'resting' : 'open' };
+  const answer = row.answer_json === null ? undefined : (JSON.parse(row.answer_json) as AnswerInput);
+  // What a person types beside a setting may be the value it holds: only the label is told again.
+  const typed = thing.kind === 'setting' ? undefined : answer?.text;
+  return {
+    ...base,
+    state: 'ended',
+    ended: {
+      said: saidOf(answer),
+      words: [row.label ?? undefined, typed].filter(each => each !== undefined).join(': '),
+      at: (row.closed_at ?? '') as never,
+      ...(answer === undefined || row.answered_by === null ? {} : { by: row.answered_by }),
+    },
+  };
+}
+
+/** The Requests an item shows: numbers and how they stand, so a reader of the item learns no word of one it may not read. */
+export function shownRead(shown: readonly ShownDb[]): { readonly requests?: readonly ShownRequest[] } {
+  if (shown.length === 0) return {};
+  return {
+    requests: shown.map((row): ShownRequest => {
+      if (row.state === 'open') return { id: idText(row.id), state: 'open' };
+      const answer = row.answer_json === null ? undefined : (JSON.parse(row.answer_json) as AnswerInput);
+      return {
+        id: idText(row.id),
+        state: 'ended',
+        ended: {
+          said: requestSaid({
+            raiser: row.raiser,
+            raiseKey: row.raise_key,
+            closeReason: row.close_reason,
+            yes: row.yes === null ? undefined : (JSON.parse(row.yes) as readonly string[]),
+            answer: answer as
+              | { readonly effect?: string; readonly choice?: string; readonly text?: string }
+              | undefined,
+          }),
+          at: (row.closed_at ?? '') as never,
+          ...(answer === undefined || row.answered_by === null ? {} : { by: row.answered_by }),
+        },
+      };
+    }),
+  };
+}
+
+/** The acts of an item and, for a question that is one itself, the item it stands on: what a read of either adds. */
+export function actsRead(
+  held: readonly HeldDb[],
+  on: readonly { readonly id: number }[],
+  rests: boolean,
+): { readonly hung?: readonly HungAct[]; readonly hungMore?: true; readonly on?: AskId; readonly rests?: true } {
+  const acts = held.slice(0, HUNG_ACTS_READ).flatMap(row => actOf(row) ?? []);
+  return {
+    ...(acts.length === 0 ? {} : { hung: acts }),
+    ...(held.length > HUNG_ACTS_READ ? { hungMore: true as const } : {}),
+    ...(on[0] === undefined ? {} : { on: idText(on[0].id) }),
+    ...(rests ? { rests: true as const } : {}),
+  };
+}

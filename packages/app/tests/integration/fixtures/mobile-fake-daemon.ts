@@ -634,6 +634,12 @@ const boardAnswer = (request: TransportRequest): unknown => {
 const COUNTS_THREE = new URLSearchParams(globalThis.location?.search ?? '').get('counts') === 'three';
 /** `?asks=<n>`: only that many open items, all needing the owner (the number under the box says n, one item opens at once). */
 const ASKS_ONLY = Number(new URLSearchParams(globalThis.location?.search ?? '').get('asks') ?? '');
+/** `?asksOf=<ferret>`: the list of ONE ferret holds only its own items, as a real machine answers. Absent: every ferret's list is the whole one. */
+const ASKS_OF = new URLSearchParams(globalThis.location?.search ?? '').get('asksOf');
+const asksOfAnother = (request: TransportRequest): boolean => {
+  const place = String(request.query?.in ?? '');
+  return ASKS_OF !== null && place.startsWith('ferret:') && place !== `ferret:${ASKS_OF}`;
+};
 const ASK_ROWS = Array.from({ length: ASKS_ONLY > 0 ? ASKS_ONLY : COUNTS_THREE ? 45 : 30 }, (_, index) => ({
   id: `A${index + 1}`,
   ref: `^A${index + 1}`,
@@ -679,7 +685,7 @@ const CARD_SPEC_ACTION = {
   recommended: 'approve',
   why: 'Approve starts the work when you say yes.',
 };
-/** `?cards=said`: the same item after two answered rounds, so "Said before, 2" has something to open. */
+/** `?cards=said`: the same item after two answered rounds, so "History" has something to open. */
 const SAID_EARLIER = [
   { choice: 'change', at: 120 },
   { choice: 'not-now', at: 90 },
@@ -688,6 +694,8 @@ const SAID_EARLIER = [
   after: 'Approve starts the work, Change sends it back, Not now parks it.',
   reply: { at: ago(each.at), by: 'host', answer: { effect: 'choose', choice: each.choice } },
 }));
+/** What "History" reads when it is opened: both answers stand in the item, so the talk names their rounds. */
+const SAID_TALK = { entries: SAID_EARLIER.map((_, at) => ({ kind: 'reply', round: at + 1 })), left: 0, older: false };
 const cardSpecRound = (state: 'open' | 'answered') => ({
   id: 'A1',
   etag: 'etag-1',
@@ -920,7 +928,10 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
     'GET /v1/agenda/asks/A1': () => (CARD_KIND === 'gh-while' ? { ...CARD_ASK, ...GH_WHILE } : ask),
     'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
     ...(CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
-      ? { 'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open') }
+      ? {
+          'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open'),
+          'GET /v1/agendas/A1/talk': () => SAID_TALK,
+        }
       : isItemKind(CARD_KIND)
         ? { 'GET /v1/agendas/A1': () => itemRound(CARD_KIND) }
         : {}),
@@ -2378,7 +2389,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/agenda/asks': (request: TransportRequest) => ({
     v: 1,
     entity: 'ask',
-    rows: request.query?.cursor === undefined && !tonightAnswered ? ASK_ROWS : [],
+    rows: request.query?.cursor === undefined && !tonightAnswered && !asksOfAnother(request) ? ASK_ROWS : [],
     next: null,
     version: 1,
     indexedAt: ago(1),
