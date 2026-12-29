@@ -158,15 +158,16 @@ describe('the boxes of a known way, all asked at once', () => {
       ]);
     });
 
-  test("a person's step has no box and does not stop the others", () => {
-    expect(
-      askedAtOnce([
-        { origin: START, kind: 'username' },
-        { origin: START, kind: 'person' },
-        { origin: START, kind: 'password' },
-      ])?.length,
-    ).toBe(2);
-  });
+  for (const kind of ['person', 'phone'] as const)
+    test(`nothing after a step done by hand (${kind}) is asked at once: what is held is let go there`, () => {
+      const byHand = { origin: START, kind };
+      const username = { origin: START, kind: 'username' } as const;
+      const password = { origin: START, kind: 'password' } as const;
+      const code = { origin: START, kind: 'code', codeFrom: 'app' } as const;
+      expect(askedAtOnce([username, byHand, password])).toBeUndefined();
+      expect(askedAtOnce([username, password, byHand, code])?.map(each => each.role)).toEqual(['username', 'password']);
+      expect(askedAtOnce([username, password, byHand, password])).toBeUndefined();
+    });
 
   test('a value asked for twice, and a single box, are asked step by step', () => {
     const password = { origin: START, kind: 'password' } as const;
