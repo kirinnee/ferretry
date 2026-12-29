@@ -328,10 +328,8 @@ describe('detectComposerTrigger refusals', () => {
     '#',
     '# Heading',
     '## Heading',
-    '#fff',
     '#123',
     'issue (#123)',
-    'see #F12',
     '&',
     '?A3',
     'resolve ?A3',
@@ -348,6 +346,12 @@ describe('detectComposerTrigger refusals', () => {
       should(detect(value)).be.null();
     });
   }
+
+  test('should open the topics menu on a word that starts with a letter after #, as + does for a project: #fff and see #F12', () => {
+    // Act & Assert — the menu opens with no row chosen, so Enter still sends; the digit-first forms stay prose (above).
+    should(detect('#fff')).containEql({ trigger: '#', query: 'fff' });
+    should(detect('see #F12')).containEql({ trigger: '#', query: 'F12' });
+  });
 
   test('should never open on a non-collapsed textarea selection', () => {
     // Act & Assert

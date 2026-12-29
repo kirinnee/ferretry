@@ -328,7 +328,8 @@ describe('Enter sends unless the reader chose a row', () => {
         expect(options(view)).toHaveLength(0);
         expect(textarea(view).props['aria-expanded']).not.toBe(true);
         await press(view, 'Enter');
-        expect(sent).toEqual([text]);
+        // A send drops the space at the end of the draft; the words are what the reader typed.
+        expect(sent).toEqual([text.trimEnd()]);
       },
     );
 
