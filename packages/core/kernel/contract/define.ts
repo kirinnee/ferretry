@@ -385,6 +385,8 @@ export interface LooseningPlace {
   names(collection: string): readonly string[];
   /** Whether a plugin says of itself that it is off without a line (`Manifest.startsOff`); absent, none is. */
   startsOff?(plugin: string): boolean;
+  /** The name a person reads for a plugin (`Manifest.title`); absent, or for an id nobody knows, there is none. */
+  titleOf?(plugin: string): string | undefined;
 }
 
 /**
