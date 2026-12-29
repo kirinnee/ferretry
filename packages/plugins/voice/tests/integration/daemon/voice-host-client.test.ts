@@ -560,7 +560,7 @@ describe('deadlines', () => {
       const { host, clock, old, release } = await leaving();
       const asked = host.settled();
       await clock.advance(10_500);
-      await asked;
+      expect(await asked).toEqual({ downloading: false });
       expect(alive(old)).toBe(true);
       release();
       await host.terminate();

@@ -9,6 +9,7 @@ import {
   MODEL_NEEDS,
   RoomKeeper,
   STAYS_OFF,
+  STILL_DOWNLOADING,
   type VoiceModel,
 } from '../../../daemon/lib/room/room-keeper.ts';
 
@@ -24,11 +25,15 @@ function world(first: Partial<VoiceRoom> | undefined) {
     ended: [] as string[],
     fails: false,
     leaving: undefined as Promise<void> | undefined,
+    downloading: false,
   };
   const keeper = new RoomKeeper({
     clock,
     hostPid: () => state.pid,
-    settled: async () => await state.leaving,
+    settled: async () => {
+      await state.leaving;
+      return { downloading: state.downloading };
+    },
     room: async pid => {
       state.asked.push(pid);
       if (state.fails) throw new Error('unreadable');
@@ -109,6 +114,16 @@ describe('before a model is loaded', () => {
     w.state.room = { bytes: 2.4 * GB };
     gone.resolve();
     expect(await answer).toBe('let in');
+  });
+
+  test('a download that outlasts the wait is the reason said, but only when it does not fit, and the ferrets come first', async () => {
+    const w = world({ bytes: 0.2 * GB });
+    w.state.downloading = true;
+    expect(await w.refusal('native')).toBe(`no_memory: ${STILL_DOWNLOADING}`);
+    w.state.room = { bytes: 9 * GB, over: 'ferrets' };
+    expect(await w.refusal('native')).toBe(`no_memory: ${AT_THE_EDGE}`);
+    w.state.room = { bytes: 9 * GB };
+    expect(await w.refusal('native')).toBe('let in');
   });
 
   test('the voice lock comes last: it never takes what hearing and speaking of the call still need, whichever asks first', async () => {

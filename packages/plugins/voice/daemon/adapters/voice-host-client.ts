@@ -638,16 +638,17 @@ export class VoiceHost {
   /**
    * Waits until a host that is on its way out is really gone, so that what its models left is not counted against the next one; at once when
    * none is. One that is {@link spent} and only kept by an open download is on its way out too. {@link GONE_WAIT_MS} at most: what asked then
-   * looks at what is free as it is.
+   * looks at what is free as it is. Answers whether a download still keeps it then.
    */
-  async settled(): Promise<void> {
+  async settled(): Promise<{ readonly downloading: boolean }> {
     const kept = this.spent && this.channels.size === 0 ? this.process?.gone : undefined;
     const leaving = this.last?.leaving ?? kept;
-    if (leaving === undefined) return;
+    if (leaving === undefined) return { downloading: false };
     const late = Promise.withResolvers<void>();
     const cancel = this.parts.clock.after(milliseconds(GONE_WAIT_MS), late.resolve);
-    await Promise.race([leaving, late.promise]);
+    const inTime = await Promise.race([leaving.then(() => true), late.promise.then(() => false)]);
     cancel();
+    return { downloading: !inTime && this.putsOpen > 0 };
   }
 
   /** Ends the host (the daemon is stopping), and waits for one that was already ending. */

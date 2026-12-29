@@ -44,6 +44,8 @@ export const RAN_OUT =
 /** The ferrets and voice stand at their edge: whatever voice needs, it would only make everything slow. */
 export const AT_THE_EDGE =
   'Your ferrets are at the edge of the memory they may use, so voice was not started. Stop a ferret you do not need and try again.';
+/** It would fit once the download that keeps a used program is through: neither a number nor a ferret to stop would be the reason. */
+export const STILL_DOWNLOADING = 'Voice is still downloading. Try again when the download is done.';
 export const STAYS_OFF =
   'Voice stopped twice within ten minutes because memory was short. Stop a ferret you do not need, then start voice again.';
 
@@ -65,8 +67,11 @@ export interface RoomKeeperParts {
   readonly room: (hostPid?: number) => Promise<VoiceRoom | undefined>;
   /** The running voice host, if there is one. */
   readonly hostPid: () => number | undefined;
-  /** Resolves when no voice host is on its way out any more: what one still holds is about to be free, and must not refuse the call behind it. */
-  readonly settled: () => Promise<void>;
+  /**
+   * Resolves when no voice host is on its way out any more: what one still holds is about to be free, and must not refuse the call behind it.
+   * It gives up after a while, and says so when a long download is why.
+   */
+  readonly settled: () => Promise<{ readonly downloading: boolean }>;
   /** Ends the voice host in order, and every model with it. */
   readonly end: (sentence: string) => void;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
@@ -104,7 +109,7 @@ export class RoomKeeper {
 
   private async decide(model: VoiceModel): Promise<() => void> {
     if (this.staysOff) throw new VoiceEngineError('no_memory', STAYS_OFF);
-    await this.parts.settled();
+    const { downloading } = await this.parts.settled();
     const pid = this.parts.hostPid();
     // A reading that fails holds nothing back and blames no engine: the fence is still there.
     const room = await this.parts.room(pid).catch(() => undefined);
@@ -119,7 +124,8 @@ export class RoomKeeper {
     if (room.over !== undefined || needs + kept > free) {
       free = Math.max(0, free);
       this.parts.log.info('voice.room.refused', { model, needs, free, over: room.over });
-      throw new VoiceEngineError('no_memory', room.over === 'ferrets' ? AT_THE_EDGE : doesNotFit(model, needs, free));
+      if (room.over === 'ferrets') throw new VoiceEngineError('no_memory', AT_THE_EDGE);
+      throw new VoiceEngineError('no_memory', downloading ? STILL_DOWNLOADING : doesNotFit(model, needs, free));
     }
     const promise = { bytes: needs };
     this.promised.add(promise);
