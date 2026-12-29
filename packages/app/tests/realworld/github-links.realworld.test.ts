@@ -414,13 +414,32 @@ describe('the text of a pull request and of an issue', () => {
 });
 
 describe('the same link in an item, a topic and a task', () => {
-  for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40', '/d/ws/task/F12'])
+  // An item stands over its ferret's chat, and that chat's words hold the same link: the item's own is the one that is pressed and waited for.
+  const PLACES = { '/d/ws/agenda/zoe/A60': '[data-ask-page]', '/d/ws/topic/A40': '', '/d/ws/task/F12': '' };
+  for (const [path, within] of Object.entries(PLACES))
     it(`${path} opens our page, and Back leads there again`, () =>
       scene.open({ width: 390, scheme: 'dark' }, async (page, run) => {
         await open(page, run.goto, path, 'dark');
-        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]', within);
         await page.locator('[data-pull-back="link"]').click();
-        await page.waitForSelector(`a[data-own-page][href="${HOME}/pull/42"]`, { timeout: 20_000 });
+        await page.waitForSelector(`${within} a[data-own-page][href="${HOME}/pull/42"]`, { timeout: 20_000 });
         expect(await page.evaluate(() => location.pathname)).toBe(path);
       }));
+
+  it('on a wide window the pull request is a tab beside the chat, and the item stays open', () =>
+    scene.open({ width: 1280, scheme: 'dark' }, async (page, run) => {
+      const path = '/d/ws/agenda/zoe/A60';
+      await open(page, run.goto, path, 'dark');
+      await page.locator(`[data-ask-page] a[data-own-page][href="${HOME}/pull/42"]`).first().click();
+      const head = page.locator('.fy-ferret-side [data-pull-header]').first();
+      await head.waitFor({ timeout: 20_000 });
+      const inSight = await head.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const at = document.elementFromPoint(box.left + 40, box.top + box.height / 2);
+        return at !== null && element.contains(at);
+      });
+      expect(inSight, 'the tab is in sight, not under the item').toBe(true);
+      expect(await page.locator('.fy-overlay [data-ask-page]').isVisible(), 'the item is still open').toBe(true);
+      expect(await page.evaluate(() => location.pathname)).toBe(path);
+    }));
 });
