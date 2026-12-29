@@ -159,6 +159,35 @@ describe('a held edit asks the owner', () => {
     await settle();
     expect(asks.ended).toEqual([{ ref: 'A1', reason: 'resolved' }]);
   });
+
+  test('the words are of the text that is held: saved again before the yes, it has new words, and a yes to the old words opens nothing', async () => {
+    const { host } = await boot(ownerJudge());
+    const held = async () =>
+      (
+        json(await host.dispatch(request('GET', '/v1/config/status'))).pending as { etag: string; changes: string[] }[]
+      )[0];
+    const save = async (text: string, etag?: string) =>
+      json(
+        await host.dispatch(
+          request('PUT', '/v1/config/file', { body: JSON.stringify({ path: 'plugins.yaml', text, etag }) }),
+        ),
+      ) as { outcome: string; etag: string };
+    const off = await save('voice: off\nlogins: off\n');
+    expect(off.outcome).not.toBe('pending');
+    const first = await save('voice: on\nlogins: off\n', off.etag);
+    const old = first.etag;
+    expect(await held()).toMatchObject({ etag: old, changes: ['turns voice on'] });
+    const again = await save('voice: on\nlogins: on\n', old);
+    expect([first.outcome, again.outcome]).toEqual(['pending', 'pending']);
+    const now = { etag: again.etag, changes: ['turns voice on', 'turns logins on'] };
+    expect(await held()).toMatchObject(now);
+    await post(host, '/v1/config/confirm', { path: 'plugins.yaml', etag: old });
+    expect(await held()).toMatchObject(now);
+    expect(json(await post(host, '/v1/config/confirm', { path: 'plugins.yaml', etag: now.etag }))).toMatchObject({
+      confirmed: true,
+    });
+    expect(await held()).toBeUndefined();
+  });
 });
 
 describe('POST /v1/config/discard over the booted host', () => {
