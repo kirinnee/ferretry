@@ -78,6 +78,24 @@ describe('the rows', () => {
     expect(q('[data-find-status]')?.textContent).toBe('3 results');
   });
 
+  it('a published plugin has its sign (initials, hidden from a screen reader) beside its name; a skill and an MCP server have none', async () => {
+    await open(() =>
+      page([
+        item(1, { name: 'pdf-forms', kind: 'plugin' }),
+        item(2, { name: 'pdf-tools', kind: 'skill' }),
+        item(3, { name: 'pdf-feed', kind: 'mcp' }),
+      ]),
+    );
+    const rows = all('[data-find-row]');
+    const sign = rows[0]?.querySelector<HTMLElement>('[data-plugin-sign]');
+    expect(sign?.getAttribute('data-plugin-sign'), 'no icon of ours for a published name: initials').toBe('initials');
+    expect(sign?.textContent).toBe('PF');
+    expect(sign?.getAttribute('aria-hidden')).toBe('true');
+    expect(rows[0]?.querySelector('h2')?.textContent).toContain('pdf-forms');
+    expect(rows[1]?.querySelector('[data-plugin-sign]')).toBeNull();
+    expect(rows[2]?.querySelector('[data-plugin-sign]')).toBeNull();
+  });
+
   it('shows a name or line that looks like markup as plain text, never as an element', async () => {
     await open(() => page([item(1, { name: '<img src=x onerror=alert(1)>', summary: '<script>boom()</script>' })]));
     const row = q('[data-find-row]');
