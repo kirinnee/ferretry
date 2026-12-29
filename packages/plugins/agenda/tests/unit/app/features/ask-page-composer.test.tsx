@@ -918,6 +918,80 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
+  it('a yes the board takes words with carries them, and says so before the press; an answer it does not name leaves them', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          wordsWith: ['approve', 'change'],
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    expect(root.querySelector('[data-ask-words-go]')).toBeNull();
+    await type('make sure it is embedded');
+    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words go with your answer.');
+    // "Not now" is not among them: nothing is sent and the page asks, as for any part of the program.
+    await click(root, '[data-answer="not-now"]');
+    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
+    expect(posts()).toEqual([]);
+    await click(root, '[data-answer="approve"]');
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'approve', text: 'make sure it is embedded' } },
+    ]);
+  });
+
+  it('words that shall stay are left in the box by a yes that could take them', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          wordsWith: ['approve'],
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    await type('half a line for the chat');
+    await click(root, { text: 'Leave them here' });
+    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words stay in the message box.');
+    await click(root, '[data-answer="approve"]');
+    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } }]);
+  });
+
   it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
     const action = {
       type: 'choice',

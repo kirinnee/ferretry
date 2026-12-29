@@ -3,8 +3,8 @@
  * runs (the lead, or whoever has the task when the lead does not run), and to a stopped one that it may start (`line-rule.ts`). One that may not is kept, noted on the task and, where work
  * should go on, asked about in ONE item. `look` sends each as soon as it may.
  *
- * GAP: a ferret that the owner stops between the answer and the send (about a second; longer while nobody can read whether it runs) is started by the line
- * all the same.
+ * A stop after the answer is the newer word, and Asks looks once more before it types. GAP: a change, and an answer to a design, keep no time while they
+ * wait: a ferret the owner stops while nobody can read whether it runs, or while the question about it cannot be asked, is started by the line all the same.
  */
 import type { Instant } from '@ferretry/std';
 import { type HeldLine, MAX_HELD_LINE, type Task, type TaskId } from '../../../contract/index.ts';
@@ -14,7 +14,7 @@ import { type LineFacts, lineRule } from './line-rule.ts';
 
 export interface SaidLine
   extends Pick<HeldLine, 'version' | 'line' | 'sendId'>,
-    Pick<LineFacts, 'nothingToDo' | 'verb'> {
+    Pick<LineFacts, 'answeredAt' | 'nothingToDo' | 'verb'> {
   readonly task: Pick<Task, 'id' | 'owner'>;
   /** Said beside a line that waits already, never in its place: that one holds an answer of the owner's. */
   readonly joins?: string;
@@ -46,6 +46,12 @@ export interface LeadLinesPorts {
 
 const QUEUE = 'held-lines';
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
+
+/** A line over the limit could not be kept at all. What the owner wrote with the answer comes last in it and stands whole on the task, so its end is cut, and the ferret told so. */
+const fitting = (line: string, task: TaskId): string => {
+  const cut = `\n(cut here: all their words stand on the task: fy task show ${task})`;
+  return line.length <= MAX_HELD_LINE ? line : `${line.slice(0, MAX_HELD_LINE - cut.length)}${cut}`;
+};
 
 /** "Not now" is known by its send id, as a line about a design is: the file has no word of its own for it. */
 const NOT_NOW = /^(?:spec|design)-park-/u;
@@ -90,7 +96,7 @@ export class LeadLines {
           task: id,
           version,
           verb: verb === 'approve' ? verb : 'change',
-          line: said.onceFree ?? said.line,
+          line: fitting(said.onceFree ?? said.line, id),
           sendId,
         };
         const kept = await this.ports.held.keep(id, held);
@@ -133,7 +139,7 @@ export class LeadLines {
       waits: false,
       lead,
       newest: held.asked === undefined,
-      yesAt: specYes ? task.work.spec?.approved?.at : undefined,
+      answeredAt: specYes ? task.work.spec?.approved?.at : undefined,
     });
     if (rule.do === 'tell') {
       await this.ports.tell(hears, held.line, held.sendId);

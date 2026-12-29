@@ -1576,6 +1576,7 @@ pages:
 - **The yes names its version.** A version is written once and never changed. A new version closes the item of the one before, and a yes to an older one is refused.
 - **Approve** ends the Discovery `clear` and moves the task to its spec; a find-out is done, and the design is its result. The yes is written first: when the move is refused (a blocking
   question was opened meanwhile) the yes stays and the task waits.
+- **A yes with a word** (a spec's too, and a spec's "Not now"): the yes is to the version as it was shown, and the words change nothing in it. They stand whole on the task as a clarification of the owner's, and its ferret reads yes and words in one message, which says that a wish beyond that version needs a new one and a new yes. A refused or late yes writes neither.
 - **Change it** leaves the task in Discovery, and its ferret gets the words. The next version always comes back to the owner, whatever the topic says.
 - **A design that waits, or was sent back, holds its task**: no ferret moves it past Discovery (a find-out: to done), by no jump either. The owner's own hand does.
 - **Taking it back** frees the Discovery, but not from the owner: the spec then always asks them, and its item says that the design was taken back and why. A find-out is not done without them.
@@ -1634,7 +1635,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   When the lead does not run and ANOTHER live ferret has the task (the one its page names), that one gets the words, and nobody is started or asked about: one yes is one start at most.
   Judged at the press, so one that ended since the page was read has nothing any more. While nobody can tell who has it, the words wait.
 
-  A yes that waited for another task may be hours old: when the owner stopped its ferret after it, that stop is the newer word, so the words wait on and the one question comes.
+  A stop after the answer is the newer word, whether the answer is a second old or a yes that waited hours for another task: the owner's stop is compared by its own time, a terminal
+  closed by hand by the time its ferret ended. Then nobody is started: the words wait on and the one question comes.
 
   "Nothing left to do": the board itself starts the approved work, or the design was the result of a job that only finds out. The words that wait
   (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
@@ -1643,7 +1645,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   for the same stop; another answer of theirs asks again. If the file itself is damaged it stays as it is and nothing is kept: the
   answer still counts, the note and the question say that it could not be kept, and the owner writes the ferret a line. Before the press the task's page says "Your yes starts Mara again.", and
   the item says it over its buttons and over its message box, by the same rule (`wakes` in `GET /v1/board/tasks/:taskId/start`). GAP: a wait for a ferret that cannot be read has no question, however long it lasts;
-  and a ferret the owner stops between the answer and the send (about a second; longer while nobody can read whether it runs) is started all the same;
+  and a change, or an answer to a design, keeps no time while it waits, so a ferret the owner stops while nobody can read whether it runs, or while the question cannot be asked, is started all the same;
+  and a yes to a spec that waits is compared by the time it was written on the task, about a second after the answer and later when the answer is tried again: a stop between the two does not count, and
+  the yes starts the ferret all the same;
   and where the owner stopped a ferret as well that the Warden had stopped, the owner's stop is the one that counts, so a yes starts it.
 
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each

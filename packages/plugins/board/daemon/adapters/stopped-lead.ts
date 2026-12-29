@@ -17,6 +17,7 @@ export const stoppedLead = async (
   if (record === undefined && id.success && !complete) throw new Error('not all ferrets could be read yet');
   return {
     ended: record === undefined ? 'gone' : endedAs(record.cause?.kind),
+    ...(record === undefined ? {} : { endedAt: record.stateAt }),
     // A read that fails tells nothing, as a record that cannot be read does: the owner is asked, once.
     causes: (id.success ? await ferrets.causes?.(id.data).catch(() => undefined) : undefined) ?? {
       kind: 'unavailable',
