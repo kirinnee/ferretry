@@ -199,7 +199,8 @@ export class Screencasts {
       // Acknowledged once, when the cast's pace allows: no Chrome ID survives in a held event or reaches a viewer.
       if (typeof event.sessionId === 'number') acks.arrived(event.sessionId);
       if (typeof event.data !== 'string') return;
-      if (this.isOdd(id, event.metadata)) {
+      // Of a guarded page Chrome's picture is only the sign of a change: what is sent is a screenshot at the page's own size.
+      if (!capture.paintsOwnPixels(page) && this.isOdd(id, event.metadata)) {
         this.rearm.withheld(page, id, epoch ?? 0);
         return;
       }

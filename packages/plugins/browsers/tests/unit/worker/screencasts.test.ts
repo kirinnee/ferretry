@@ -11,6 +11,7 @@ function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean; 
     broken: false,
     instant: false,
     shown: false,
+    guarded: false,
     resizes: 0,
     /** What a screenshot shows, and what it and a look at a picture wait for. */
     crisp: 'crisp',
@@ -55,7 +56,7 @@ function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean; 
       await tab.checking;
       return crisp;
     },
-    paintsOwnPixels: () => false,
+    paintsOwnPixels: () => tab.guarded,
     framesEnded: (page: Page) => void ended.push(page),
     documentReplaced: (page: Page) => void replaced.push(page),
   } as unknown as BrowserCapture;
@@ -266,6 +267,17 @@ describe('Screencasts — a picture of another size than the page has', () => {
     // The page's own size still shows, whenever it comes.
     await r.picture('back', 11, 11, OWN);
     expect(r.pictures()).toEqual(['own', 'back']);
+  });
+
+  it('is the sign of a change like any other on a guarded page, which is drawn at its own size', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    r.tab.guarded = true;
+    await r.watch();
+    await r.picture('narrow', 1, 1, NARROW);
+    expect(r.pictures()).toEqual(['crisp']);
+    expect(r.events.filter(event => event.type === 'screencast-frame')).toMatchObject([{ width: 390, height: 700 }]);
+    expect(r.pending()).not.toContain(250);
   });
 
   it("is sent as the page's own when Chrome only rounded it", async () => {
