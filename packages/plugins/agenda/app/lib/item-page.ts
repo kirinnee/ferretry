@@ -272,16 +272,22 @@ const tasksNamed = (read: Readonly<Record<string, unknown>>, agenda: Readonly<Re
   );
 };
 
+/** THE TASKS AN ITEM IS ABOUT: the one its answer is the yes to, else those it links, else, with no link, those its words name. Each once. */
+export const tasksOfItem = (read: unknown, asked: string | undefined): readonly string[] => {
+  if (asked !== undefined) return [asked];
+  if (!isRecord(read) || !isRecord(read.agenda)) return [];
+  const linked = isRecord(read.agenda.links) ? read.agenda.links.tasks : undefined;
+  const tasks: Iterable<unknown> = Array.isArray(linked) && linked.length > 0 ? linked : tasksNamed(read, read.agenda);
+  return [...new Set(tasks)].filter((task): task is string => typeof task === 'string');
+};
+
 /**
- * THE ONE TASK AN ITEM IS ABOUT, whose documents stand in it: the task its answer is the yes to, else the only one it links, else, with no link, the
- * only one its words name. An item that links or names several shows none by itself, because nothing says which one it asks about.
+ * THE ONE TASK AN ITEM IS ABOUT, whose documents stand in it. An item that links or names several shows none by itself, because nothing says which
+ * one it asks about.
  */
 export const taskOfItem = (read: unknown, asked: string | undefined): string | undefined => {
-  if (asked !== undefined) return asked;
-  if (!isRecord(read) || !isRecord(read.agenda)) return undefined;
-  const linked = isRecord(read.agenda.links) ? read.agenda.links.tasks : undefined;
-  const tasks = Array.isArray(linked) && linked.length > 0 ? linked : [...tasksNamed(read, read.agenda)];
-  return tasks.length === 1 && typeof tasks[0] === 'string' ? tasks[0] : undefined;
+  const tasks = tasksOfItem(read, asked);
+  return tasks.length === 1 ? tasks[0] : undefined;
 };
 
 /** The tabs of a task's documents, without the ones the item shows already: the same document never stands twice. A colon keeps the id its own. */
