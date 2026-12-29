@@ -29,8 +29,18 @@ const client = () =>
     'alpha',
   );
 
+const setViewport = (width: number, height: number): void =>
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport(
+    {
+      width,
+      height,
+    },
+  );
+const wide = { width: window.innerWidth, height: window.innerHeight };
+
 let mounted: Mounted | undefined;
 afterEach(async () => {
+  setViewport(wide.width, wide.height);
   await interact(() => {
     for (const item of [undefined, 'A5', 'A6']) box(item)?.replaceDraft('', { focus: false });
   });
@@ -257,6 +267,48 @@ describe('one message box', () => {
     }
     expect(measured.length).toBeGreaterThan(0);
     expect(measured).not.toContain(false);
+  });
+
+  test('a phone: the chat’s head is out of reach while an item is open, and in use again in the step that takes it away', async () => {
+    setViewport(390, 844);
+    await open({});
+    const inUse = () => must(q('[data-ferret-header]'), 'the head').closest('[inert]') === null;
+    expect(inUse(), 'the chat alone').toBe(true);
+    for (const over of ['alpha/f1', 'alpha/f2']) {
+      await draw({ item: {}, over });
+      expect(inUse(), 'an item over it').toBe(false);
+      // No wait: the page is not a moment without its head once the item is gone.
+      await mounted?.render(page({}));
+      expect(inUse(), 'the item gone, however it went').toBe(true);
+    }
+  });
+
+  test('a wide screen, also a tablet turned with the item open: the head beside it is in use', async () => {
+    const crossings = new Set<() => void>();
+    const media = rememberOwn(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => ({
+        matches: false,
+        addEventListener: (_: string, listener: () => void) => crossings.add(listener),
+        removeEventListener: (_: string, listener: () => void) => crossings.delete(listener),
+      }),
+    });
+    try {
+      setViewport(390, 844);
+      await open({ item: {} });
+      const inUse = () => must(q('[data-ferret-header]'), 'the head').closest('[inert]') === null;
+      expect(inUse(), 'a phone').toBe(false);
+      await interact(() => {
+        setViewport(1280, 800);
+        for (const each of crossings) each();
+      });
+      expect(inUse(), 'turned').toBe(true);
+      await mounted?.unmount();
+      mounted = undefined;
+    } finally {
+      media();
+    }
   });
 
   test('over another page (the Inbox, another ferret’s chat) the item keeps a box of its own', async () => {
