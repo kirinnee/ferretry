@@ -7,6 +7,7 @@ import {
   isSignInOrigin,
   type InputRequestField,
   type InputTarget,
+  type PageFacts,
   type SignInRun,
   type SignInRunAsk,
   type SignInSaveBody,
@@ -249,6 +250,7 @@ export class SignInRuns {
         const problem = text === undefined ? 'none' : inputValueProblem(text, role === 'password' ? 'secret' : 'plain');
         return text === undefined || problem !== undefined ? 'gone' : { text };
       },
+      shown: async forms => await this.#formsShown(forms, each => each.id === chosen.signIn),
       signedIn: async hosts => {
         for (const host of hosts)
           await deps.logins
@@ -553,6 +555,25 @@ export class SignInRuns {
   }
 
   /**
+   * THE RUN WORKED (W1-12c): each form it typed into is kept in the history of the sign-in that covers its address, as shown, so a
+   * standing rule does not ask for that form's picture again. A form at an address the sign-in does not cover keeps nothing.
+   */
+  async #formsShown(
+    forms: readonly PageFacts[],
+    wanted: (each: SavedListing['signIns'][number]) => boolean,
+  ): Promise<void> {
+    const { deps } = this.host;
+    if (deps.observer === undefined || forms.length === 0) return;
+    const listing = await deps.logins?.listing().catch(() => undefined);
+    if (listing === undefined) return;
+    for (const form of forms) {
+      const key = new URL(form.origin).host.toLowerCase() as PlaceKey;
+      for (const signIn of matchedSignIns(key, listing.signIns.filter(wanted)))
+        await deps.observer.shown(signIn.id, form, undefined).catch(() => undefined);
+    }
+  }
+
+  /**
    * Keeps the account: a NEW one, or an UPDATE of the one with this username that already signs in at the password's address.
    * The account signs in at the password's address. It signs in at the username's address too ONLY when the run was told every
    * address is one site (a second `update` that adds the place and no value): a name typed at a shop must not make a
@@ -600,6 +621,7 @@ export class SignInRuns {
         .saved({ sessionId: active.sessionId, requestId: active.held.request.id, actor: by, entry: id, field })
         .catch(() => undefined);
     }
+    await this.#formsShown(active.run.typedForms(), each => (each.account as string) === id);
     // The run proved the page is signed in; the account is saved, so Accounts learns it for every host the save covers.
     if (active.endedAt !== undefined)
       for (const covered of onlyHere || nameHere === undefined || nameHere === here ? [here] : [here, nameHere])

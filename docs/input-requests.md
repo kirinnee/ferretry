@@ -2208,6 +2208,10 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   machine's picture of the page (taken by the daemon before anything was typed, never by the ferret) with a box on each field that
   would be filled, and `preapproval: { by: 'rule', outcome: 'did-not-apply', reason: 'form-unseen' }`; the screen draws "First time
   on this form" with **Fill this form** and **Not now**.
+  - **A sign-in the owner did counts too.** When a sign-in run (the owner's own, or one on a saved account) ends as worked, each form it typed
+    into (never a stopped or unclear run, never a value the site refused, never a code-only form, never a form at an address the
+    sign-in does not cover) is kept in the same way, as `shown` from the daemon's look right before the write, for the sign-in that
+    covers that address: the sign-in the saved account used, or the one the Save has just made or changed.
   - **Yes** sends `POST …/approve-form` (owner only; the owner's act: no passkey, because it widens nothing the switch's passkey did
     not already approve: it only names which page the rule may fill). The daemon looks at the page again; it must still be the form
     the owner was shown (same observed digest AND same form identity), else `409 conflict` and nothing is recorded. Then the form's
