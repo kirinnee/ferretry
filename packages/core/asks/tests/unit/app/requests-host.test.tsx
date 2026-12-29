@@ -27,6 +27,7 @@ import {
   must,
   ShellContext,
 } from '@ferretry/app/testing';
+import { forgetPageQuiet, PAGE_QUIET_MS } from '../../../app/features/requests/page-tap-guard.ts';
 import { forgetKeysAndPresses, POPUP } from '../../../app/features/requests/popup-guards.ts';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
 import {
@@ -147,6 +148,20 @@ const openBar = async (): Promise<void> => {
   await interact(() => (document.body.querySelector('[data-requests-bar-open]') as HTMLElement | null)?.click());
   await settle();
 };
+/** A pointer event of one finger or mouse (the guard reads `pointerId`). */
+const pointer = (type: string, pointerId: number): Event => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'pointerId', { value: pointerId });
+  return event;
+};
+/** One whole tap on the page: down, up, and the click after it. `down`/`up` leave one out: a press the page already had, or one it still has. */
+const tapOn = async (target: HTMLElement, id: number, parts: { down?: boolean; up?: boolean } = {}): Promise<void> => {
+  if (parts.down !== false) await interact(() => target.dispatchEvent(pointer('pointerdown', id)));
+  if (parts.up !== false) {
+    await interact(() => target.dispatchEvent(pointer('pointerup', id)));
+    await interact(() => target.click());
+  }
+};
 const bar = (): Element | null => document.body.querySelector('[data-requests-bar]');
 const notNow = (): Element | null => document.body.querySelector('[aria-label="Later"]');
 const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').length;
@@ -160,6 +175,7 @@ beforeEach(() => {
   POPUP.pauseMs = Number.POSITIVE_INFINITY;
   POPUP.liveAfterMs = 0;
   forgetKeysAndPresses();
+  forgetPageQuiet();
   forgetStoodPress();
   window.sessionStorage.clear();
   const date = Date.now;
@@ -169,6 +185,7 @@ beforeEach(() => {
 afterEach(() => {
   Object.assign(POPUP, POPUP_AT_START);
   forgetKeysAndPresses();
+  forgetPageQuiet();
   window.sessionStorage.clear();
   setSystemTime();
   clock.restore();
@@ -335,6 +352,185 @@ describe('the Requests modal', () => {
       }
     } finally {
       putMatchesBack();
+    }
+  });
+
+  it('the page under a closing window takes no tap and no Enter or Space for half a second, then takes everything again', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    let taps = 0;
+    const mounted = await mount(
+      <>
+        <button data-page-button="" onClick={() => (taps += 1)} type="button">
+          Merge
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      // The window goes by a press (Close), and the second tap of a double tap lands on the page.
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      expect(shown()).toBeNull();
+      const page = must(document.body.querySelector<HTMLElement>('[data-page-button]'), 'the page button');
+      await tapOn(page, 1);
+      expect(taps).toBe(0);
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(enter));
+      expect(enter.defaultPrevented).toBe(true);
+      await interact(() => clock.advance(PAGE_QUIET_MS + 50));
+      await tapOn(page, 2);
+      expect(taps).toBe(1);
+      // A key that was held down through the quiet time only repeats after it: still nothing, until it comes up.
+      await interact(() => clock.advance(1));
+      const again = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(again));
+      expect(again.defaultPrevented).toBe(true);
+      await interact(() => page.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true })));
+      const fresh = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(fresh));
+      expect(fresh.defaultPrevented).toBe(false);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
+    }
+  });
+
+  it('a letting go is stopped only when its pressing down was: a press the page already had reaches it after the window goes', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    let ups = 0;
+    let taps = 0;
+    const mounted = await mount(
+      <>
+        <button data-page-button="" onClick={() => (taps += 1)} onPointerUp={() => (ups += 1)} type="button">
+          Talk
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      const page = must(document.body.querySelector<HTMLElement>('[data-page-button]'), 'the page button');
+      // The person holds the page's button; the window goes (answered on another device); they let go inside the half second.
+      await tapOn(page, 7, { up: false });
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      expect(shown()).toBeNull();
+      await tapOn(page, 7, { down: false });
+      expect(ups).toBe(1);
+      expect(taps).toBe(1);
+      // A press that began AND ended inside the half second is nothing, and its up does not reach the page either.
+      await tapOn(page, 8);
+      expect(ups).toBe(1);
+      expect(taps).toBe(1);
+      // A key that went down before the window went comes up through the quiet time; one that went down inside it does not.
+      const keyup = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(keyup));
+      expect(keyup.defaultPrevented).toBe(false);
+      const down = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(down));
+      expect(down.defaultPrevented).toBe(true);
+      const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(up));
+      expect(up.defaultPrevented).toBe(true);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
+    }
+  });
+
+  it('a finger whose down fell inside the half second and whose made-up mouse events come after it is still nothing; a stopped tap with no click leaves the next click alone', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    let taps = 0;
+    const mounted = await mount(
+      <>
+        <button data-page-button="" onClick={() => (taps += 1)} type="button">
+          Merge
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      const page = must(document.body.querySelector<HTMLElement>('[data-page-button]'), 'the page button');
+      // 450 ms: a finger goes down and up; the browser then makes up mousedown, mouseup and the click, at 550 ms (the quiet time is over).
+      await interact(() => clock.advance(450));
+      await interact(() => page.dispatchEvent(pointer('pointerdown', 3)));
+      await interact(() => page.dispatchEvent(pointer('pointerup', 3)));
+      await interact(() => clock.advance(100));
+      const mouseDown = new Event('mousedown', { bubbles: true, cancelable: true });
+      await interact(() => page.dispatchEvent(mouseDown));
+      expect(mouseDown.defaultPrevented).toBe(true);
+      await interact(() => page.dispatchEvent(new Event('mouseup', { bubbles: true, cancelable: true })));
+      await interact(() => page.click());
+      expect(taps).toBe(0);
+      // A stopped tap whose click never came: a click much later (Enter, a screen reader) is a new press and passes.
+      await interact(() => clock.advance(1_000));
+      await interact(() => page.click());
+      expect(taps).toBe(1);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
+    }
+  });
+
+  it('a Space in a field that takes text is a letter and goes through; Enter there stays stopped, and Space on a button does too', async () => {
+    setSystemTime(new Date(NOW));
+    forgetPageQuiet();
+    const world = rig([card('a')]);
+    const mounted = await mount(
+      <>
+        <input data-page-field="" />
+        <textarea data-page-area="" />
+        <input data-page-box="" type="checkbox" />
+        <button data-page-button="" type="button">
+          Merge
+        </button>
+        <Machine daemon="m" kind={world.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      await openBar();
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      const key = async (target: Element | null, name: string): Promise<boolean> => {
+        const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });
+        await interact(() => must(target, 'the target').dispatchEvent(event));
+        return event.defaultPrevented;
+      };
+      expect(await key(document.body.querySelector('[data-page-field]'), ' ')).toBe(false);
+      expect(await key(document.body.querySelector('[data-page-area]'), ' ')).toBe(false);
+      expect(await key(document.body.querySelector('[data-page-field]'), 'Enter')).toBe(true);
+      expect(await key(document.body.querySelector('[data-page-button]'), ' ')).toBe(true);
+      // A box to tick is a press, not a letter.
+      expect(await key(document.body.querySelector('[data-page-box]'), ' ')).toBe(true);
+    } finally {
+      forgetPageQuiet();
+      await mounted.unmount();
     }
   });
 

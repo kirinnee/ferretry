@@ -64,6 +64,7 @@ import { listKind } from './kind-reads.ts';
 import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
+import { quietThePage } from './page-tap-guard.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
@@ -438,6 +439,13 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   useEffect(() => {
     live.current.shownKey = open ? currentKey : undefined;
   }, [open, currentKey]);
+  // The window went (a press, Later, or by itself): the page under it takes no tap for half a second, so a second tap meant for Allow never
+  // lands on a button of the page.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) quietThePage();
+    wasOpen.current = open;
+  }, [open]);
 
   // The one plain signal that a modal is up (read by the parts of the app that must not move the screen under it).
   useEffect(() => (open ? holdModalSignal() : undefined), [open]);
