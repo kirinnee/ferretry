@@ -43,7 +43,7 @@ const open = async (provided: Record<string, unknown>) => {
   world.daemon.asks.A1 = full(1, { type: 'yesno' });
   mounted = await mountShell(
     <WithAppHooks provided={provided}>
-      <WithViewPlace place={{ daemon: 'd1' } as never}>
+      <WithViewPlace place={{ daemon: 'd1', authorityOf: () => ({ kind: 'open' }) } as never}>
         <AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />
       </WithViewPlace>
     </WithAppHooks>,
