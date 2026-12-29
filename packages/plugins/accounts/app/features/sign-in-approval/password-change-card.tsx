@@ -3,6 +3,7 @@
  * site: what a yes does, and the owner's ONE choice. A ferret can only ask; nothing changes until this yes. The card holds names
  * and a host: no password, old or new, ever reaches it.
  */
+import { RequestButtons } from '@ferretry/app';
 import { ActionRow, Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { PasswordChangeAnswer, PasswordChangeCard } from '../../../contract/routes/index.ts';
@@ -58,35 +59,37 @@ export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, 
           {notice}
         </p>
       )}
-      <ActionRow
-        secondary={
-          <Button
-            busy={sending === 'no'}
-            busyLabel="Declining…"
-            className="min-h-[44px]"
-            data-password-change-no=""
-            disabled={sending === 'yes'}
-            onClick={() => void answer('no')}
-            type="button"
-          >
-            {CHANGE_NO}
-          </Button>
-        }
-        primary={
-          <Button
-            busy={sending === 'yes'}
-            busyLabel="Starting…"
-            className="min-h-[44px]"
-            data-password-change-yes=""
-            disabled={sending === 'no'}
-            onClick={() => void answer('yes')}
-            type="button"
-            variant="primary"
-          >
-            {CHANGE_YES}
-          </Button>
-        }
-      />
+      <RequestButtons>
+        <ActionRow
+          secondary={
+            <Button
+              busy={sending === 'no'}
+              busyLabel="Declining…"
+              className="min-h-[44px]"
+              data-password-change-no=""
+              disabled={sending === 'yes'}
+              onClick={() => void answer('no')}
+              type="button"
+            >
+              {CHANGE_NO}
+            </Button>
+          }
+          primary={
+            <Button
+              busy={sending === 'yes'}
+              busyLabel="Starting…"
+              className="min-h-[44px]"
+              data-password-change-yes=""
+              disabled={sending === 'no'}
+              onClick={() => void answer('yes')}
+              type="button"
+              variant="primary"
+            >
+              {CHANGE_YES}
+            </Button>
+          }
+        />
+      </RequestButtons>
     </div>
   );
 }

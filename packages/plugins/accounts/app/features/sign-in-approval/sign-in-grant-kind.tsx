@@ -44,6 +44,11 @@ export function signInGrantKind(client: KindClient, askPasskey?: () => Promise<b
         return {
           key: card.ask,
           ask: card.ask,
+          from: card.ferret,
+          // A sign-in page's picture can show a name or a code, so a card with one stands in the window only. Else it is words and two buttons.
+          ...(card.forms.length === 0 ? { anywhere: true as const } : {}),
+          // Another revision is another thing to say yes to: its buttons wait again.
+          version: String(card.revision),
           pending: true,
           rank: GRANT_RANK,
           raisedAt: card.raisedAt,

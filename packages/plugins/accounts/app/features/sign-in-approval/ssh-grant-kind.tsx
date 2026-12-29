@@ -6,7 +6,7 @@
  */
 import { ActionRow, Button } from '@ferretry/app/ui';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import type { RequestCard, RequestKind } from '@ferretry/app';
+import { RequestButtons, type RequestCard, type RequestKind } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useState } from 'react';
 import type { SshGrantCardView } from '../../../contract/routes/index.ts';
@@ -41,6 +41,10 @@ export function sshGrantKind(client: KindClient): RequestKind {
         return {
           key: card.ask,
           ask: card.ask,
+          from: card.ferret,
+          // A server's name and two buttons: no field, and never the key.
+          anywhere: true,
+          version: String(card.revision),
           pending: true,
           rank: SSH_RANK,
           raisedAt: card.raisedAt,
@@ -105,33 +109,35 @@ export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: 
           {notice}
         </p>
       )}
-      <ActionRow
-        secondary={
-          <Button
-            busy={sending === 'no'}
-            busyLabel="Sending…"
-            data-ssh-grant-no=""
-            disabled={sending === 'yes'}
-            onClick={() => void answer(false)}
-            type="button"
-          >
-            {SSH_NO}
-          </Button>
-        }
-        primary={
-          <Button
-            busy={sending === 'yes'}
-            busyLabel="Sending…"
-            data-ssh-grant-yes=""
-            disabled={sending === 'no'}
-            onClick={() => void answer(true)}
-            type="button"
-            variant="primary"
-          >
-            {SSH_YES}
-          </Button>
-        }
-      />
+      <RequestButtons>
+        <ActionRow
+          secondary={
+            <Button
+              busy={sending === 'no'}
+              busyLabel="Sending…"
+              data-ssh-grant-no=""
+              disabled={sending === 'yes'}
+              onClick={() => void answer(false)}
+              type="button"
+            >
+              {SSH_NO}
+            </Button>
+          }
+          primary={
+            <Button
+              busy={sending === 'yes'}
+              busyLabel="Sending…"
+              data-ssh-grant-yes=""
+              disabled={sending === 'no'}
+              onClick={() => void answer(true)}
+              type="button"
+              variant="primary"
+            >
+              {SSH_YES}
+            </Button>
+          }
+        />
+      </RequestButtons>
     </div>
   );
 }

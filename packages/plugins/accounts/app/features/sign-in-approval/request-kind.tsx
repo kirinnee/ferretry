@@ -79,6 +79,9 @@ interface Found {
   readonly accounts: AccountList | undefined;
 }
 
+/** The ferret that waits on it: the one that asked, else the one it is about. */
+const ferretOf = (row: RequestRow): string | undefined => row.from ?? row.about?.ref;
+
 /** The header of one card from what the reads found; never more than the daemon said. */
 function factsOf({ row, ref }: Listed, found: Found, stage: { account: string } | undefined): RequestFacts {
   const ferret = ferretLabel(found.names, row.from);
@@ -104,7 +107,7 @@ function draw(
   addKey: AccountsPasskeys['addKey'] | undefined,
 ) {
   const { ref } = listed;
-  const ferret = listed.row.from ?? listed.row.about?.ref ?? '';
+  const ferret = ferretOf(listed.row) ?? '';
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card={ref.kind}>
       {/* A device code's own card says who asked, for which account and where. */}
@@ -198,6 +201,8 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
           return {
             key: each.row.ask,
             ask: each.row.ask,
+            // A code, a key or a value stands on each of these: the chat says "Open the request" and never draws them.
+            ...(ferretOf(each.row) === undefined ? {} : { from: ferretOf(each.row) as string }),
             pending: true,
             ...(each.row.type === 'notice' ? { raisedAsNotice: true as const } : {}),
             rank: requestRank(each.ref.kind),

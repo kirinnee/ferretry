@@ -37,6 +37,10 @@ export function passwordChangeKind(client: KindClient, askPasskey?: () => Promis
         return {
           key: card.ask,
           ask: card.ask,
+          // The owner can ask for a change too: then no chat is where it was asked.
+          ...(card.askedBy.kind === 'ferret' ? { from: card.askedBy.ferret } : {}),
+          // The account's name, the site and two buttons: the daemon sends no password with it, old or new.
+          anywhere: true,
           pending: true,
           rank: CHANGE_RANK,
           raisedAt: card.raisedAt,

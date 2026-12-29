@@ -22,6 +22,7 @@ export const pluginIsPaused = (reason: unknown): boolean =>
 const phoneCard = (client: AccountsClient, approval: PhoneApproval): RequestCard => ({
   key: approval.id,
   ask: approval.id,
+  from: approval.sessionId,
   pending: true,
   raisedAsNotice: true,
   rank: requestRank('phone-approval'),
@@ -38,6 +39,7 @@ const phoneCard = (client: AccountsClient, approval: PhoneApproval): RequestCard
 const codeCard = (client: AccountsClient, request: DeviceCode): RequestCard => ({
   key: request.id,
   ask: request.id,
+  from: request.ferret,
   pending: true,
   raisedAsNotice: true,
   rank: requestRank('device-code'),

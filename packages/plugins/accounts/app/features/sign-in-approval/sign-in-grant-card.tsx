@@ -9,6 +9,7 @@
  * - The yes sends what the card SHOWED. A card that moved since answers `changed`: nothing is granted and the card is
  *   read again, never granted on.
  */
+import { RequestButtons } from '@ferretry/app';
 import { ActionRow, Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { SignInGrantAnswer, SignInGrantCard } from '../../../contract/routes/index.ts';
@@ -133,33 +134,35 @@ export function SignInGrantCardView({
           {notice}
         </p>
       )}
-      <ActionRow
-        secondary={
-          <Button
-            busy={sending === 'no'}
-            busyLabel="Sending…"
-            data-sign-in-grant-no=""
-            disabled={sending === 'yes'}
-            onClick={() => void answer(false)}
-            type="button"
-          >
-            {GRANT_NO}
-          </Button>
-        }
-        primary={
-          <Button
-            busy={sending === 'yes'}
-            busyLabel={passkey ? 'Confirming…' : 'Sending…'}
-            data-sign-in-grant-yes=""
-            disabled={cannotAsk || sending === 'no'}
-            onClick={() => void answer(true)}
-            type="button"
-            variant="primary"
-          >
-            {GRANT_YES}
-          </Button>
-        }
-      />
+      <RequestButtons>
+        <ActionRow
+          secondary={
+            <Button
+              busy={sending === 'no'}
+              busyLabel="Sending…"
+              data-sign-in-grant-no=""
+              disabled={sending === 'yes'}
+              onClick={() => void answer(false)}
+              type="button"
+            >
+              {GRANT_NO}
+            </Button>
+          }
+          primary={
+            <Button
+              busy={sending === 'yes'}
+              busyLabel={passkey ? 'Confirming…' : 'Sending…'}
+              data-sign-in-grant-yes=""
+              disabled={cannotAsk || sending === 'no'}
+              onClick={() => void answer(true)}
+              type="button"
+              variant="primary"
+            >
+              {GRANT_YES}
+            </Button>
+          }
+        />
+      </RequestButtons>
     </div>
   );
 }
