@@ -329,7 +329,13 @@ export class SignInRuns {
   async deliver(held: Held, body: InputDeliverBody, by: InputActor): Promise<InputDeliverResult> {
     const active = this.#active.get(held.request.id);
     if (active === undefined) throw new InputRequestError('gone', 'the sign-in has ended', INPUT_ERROR_CODES.gone);
-    if (body.padded !== undefined || body.entry !== undefined || body.sealed === true || body.save !== undefined)
+    if (
+      body.padded !== undefined ||
+      body.entry !== undefined ||
+      body.sealed === true ||
+      body.save !== undefined ||
+      body.keepIfWorked !== undefined
+    )
       throw new InputRequestError('bad_request', 'this request takes only the values it asks for');
     if (body.observedDigest !== held.request.observedDigest)
       throw new InputRequestError(
