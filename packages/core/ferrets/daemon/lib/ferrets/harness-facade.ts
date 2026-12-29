@@ -541,7 +541,7 @@ export async function openHarness(
         ? {}
         : {
             keyOnly: (key: FormKey, only: FormKeyOnly) =>
-              formKeyOnly({ registry, ports, requireMayTouch }, keyGuard, ferret, key, only, written),
+              formKeyOnly({ registry, ports }, keyGuard, ferret, key, only, written),
           }),
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {
         const found = pane();
