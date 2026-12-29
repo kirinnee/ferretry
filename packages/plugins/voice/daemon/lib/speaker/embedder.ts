@@ -1,8 +1,8 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { minutes, seconds } from '@ferretry/std';
+import { type Duration, minutes, seconds } from '@ferretry/std';
 import { VoiceEngineError } from '../../../contract/index.ts';
 import type { SpeakerAvailability, SpeakerEmbedder } from '../../../contract/speaker.ts';
-import { IDLE_UNLOAD } from '../engine/engine.ts';
+import { IDLE_UNLOAD } from '../engine/stay.ts';
 import { installFiles } from '../engine/installer.ts';
 import type { EngineFile } from '../engine/catalog.ts';
 import type { EngineCompanion, EnginePathsPort, HttpPort, LetGo } from '../engine/ports.ts';
@@ -32,6 +32,8 @@ class SpeakerUnavailable extends Error {
 export interface SpeakerEmbeddingParts {
   readonly http: HttpPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
+  readonly idle?: () => Duration;
   /** The speech engine's folder: the native library (addon and its two shared libraries) is read from there. Nothing is written to it. */
   readonly engineFiles: EnginePathsPort;
   /** This feature's own folder: the voiceprint model. */
@@ -320,9 +322,14 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     cancel?.();
   }
 
-  private touch(): void {
+  /** Nothing used it just now: it leaves after `after` from here (`stay.ts`). */
+  rest(after: Duration): void {
+    if (this.loaded !== undefined) this.touch(after);
+  }
+
+  private touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {
     this.cancelIdle?.();
-    this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
+    this.cancelIdle = this.parts.clock.after(after, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.speaker.idle_unload');
       void this.unload('idle');

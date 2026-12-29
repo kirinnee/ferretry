@@ -1,5 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { minutes, seconds } from '@ferretry/std';
+import { type Duration, seconds } from '@ferretry/std';
 import {
   type VoiceEngineApi,
   VoiceEngineError,
@@ -9,6 +9,7 @@ import {
   type VoiceEngineView,
   type VoiceRuntime,
   type VoiceSpan,
+  type VoiceStopWords,
   type VoiceTranscription,
   type VoiceTurn,
 } from '../../../contract/index.ts';
@@ -48,12 +49,10 @@ import {
   type PinnedFile,
   SPEECH_SAMPLE_RATE,
 } from './protocol.ts';
+import { IDLE_UNLOAD } from './stay.ts';
 
 /** A time in seconds to the hundredth: a log line carries numbers a person can read. */
 const roundSeconds = (seconds: number): number => Math.round(seconds * 100) / 100;
-
-/** The models leave memory this long after the last use. */
-export const IDLE_UNLOAD = minutes(10);
 
 /** How long the native engine is given to let go of its models before its thread is ended regardless. */
 const RELEASE_WAIT = seconds(8);
@@ -62,6 +61,8 @@ export interface EngineParts {
   readonly http: HttpPort;
   readonly files: EnginePathsPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
+  readonly idle?: () => Duration;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
   readonly machine: () => string;
   /** Starts one speech thread: a worker thread for WebAssembly, a child process for the native engine (so its library cannot end the daemon). */
@@ -79,7 +80,11 @@ export interface EngineParts {
   /** Starts Google's speech child (a process of its own, so a fault in its library ends it and not the daemon). */
   readonly startGoogle?: () => GoogleThread;
   /** The keyword spotter of a playing reply (`keyword-engine.ts`), when this machine has one: it never touches the speech engine's own state. */
-  readonly keywords?: { open(): Promise<KeywordPort | undefined> };
+  readonly keywords?: {
+    open(): Promise<KeywordPort | undefined>;
+    lacking(): Promise<VoiceStopWords | undefined>;
+    fetchAgain(): void;
+  };
   /** The native engine's voice detector on a speech thread of its own (`detector-engine.ts`): absent or failing, the engine's own thread detects as before. */
   readonly detector?: Pick<DetectorEngine, 'detect' | 'unload'>;
   /** Called after an Install that ended without a failure (best effort: it never delays or fails the Install). Used to fetch the speaker model beside the engine. */
@@ -590,6 +595,8 @@ export class SpeechEngine implements VoiceEngineApi {
       (await missingOf(this.parts.files, better)).reduce((sum, file) => sum + file.bytes, 0) +
         (upgradeCompanion === undefined ? 0 : upgradeCompanion.model.bytes - (await upgradeCompanion.bytesOnDisk())) ||
       undefined;
+    // Said beside a working engine only; a folder that cannot be read says nothing about it (the view itself never fails for it).
+    const stopWords = state === 'ready' ? await this.parts.keywords?.lacking().catch(() => undefined) : undefined;
     return {
       state,
       machine: this.parts.machine(),
@@ -606,6 +613,7 @@ export class SpeechEngine implements VoiceEngineApi {
         : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.runtimeOf(kind, upgradable) } : {}),
       ...((await this.googleIsOurs(this.googlePick)) ? this.choiceView() : {}),
+      ...(stopWords === undefined ? {} : { stopWords }),
       ...(companion === undefined
         ? {}
         : { speaker: { label: companion.model.label, sizeBytes: companion.model.bytes, notice: companion.notice } }),
@@ -1062,6 +1070,11 @@ export class SpeechEngine implements VoiceEngineApi {
     return await this.view();
   }
 
+  async fetchStopWords(): Promise<VoiceEngineView> {
+    this.parts.keywords?.fetchAgain();
+    return await this.view();
+  }
+
   /** A port for one stream's keyword spotting, or `undefined` when there is none (no model, no native library, a host that will not start). */
   async spotter(): Promise<KeywordPort | undefined> {
     return await this.parts.keywords?.open();
@@ -1315,9 +1328,14 @@ export class SpeechEngine implements VoiceEngineApi {
     }
   }
 
-  private touch(): void {
+  /** Nothing used it just now: it leaves after `after` from here (`stay.ts`). */
+  rest(after: Duration): void {
+    if (this.loadedAt !== undefined && this.loading === undefined) this.touch(after);
+  }
+
+  private touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {
     this.cancelIdle?.();
-    this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
+    this.cancelIdle = this.parts.clock.after(after, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.engine.idle_unload');
       void this.unload('idle');

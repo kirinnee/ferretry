@@ -13,6 +13,11 @@ export interface HarnessRuntimeModels {
   }[];
   /** Valid only when it exactly names a choice. No implicit first-choice default. */
   readonly default?: string;
+  /**
+   * No exact default is named, and none is needed: a start with no model starts on the TOOL'S OWN default (the maker names none we may
+   * rely on). The page then says so instead of asking for a model. Ignored when `default` names a choice.
+   */
+  readonly ownDefault?: true;
 }
 
 /** An opt-in to Runtimes' generic path. It grants no import, settings, MCP, asset or history support. */

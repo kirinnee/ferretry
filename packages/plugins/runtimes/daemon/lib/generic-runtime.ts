@@ -453,6 +453,7 @@ export class GenericRuntimes {
         ...(choice.reasoning === undefined ? {} : { reasoning: choice.reasoning }),
       })),
       ...(preferred === undefined ? {} : { default: preferred }),
+      ...(preferred === undefined && models.ownDefault === true ? { ownDefault: true as const } : {}),
     };
     const summary: RuntimeSummary = {
       id: name as RuntimeId,
@@ -484,7 +485,11 @@ export class GenericRuntimes {
     return {
       summary,
       view,
-      models: { choices: models.choices, ...(preferred === undefined ? {} : { default: preferred }) },
+      models: {
+        choices: models.choices,
+        ...(preferred === undefined ? {} : { default: preferred }),
+        ...(preferred === undefined && models.ownDefault === true ? { ownDefault: true as const } : {}),
+      },
     };
   }
   /** What each login offers each registered tool, from the descriptor a runtime on it would be checked against. */
@@ -707,7 +712,7 @@ export class GenericRuntimes {
         return refused(
           `${row.view.harnessDisplayName ?? input.harness} does not take compaction settings or fast mode`,
         );
-      if (input.model === undefined && row.models.default === undefined)
+      if (input.model === undefined && row.models.default === undefined && row.models.ownDefault !== true)
         return { allow: false, reason: `Choose a model for ${row.view.harnessDisplayName}` };
       if (input.model !== undefined && !row.models.choices.some(model => model.id === input.model))
         return { allow: false, reason: 'This runtime does not offer the chosen model' };

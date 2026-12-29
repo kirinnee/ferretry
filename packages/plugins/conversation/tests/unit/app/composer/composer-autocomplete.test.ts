@@ -38,25 +38,33 @@ const candidate = (
 ): ComposerAutocompleteCandidate => ({ id, label, kind: 'skill', replacement: `/${id}`, ...patch });
 
 describe('COMPOSER_REFERENCE_TIERS', () => {
-  test('should list the four families in frequency order, sigil run matching tier', () => {
+  test('should list the seven families in frequency order, sigil run matching tier', () => {
     // Assert — kept as data so provider routing, UI teaching and tests cannot drift.
-    should(COMPOSER_REFERENCE_TIERS.map(item => item.label)).deepEqual(['Files', 'Agents', 'Asks', 'Tasks']);
+    should(COMPOSER_REFERENCE_TIERS.map(item => item.label)).deepEqual([
+      'Files',
+      'Ferrets',
+      'Agenda',
+      'Tasks',
+      'Topics',
+      'Projects',
+      'Open here',
+    ]);
     should(COMPOSER_REFERENCE_TIERS.every(item => item.trigger === '@'.repeat(item.tier))).equal(true);
   });
 
-  test('should admit no fifth tier, for pins, templates or anything else', () => {
-    // Assert — the ladder is a closed set. Pins are a link strip (#63) and no
-    // build of this app has ever had a template library; both have arrived as
-    // proposed `@` tiers before, and this list is the guard.
-    should(COMPOSER_REFERENCE_TIERS).have.length(4);
-    should(COMPOSER_REFERENCE_TIERS.some(item => /pin|template/iu.test(item.label))).equal(false);
+  test('should admit no eighth tier, for pins, templates, loops or anything else', () => {
+    // Assert — the ladder is a closed set: topics, projects and "Open here" joined it by the owner's decision of 2026-12-26;
+    // loops have their own sign only. Pins are a link strip (#63) and no build of this app has ever had a template library.
+    should(COMPOSER_REFERENCE_TIERS).have.length(7);
+    should(COMPOSER_REFERENCE_TIERS.some(item => /pin|template|loop/iu.test(item.label))).equal(false);
     should(detect('line\n@@@@@pin')).match({ referenceTier: 5 });
+    should(detect('line\n@@@@@@@@pin')).equal(null);
   });
 
   test('should name each family the direct sigil that opens it, files excepted', () => {
     // Assert — one table, read from both ends: the ladder teaches it and the
     // direct providers route by it.
-    should(COMPOSER_REFERENCE_TIERS.map(item => item.direct)).deepEqual([undefined, ':', '^', '&']);
+    should(COMPOSER_REFERENCE_TIERS.map(item => item.direct)).deepEqual([undefined, ':', '^', '&', '#', '+', '%']);
   });
 });
 
@@ -143,9 +151,10 @@ describe('detectComposerTrigger for @', () => {
     should(detect('@@')).match({ referenceTier: 2, query: '' });
     should(detect('@@ott')).match({ referenceTier: 2, query: 'ott' });
     should(detect('@@@ott')).match({ referenceTier: 3, query: 'ott' });
-    // An unknown run still opens so the legend can teach the four supported
-    // families instead of making the fifth sigil look broken.
+    // The ladder has seven rungs; a run of eight or more is plain text, never a tier.
     should(detect('@@@@@@')).match({ referenceTier: 6, query: '' });
+    should(detect('@@@@@@@')).match({ referenceTier: 7, query: '' });
+    should(detect('@@@@@@@@')).equal(null);
   });
 
   test('should extend the replace span beyond a caret in the middle of a token', () => {
@@ -328,10 +337,8 @@ describe('detectComposerTrigger refusals', () => {
     '#',
     '# Heading',
     '## Heading',
-    '#fff',
     '#123',
     'issue (#123)',
-    'see #F12',
     '&',
     '?A3',
     'resolve ?A3',
@@ -348,6 +355,12 @@ describe('detectComposerTrigger refusals', () => {
       should(detect(value)).be.null();
     });
   }
+
+  test('should open the topics menu on a word that starts with a letter after #, as + does for a project: #fff and see #F12', () => {
+    // Act & Assert — the menu opens with no row chosen, so Enter still sends; the digit-first forms stay prose (above).
+    should(detect('#fff')).containEql({ trigger: '#', query: 'fff' });
+    should(detect('see #F12')).containEql({ trigger: '#', query: 'F12' });
+  });
 
   test('should never open on a non-collapsed textarea selection', () => {
     // Act & Assert

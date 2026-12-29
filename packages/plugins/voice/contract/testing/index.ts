@@ -32,6 +32,7 @@ function fakeEngine(): VoiceEngineApi {
       return view();
     },
     cancelInstall: async () => view(),
+    fetchStopWords: async () => view(),
     remove: async () => {
       installed = false;
       return view();

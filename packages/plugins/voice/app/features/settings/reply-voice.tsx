@@ -4,7 +4,7 @@
  * read by this device's own voice. "Hear it" speaks one sentence through the real path (stream, machine, sound) and says
  * how long the first sound took, so what the person hears and what it cost are the same test.
  */
-import { AlertTriangle, Check, Download, RotateCcw, Trash2, Volume2, X, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Download, RotateCcw, Volume2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReplyVoiceView } from '../../../contract/index.ts';
 import type { ReplyState } from '../../../contract/index.ts';
@@ -29,6 +29,7 @@ import {
   removeReplyVoice,
   type VoiceEngineClient,
 } from './voice-engine-api.ts';
+import { AskBeforeRemove } from './ask-before-remove.tsx';
 import { replyMemory } from './memory-line.ts';
 import { switchLabel } from './switch-label.ts';
 import { TechnicalDetail } from './small-print.tsx';
@@ -527,9 +528,18 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
             </button>
           )}
           {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (
-            <button type="button" className="kt-btn" disabled={busy} onClick={state.remove}>
-              <Trash2 size={14} aria-hidden="true" /> Remove from {view.machine}
-            </button>
+            <AskBeforeRemove
+              part="reply"
+              what="the reply voice"
+              machine={view.machine}
+              loss={
+                provider === 'elevenlabs'
+                  ? `You can install it again (${megabytes(view.sizeBytes)}).`
+                  : `This device’s own voice reads the replies until you install it again (${megabytes(view.sizeBytes)}).`
+              }
+              busy={busy}
+              onRemove={state.remove}
+            />
           )}
         </div>
         {view.state === 'ready' &&

@@ -14,7 +14,7 @@ import { DSH_NODE_VERSION, DSH_VERSION, HarnessConfigSchema, type HarnessConfig 
 import { acpArgv } from './lib/argv.ts';
 import { DSH_HOME_ENV, isolatedCommand, SETTABLE_NAMES } from './lib/environment.ts';
 import { DSH_FACTS, dshHomes } from './lib/home.ts';
-import { installDsh, installedPaths } from './lib/install.ts';
+import { installDsh, installedPaths, runtimeFolderOf } from './lib/install.ts';
 import { mcpServers } from './lib/mcp.ts';
 import { DSH_EFFORTS, DSH_MODELS } from './lib/models.ts';
 import { transcriptEntries, transcriptUsage } from './lib/transcript.ts';
@@ -77,6 +77,8 @@ export function dshHarness(
     port.trust([installed.node, installed.entry]);
     port.trustEnvironment(SETTABLE_NAMES);
     await homes.prepareHome(spec);
+    // Before the start: an install that tidies up from now on finds the folder this agent runs from.
+    await homes.noteRuntime(spec.ferret, runtimeFolderOf([installed.node, installed.entry]));
     const settings = config();
     const run: RunSpec = {
       ferret: spec.ferret,
@@ -89,6 +91,8 @@ export function dshHarness(
         // dsh restores a session without replaying it; it has no `session/load`.
         resume: 'session/resume',
         permissions: settings.permissionMode === 'skip' ? 'allow-once' : 'ask',
+        // Tried with the real pinned dsh over a restart, a kill and a second build (`agents-go-on.realworld.test.ts`).
+        runsOn: true,
         ...(spec.effort === undefined ? {} : { config: { reasoning_effort: spec.effort } }),
       },
     };
@@ -136,7 +140,7 @@ export function dshHarness(
       installer: {
         optIn: true,
         command: `about 1.3 GB on disk (measured for dsh and its packages; the private Node 24 comes on top): download Node ${DSH_NODE_VERSION} from nodejs.org (size and SHA-256 are checked first), then npm ci dsh ${DSH_VERSION} from Ferretry's lockfile (every package's sha512 is checked before it is run) with scripts off`,
-        run: async () => await installDsh(kernel),
+        run: async () => await installDsh(kernel, undefined, undefined, homes.runtimeInUse),
       },
       models: async () => DSH_MODELS,
     },

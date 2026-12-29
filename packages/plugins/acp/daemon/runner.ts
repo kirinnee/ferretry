@@ -545,7 +545,11 @@ export class AcpRunner implements Runner, AcpApi {
       else if (launched === undefined || (launched.error !== 'unsupported' && launched.error !== 'no-erase')) {
         log.warn('a held ACP agent could not be started', { ferret: spec.ferret });
         return err('unavailable');
-      }
+      } else
+        log.info('an ACP agent cannot be held here, so a restart cuts its turn', {
+          ferret: spec.ferret,
+          why: launched.error,
+        });
     }
     let handle: ChildHandle | undefined;
     if (pipe === undefined) {
