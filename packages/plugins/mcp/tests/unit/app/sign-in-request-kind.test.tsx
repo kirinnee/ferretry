@@ -57,7 +57,8 @@ describe('MCP sign-in Requests in the window', () => {
         },
       ),
     );
-    expect(list.map(card => card.ask)).toEqual(['A1', 'A2']);
+    // A5 is the approval of a repository's files: it has its own card (below), no other row of any other plugin does.
+    expect(list.map(card => card.ask)).toEqual(['A1', 'A2', 'A5']);
     expect(list[0]).toMatchObject({ pending: true, title: 'Sign in again: Linear', version: '3' });
   });
 
@@ -164,6 +165,38 @@ describe('MCP sign-in Requests in the window', () => {
     press({ later: () => calls.push('later') });
     press({});
     expect(calls).toEqual(['open', 'later', 'open', 'done']);
+  });
+
+  it("the approval of a repository's files has a card of the daemon's words and ONE button to its item; it approves nothing and stays out of a chat", async () => {
+    const opened: string[][] = [];
+    const calls: string[] = [];
+    const wholeFiles = whole({
+      raiseKey: 'mcp.repo-files:abc123',
+      title: "Approve this repository's files",
+      why: 'Amber 1 cannot start until you have looked at the files of its repository.',
+    });
+    const [card] = await mcpSignInKind(
+      client([{ id: 'A7', raiser: 'mcp', from: 'ferret-a', at: AT }], { A7: wholeFiles }) as never,
+      () => calls.push('settings'),
+      (ferret, ask) => opened.push([ferret, ask]),
+    ).list();
+    if (card === undefined) throw new Error('no card');
+    expect(card.anywhere).toBeUndefined();
+    expect(card).toMatchObject({ ask: 'A7', pending: true, title: "Approve this repository's files" });
+    const element = card.render({
+      onDone: () => calls.push('done'),
+      onRefresh: () => undefined,
+      later: () => calls.push('later'),
+    });
+    const html = renderToStaticMarkup(element as never);
+    expect(html).toContain('looked at the files');
+    expect(html).toContain('Review the files');
+    expect(html.match(/<button/gu)).toHaveLength(1);
+    expect(html).not.toMatch(/<(input|textarea|select)/u);
+    (element as ReactElement<{ onOpen: () => void }>).props.onOpen();
+    // The button goes to the item of THIS ask under its ferret, never to the sign-ins page, and puts the window off like Open does.
+    expect(opened).toEqual([['ferret-a', 'A7']]);
+    expect(calls).toEqual(['later']);
   });
 
   it('lists nothing when Agenda is off', async () => {
