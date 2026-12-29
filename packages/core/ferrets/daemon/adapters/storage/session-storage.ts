@@ -36,6 +36,7 @@ import { JournalEnds, journalLinesAt, readJournalScan } from './journal-read.ts'
 import { readDocumentSource, syncJournalPaged } from './journal-sync.ts';
 import { KeyedSerialExecutor } from './keyed-serial-executor.ts';
 import { ListedSessionIndex } from './listed-session-index.ts';
+import { metadataRow, refreshChangedRows, skippedSession } from './refresh-changed-rows.ts';
 import {
   DurableEventIndexError,
   InvalidStateDocumentError,
@@ -529,11 +530,9 @@ export class DaemonStorage {
     readonly session?: IndexedSession;
     readonly problems: readonly JournalProblem[];
   } {
-    const plan = planIndexRebuild([source]);
-    // a source always plans exactly one session
-    const session = plan.sessions[0] as IndexedSession;
-    this.index.refreshSession(session);
-    return { session, problems: plan.problems.filter(problem => problem.file !== source.journal?.file) };
+    const row = metadataRow(source);
+    this.index.refreshSession(row.session);
+    return row;
   }
 
   /** The pointers past what the index has seen (after `fromSequence`, from line `fromLine` on), added to the ones it has. */
@@ -557,6 +556,8 @@ export class DaemonStorage {
   async reconcile(): Promise<RebuildResult> {
     this.assertOpen();
     return await this.indexSweep(async () => {
+      // From the file, before anything is read: a row changed there behind the daemon's back is found and put right.
+      const seen = new Map(this.index.storedSessions().map(session => [session.id, session]));
       const collected = await this.collectSources(true);
       const sourceById = new Map(collected.sources.map(source => [source.id, source]));
       const indexed = this.index.listSessions();
@@ -583,6 +584,7 @@ export class DaemonStorage {
       );
       let sessionCount = 0;
       let eventCount = 0;
+      const documentsOnly: SessionSource[] = [];
       for (const action of actions) {
         if (action.kind === 'forget') {
           this.index.removeSession(action.id);
@@ -590,13 +592,15 @@ export class DaemonStorage {
         }
         const source = sourceById.get(action.id);
         if (source === undefined) continue;
+        if (action.kind === 'refresh-metadata') {
+          documentsOnly.push(source);
+          continue;
+        }
         try {
           const result =
-            action.kind === 'refresh-metadata'
-              ? this.applyMetadataRefresh(source)
-              : action.kind === 'scan-tail'
-                ? this.applyTailScan(source, action.fromSequence, action.fromLine)
-                : this.applySource(source);
+            action.kind === 'scan-tail'
+              ? this.applyTailScan(source, action.fromSequence, action.fromLine)
+              : this.applySource(source);
           problems.push(...result.problems);
           if (result.session) {
             sessionCount += 1;
@@ -605,17 +609,15 @@ export class DaemonStorage {
         } catch (error) {
           failedSessionIds.add(action.id);
           if (error instanceof MissingSessionJournalError) lostJournalSessionIds.add(action.id);
-          problems.push({
-            file: action.id,
-            line: 0,
-            byteOffset: 0,
-            message: `session ${action.id} failed to reconcile and was skipped: ${error instanceof Error ? error.message : String(error)}`,
-          });
+          problems.push(skippedSession(action.id, error));
         }
       }
+      const refreshed = await refreshChangedRows(this.index, documentsOnly, seen, this.yieldToLoop);
+      problems.push(...refreshed.problems);
+      for (const id of refreshed.failedSessionIds) failedSessionIds.add(id);
       return {
-        sessionCount,
-        eventCount,
+        sessionCount: sessionCount + refreshed.sessionCount,
+        eventCount: eventCount + refreshed.eventCount,
         problems,
         ...(failedSessionIds.size ? { failedSessionIds: [...failedSessionIds] } : {}),
         ...(lostJournalSessionIds.size ? { lostJournalSessionIds: [...lostJournalSessionIds] } : {}),
