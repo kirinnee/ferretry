@@ -120,16 +120,24 @@ describe('what a change of run.minutes means for the owner', () => {
   const file = (run: { minutes?: number }) => ProjectLoopSettingsSchema.parse({ run });
 
   test('taking run.minutes out of a file gives a role more time: a loosening, held for the owner', () => {
-    expect(judged(file({ minutes: 15 }), file({}))).toEqual(['run.minutes was dropped']);
-    expect(judged(file({ minutes: 30 }), file({}))).toEqual(['run.minutes was dropped']);
+    expect(judged(file({ minutes: 15 }), file({}))).toEqual([
+      'the limit of one run in minutes is no longer set (it was 15)',
+    ]);
+    expect(judged(file({ minutes: 30 }), file({}))).toEqual([
+      'the limit of one run in minutes is no longer set (it was 30)',
+    ]);
     // a deleted file is the same as a file without the key
-    expect(judged(file({ minutes: 15 }), undefined)).toEqual(['run.minutes was dropped']);
+    expect(judged(file({ minutes: 15 }), undefined)).toEqual([
+      'the limit of one run in minutes is no longer set (it was 15)',
+    ]);
   });
 
   test('writing a number where none stood is a tightening, and so is lowering one', () => {
     expect(judged(file({}), file({ minutes: 60 }))).toEqual([]);
     expect(judged(file({ minutes: 60 }), file({ minutes: 20 }))).toEqual([]);
-    expect(judged(file({ minutes: 20 }), file({ minutes: 60 }))).toEqual(['run.minutes goes up from 20 to 60']);
+    expect(judged(file({ minutes: 20 }), file({ minutes: 60 }))).toEqual([
+      'the limit of one run in minutes goes up from 20 to 60',
+    ]);
   });
 });
 
