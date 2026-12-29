@@ -1,17 +1,24 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import type { WatchSpec } from '../../../contract/index.ts';
 
 /**
  * The lead's own mode, read NOW from its runtime's agent permissions: `skip` runs any command unasked and without a sandbox of its own (Claude's
  * bypass mode, Codex's `never` with full access). Auto, any other mode, a ferret without a named runtime, a runtime that cannot be read: `ask`.
+ * A read of GitHub through Ferretry's account needs no shell and no sandbox: the PERSON's setting for reading is the question, not the ferret's mode.
  */
 export const leadModeOf =
   (
     ferrets: Pick<FerretsApi, 'get' | 'launchDrift'>,
     runtimes: () => Pick<RuntimesApi, 'catalog'> | undefined,
-  ): ((lead: FerretId) => Promise<'free' | 'ask' | 'unknown'>) =>
-  async lead => {
+    looks: () => { readonly lookSetting?: () => Promise<'on' | 'ask' | 'off' | 'unknown'> } | undefined,
+  ): ((lead: FerretId, spec: Pick<WatchSpec, 'probe'>) => Promise<'free' | 'ask' | 'unknown'>) =>
+  async (lead, spec) => {
     try {
+      if (spec.probe.kind === 'github') {
+        const setting = await looks()?.lookSetting?.();
+        return setting === 'on' ? 'free' : setting === 'ask' || setting === 'off' ? 'ask' : 'unknown';
+      }
       const catalog = runtimes();
       const record = await ferrets.get(lead);
       if (catalog === undefined || record === undefined || record.runtime === undefined) return 'unknown';

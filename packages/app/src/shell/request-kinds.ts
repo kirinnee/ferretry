@@ -79,6 +79,8 @@ export interface RequestKind {
   readonly list: () => Promise<readonly RequestCard[]>;
   /** Calls `changed` whenever the cards may have changed; the returned function stops it. */
   readonly subscribe?: (changed: () => void) => () => void;
+  /** Stands for kinds whose part of the app is closed on this machine: it lists none, and no page may say then that nothing waits. */
+  readonly closed?: true;
 }
 
 const kinds = new Map<string, Map<string, RequestKind>>();

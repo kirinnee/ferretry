@@ -25,6 +25,21 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     expect(context).toContain('Dec 24, 2026, 10:00 AM Pacific');
   });
 
+  test('a watch that reads GitHub says so, in the quiet line and in the question, and a command watch still says it runs here', async () => {
+    const quiet = started({ github: true, command: 'acme/oak#12' });
+    await quiet.items.reconcile();
+    expect(String(quiet.raised[0]?.input.context)).toContain('reads a pull request on GitHub through your account');
+    expect(String(quiet.raised[0]?.input.context)).not.toContain('runs on this machine');
+    const asking = itemsRig();
+    asking.world.watches.set('F1', watchFacts({ task: 'F1', github: true, approval: 'pending' }));
+    asking.world.watches.set('F2', watchFacts({ task: 'F2', approval: 'pending' }));
+    await asking.items.reconcile();
+    expect(asking.raised.map(item => item.input.why)).toEqual([
+      'A ferret asks to read a pull request on GitHub through your account. Nothing is read until you approve it.',
+      'A ferret asks to run a check on this machine. Nothing runs until you approve it.',
+    ]);
+  });
+
   test('a watch the owner approved is not a notice, and a waiting one is a question, not a notice', async () => {
     const r = itemsRig();
     r.world.watches.set('F1', watchFacts({ task: 'F1', alone: false, approval: 'approved' }));

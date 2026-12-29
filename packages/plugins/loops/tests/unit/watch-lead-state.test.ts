@@ -3,6 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { leadAliveOf, leadModeOf } from '../../daemon/lib/watch/lead-state.ts';
 
 const lead = 'oak' as FerretId;
+const command = { probe: { kind: 'command', target: 'true', timeoutSec: 10 } } as const;
 type Drift = 'current' | 'mode' | 'other' | 'unknown' | undefined;
 
 /** A lead with a runtime named `rt`; the catalog lists one runtime whose fixed layer says `permissions`. */
@@ -24,7 +25,8 @@ const modeOf = (options: {
           }),
     },
     () => (options.catalog === undefined ? undefined : ({ catalog: async () => options.catalog } as never)),
-  )(lead);
+    () => undefined,
+  )(lead, command);
 
 const skip = [{ name: 'free-rt', id: 'r-1', fixedLayer: { agentPermissions: 'skip' } }];
 
@@ -58,6 +60,38 @@ describe('the lead mode a self-started watch rests on', () => {
 
   test('a read that fails is not known (never a yes)', async () => {
     expect(await modeOf({ record: { runtime: 'free-rt' }, catalog: skip, drift: 'throws' })).toBe('unknown');
+  });
+});
+
+const lookMode = (setting: 'on' | 'ask' | 'off' | 'unknown' | 'throws' | 'no-port' | 'no-pulls') =>
+  leadModeOf(
+    { get: async () => undefined },
+    () => undefined,
+    () =>
+      setting === 'no-pulls'
+        ? undefined
+        : setting === 'no-port'
+          ? {}
+          : {
+              lookSetting: async () => {
+                if (setting === 'throws') throw new Error('book gone');
+                return setting;
+              },
+            },
+  )(lead, { probe: { kind: 'github', target: 'acme/oak#12', timeoutSec: 10 } });
+
+describe('the lead mode of a watch that reads GitHub through the account', () => {
+  test('the person’s setting for reading decides, not the ferret’s mode: On is free, Ask or Off asks, anything else is not known', async () => {
+    expect(await lookMode('on')).toBe('free');
+    expect(await lookMode('ask')).toBe('ask');
+    expect(await lookMode('off')).toBe('ask');
+    expect(await lookMode('unknown')).toBe('unknown');
+    expect(await lookMode('no-port')).toBe('unknown');
+    expect(await lookMode('no-pulls')).toBe('unknown');
+  });
+
+  test('a setting that cannot be read is not known (never a yes)', async () => {
+    expect(await lookMode('throws')).toBe('unknown');
   });
 });
 

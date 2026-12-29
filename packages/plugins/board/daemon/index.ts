@@ -295,6 +295,13 @@ export default implementDaemon(manifest, {
       },
     });
     kernel.jobs.add({
+      id: 'board-dropped-asks',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.droppedAsks();
+      },
+    });
+    kernel.jobs.add({
       id: 'board-missed-done',
       schedule: { onceAfterStart: true },
       run: async () => {

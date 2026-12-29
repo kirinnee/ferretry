@@ -296,6 +296,8 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   cold, on 8 cores under a hard cap of 16,000 MB, without a limit: `typecheck` 13.6 to 14.4 GB, `build` 2.7 GB, `guards` 15.2 GB (`fleet-link-callers` opens the whole
   TypeScript program beside `bun`). TypeScript 7 is a Go program and obeys `GOMEMLIMIT`, set on the step in `ci.yaml`: at 8GiB `guards` held 10.9 GB, at 11GiB
   `typecheck` held 12.8 GB. One checker instead of two saved 2 GB in `typecheck`, cost over a minute and did nothing for `guards`.
+  The job prints two numbers: **the peak of the job** counts the cache of files, so it stood at 15.2 GB of 16 with the limit and at 15.4 without; **the programs' own
+  memory** (`scripts/ci/own-memory.sh`, a look every 2 s) is the one that says how near a kill is.
 - **The nightly (`int-after.yaml`).** Pull requests run the cheap set; the night runs the whole integration set (there is no full visual grid: owner order 2026-12-22, "remove 99% of the browser tests"; the ~90 that remain have one part of their own and a count that only goes up with a written reason, `scripts/ci/browser-tests.ts`), the speed checks are NOT here (they run once a day in `perf-daily.yaml`, [The daily speed check](#the-daily-speed-check)), and a red night opens or comments on ONE issue assigned to the named owner (`FY_NIGHTLY_OWNER` at the top of the
   workflow: change the name there and nowhere else), listing the failing shards and files. `schedule` cannot fire from a non-default
   branch, so the lane lead dispatches one run a day; the push trigger still runs it at most once per 2 h window.

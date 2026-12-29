@@ -1,6 +1,6 @@
 /** The one function every reader gets an item's words from: an item of today as it was written, one of before with every word it had. */
 import { describe, expect, test } from 'bun:test';
-import { itemWords, MAX_OVERVIEW_TEXT, needOf, paragraphs } from '../../../contract/v2/index.ts';
+import { itemWords, needOf, paragraphs } from '../../../contract/v2/index.ts';
 
 describe('the words of an item', () => {
   test('one of today: its lines, its text, and the last paragraph as what is needed', () => {
@@ -55,7 +55,7 @@ describe('the words of an item', () => {
   test('a long wish is one line over the tabs and stands whole in Now', () => {
     const premise = `${'The gate keeps the dog in. '.repeat(6)}End.`;
     const { overview, now } = itemWords({ premise, whereWeAre: 'Bare.', page: { leftOut: [] } });
-    expect(overview[0]?.text.length).toBeLessThanOrEqual(MAX_OVERVIEW_TEXT);
+    expect(overview[0]?.text.length).toBeLessThanOrEqual(90);
     expect(overview[0]?.text).toEndWith('…');
     expect(now).toBe(`${premise}\n\nBare.`);
   });

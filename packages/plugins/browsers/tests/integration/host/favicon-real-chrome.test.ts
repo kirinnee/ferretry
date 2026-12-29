@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { createServer } from 'node:http';
 import { type Browser, type BrowserContext, type Page, chromium } from 'playwright-core';
@@ -54,9 +54,7 @@ const png = (width: number, height: number, padding = 0): Uint8Array<ArrayBuffer
     ...new Array<number>(padding).fill(7),
   ]);
 
-const seen: { cookie: string | null; referer: string | null; dest: string | null; path: string }[] = [];
-/** Every path the server was asked for since the last reset: what an SVG may NOT make Chrome load is counted here. */
-const requested: string[] = [];
+type Seen = { cookie: string | null; referer: string | null; dest: string | null; path: string };
 
 const svgOf = (inner: string, attributes = ''): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 32 32" ${attributes}>${inner}</svg>`;
@@ -86,11 +84,7 @@ const BOMB_SVG = svgOf(
     '</defs><use href="#c6"/>',
   ].join(''),
 );
-let server: ReturnType<typeof Bun.serve>;
-let bare: ReturnType<typeof Bun.serve>;
 let browser: Browser;
-let context: BrowserContext;
-let origin = '';
 
 const svgResponse = (body: string): Response =>
   new Response(body, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
@@ -129,8 +123,26 @@ const html = (head: string): Response =>
     headers: { 'content-type': 'text/html', 'set-cookie': 'session=SECRET; Path=/' },
   });
 
-beforeAll(async () => {
-  server = Bun.serve({
+/** One site of its own: its two servers and the lists of what they were asked for (a row never reads another row's requests). */
+const startSites = () => {
+  const seen: Seen[] = [];
+  /** Every path the server was asked for: what an SVG may NOT make Chrome load is counted here. */
+  const requested: string[] = [];
+  let origin = '';
+  // A site with no icon at all: every path is a page except the icon's own.
+  const bare = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: request => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/own.png')
+        return new Response(new Blob([png(24, 24)]), {
+          headers: { 'content-type': 'image/png', 'access-control-allow-origin': '*' },
+        });
+      return pathname === '/favicon.ico' ? new Response('missing', { status: 404 }) : html('');
+    },
+  });
+  const server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
     fetch(request) {
@@ -255,27 +267,12 @@ beforeAll(async () => {
       }
     },
   });
-  // A site with no icon at all: every path is a page except the icon's own.
-  bare = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch: request => {
-      const { pathname } = new URL(request.url);
-      if (pathname === '/own.png')
-        return new Response(new Blob([png(24, 24)]), {
-          headers: { 'content-type': 'image/png', 'access-control-allow-origin': '*' },
-        });
-      return pathname === '/favicon.ico' ? new Response('missing', { status: 404 }) : html('');
-    },
-  });
   origin = `http://127.0.0.1:${server.port}`;
+  return { server, bare, origin, seen, requested };
+};
+
+beforeAll(async () => {
   browser = await sharedChromium();
-  context = await browser.newContext();
-});
-afterAll(async () => {
-  await context.close();
-  await server.stop(true);
-  await bare.stop(true);
 });
 
 const within = async <T>(_ms: number, work: Promise<T>): Promise<T> => await work;
@@ -294,111 +291,190 @@ const realWithin = async <T>(ms: number, work: Promise<T>): Promise<T> => {
   }
 };
 const ASKED = ['unsupported', 'too-large'];
-/** What the reader asked of the page's DevTools session, by method (a draw is one `Runtime.callFunctionOn`). */
-const asked: string[] = [];
-/** The page, left open by the last `readIn` for a test that wants to look at it (closed by the next). */
-let lastPage: Page | undefined;
 
-/**
- * The reader exactly as the worker wires it: the page's own Chrome fetches the icon (a moment after the load), the worker keeps
- * what it fetched (`SeenIcons`, from the page's own DevTools Network events) and reads the page for the addresses it names. Chrome
- * fetches the icon late, so this looks again until a picture, or a refusal that names a picture, turns up, or time is up.
- */
-async function readIn(
-  on: BrowserContext,
-  address: string,
-  settleFor = 6_000,
-  bound: typeof within = within,
-): Promise<FaviconReading> {
-  asked.length = 0;
-  await lastPage?.close().catch(() => undefined);
-  const page = await on.newPage();
-  lastPage = page;
-  const session = await on.newCDPSession(page);
-  const icons = new SeenIcons(session as unknown as IconSession);
-  await icons.attach();
-  // The page stays open (the next `readIn` closes it): a test may want to see whether it comes back.
-  await page.goto(address);
-  const port = {
-    send: async (method: string, params: Readonly<Record<string, unknown>>) => {
-      asked.push(method);
-      return await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params);
-    },
-  };
-  const look = async (): Promise<FaviconReading> => {
-    const loaderId = icons.loaderId();
-    return loaderId === undefined
-      ? { faviconWhy: 'unavailable' }
-      : await readFaviconVia(port, bound, icons, loaderId, on.browser()?.version());
-  };
-  const deadline = Date.now() + settleFor;
-  let found = await look();
-  while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 200));
-    found = await look();
-  }
-  return found;
+/** What a row owns: its site, its context, and what the reader asked of its pages. */
+interface Rig {
+  readonly server: ReturnType<typeof Bun.serve>;
+  readonly bare: ReturnType<typeof Bun.serve>;
+  readonly origin: string;
+  readonly seen: Seen[];
+  readonly requested: string[];
+  readonly context: BrowserContext;
+  readonly readIn: (
+    on: BrowserContext,
+    address: string,
+    settleFor?: number,
+    bound?: typeof within,
+  ) => Promise<FaviconReading>;
+  readonly reading: (path: string, base?: string) => Promise<FaviconReading>;
+  /** The page, left open by the last `readIn` for a test that wants to look at it (closed by the next). */
+  readonly lastPage: () => Page | undefined;
+  readonly iconRequests: (path: string) => Seen[];
+  readonly hits: () => string[];
+  readonly draws: () => number;
+  readonly stop: () => Promise<void>;
 }
 
-const reading = async (path: string, base = origin): Promise<FaviconReading> =>
-  await readIn(context, `${base}${path}`, base === origin && path === '/' ? 1_500 : 6_000);
-/** Requests Chrome itself made for an icon, as the SERVER saw them (an image load, never a navigation by the worker). */
-const iconRequests = (path: string): typeof seen => seen.filter(item => item.path === path);
+const openRig = async (): Promise<Rig> => {
+  const sites = startSites();
+  const context = await browser.newContext();
+  /** What the reader asked of the page's DevTools session, by method (a draw is one `Runtime.callFunctionOn`). */
+  const asked: string[] = [];
+  let lastPage: Page | undefined;
+  /**
+   * The reader exactly as the worker wires it: the page's own Chrome fetches the icon (a moment after the load), the worker keeps
+   * what it fetched (`SeenIcons`, from the page's own DevTools Network events) and reads the page for the addresses it names. Chrome
+   * fetches the icon late, so this looks again until a picture, or a refusal that names a picture, turns up, or time is up.
+   */
+  const readIn = async (
+    on: BrowserContext,
+    address: string,
+    settleFor = 6_000,
+    bound: typeof within = within,
+  ): Promise<FaviconReading> => {
+    asked.length = 0;
+    await lastPage?.close().catch(() => undefined);
+    const page = await on.newPage();
+    lastPage = page;
+    const session = await on.newCDPSession(page);
+    const icons = new SeenIcons(session as unknown as IconSession);
+    await icons.attach();
+    // The page stays open (the next `readIn` closes it): a test may want to see whether it comes back.
+    await page.goto(address);
+    const port = {
+      send: async (method: string, params: Readonly<Record<string, unknown>>) => {
+        asked.push(method);
+        return await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params);
+      },
+    };
+    const look = async (): Promise<FaviconReading> => {
+      const loaderId = icons.loaderId();
+      return loaderId === undefined
+        ? { faviconWhy: 'unavailable' }
+        : await readFaviconVia(port, bound, icons, loaderId, on.browser()?.version());
+    };
+    const deadline = Date.now() + settleFor;
+    let found = await look();
+    while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      found = await look();
+    }
+    return found;
+  };
+
+  const reading = async (path: string, base = sites.origin): Promise<FaviconReading> =>
+    await readIn(context, `${base}${path}`, base === sites.origin && path === '/' ? 1_500 : 6_000);
+  return {
+    ...sites,
+    context,
+    readIn,
+    reading,
+    lastPage: () => lastPage,
+    iconRequests: path => sites.seen.filter(item => item.path === path),
+    hits: () => sites.requested.filter(path => path.startsWith('/hit/')),
+    draws: () => asked.filter(method => method === 'Runtime.callFunctionOn').length,
+    stop: async () => {
+      await context.close();
+      await sites.server.stop(true);
+      await sites.bare.stop(true);
+    },
+  };
+};
+
+/** A row's own rig: opened before it, closed after it, so rows can run beside each other. */
+const withRig = (body: (rig: Rig) => Promise<void>) => async (): Promise<void> => {
+  const rig = await openRig();
+  try {
+    await body(rig);
+  } finally {
+    await rig.stop();
+  }
+};
 
 describe('the icon reader in a real Chrome', () => {
-  it('shows the icon Chrome fetched for the page’s own icon link, as a typed data URL', async () => {
-    const found = await reading('/linked');
-    expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
-    // A raster that passes is never an excuse to draw anything (Chrome fetches one icon per page, so the order of two is the unit test's).
-    expect(draws()).toBe(0);
-  });
+  it.concurrent(
+    'shows the icon Chrome fetched for the page’s own icon link, as a typed data URL',
+    withRig(async rig => {
+      const found = await rig.reading('/linked');
+      expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
+      // A raster that passes is never an excuse to draw anything (Chrome fetches one icon per page, so the order of two is the unit test's).
+      expect(rig.draws()).toBe(0);
+    }),
+  );
 
-  it('shows the implicit /favicon.ico Chrome fetched for a page that names no icon link, and says "none" when there is none', async () => {
-    // Measured: Chrome reports its implicit /favicon.ico fetch to the page's session as type Other, like a linked icon.
-    expect((await readIn(context, `${origin}/implicit`, 2_500)).favicon).toStartWith('data:image/png;base64,');
-    expect(await readIn(context, `http://127.0.0.1:${bare.port}/`, 1_500)).toEqual({ faviconWhy: 'none' });
-  });
+  it.concurrent(
+    'shows the implicit /favicon.ico Chrome fetched for a page that names no icon link, and says "none" when there is none',
+    withRig(async rig => {
+      // Measured: Chrome reports its implicit /favicon.ico fetch to the page's session as type Other, like a linked icon.
+      expect((await rig.readIn(rig.context, `${rig.origin}/implicit`, 2_500)).favicon).toStartWith(
+        'data:image/png;base64,',
+      );
+      expect(await rig.readIn(rig.context, `http://127.0.0.1:${rig.bare.port}/`, 1_500)).toEqual({
+        faviconWhy: 'none',
+      });
+    }),
+  );
 
-  it('sends no request of its own: every icon request the server saw is Chrome’s own image load', async () => {
-    seen.length = 0;
-    await reading('/linked');
-    const icon = iconRequests('/icons/a.png');
-    expect(icon.length).toBeGreaterThan(0);
-    for (const request of icon) expect(request.dest).not.toBe('document');
-  });
+  it.concurrent(
+    'sends no request of its own: every icon request the server saw is Chrome’s own image load',
+    withRig(async rig => {
+      rig.seen.length = 0;
+      await rig.reading('/linked');
+      const icon = rig.iconRequests('/icons/a.png');
+      expect(icon.length).toBeGreaterThan(0);
+      for (const request of icon) expect(request.dest).not.toBe('document');
+    }),
+  );
 
-  it('refuses an oversized file, a declared-huge picture and a lying content type, each with its reason', async () => {
-    expect(await reading('/big')).toEqual({ faviconWhy: 'too-large' });
-    expect(await reading('/bomb')).toEqual({ faviconWhy: 'unsupported' });
-    expect(await reading('/lying')).toEqual({ faviconWhy: 'unsupported' });
-  });
+  it.concurrent(
+    'refuses an oversized file, a declared-huge picture and a lying content type, each with its reason',
+    withRig(async rig => {
+      expect(await rig.reading('/big')).toEqual({ faviconWhy: 'too-large' });
+      expect(await rig.reading('/bomb')).toEqual({ faviconWhy: 'unsupported' });
+      expect(await rig.reading('/lying')).toEqual({ faviconWhy: 'unsupported' });
+    }),
+  );
 
-  it('resolves an explicit link on the page’s <base>, and a page that names none reads the document’s own /favicon.ico whatever <base> says', async () => {
-    expect((await reading('/based-link')).favicon).toBe(
-      `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
-    );
-    expect((await readIn(context, `${origin}/based`, 2_500)).favicon).toStartWith('data:image/png;base64,');
-  });
+  it.concurrent(
+    'resolves an explicit link on the page’s <base>, and a page that names none reads the document’s own /favicon.ico whatever <base> says',
+    withRig(async rig => {
+      expect((await rig.reading('/based-link')).favicon).toBe(
+        `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
+      );
+      expect((await rig.readIn(rig.context, `${rig.origin}/based`, 2_500)).favicon).toStartWith(
+        'data:image/png;base64,',
+      );
+    }),
+  );
 
-  it('takes the page’s own explicit link through a redirect elsewhere, and drops a fragment from the address', async () => {
-    expect((await reading('/linked-redirect')).favicon).toBe(
-      `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
-    );
-    expect((await reading('/fragment')).favicon).toStartWith('data:image/png;base64,');
-  });
+  it.concurrent(
+    'takes the page’s own explicit link through a redirect elsewhere, and drops a fragment from the address',
+    withRig(async rig => {
+      expect((await rig.reading('/linked-redirect')).favicon).toBe(
+        `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
+      );
+      expect((await rig.reading('/fragment')).favicon).toStartWith('data:image/png;base64,');
+    }),
+  );
 
-  it('cannot be given an icon by the page’s own requests: a page that fetches, loads or preloads pictures plants none', async () => {
-    // /planted names an icon that does not exist; its script fetches and loads a real picture itself. Only Chrome's own icon fetch counts.
-    // Chrome's fetch of the missing icon (a 404 within milliseconds) is awaited, then one more look: a picture the page planted would be there.
-    requested.length = 0;
-    expect(await readIn(context, `${origin}/planted`, 1_200)).toEqual({ faviconWhy: 'unavailable' });
-    expect(requested).toContain('/icons/missing.png');
-  });
+  it.concurrent(
+    'cannot be given an icon by the page’s own requests: a page that fetches, loads or preloads pictures plants none',
+    withRig(async rig => {
+      // /planted names an icon that does not exist; its script fetches and loads a real picture itself. Only Chrome's own icon fetch counts.
+      // Chrome's fetch of the missing icon (a 404 within milliseconds) is awaited, then one more look: a picture the page planted would be there.
+      rig.requested.length = 0;
+      expect(await rig.readIn(rig.context, `${rig.origin}/planted`, 1_200)).toEqual({ faviconWhy: 'unavailable' });
+      expect(rig.requested).toContain('/icons/missing.png');
+    }),
+  );
 
-  it('cannot be steered by a page that replaces fetch, btoa, typed-array and Response methods', async () => {
-    const found = await reading('/hostile');
-    expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
-  });
+  it.concurrent(
+    'cannot be steered by a page that replaces fetch, btoa, typed-array and Response methods',
+    withRig(async rig => {
+      const found = await rig.reading('/hostile');
+      expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
+    }),
+  );
 });
 
 const edgeOf = (url: string | undefined): [number, number] | undefined => {
@@ -406,128 +482,160 @@ const edgeOf = (url: string | undefined): [number, number] | undefined => {
   const bytes = Buffer.from(match?.[1] ?? '', 'base64');
   return bytes.length > 24 ? [bytes.readUInt32BE(16), bytes.readUInt32BE(20)] : undefined;
 };
-const hits = (): string[] => requested.filter(path => path.startsWith('/hit/'));
-const draws = (): number => asked.filter(method => method === 'Runtime.callFunctionOn').length;
 
 describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
-  it('shows a plain SVG as a 32 x 32 PNG, in the isolated world, off the page, and the SVG itself goes nowhere', async () => {
-    requested.length = 0;
-    const found = await reading('/svg');
-    expect(found.faviconWhy).toBeUndefined();
-    expect(found.favicon).toStartWith('data:image/png;base64,');
-    expect(edgeOf(found.favicon)).toEqual([32, 32]);
-    expect(draws()).toBe(1);
-    expect(hits()).toEqual([]);
-    // The page's own document was never written to.
-    expect(await lastPage?.evaluate(() => document.documentElement.outerHTML.includes('<svg'))).toBe(false);
-  });
+  it.concurrent(
+    'shows a plain SVG as a 32 x 32 PNG, in the isolated world, off the page, and the SVG itself goes nowhere',
+    withRig(async rig => {
+      rig.requested.length = 0;
+      const found = await rig.reading('/svg');
+      expect(found.faviconWhy).toBeUndefined();
+      expect(found.favicon).toStartWith('data:image/png;base64,');
+      expect(edgeOf(found.favicon)).toEqual([32, 32]);
+      expect(rig.draws()).toBe(1);
+      expect(rig.hits()).toEqual([]);
+      // The page's own document was never written to.
+      expect(await rig.lastPage()?.evaluate(() => document.documentElement.outerHTML.includes('<svg'))).toBe(false);
+    }),
+  );
 
-  it('counts what the same SVG asks for when it is opened as a page (so the zero below means something)', async () => {
-    requested.length = 0;
-    const page = await context.newPage();
-    await page.goto(`${origin}/icons/hostile.svg`);
-    // Until the references have been asked for (about 0.2 s), at most 3 s.
-    for (const until = Date.now() + 3_000; new Set(hits()).size <= 10 && Date.now() < until; )
-      await page.waitForTimeout(50);
-    await page.close();
-    // As a document its script runs and its references load: the counter sees them (and the draw below must make none).
-    expect(hits()).toContain('/hit/script');
-    expect(hits()).toContain('/hit/image.png');
-    expect(new Set(hits()).size).toBeGreaterThan(10);
-  });
+  it.concurrent(
+    'counts what the same SVG asks for when it is opened as a page (so the zero below means something)',
+    withRig(async rig => {
+      rig.requested.length = 0;
+      const page = await rig.context.newPage();
+      await page.goto(`${rig.origin}/icons/hostile.svg`);
+      // Until the references have been asked for (about 0.2 s), at most 3 s.
+      for (const until = Date.now() + 3_000; new Set(rig.hits()).size <= 10 && Date.now() < until; )
+        await page.waitForTimeout(50);
+      await page.close();
+      // As a document its script runs and its references load: the counter sees them (and the draw below must make none).
+      expect(rig.hits()).toContain('/hit/script');
+      expect(rig.hits()).toContain('/hit/image.png');
+      expect(new Set(rig.hits()).size).toBeGreaterThan(10);
+    }),
+  );
 
-  it('makes ZERO requests for a hostile SVG (script, handlers, <image>, <use>, CSS url(), @import, a font, a filter, a frame) and runs nothing', async () => {
-    requested.length = 0;
-    const found = await reading('/svg-hostile');
-    expect(found.favicon).toStartWith('data:image/png;base64,');
-    expect(edgeOf(found.favicon)).toEqual([32, 32]);
-    expect(draws()).toBe(1);
-    await lastPage?.waitForTimeout(500);
-    expect(hits()).toEqual([]);
-    // Chrome's own icon fetch of the SVG is the only request the SVG ever caused.
-    expect(requested.filter(path => path === '/icons/hostile.svg').length).toBeGreaterThan(0);
-    expect(await lastPage?.title()).toBe('');
-    expect(await lastPage?.evaluate(() => window.name)).toBe('');
-  });
+  it.concurrent(
+    'makes ZERO requests for a hostile SVG (script, handlers, <image>, <use>, CSS url(), @import, a font, a filter, a frame) and runs nothing',
+    withRig(async rig => {
+      rig.requested.length = 0;
+      const found = await rig.reading('/svg-hostile');
+      expect(found.favicon).toStartWith('data:image/png;base64,');
+      expect(edgeOf(found.favicon)).toEqual([32, 32]);
+      expect(rig.draws()).toBe(1);
+      await rig.lastPage()?.waitForTimeout(500);
+      expect(rig.hits()).toEqual([]);
+      // Chrome's own icon fetch of the SVG is the only request the SVG ever caused.
+      expect(rig.requested.filter(path => path === '/icons/hostile.svg').length).toBeGreaterThan(0);
+      expect(await rig.lastPage()?.title()).toBe('');
+      expect(await rig.lastPage()?.evaluate(() => window.name)).toBe('');
+    }),
+  );
 
-  it('is not changed by a page that overwrites Image, canvas, toDataURL, createElement, timers, btoa or JSON', async () => {
-    const plain = await reading('/svg');
-    const hostile = await reading('/svg-page-scripts');
-    expect(hostile.faviconWhy).toBeUndefined();
-    expect(hostile.favicon).toBe(plain.favicon);
-    expect(draws()).toBe(1);
-  });
+  it.concurrent(
+    'is not changed by a page that overwrites Image, canvas, toDataURL, createElement, timers, btoa or JSON',
+    withRig(async rig => {
+      const plain = await rig.reading('/svg');
+      const hostile = await rig.reading('/svg-page-scripts');
+      expect(hostile.faviconWhy).toBeUndefined();
+      expect(hostile.favicon).toBe(plain.favicon);
+      expect(rig.draws()).toBe(1);
+    }),
+  );
 
-  it('draws an SVG over the raster limit (8 KiB) and refuses one over 32 KiB without drawing', async () => {
-    const big = await reading('/svg-big');
-    expect(edgeOf(big.favicon)).toEqual([32, 32]);
-    expect(await reading('/svg-huge')).toEqual({ faviconWhy: 'too-large' });
-    expect(draws()).toBe(0);
-  });
+  it.concurrent(
+    'draws an SVG over the raster limit (8 KiB) and refuses one over 32 KiB without drawing',
+    withRig(async rig => {
+      const big = await rig.reading('/svg-big');
+      expect(edgeOf(big.favicon)).toEqual([32, 32]);
+      expect(await rig.reading('/svg-huge')).toEqual({ faviconWhy: 'too-large' });
+      expect(rig.draws()).toBe(0);
+    }),
+  );
 
-  it('decides SVG from the response type as well as the bytes: SVG text served as text/plain is not drawn', async () => {
-    // No picture ever comes, so the look runs to its limit: Chrome fetches an icon in about 0.2 s, so 1.5 s is a wait for a fetch the
-    // server is then asked to confirm, not a guess.
-    requested.length = 0;
-    expect((await readIn(context, `${origin}/svg-text`, 1_500)).favicon).toBeUndefined();
-    expect(requested).toContain('/icons/text.svg');
-    expect(draws()).toBe(0);
-  });
+  it.concurrent(
+    'decides SVG from the response type as well as the bytes: SVG text served as text/plain is not drawn',
+    withRig(async rig => {
+      // No picture ever comes, so the look runs to its limit: Chrome fetches an icon in about 0.2 s, so 1.5 s is a wait for a fetch the
+      // server is then asked to confirm, not a guess.
+      rig.requested.length = 0;
+      expect((await rig.readIn(rig.context, `${rig.origin}/svg-text`, 1_500)).favicon).toBeUndefined();
+      expect(rig.requested).toContain('/icons/text.svg');
+      expect(rig.draws()).toBe(0);
+    }),
+  );
 
-  it('draws the page’s own data:image/svg+xml link, and says none (not unsupported) for data:,', async () => {
-    const own = await readIn(context, `${origin}/svg-data`, 2_500);
-    expect(edgeOf(own.favicon)).toEqual([32, 32]);
-    expect(await readIn(context, `${origin}/data-empty`, 1_500)).toEqual({ faviconWhy: 'none' });
-  });
+  it.concurrent(
+    'draws the page’s own data:image/svg+xml link, and says none (not unsupported) for data:,',
+    withRig(async rig => {
+      const own = await rig.readIn(rig.context, `${rig.origin}/svg-data`, 2_500);
+      expect(edgeOf(own.favicon)).toEqual([32, 32]);
+      expect(await rig.readIn(rig.context, `${rig.origin}/data-empty`, 1_500)).toEqual({ faviconWhy: 'none' });
+    }),
+  );
 
-  it('never provokes a page policy that would refuse a data: image: no draw, no violation event, no report, and the globe with its reason', async () => {
-    for (const path of [
-      '/svg-csp',
-      '/svg-csp-report-only',
-      '/svg-csp-meta',
-      '/svg-csp-comma',
-      '/svg-csp-removed-meta',
-      '/svg-csp-nine-metas',
-    ]) {
-      requested.length = 0;
-      expect(await readIn(context, `${origin}${path}`, 4_000)).toEqual({ faviconWhy: 'unsupported' });
-      await lastPage?.waitForTimeout(500);
-      expect(draws()).toBe(0);
-      expect(await lastPage?.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
-      expect(requested).not.toContain('/csp-report');
-    }
-  });
+  it.concurrent(
+    'never provokes a page policy that would refuse a data: image: no draw, no violation event, no report, and the globe with its reason',
+    withRig(async rig => {
+      for (const path of [
+        '/svg-csp',
+        '/svg-csp-report-only',
+        '/svg-csp-meta',
+        '/svg-csp-comma',
+        '/svg-csp-removed-meta',
+        '/svg-csp-nine-metas',
+      ]) {
+        rig.requested.length = 0;
+        expect(await rig.readIn(rig.context, `${rig.origin}${path}`, 4_000)).toEqual({ faviconWhy: 'unsupported' });
+        await rig.lastPage()?.waitForTimeout(500);
+        expect(rig.draws()).toBe(0);
+        expect(
+          await rig.lastPage()?.evaluate(() => (window as unknown as { violations: string[] }).violations),
+        ).toEqual([]);
+        expect(rig.requested).not.toContain('/csp-report');
+      }
+    }),
+  );
 
-  it('still draws where the policy lets a data: image through, and the page sees nothing then either', async () => {
-    requested.length = 0;
-    const found = await readIn(context, `${origin}/svg-csp-allowed`, 4_000);
-    expect(edgeOf(found.favicon)).toEqual([32, 32]);
-    expect(draws()).toBe(1);
-    expect(await lastPage?.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
-    expect(requested).not.toContain('/csp-report');
-  });
+  it.concurrent(
+    'still draws where the policy lets a data: image through, and the page sees nothing then either',
+    withRig(async rig => {
+      rig.requested.length = 0;
+      const found = await rig.readIn(rig.context, `${rig.origin}/svg-csp-allowed`, 4_000);
+      expect(edgeOf(found.favicon)).toEqual([32, 32]);
+      expect(rig.draws()).toBe(1);
+      expect(await rig.lastPage()?.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual(
+        [],
+      );
+      expect(rig.requested).not.toContain('/csp-report');
+    }),
+  );
 
-  it('gives up on a page that cannot answer within its limit, asks for at most one draw, and ends in a reason (never an error that stops the look)', async () => {
-    // Measured (Chrome 154): this <use> chain freezes the tab for ~40 s, and it does so BEFORE the worker's draw is asked (Chrome's
-    // own handling of the icon), so a draw has no way to be the cause; the worker's own bound is what lets the look end.
-    let outcome: FaviconReading | 'gave up';
-    try {
-      outcome = await readIn(context, `${origin}/svg-bomb`, 4_000, realWithin);
-    } catch {
-      outcome = 'gave up';
-    }
-    expect(draws()).toBeLessThanOrEqual(1);
-    if (outcome !== 'gave up') expect(['unavailable', 'unsupported', undefined]).toContain(outcome.faviconWhy);
-  });
+  it.concurrent(
+    'gives up on a page that cannot answer within its limit, asks for at most one draw, and ends in a reason (never an error that stops the look)',
+    withRig(async rig => {
+      // Measured (Chrome 154): this <use> chain freezes the tab for ~40 s, and it does so BEFORE the worker's draw is asked (Chrome's
+      // own handling of the icon), so a draw has no way to be the cause; the worker's own bound is what lets the look end.
+      let outcome: FaviconReading | 'gave up';
+      try {
+        outcome = await rig.readIn(rig.context, `${rig.origin}/svg-bomb`, 4_000, realWithin);
+      } catch {
+        outcome = 'gave up';
+      }
+      expect(rig.draws()).toBeLessThanOrEqual(1);
+      if (outcome !== 'gave up') expect(['unavailable', 'unsupported', undefined]).toContain(outcome.faviconWhy);
+    }),
+  );
 });
 
 describe('the icon watcher’s buffer cap, against network emulation’s bare Network.enable', () => {
   type Raw = { send(m: string, p?: unknown): Promise<unknown>; on(e: string, h: (p: never) => void): unknown };
   /** Loads /big (its icon is 96 KiB, over the watcher's cap) and says whether `reader` can still fetch that icon's body from Chrome. */
-  async function bodyAvailable(reader: 'shared' | 'own'): Promise<boolean> {
-    const page = await context.newPage();
-    const pageSession = (await context.newCDPSession(page)) as unknown as Raw;
-    const watcher = reader === 'shared' ? pageSession : ((await context.newCDPSession(page)) as unknown as Raw);
+  async function bodyAvailable(rig: Rig, reader: 'shared' | 'own'): Promise<boolean> {
+    const page = await rig.context.newPage();
+    const pageSession = (await rig.context.newCDPSession(page)) as unknown as Raw;
+    const watcher = reader === 'shared' ? pageSession : ((await rig.context.newCDPSession(page)) as unknown as Raw);
     try {
       let requestId: string | undefined;
       let finished = false;
@@ -540,7 +648,7 @@ describe('the icon watcher’s buffer cap, against network emulation’s bare Ne
       await watcher.send('Network.enable', BUFFER_LIMITS);
       // What the worker's network emulation sends when it applies or resets: a bare enable on the PAGE's session.
       await pageSession.send('Network.enable');
-      await page.goto(`${origin}/big`);
+      await page.goto(`${rig.origin}/big`);
       for (let spins = 0; spins < 50 && !finished; spins += 1) await new Promise(resolve => setTimeout(resolve, 100));
       expect(finished).toBe(true);
       try {
@@ -554,56 +662,65 @@ describe('the icon watcher’s buffer cap, against network emulation’s bare Ne
     }
   }
 
-  it('is lifted when the watcher shares the page’s session (why it has its own)', async () => {
-    expect(await bodyAvailable('shared')).toBe(true);
-  });
+  it.concurrent(
+    'is lifted when the watcher shares the page’s session (why it has its own)',
+    withRig(async rig => {
+      expect(await bodyAvailable(rig, 'shared')).toBe(true);
+    }),
+  );
 
-  it('holds on the watcher’s own session: Chrome will not hand over a body over the cap', async () => {
-    expect(await bodyAvailable('own')).toBe(false);
-  });
+  it.concurrent(
+    'holds on the watcher’s own session: Chrome will not hand over a body over the cap',
+    withRig(async rig => {
+      expect(await bodyAvailable(rig, 'own')).toBe(false);
+    }),
+  );
 });
 
 describe('the icon reader behind the browser’s proxy', () => {
-  it('reads what Chrome fetched through the proxy it was started with, and the worker adds no request of its own', async () => {
-    const asked: { url: string; navigation: boolean }[] = [];
-    const proxy = createServer((request, response) => {
-      const url = request.url ?? '';
-      // Sec-Fetch-* is sent to trustworthy origins only, and http://proxied.test is not one; a navigation says so itself.
-      asked.push({
-        url,
-        navigation: request.headers['upgrade-insecure-requests'] === '1' && url.endsWith('icon.png'),
+  it.concurrent(
+    'reads what Chrome fetched through the proxy it was started with, and the worker adds no request of its own',
+    withRig(async rig => {
+      const asked: { url: string; navigation: boolean }[] = [];
+      const proxy = createServer((request, response) => {
+        const url = request.url ?? '';
+        // Sec-Fetch-* is sent to trustworthy origins only, and http://proxied.test is not one; a navigation says so itself.
+        asked.push({
+          url,
+          navigation: request.headers['upgrade-insecure-requests'] === '1' && url.endsWith('icon.png'),
+        });
+        if (url === 'http://proxied.test/') {
+          response.setHeader('content-type', 'text/html');
+          response.end(
+            '<!doctype html><html><head><link rel="icon" href="/icon.png"></head><body>via proxy</body></html>',
+          );
+        } else if (url === 'http://proxied.test/icon.png') {
+          response.setHeader('content-type', 'image/png');
+          response.end(Buffer.from(png(16, 16)));
+        } else {
+          response.statusCode = 404;
+          response.end();
+        }
       });
-      if (url === 'http://proxied.test/') {
-        response.setHeader('content-type', 'text/html');
-        response.end(
-          '<!doctype html><html><head><link rel="icon" href="/icon.png"></head><body>via proxy</body></html>',
-        );
-      } else if (url === 'http://proxied.test/icon.png') {
-        response.setHeader('content-type', 'image/png');
-        response.end(Buffer.from(png(16, 16)));
-      } else {
-        response.statusCode = 404;
-        response.end();
+      await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+      const port = (proxy.address() as { port: number }).port;
+      const proxied = await chromium.launch({
+        executablePath: Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined,
+        headless: true,
+        args: [`--proxy-server=http://127.0.0.1:${port}`],
+      });
+      try {
+        const own = await proxied.newContext();
+        // proxied.test resolves nowhere: only Chrome's own fetch, through the proxy, can have produced the picture.
+        const found = await rig.readIn(own, 'http://proxied.test/');
+        expect(found.favicon).toStartWith('data:image/png;base64,');
+        expect(asked.some(item => item.url === 'http://proxied.test/icon.png')).toBe(true);
+        expect(asked.some(item => item.navigation)).toBe(false);
+        await own.close();
+      } finally {
+        await proxied.close();
+        await new Promise(resolve => proxy.close(resolve));
       }
-    });
-    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
-    const port = (proxy.address() as { port: number }).port;
-    const proxied = await chromium.launch({
-      executablePath: Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined,
-      headless: true,
-      args: [`--proxy-server=http://127.0.0.1:${port}`],
-    });
-    try {
-      const own = await proxied.newContext();
-      // proxied.test resolves nowhere: only Chrome's own fetch, through the proxy, can have produced the picture.
-      const found = await readIn(own, 'http://proxied.test/');
-      expect(found.favicon).toStartWith('data:image/png;base64,');
-      expect(asked.some(item => item.url === 'http://proxied.test/icon.png')).toBe(true);
-      expect(asked.some(item => item.navigation)).toBe(false);
-      await own.close();
-    } finally {
-      await proxied.close();
-      await new Promise(resolve => proxy.close(resolve));
-    }
-  });
+    }),
+  );
 });

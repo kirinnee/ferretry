@@ -1,0 +1,194 @@
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
+import { requiredSections, type Task, type TaskId, triageDepth } from '../../../contract/index.ts';
+import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
+import { boardTask } from '../../support/board.ts';
+import { triage } from '../../unit/work/fixtures.ts';
+import { as, boot, makeTask } from './harness.ts';
+
+/** A task that is dropped while its plan waits for the owner's yes, over the real Board half: what is still asked about it. */
+const SPEC = [
+  '# Spec',
+  ...requiredSections('make', triageDepth(triage())).flatMap(name => [
+    `## ${name}`,
+    name === 'Decisions' ? '- as it was [rule]' : 'said',
+    '',
+  ]),
+  '## Fits with the open work',
+  '- nothing fits: these tests are about something else',
+  '',
+].join('\n');
+const LEAD = 'f1';
+const WHY = 'No, keep them after all.';
+
+const quiet: { mockRestore(): void }[] = [];
+afterEach(() => {
+  for (const each of quiet.splice(0)) each.mockRestore();
+});
+
+interface Asked {
+  readonly state: string;
+  readonly reason: string | undefined;
+}
+const world = async () => {
+  const base = await boot({ store: new StubAsksV2Store(), through: withAgendas });
+  await base.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') });
+  const post = async (path: string, body: object, who = 'owner') => {
+    const answer = await base.host.request('POST', path, { body, headers: as(who) });
+    expect(answer.status === 200 ? 'ok' : answer.body).toBe('ok');
+  };
+  /** A task of the lead at its spec, whose plan waits for the owner. */
+  const waiting = async (): Promise<string> => {
+    const { id } = await makeTask(base.host);
+    await base.store.write(id as never, async current => ({
+      task: {
+        ...(current as object),
+        owner: LEAD,
+        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: LEAD, id: 'A7' } },
+      } as never,
+      result: undefined,
+    }));
+    const sent = await base.host.request('PUT', `/v1/board/tasks/${id}/spec`, {
+      body: { markdown: SPEC },
+      headers: as('owner'),
+    });
+    expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+    return id;
+  };
+  const asked = (id: string): Asked[] =>
+    base
+      .everyAsk()
+      .filter(ask => ask.raiseKey?.startsWith(`board.spec:${id}:`) === true)
+      .map(ask => ({ state: ask.state, reason: ask.closeReason }));
+  const drop = async (id: string, who = 'owner') =>
+    await post(`/v1/board/tasks/${id}`, { action: 'drop', reason: WHY }, who);
+  return { ...base, post, waiting, asked, drop };
+};
+const OPEN: Asked = { state: 'open', reason: undefined };
+const GONE: Asked = { state: 'dismissed', reason: 'superseded' };
+
+describe('a task dropped while its plan waits for the yes', () => {
+  test.each(['owner', `ferret:${LEAD}`])('its question goes, dropped by %s; another task’s stays', async who => {
+    const w = await world();
+    const [gone, stays] = [await w.waiting(), await w.waiting()];
+    expect([w.asked(gone), w.asked(stays)]).toEqual([[OPEN], [OPEN]]);
+
+    await w.drop(gone, who);
+
+    expect(w.asked(gone)).toEqual([GONE]);
+    expect(w.asked(stays)).toEqual([OPEN]);
+  });
+
+  test('its ferret, which dropped it, brings it back to its plan: the owner is asked again, once', async () => {
+    const w = await world();
+    const id = await w.waiting();
+    await w.drop(id, `ferret:${LEAD}`);
+
+    await w.post(
+      `/v1/board/tasks/${id}/stage`,
+      { stage: 'spec', reason: 'the owner wants it after all' },
+      `ferret:${LEAD}`,
+    );
+
+    expect(w.asked(id).map(each => each.state)).toEqual(['dismissed', 'open']);
+  });
+
+  test.each([
+    ['owner', 'owner'],
+    ['owner', `ferret:${LEAD}`],
+    [`ferret:${LEAD}`, 'owner'],
+  ])('dropped by %s, no route brings it back for %s, so nothing is left unasked', async (dropper, who) => {
+    const w = await world();
+    const id = await w.waiting();
+    await w.drop(id, dropper);
+
+    const answer = await w.host.request('POST', `/v1/board/tasks/${id}/stage`, {
+      body: { stage: 'spec', reason: 'after all' },
+      headers: as(who),
+    });
+
+    expect(answer.status).toBe(400);
+    expect(answer.body).toContain(
+      who === 'owner' ? 'does not move any more' : 'It does not come back: make a new task',
+    );
+    expect((await w.store.get(id as never))?.work?.stage).toBe('dropped');
+    expect(w.asked(id)).toEqual([GONE]);
+  });
+
+  test('a question that outlived its task goes after the next start, and one of a task that stands is left', async () => {
+    const w = await world();
+    const [gone, stays] = [await w.waiting(), await w.waiting()];
+    const lost = spyOn(DroppedAsks.prototype, 'over').mockImplementation(async () => undefined);
+    quiet.push(lost);
+    await w.drop(gone);
+    lost.mockRestore();
+    expect(w.asked(gone)).toEqual([OPEN]);
+
+    await w.host.runJob('board-dropped-asks');
+
+    expect(w.asked(gone)).toEqual([GONE]);
+    expect(w.asked(stays)).toEqual([OPEN]);
+  });
+});
+
+describe('the questions a dropped task leaves', () => {
+  const dropped = (): Task =>
+    boardTask({ id: 'F3' as TaskId, dropped: { reason: WHY, at: '2027-01-15T09:00:00.000Z' } });
+  const row = (id: string) => ({ id }) as never;
+  /** Asks with one open question under each of the board's keys; every close is kept. */
+  const played = (open: Readonly<Record<string, string>>, fails?: string) => {
+    const closed: { id: string; at: number }[] = [];
+    const warned: string[] = [];
+    const asks = {
+      find: async ({ keyPrefix = '' }: { keyPrefix?: string }) => {
+        if (fails !== undefined) throw new Error(fails);
+        return {
+          rows: Object.keys(open)
+            .filter(id => open[id]?.startsWith(keyPrefix) === true)
+            .map(row),
+          next: null,
+        };
+      },
+      show: async (id: string) => (id === 'A9' ? undefined : { id, version: 4, raiseKey: open[id] }),
+      closeIfRevision: async (id: string, at: number) => {
+        closed.push({ id, at });
+        return { consumed: true };
+      },
+    };
+    const service = (task: Task | undefined) =>
+      new DroppedAsks(
+        asks as never,
+        async () => task,
+        message => void warned.push(message),
+      );
+    return { service, closed, warned };
+  };
+
+  test('its design goes with its plan, by the version that was read; one that is gone meanwhile is passed over', async () => {
+    const { service, closed } = played({
+      A1: 'board.spec:F3:v1',
+      A2: 'board.design:F3:v2',
+      A3: 'board.spec:F31:v1',
+      A9: 'board.design:F3:v1',
+    });
+    await service(undefined).over(dropped());
+    expect(closed).toEqual([
+      { id: 'A1', at: 4 },
+      { id: 'A2', at: 4 },
+    ]);
+  });
+
+  test('a task that stands, or is not there, keeps its question', async () => {
+    const { service, closed } = played({ A1: 'board.spec:F3:v1', A9: 'board.design:F3:v1' });
+    await service(undefined).over(boardTask({ id: 'F3' as TaskId }));
+    await service(undefined).look();
+    await service(boardTask({ id: 'F3' as TaskId })).look();
+    expect(closed).toEqual([]);
+  });
+
+  test('Asks that cannot be read never undoes the drop: the log says the question stays', async () => {
+    const { service, warned } = played({}, 'asks is down');
+    await service(undefined).over(dropped());
+    expect(warned).toEqual(['the questions about &F3, which was dropped, stay open: Error: asks is down']);
+  });
+});

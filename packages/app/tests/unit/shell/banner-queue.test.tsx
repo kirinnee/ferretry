@@ -44,6 +44,7 @@ describe('the queue: one banner at a time, in one written order', () => {
     expect(BANNER_ORDER).toEqual([
       'unlock',
       'crowded',
+      'behind',
       'confirm',
       'passkey',
       'new-device',

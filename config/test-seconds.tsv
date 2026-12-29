@@ -7235,7 +7235,7 @@ int	1.2	packages/plugins/browsers/tests/integration/app/browser-show-page.visual
 int	6.0	packages/plugins/browsers/tests/integration/cli/browser-verbs.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/cli/firewall-files.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/cli/picture-file.test.ts
-int	16.7	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts
+int	7.5	packages/plugins/browsers/tests/integration/host/favicon-real-chrome.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/host/stealth-switch.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/host/worker-program.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/proxy/credentialed-launch.test.ts
