@@ -106,6 +106,36 @@ describe('prompt → tool → answer', () => {
     }
   });
 
+  it('asks with a title the card can hold whole, or with the tool’s bare name; the tool row keeps its own and the input goes whole', async () => {
+    const asked = async (tool: string, kind: 'execute' | 'edit' | 'fetch', input: Record<string, string>) => {
+      const w = open(
+        world({
+          model: fakeModel([callTool(tool, input), say('ok')]),
+          tools: fakeTools([spec(tool, kind)], async () => ({ ok: true, text: 'done' })),
+          permission: () => 'allow_once',
+        }),
+      );
+      await prompt(w, await start(w), 'go');
+      const call = w.pipe.frames.find(frame => frame.method === 'session/request_permission')?.params.toolCall;
+      should(call.rawInput).eql(input);
+      const row = w.updates().find(update => update.sessionUpdate === 'tool_call');
+      return { ask: call.title as string, row: row?.title as string };
+    };
+    const line = (length: number): string => `echo ${'a'.repeat(length - 5)}`;
+    should(await asked('bash', 'execute', { command: line(114) })).eql({
+      ask: `bash: ${line(114)}`,
+      row: `bash: ${line(114)}`,
+    });
+    should(await asked('bash', 'execute', { command: line(115) })).eql({ ask: 'bash', row: `bash: ${line(115)}` });
+    should(await asked('bash', 'execute', { command: line(400) })).eql({
+      ask: 'bash',
+      row: `bash: ${line(400).slice(0, 117)}...`,
+    });
+    should((await asked('bash', 'execute', { command: `ls\n${line(400)}` })).ask).equal('bash: ls');
+    should((await asked('edit', 'edit', { path: `/work/${'p'.repeat(200)}` })).ask).equal('edit');
+    should((await asked('fetch', 'fetch', { url: `https://example.test/${'u'.repeat(200)}` })).ask).equal('fetch');
+  });
+
   it('tells the model why a rule of Ferretry refused a call, and only that a person did when nothing usable is said', async () => {
     const refused = async (answerMeta: unknown): Promise<string> => {
       const tools = fakeTools([spec('bash', 'execute')], async () => ({ ok: true, text: 'done' }));

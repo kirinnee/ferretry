@@ -56,6 +56,21 @@ export class TokenRenewal {
 
   constructor(private readonly deps: TokenRenewalDeps) {}
 
+  /**
+   * Waits for the renewals on their way, at most `waitMs` (an ordinary stop: every update is one). A renewal writes both halves of the new pair before
+   * it ends, so when this returns the pair is down. A renewal that takes longer is left to its own end, as before.
+   */
+  async quiet(waitMs: number, after: (ms: number, fn: () => void) => () => void): Promise<void> {
+    const running = [...this.#flights.values()];
+    if (running.length === 0) return;
+    let cancel: () => void = () => undefined;
+    const late = new Promise<void>(resolve => {
+      cancel = after(waitMs, resolve);
+    });
+    await Promise.race([Promise.allSettled(running).then(() => undefined), late]);
+    cancel();
+  }
+
   /** Told after each renewal that was written: the token this account is on has moved. */
   watch(renewed: (id: GitAccountId) => void): void {
     this.#renewed = renewed;

@@ -6,9 +6,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { registerComposerQuoteTarget, STOOD_STILL, viewerClock } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
+import { MAY_NOT_ANSWER } from '../../../../app/hooks/use-may-answer.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
@@ -60,7 +61,10 @@ const open = async (
     renderers = {},
     before,
     table = tableOf(askWorld()),
+    place = null,
   }: {
+    /** What this device may do on the machine; none: a page of no machine, where nothing is asked. */
+    place?: { readonly authorityOf: (route: string) => unknown } | null;
     /** What the composer says of itself; `null`: it never says anything. */
     usable?: boolean | null;
     renderers?: Record<string, () => ReactNode>;
@@ -136,15 +140,17 @@ const open = async (
   } as never;
   mounted = await mount(
     <ShellContext.Provider value={shell}>
-      <RouterProvider>
-        <AskPage
-          ask="A1"
-          onBack={() => {
-            box.closed += 1;
-          }}
-          runtime={table.runtime}
-        />
-      </RouterProvider>
+      <WithViewPlace place={place as never}>
+        <RouterProvider>
+          <AskPage
+            ask="A1"
+            onBack={() => {
+              box.closed += 1;
+            }}
+            runtime={table.runtime}
+          />
+        </RouterProvider>
+      </WithViewPlace>
     </ShellContext.Provider>,
   );
   await spin();
@@ -193,8 +199,10 @@ describe('one to three answers stand on the message box', () => {
       'Home serverMy pick, my pick',
     ]);
     expect(inItem(root)).toBe(0);
-    const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
-    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickBecause it is free.']);
+    const said = [...root.querySelectorAll('[data-now-part="answers"] [data-ask-said] > li')].map(each =>
+      each.textContent?.replace(/\s+/gu, ' ').trim(),
+    );
+    expect(said).toEqual(['Cloud: Costs 3 dollars.', 'Home server My pickBecause it is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
@@ -213,9 +221,8 @@ describe('one to three answers stand on the message box', () => {
     expect(root.querySelector('.fy-ask-sheet [data-ask-recommend]')?.textContent).toContain('Home server');
   });
 
-  it('NEVER there: a permission, four answers, an answer that needs words, an item without its message box', async () => {
+  it('NEVER there: four plain answers, an answer that needs words, an item without its message box', async () => {
     const cases: Record<string, Parameters<typeof full>[1]> = {
-      permission: { type: 'permission', title: 'Install the photo tool' },
       four: { ...CHOICE, options: ['One', 'Two', 'Three', 'Four'].map(label => ({ label })) },
       review: { type: 'review', title: 'Is the album right' },
     };
@@ -339,23 +346,27 @@ describe('the composer under an open ask', () => {
       const ends = [from, Date.now()].map(
         at => `Until ${viewerClock(at + 3_600_000).replace(/ \S+$/u, '')}. Also what comes later.`,
       );
-      const buttons = [...root.querySelectorAll<HTMLElement>('[data-answer]')];
-      const said = buttons.map(each => each.textContent ?? '');
-      const halves = buttons.filter(each => each.hasAttribute('data-half')).map(each => each.textContent);
+      const buttons = [...root.querySelectorAll<HTMLElement>('[data-dock-place="answers"] [data-answer]')];
+      const names = buttons.map(each => each.textContent ?? '');
+      const said = [...root.querySelectorAll('[data-ask-said] li')].map(each => each.textContent?.trim() ?? '');
       release?.();
       await mounted?.unmount();
       mounted = null;
-      return { ends, said, halves };
+      return { ends, said, names };
     };
-    const { ends, said, halves } = await drawn('gh-ask:leave:1');
-    expect(said).toHaveLength(4);
-    // The plain yes and the no share one line, so that all four are seen at once on a phone.
-    expect(halves).toEqual(['Allow this command', 'No']);
-    expect(ends.some(end => said[2]?.includes(end))).toBe(true);
-    expect(said[3]).toBe('For todayThe same, until midnight.');
-    const short = await drawn('gh-ask:1');
-    expect(short.said[2]).toBe('For 1 hourAlso what comes later.');
-    expect(short.halves).toEqual([]);
+    const { ends, said, names } = await drawn('gh-ask:leave:1');
+    // All four stand at the bottom with their names; the two that have more to say say it in the item.
+    expect(names).toEqual(['Allow this command', 'No', 'For 1 hour', 'For today']);
+    expect(said).toHaveLength(2);
+    expect(ends.some(end => said[0] === `For 1 hour: ${end}`)).toBe(true);
+    expect(said[1]).toBe('For today: The same, until midnight.');
+    expect((await drawn('gh-ask:1')).said[0]).toBe('For 1 hour: Also what comes later.');
+    // With no message box they stand in the item, and the two short ones share one line.
+    const { root } = await open({ ...ask, raiseKey: 'gh-ask:leave:1' } as never, undefined, { usable: false });
+    expect([...root.querySelectorAll('[data-half]')].map(each => each.textContent)).toEqual([
+      'Allow this command',
+      'No',
+    ]);
   });
 
   it('tells the end on the clock of the device that reads it, in whatever zone the machine stands, and names no zone', async () => {
@@ -378,8 +389,8 @@ describe('the composer under an open ask', () => {
           raiseKey: 'gh-ask:leave:1',
         } as never);
         const there = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone });
-        const ends = [from, Date.now()].map(at => `For 1 hourUntil ${there.format(at + 3_600_000)}. And later.`);
-        expect(ends).toContain(root.querySelectorAll<HTMLElement>('[data-answer]')[2]?.textContent ?? '');
+        const ends = [from, Date.now()].map(at => `For 1 hour: Until ${there.format(at + 3_600_000)}. And later.`);
+        expect(ends).toContain(root.querySelector('[data-ask-said] li')?.textContent?.trim() ?? '');
         release?.();
         await mounted?.unmount();
         mounted = null;
@@ -447,12 +458,16 @@ describe('the composer under an open ask', () => {
       expect(button(root, 'choice-1')?.disabled).toBe(false);
       expect(line(root)?.textContent).toBe('Read to the end first');
       expect(line(root)?.dataset.noteLine).toBe('');
-      // The line leads to the end of the text.
+      // The line leads to the end of the text itself, whatever stands under it.
       const led: unknown[] = [];
-      const words = text.closest<HTMLElement>('[data-right-question-text]') as HTMLElement;
-      words.scrollIntoView = where => void led.push(where);
+      text.scrollIntoView = where => void led.push(where);
       await click(root, '[data-read-first]');
-      expect(led).toEqual([{ block: 'end', behavior: 'smooth' }]);
+      // Nothing moves here, so both sides are tried at once first; then it goes to the end, which is what is missing.
+      expect(led).toEqual([
+        { block: 'end', behavior: 'instant' },
+        { block: 'start', behavior: 'instant' },
+        { block: 'end', behavior: 'smooth' },
+      ]);
       await interact(() => {
         text.scrollTop = 500;
         text.dispatchEvent(new Event('scroll'));
@@ -460,6 +475,35 @@ describe('the composer under an open ask', () => {
       await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
       // The line keeps its room, so no button moves under a finger.
       expect(line(root)?.dataset.noteLine).toBe('in-sight');
+    });
+
+    it('while the end is in sight and only has to stay there, a press on the line moves nothing; out of sight again, it leads there', async () => {
+      // No time goes by here: the end is seen and never long enough.
+      STOOD_STILL.ms = still;
+      restoreSizes = boxSizes(600);
+      const { root } = await open(COMMAND, TABS);
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      const led: unknown[] = [];
+      text.scrollIntoView = where => void led.push(where);
+      const stands = (top: number) =>
+        interact(() => {
+          text.scrollTop = top;
+          text.dispatchEvent(new Event('scroll'));
+        });
+      await stands(500);
+      expect(button(root, 'choice-0')?.disabled).toBe(true);
+      await click(root, '[data-read-first]');
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([]);
+      expect(text.scrollTop).toBe(500);
+      // The end came in sight and nothing was drawn since: the press itself looks first.
+      await stands(0);
+      text.scrollTop = 500;
+      await click(root, '[data-read-first]');
+      expect(led).toEqual([]);
+      await stands(0);
+      await click(root, '[data-read-first]');
+      expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
     });
 
     it('stays off while the whole text could not be read, and the line reads it again', async () => {
@@ -501,6 +545,84 @@ describe('the composer under an open ask', () => {
       expect(button(root, 'choice-0')?.disabled).toBe(true);
     });
 
+    it('the same words asked anew are another question: what was seen of the one before does not count', async () => {
+      restoreSizes = boxSizes(100);
+      const { root, world } = await open(COMMAND, TABS);
+      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
+      restoreSizes();
+      restoreSizes = boxSizes(600);
+      world.daemon.asks.A1 = full(1, { from: FERRET, ...(COMMAND as object), version: 2 });
+      await interact(() => world.changed());
+      await waitFor(() => button(root, 'choice-0')?.disabled === true, 'the yes waits again');
+    });
+
+    it('a yes that can last has four answers at the bottom, two and two; the three that allow wait, the no does not; each is said in "Now"', async () => {
+      restoreSizes = boxSizes(600);
+      const last = { label: 'For 1 hour', description: 'Also what comes later in acme/app.' };
+      const { root } = await open(
+        {
+          ...(COMMAND as object),
+          options: [{ label: 'Allow once' }, { label: 'No' }, last, { label: 'For today', description: 'The same.' }],
+        } as never,
+        TABS,
+      );
+      const dock = root.querySelector<HTMLElement>('[data-dock-place="answers"]') as HTMLElement;
+      expect(dock.dataset.pairs).toBe('');
+      const all = [...dock.querySelectorAll<HTMLButtonElement>('[data-answer]')];
+      expect(all.map(each => [each.textContent, each.disabled])).toEqual([
+        ['Allow this command', true],
+        ['No', false],
+        ['For 1 hour', true],
+        ['For today', true],
+      ]);
+      expect(root.querySelectorAll('.fy-ask-sheet [data-answer]')).toHaveLength(0);
+      expect(root.querySelector('[data-ask-said]')?.textContent).toContain('Also what comes later in acme/app.');
+      expect(line(root)?.textContent).toBe('Read to the end first');
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      await interact(() => {
+        text.scrollTop = 500;
+        text.dispatchEvent(new Event('scroll'));
+      });
+      await waitFor(() => all.every(each => !each.disabled), 'every answer');
+    });
+
+    it('a permission stands at the bottom too, and its Approve waits as every yes that allows', async () => {
+      restoreSizes = boxSizes(600);
+      const ask = {
+        type: 'permission',
+        title: 'Install the photo tool',
+        why: 'It may read the folder photos.',
+      } as const;
+      const { root } = await open(ask);
+      const at = (label: string) =>
+        [...root.querySelectorAll<HTMLButtonElement>('[data-dock-place="answers"] [data-answer]')].find(
+          each => each.textContent === label,
+        );
+      expect([at('Approve')?.disabled, at('Reject')?.disabled]).toEqual([true, false]);
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      expect(text.textContent).toContain('It may read the folder photos.');
+      await interact(() => {
+        text.scrollTop = 500;
+        text.dispatchEvent(new Event('scroll'));
+      });
+      await waitFor(() => at('Approve')?.disabled === false, 'the yes');
+    });
+
+    it('a yes that comes free under the finger is no press: nothing is sent, the line says so, and the next press counts', async () => {
+      restoreSizes = boxSizes(100);
+      const { root, posts } = await open(COMMAND, TABS);
+      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
+      STOOD_STILL.ms = 60_000;
+      await click(root, '[data-answer="choice-0"]');
+      expect(posts()).toHaveLength(0);
+      expect(line(root)?.textContent).toBe('Too soon, not sent. Press again.');
+      expect(line(root)?.dataset.noteLine).toBe('');
+      STOOD_STILL.ms = 0;
+      await click(root, '[data-answer="choice-0"]');
+      expect(posts()).toHaveLength(1);
+      expect(JSON.stringify(posts()[0]?.body)).toContain('Allow once');
+    });
+
     it('asks nothing of a question that gives no right', async () => {
       const { root } = await open(CHOICE, TABS);
       expect(line(root)).toBeNull();
@@ -517,7 +639,6 @@ describe('the composer under an open ask', () => {
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     // The need's card stands first, its answers under the last top card (here the message box takes them: only the words of the choices stand).
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
-      'choices',
       'about',
       'background',
       'where',
@@ -917,6 +1038,254 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
+  it('a yes the board takes words with carries them, and says so before the press; an answer it does not name leaves them', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          wordsWith: ['approve', 'change'],
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    expect(root.querySelector('[data-ask-words-go]')).toBeNull();
+    await type('make sure it is embedded');
+    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words go with your answer.');
+    // "Not now" is not among them: nothing is sent and the page asks, as for any part of the program.
+    await click(root, '[data-answer="not-now"]');
+    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
+    expect(posts()).toEqual([]);
+    await click(root, '[data-answer="approve"]');
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'approve', text: 'make sure it is embedded' } },
+    ]);
+  });
+
+  it('more than three answers on a device that may not answer: the form is off and the arrow sends nothing', async () => {
+    const action = {
+      type: 'choice',
+      options: ['Red', 'Blue', 'Green', 'Grey'].map(label => ({ id: label.toLowerCase(), label })),
+    };
+    for (const [authority, off] of [
+      [{ kind: 'refused', refusal: 'device-not-granted' }, true],
+      [{ kind: 'open' }, false],
+    ] as const) {
+      const { root, box, posts, type } = await open({ type: 'agenda' } as never, undefined, {
+        place: { authorityOf: () => authority },
+        before: table => {
+          table.world.daemon.agendas.A1 = {
+            id: 'A1',
+            etag: 'etag-1',
+            state: 'open',
+            action,
+            agenda: {
+              premise: 'A colour.',
+              context: '',
+              whereWeAre: '',
+              links: { tasks: [], artifacts: [] },
+              rounds: [{ action }],
+            },
+          };
+        },
+      });
+      const picks = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+      expect(picks).toHaveLength(4);
+      expect(picks.every(pick => pick.matches(':disabled'))).toBe(off);
+      expect(root.querySelector('[data-answer]')).toBeNull();
+      expect(root.querySelector('[data-ask-may-not]') !== null).toBe(off);
+      if (off) {
+        await type('the red one');
+        const { answerForm } = box.props as { readonly answerForm?: () => unknown };
+        expect(() => answerForm?.()).toThrow(MAY_NOT_ANSWER);
+        expect(posts()).toEqual([]);
+      }
+      await mounted?.unmount();
+      release?.();
+    }
+  });
+
+  it('a device that may not answer reads nothing of words that go with an answer', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+      ],
+    };
+    for (const [authority, line] of [
+      [{ kind: 'refused', refusal: 'device-not-granted' }, false],
+      [{ kind: 'open' }, true],
+    ] as const) {
+      const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+        place: { authorityOf: () => authority },
+        before: table => {
+          table.world.daemon.agendas.A1 = {
+            id: 'A1',
+            etag: 'etag-1',
+            state: 'open',
+            action,
+            wordsWith: ['approve'],
+            agenda: {
+              premise: 'A spec.',
+              context: '',
+              whereWeAre: '',
+              links: { tasks: [], artifacts: [] },
+              rounds: [{ action }],
+            },
+          };
+        },
+      });
+      await type('make sure it is embedded');
+      expect(root.querySelector('[data-ask-words-go]') !== null).toBe(line);
+      expect(root.querySelector('[data-ask-may-not]') !== null).toBe(!line);
+      expect(posts()).toEqual([]);
+      await mounted?.unmount();
+      release?.();
+    }
+  });
+
+  it('words that shall stay are left in the box by a yes that could take them', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          wordsWith: ['approve'],
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    await type('half a line for the chat');
+    await click(root, { text: 'Leave them here' });
+    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words stay in the message box.');
+    await click(root, '[data-answer="approve"]');
+    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } }]);
+  });
+
+  it('a device that may not answer reads the item, gets one sentence and no answer, and Send sends none', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'a', label: 'Cloud' },
+        { id: 'b', label: 'Home server' },
+      ],
+    };
+    const asked: string[] = [];
+    const placeOf = (authority: unknown) => ({
+      authorityOf: (route: string) => {
+        asked.push(route);
+        return authority;
+      },
+    });
+    const items = [
+      { over: CHOICE },
+      // A plain question with two answers and nothing beside them.
+      {
+        over: {
+          type: 'choice',
+          why: 'The old disk is full.',
+          options: [{ label: 'Cloud' }, { label: 'Home server' }],
+        } as never,
+      },
+      { over: { type: 'permission', raiser: 'tools', why: 'The old disk is full.' } as never, waits: true },
+      {
+        over: {
+          type: 'choice',
+          raiser: 'git-accounts',
+          raiseKey: 'gh-ask:ab12:1',
+          why: 'The old disk is full.',
+          options: [{ label: 'Allow once' }, { label: 'No' }],
+        } as never,
+        waits: true,
+      },
+      {
+        over: { type: 'agenda' } as never,
+        before: (table: ReturnType<typeof tableOf>) => {
+          table.world.daemon.agendas.A1 = {
+            id: 'A1',
+            etag: 'etag-1',
+            state: 'open',
+            action,
+            agenda: {
+              premise: 'The old disk is full.',
+              context: '',
+              whereWeAre: '',
+              links: { tasks: [], artifacts: [] },
+              rounds: [{ action }],
+            },
+          };
+        },
+      },
+    ];
+    for (const { over, before, waits } of items) {
+      const limited = await open(over, undefined, {
+        ...(before === undefined ? {} : { before }),
+        place: placeOf({ kind: 'refused', refusal: 'device-not-granted' }),
+      });
+      expect(limited.root.textContent).toContain('The old disk is full.');
+      expect(limited.root.querySelector('[data-ask-may-not]')?.textContent).toBe(MAY_NOT_ANSWER);
+      expect(limited.root.querySelector('[data-answer]')).toBeNull();
+      const names = [...limited.root.querySelectorAll('[data-offered-names] li')].map(each => each.textContent);
+      expect(names.length).toBeGreaterThan(1);
+      // No yes will come here, so nothing asks to be read first.
+      expect(limited.root.querySelector('[data-read-first]')).toBeNull();
+      await limited.type('Cloud');
+      // Where Send would answer, it says why it does not. The words beside a plain choice are an ordinary message, not this page's.
+      const { answerForm } = limited.box.props as { readonly answerForm?: () => unknown };
+      if (before !== undefined) expect(() => answerForm?.()).toThrow(MAY_NOT_ANSWER);
+      expect(limited.posts()).toEqual([]);
+      await mounted?.unmount();
+      release?.();
+      const full = await open(over, undefined, {
+        ...(before === undefined ? {} : { before }),
+        place: placeOf({ kind: 'locked' }),
+      });
+      expect(full.root.querySelector('[data-ask-may-not]')).toBeNull();
+      expect(full.root.querySelector('[data-offered-names]')).toBeNull();
+      // The same names as on the buttons of a device that may.
+      const buttons = [...full.root.querySelectorAll('[data-answer]')].map(each => each.textContent ?? '');
+      expect(names.map(name => buttons.some(says => says.startsWith(name ?? '?')))).toEqual(names.map(() => true));
+      expect(full.root.querySelectorAll('[data-answer]').length).toBeGreaterThan(0);
+      expect(full.root.querySelector('[data-read-first]') !== null).toBe(waits === true);
+      await mounted?.unmount();
+      release?.();
+    }
+    expect(new Set(asked)).toEqual(new Set(['POST /v1/ferrets/:ferretId/agenda']));
+  });
+
   it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
     const action = {
       type: 'choice',
@@ -1175,13 +1544,9 @@ describe('the words left in the message box, named before the press (read 2, blo
     expect(later.box.props.answersGoTo).toBeUndefined();
   });
 
-  it('names the one task the item is about to the box, and none where it links several or none', async () => {
+  it('names the tasks the item is about to the box, one or several, and none where it links none', async () => {
     const item = { type: 'agenda', about: { kind: 'machine' } } as never;
-    for (const [tasks, task] of [
-      [['F3'], 'F3'],
-      [['F3', 'F4'], undefined],
-      [[], undefined],
-    ] as const) {
+    for (const tasks of [['F3'], ['F3', 'F4'], []]) {
       const { box } = await open(item, undefined, {
         before: table => {
           todo(table);
@@ -1189,7 +1554,7 @@ describe('the words left in the message box, named before the press (read 2, blo
           table.world.daemon.agendas.A1 = { ...round, agenda: { ...round.agenda, links: { tasks } } };
         },
       });
-      expect(box.props.task).toBe(task);
+      expect(box.props.tasks).toEqual(tasks);
       release?.();
       await mounted?.unmount();
       mounted = null;

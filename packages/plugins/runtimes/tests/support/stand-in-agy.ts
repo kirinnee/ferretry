@@ -32,6 +32,9 @@ export interface AgyRig {
   readonly stop: () => Promise<void>;
 }
 
+/** What the looks below need of a rig: its daemon. */
+type OnDaemon = Pick<AgyRig, 'daemon'>;
+
 export const say = (text: string): Record<string, unknown> => ({
   update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
 });
@@ -133,7 +136,7 @@ export async function startAgyRig(): Promise<AgyRig> {
 
 /** Polls `read` until `done` says so, and says where it stood (and the daemon's own log) when it never did. */
 export async function waitFor<T>(
-  rig: AgyRig,
+  rig: OnDaemon,
   what: string,
   read: () => Promise<T>,
   done: (value: T) => boolean,
@@ -149,18 +152,24 @@ export async function waitFor<T>(
   return value;
 }
 
-export const stateOf = async (rig: AgyRig, id: string): Promise<string> =>
+export const stateOf = async (rig: OnDaemon, id: string): Promise<string> =>
   ((await rig.daemon.call('GET', `/v1/ferrets/${id}`)).json?.state as string | undefined) ?? '';
 
+/** A question as the person's card reads it. */
+interface Card {
+  readonly id: string;
+  readonly tool: string;
+  readonly what?: string;
+  readonly options: readonly { readonly kind: string }[];
+}
+
 /** The permission card the ferret is stopped on, as a person sees it, or none. */
-export const cardOf = async (rig: AgyRig, id: string): Promise<{ id: string } | undefined> =>
-  ((await rig.daemon.call('GET', `/v1/ferrets/${id}/prompt`)).json?.permissionRequest as
-    | { id: string }
-    | null
-    | undefined) ?? undefined;
+export const cardOf = async (rig: OnDaemon, id: string): Promise<Card | undefined> =>
+  ((await rig.daemon.call('GET', `/v1/ferrets/${id}/prompt`)).json?.permissionRequest as Card | null | undefined) ??
+  undefined;
 
 /** Where `marker` stands in the files under the home, one entry per place, so a count that is off says where. */
-export async function hits(rig: AgyRig, marker: string): Promise<string[]> {
+export async function hits(rig: OnDaemon, marker: string): Promise<string[]> {
   const found: string[] = [];
   for await (const file of new Bun.Glob('state/**/*.jsonl').scan({ cwd: rig.daemon.home })) {
     const text = await readFile(path.join(rig.daemon.home, file), 'utf8');
@@ -170,7 +179,7 @@ export async function hits(rig: AgyRig, marker: string): Promise<string[]> {
 }
 
 /** How many times `marker` stands in the ferret's CHAT file (the ACP transcripts). */
-export const inChat = async (rig: AgyRig, marker: string): Promise<number> =>
+export const inChat = async (rig: OnDaemon, marker: string): Promise<number> =>
   (await hits(rig, marker)).filter(file => file.includes('/acp/')).length;
 
 /** How many times the fake agent logged `marker` (what it was asked and what it was answered). */
@@ -187,7 +196,7 @@ export async function heldAgents(rig: AgyRig): Promise<number> {
 }
 
 /** The run files the daemon keeps for agents it holds (`runs/<ferret>.json`). */
-export async function runFiles(rig: AgyRig): Promise<string[]> {
+export async function runFiles(rig: OnDaemon): Promise<string[]> {
   const found: string[] = [];
   for await (const file of new Bun.Glob('state/**/runs/*.json').scan({ cwd: rig.daemon.home })) found.push(file);
   return found;

@@ -131,7 +131,7 @@ interface LoopReference {
  * the kind now is what stops a second surface grammar being invented next to
  * this one.
  */
-const SURFACE_KINDS = ['terminal', 'browser', 'attachment'] as const;
+const SURFACE_KINDS = ['terminal', 'browser', 'phone', 'attachment'] as const;
 export type SurfaceKind = (typeof SURFACE_KINDS)[number];
 
 /**
@@ -287,7 +287,7 @@ const PROJECT_TOKEN = new RegExp(`^\\${PROJECT_SIGIL}(${PROJECT_HANDLE_BODY})$`,
  * would swallow the full stop into the identity and address nothing.
  */
 const SURFACE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const SURFACE_TOKEN = /^%(terminal|browser):([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/iu;
+const SURFACE_TOKEN = /^%(terminal|browser|phone):([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/iu;
 /**
  * An attachment is named by the folder and the file name the agent was delivered it under
  * (`…/attachments/<attachment id>/<delivered name>`, `deliveredFilename`), so the key is `<attachment id>/<name>` and
@@ -347,7 +347,7 @@ const CANDIDATE_ALTERNATIVES = [
   `${TOPIC_REFERENCE_SIGIL}${TOPIC_REFERENCE_BODY}${BOUNDARY_AFTER}`,
   `${LOOP_SIGIL}${LOOP_ID_BODY}${BOUNDARY_AFTER}`,
   `\\${PROJECT_SIGIL}${PROJECT_HANDLE_BODY}${BOUNDARY_AFTER}`,
-  `%(?:terminal|browser):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
+  `%(?:terminal|browser|phone):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
   `%attachment:${ATTACHMENT_KEY_BODY}${BOUNDARY_AFTER}`,
   // With its file first: `%pull:octo/demo#7: see` is the pull request and a colon of the sentence.
   `${PULL_BODY}:${FILE_PATH_BODY}(?::L?[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
@@ -385,7 +385,15 @@ export function isReferenceLeftBoundary(previous: string | undefined): boolean {
  * whose first character is the whole prefix. `/` is absent because it opens the
  * harness command line, which is not a reference family.
  */
-export const DIRECT_REFERENCE_SIGILS = [':', '&', ASK_REFERENCE_SIGIL, '$', PROJECT_SIGIL] as const;
+export const DIRECT_REFERENCE_SIGILS = [
+  ':',
+  '&',
+  ASK_REFERENCE_SIGIL,
+  '$',
+  PROJECT_SIGIL,
+  TOPIC_REFERENCE_SIGIL,
+  LOOP_SIGIL,
+] as const;
 export type DirectReferenceSigil = (typeof DIRECT_REFERENCE_SIGILS)[number];
 
 /**
@@ -410,6 +418,9 @@ const DIRECT_SIGIL_PREFIX = {
   $: new RegExp(`^${SKILL_NAME_BODY}$`, 'u'),
   // Every prefix of a handle is itself a handle prefix; a digit first never is (`+1` is a number, `+1 555` a phone).
   [PROJECT_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
+  // A topic or a loop is found by a word of its title as a project is by its handle: a letter first, so `#5259`, `# Title` and `~7` are prose and never open a menu. `#T12` and `~L4` are prefixes of it.
+  [TOPIC_REFERENCE_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
+  [LOOP_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
 } as const satisfies { readonly [Sigil in DirectReferenceSigil]: RegExp };
 
 /**

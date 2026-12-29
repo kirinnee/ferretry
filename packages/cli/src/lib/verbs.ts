@@ -171,7 +171,7 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
   { verb: 'daemon stop', summary: 'stop the daemon and wait until it has released its address', args: [] },
   {
     verb: 'daemon restart',
-    summary: 'stop the daemon, wait for it to go quiet, then start it again; ferrets keep running',
+    summary: 'stop the daemon, wait for it to go quiet, then start it again; most ferrets go on',
     args: [],
     options: [{ flag: '--when-idle', help: 'wait until every turn has finished before restarting' }],
   },

@@ -3,14 +3,14 @@
  * muted, and where a program asked (a permission, a merge, a push, a Request) its facts word for word, then the ANSWER, larger. Whether it was answered comes from the
  * RECORD (a reply that is no dismissal), never from how many words there are: a pressed Got it, a finished to-do and a form sent empty are answers, and say what was pressed.
  * An item closed without a reply, or put away, says "Closed without an answer" and keeps the rest. A form's answers stand one line a question, its words beside them
- * under them. Where a lead or Warden answered for the owner the name is "The answer". Times are Pacific.
+ * under them. Where a lead or Warden answered for the owner the name is "The answer". Times are the reader's own.
  */
+import { viewerMoment } from '@ferretry/app';
 import { OUTCOME_REASONS } from '@ferretry/core-asks/contract/v2';
 import type { AskFull } from '../../../contract/index.ts';
 import { closedWord } from '../../lib/closed-words.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
-import { pacificMoment } from '../../lib/ask-time.ts';
 import { WorkProse } from '../../shell.ts';
 import { takenOf } from './unsent-words.tsx';
 import './given-answers.css';
@@ -138,7 +138,7 @@ export function YourAnswer({ round, ask, lead, closeReason, question, facts }: Y
     : ownerAnswered
       ? 'Your answer'
       : 'The answer';
-  const time = at === undefined || Number.isNaN(new Date(at).getTime()) ? undefined : pacificMoment(at);
+  const time = at === undefined || Number.isNaN(new Date(at).getTime()) ? undefined : viewerMoment(at);
   const formed = action?.type === 'form';
   return (
     <section

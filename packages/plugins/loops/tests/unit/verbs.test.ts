@@ -19,7 +19,7 @@ describe('a ferret changes the loop it made', () => {
     const answer = await w.call<LoopWriteAnswer>('POST', '/v1/loops/L1/edit', { brief: 'Do something else.' });
     expect(answer.status).toBe(200);
     expect(answer.json.outcome).toBe('held');
-    expect(answer.json.sentences).toEqual(['brief changed']);
+    expect(answer.json.sentences).toEqual(['what the ferret is told to do changes']);
     w.as(ownerStanding());
     expect((await w.show()).definition.brief).toBe('Review the PR named in the trigger.');
     await w.host.stop();
@@ -224,7 +224,7 @@ describe('project loop settings', () => {
       { set: { concurrentRuns: 9 } },
     );
     expect(raised.json.outcome).toBe('held');
-    expect(raised.json.sentences).toEqual(['concurrentRuns goes up from 2 to 9']);
+    expect(raised.json.sentences).toEqual(['the limit of runs at once in the project goes up from 2 to 9']);
     // the tighter file stays in effect
     expect(
       (await w.call<{ settings: Record<string, unknown> }>('GET', settingsPath)).json.settings.concurrentRuns,

@@ -315,7 +315,9 @@ describe('Antigravity on one machine sign-in', () => {
       version: '1.5.7',
       source: 'configured',
     });
-    expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-3.8-flash');
+    // Google names no default: nothing is pinned, and the list says a start with no model starts on the tool's own.
+    expect((await f.harness.runtime?.models('antigravity'))?.default).toBeUndefined();
+    expect((await f.harness.runtime?.models('antigravity'))?.ownDefault).toBe(true);
     await f.host.stop();
   });
   test('a configured binary that no longer exists is "not installed" with the Install sentence, not a thrown ENOENT', async () => {

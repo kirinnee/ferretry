@@ -40,6 +40,14 @@ describe('the parts of a page of a design', () => {
     ).toBe(letterForLetter(page));
   });
 
+  it('take a grid of words with its title for a drawing, and nothing else that has words behind its name', () => {
+    const grid = `${FENCE}tierlist title="What to sow first"\nS: Beans\n${FENCE}`;
+    expect(parts(grid)).toMatchObject([{ kind: 'drawing', block: grid, plain: grid, lines: 1 }]);
+    expect(kinds(grid.replace('tierlist', 'alignment'))).toEqual(['drawing']);
+    for (const word of ['mermaid', 'fy-render', 'tabs', 'tierlists', 'terminal'])
+      expect(kinds(grid.replace('tierlist', word))).toEqual(['text']);
+  });
+
   it('close a drawing for its reader where the page closes it, however far in the mark stands', () => {
     for (const end of [`    ${FENCE}`, `\t${FENCE}`, `${FENCE}\``]) {
       const page = `${FENCE}mermaid\nflowchart TD\n${end}\n\nAfter.`;

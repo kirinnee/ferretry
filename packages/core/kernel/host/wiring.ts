@@ -186,6 +186,7 @@ export function configService(
     judge?: ConfigJudge,
     etagKey?: Uint8Array,
     startsOff?: ReadonlySet<string>,
+    titles?: ReadonlyMap<string, string>,
   ): HostConfig => {
     const service = createConfigFiles({
       home,
@@ -197,6 +198,7 @@ export function configService(
       ...(judge === undefined ? {} : { judge }),
       ...(etagKey === undefined ? {} : { etagKey }),
       ...(startsOff === undefined ? {} : { startsOff }),
+      ...(titles === undefined ? {} : { titles }),
     });
     return {
       port: plugin => service.port(plugin),

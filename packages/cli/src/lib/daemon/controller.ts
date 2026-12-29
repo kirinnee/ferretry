@@ -102,10 +102,10 @@ const RESET_CONFIRMATION_WORD = 'reset';
  */
 const LIFECYCLE_RECONCILIATION_ALLOWANCE_MS = 30_000;
 
-/** `" (3 ferrets keep running)"`, or nothing when none are mid-turn or the count is unknown. */
-function keepRunningNote(count: number | undefined): string {
+/** `" (3 ferrets mid-turn)"`, or nothing when none are mid-turn or the count is unknown. */
+function midTurnNote(count: number | undefined): string {
   if (count === undefined || count < 1) return '';
-  return ` (${String(count)} ${count === 1 ? 'ferret keeps' : 'ferrets keep'} running)`;
+  return ` (${String(count)} ${count === 1 ? 'ferret' : 'ferrets'} mid-turn)`;
 }
 
 /** Raised when a reset will not proceed, so the caller sees a refusal rather than a half-reset. */
@@ -267,7 +267,7 @@ export class DaemonController {
         'restarting',
       );
     }
-    await this.#serialized('restart', () => this.#restart(keepRunningNote(options.ferretsKeepRunning)));
+    await this.#serialized('restart', () => this.#restart(midTurnNote(options.ferretsKeepRunning)));
   }
 
   /**

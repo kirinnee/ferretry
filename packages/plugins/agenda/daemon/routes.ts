@@ -63,9 +63,12 @@ const entityTag = (body: string): string => `"${createHash('sha256').update(body
 
 const OWNER_ONLY = 'only the owner answers the machine agenda';
 
-/** Whether an ask made a buzz of its own: a task's ask, or a notice that is urgent (G: v2 has no `blocking` flag; urgency from NOTICE_BUZZ_URGENCY is its stand-in). */
-const askBuzzes = (ask: Pick<AskFull, 'about' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
-  isCardAsk(ask) || (ask.type === 'notice' && ask.urgency >= NOTICE_BUZZ_URGENCY);
+/**
+ * Whether an ask made a buzz of its own: a task's ask (an item that only wants a Got it makes none), or a notice that is urgent (G: v2 has no `blocking`
+ * flag; urgency from NOTICE_BUZZ_URGENCY is its stand-in).
+ */
+const askBuzzes = (ask: Pick<AskFull, 'about' | 'gotIt' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
+  (isCardAsk(ask) && ask.gotIt === undefined) || (ask.type === 'notice' && ask.urgency >= NOTICE_BUZZ_URGENCY);
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {

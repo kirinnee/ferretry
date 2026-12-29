@@ -15,11 +15,12 @@ afterEach(async () => {
 
 /** A machine that switches when it is told to, and answers the press with `answer`. */
 const machine = (answer: (enabled: boolean) => unknown) => {
-  const state = { enabled: false, reads: 0, readable: true };
+  const state = { enabled: false, reads: 0, readable: true, held: undefined as Promise<void> | undefined };
   const call = async (key: string, init?: { readonly body?: { readonly enabled: boolean } }): Promise<unknown> => {
     if (key === 'GET /v1/ferrets') return [{ id: 'zoe' }];
     if (key === 'GET /v1/ferrets/:ferretId/work-mode') {
       state.reads += 1;
+      await state.held;
       return state.readable
         ? { enabled: state.enabled, restartRequired: false, note: `Work is ${state.enabled ? 'on' : 'off'}.` }
         : { mode: 7 };
@@ -74,5 +75,31 @@ describe('the Work switch says what is true after a press', () => {
     await interact(() => control(root).click());
     expect(root.textContent).toContain('It is not sure whether Work was switched.');
     expect(control(root).checked).toBe(false);
+  });
+
+  it('says so when it could not be read, and looks again when asked', async () => {
+    const { client, state } = machine(() => undefined);
+    state.readable = false;
+    state.enabled = true;
+    const root = await open(client);
+    const again = () => root.querySelector<HTMLButtonElement>('button');
+    expect(control(root).disabled).toBe(true);
+    expect(root.querySelector('label')?.textContent).toBe('WorkCould not read it');
+    // While it reads the button stays, says that it works, and takes no second press.
+    const held = Promise.withResolvers<void>();
+    state.held = held.promise;
+    await interact(() => must(again(), 'Try again').click());
+    expect(again()?.getAttribute('aria-busy')).toBe('true');
+    await interact(() => must(again(), 'Try again').click());
+    await interact(() => held.resolve());
+    expect([state.reads, control(root).disabled, again()?.getAttribute('aria-busy') ?? 'free']).toEqual([
+      2,
+      true,
+      'free',
+    ]);
+    state.readable = true;
+    await interact(() => must(again(), 'Try again').click());
+    expect([control(root).disabled, control(root).checked]).toEqual([false, true]);
+    expect(again()).toBeNull();
   });
 });

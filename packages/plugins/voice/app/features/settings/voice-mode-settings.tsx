@@ -8,15 +8,17 @@
  * It names what leaves the browser (nothing now: Install only asks the machine to download public files) and what it
  * costs the machine (disk while installed, memory only while in use), because the person decides that.
  */
-import { AlertTriangle, Check, Download, Trash2, X, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Download, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
+import { AskBeforeRemove } from './ask-before-remove.tsx';
 import { PauseRow } from './pause-row.tsx';
 import { ReplySpeedRow } from './reply-speed-row.tsx';
 import { ShortWordsRow } from './short-words-row.tsx';
+import { StopWordsNote } from './stop-words-note.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { EngineSmallPrint } from './small-print.tsx';
@@ -29,6 +31,7 @@ import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
 import { TalkToTest, type TalkToTestProps } from './talk-to-test.tsx';
 import {
   cancelVoiceEngine,
+  fetchStopWords,
   installVoiceEngine,
   readVoiceEngine,
   removeVoiceEngine,
@@ -41,6 +44,10 @@ import './voice-settings.css';
 
 /** Megabytes as people count them (1,000,000 bytes), the way the download size is quoted. */
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
+
+/** The machine downloads something this panel shows: the speech files, or the stop words' model behind them. */
+const downloads = (view: VoiceEngineView): boolean =>
+  view.state === 'installing' || view.stopWords?.state === 'downloading';
 
 function StateChip({ view }: { readonly view: VoiceEngineView }) {
   if (view.state === 'ready')
@@ -84,6 +91,7 @@ interface VoiceModePanelProps {
   readonly lost: boolean;
   readonly onRecheck: () => void;
   readonly onChoose: (pick: VoiceGoogleChoice) => void;
+  readonly onFetchStopWords: () => void;
   readonly reply: ReplyVoiceState;
   readonly source: ReplyVoiceSourceState;
   /** The machine's client, once it answered: what the rows kept in voice.yaml are read and saved through. */
@@ -109,6 +117,7 @@ function VoiceModePanel({
   lost,
   onRecheck,
   onChoose,
+  onFetchStopWords,
 }: VoiceModePanelProps) {
   const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
@@ -137,7 +146,7 @@ function VoiceModePanel({
             </p>
             <p className="m-0" data-voice-engine-memory={memory.of}>
               Installing downloads {megabytes(view.sizeBytes)} once, and {memory.words} only while you are talking: it
-              lets go of it after 10 idle minutes.
+              lets go of it a minute after a call, and ten minutes after a dictation or a test.
             </p>
             {view.speaker !== undefined && (
               <p className="m-0" data-voice-engine-speaker-size="">
@@ -188,6 +197,16 @@ function VoiceModePanel({
               {view.runtime.sentence}
             </p>
           )}
+          {view.stopWords !== undefined && (
+            <StopWordsNote
+              machine={view.machine}
+              stopWords={view.stopWords}
+              busy={busy}
+              lost={lost}
+              onFetch={onFetchStopWords}
+              onRecheck={onRecheck}
+            />
+          )}
           {view.state === 'failed' && view.failure !== undefined && (
             <p role="alert" className="fy-vs-note" data-tone="warn" data-voice-engine-failure={view.failure.code}>
               <AlertTriangle size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
@@ -226,9 +245,14 @@ function VoiceModePanel({
               </button>
             )}
             {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (
-              <button type="button" className="kt-btn" disabled={busy} onClick={onRemove}>
-                <Trash2 size={14} aria-hidden="true" /> Remove from {view.machine}
-              </button>
+              <AskBeforeRemove
+                part="speech"
+                what="speech"
+                machine={view.machine}
+                loss={`It cannot turn what you say into words until you install it again (${megabytes(view.sizeBytes)}).`}
+                busy={busy}
+                onRemove={onRemove}
+              />
             )}
           </div>
           {error !== null && (
@@ -366,7 +390,8 @@ export function VoiceModeSettings({
 
   const { lost, recheck } = useInstallPoll({
     client,
-    installing: view?.state === 'installing',
+    installing: view !== null && downloads(view),
+    waits: downloads,
     read: readVoiceEngine,
     apply: setView,
   });
@@ -407,6 +432,7 @@ export function VoiceModeSettings({
       onCancel={() => void act(cancelVoiceEngine)}
       lost={lost}
       onRecheck={recheck}
+      onFetchStopWords={() => void act(fetchStopWords)}
       onChoose={pick =>
         void act(async active => {
           await saveMachineEngine(active, pick);

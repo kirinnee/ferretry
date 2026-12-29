@@ -19,9 +19,11 @@ describe('Antigravity models', () => {
     );
     expect([...offered].sort()).toEqual([...documented].sort());
   });
-  test('the default names a choice', () => {
+  test("no default is pinned: Google names none, so a start with no model starts on the tool's own", () => {
     const models = antigravityModels();
-    expect(models.choices.map(choice => choice.id)).toContain(models.default ?? '');
+    expect(models.default).toBeUndefined();
+    expect(models.ownDefault).toBe(true);
+    expect(models.choices.length).toBeGreaterThan(0);
   });
   test('an effort the model does not offer falls back to medium, then the first; a full slug passes through', () => {
     expect(modelSlug('gemini-4-neon', 'xhigh')).toBe('gemini-4-neon-xhigh');

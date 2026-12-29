@@ -67,8 +67,8 @@ export const DaemonUpdateViewSchema = z.strictObject({
   /** A newer release is known — `isUpdateAvailable(current, knownLatestRelease(check))`. */
   available: z.boolean(),
   /**
-   * Ferrets mid-turn right now. Informational: an update started `now` goes ahead anyway, because
-   * ferrets keep running through a restart; `when-idle` and an automatic install wait for zero.
+   * Ferrets mid-turn right now. Informational: an update started `now` goes ahead anyway, and most
+   * ferrets go on through a restart (`RESTART_AND_FERRETS`); `when-idle` and an automatic install wait for zero.
    */
   midTurn: NonNegativeIntegerSchema,
   /** "Install updates automatically when idle" — off unless somebody turned it on. */

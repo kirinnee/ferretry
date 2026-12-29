@@ -42,3 +42,15 @@ export function titleOf(name: string, input: unknown): string {
   }
   return name;
 }
+
+/** The longest title a question may carry and still be allowed: the card cuts a longer one, and what is cut can only be denied. */
+const ASK_TITLE_MAX = 120;
+
+/**
+ * The title of a QUESTION: the tool row's own while the card can hold it whole, else the tool's bare name, never a cut one. The card's body
+ * holds the whole input either way. `goes-on.sit.test.ts` holds this length against the real card.
+ */
+export function askTitleOf(name: string, input: unknown): string {
+  const title = titleOf(name, input);
+  return title.length <= ASK_TITLE_MAX ? title : name;
+}

@@ -108,6 +108,26 @@ describe('the accept step (everything said as a status before the protocol switc
     expect(again).toBeDefined();
   });
 
+  test('says what a stream is for once its start is read, and when it ends; one that never said so says nothing', async () => {
+    const seen: string[] = [];
+    const stay = {
+      open: (purpose: string) => {
+        seen.push(purpose);
+        return () => void seen.push(`${purpose} ended`);
+      },
+    };
+    const accept = voiceStreamAccept({ ...deps('ready'), stay });
+    const silent = await (await accept(callOf('phone')))(downstream);
+    silent.close();
+    expect(seen).toEqual([]);
+    const stream = await (await accept(callOf('phone')))(downstream);
+    await stream.open();
+    stream.fromClient(JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'dictate' }));
+    expect(seen).toEqual(['dictate']);
+    stream.close();
+    expect(seen).toEqual(['dictate', 'dictate ended']);
+  });
+
   test('speech not installed is 409 voice_not_ready, naming the machine', async () => {
     const accept = voiceStreamAccept(deps('not_installed'));
     const refusal = await accept(callOf('phone')).catch(error => error as ApiError);

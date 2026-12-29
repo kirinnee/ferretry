@@ -49,6 +49,24 @@ describe('ferrets.file-reader (a project file, drawn with the ferret file viewer
     expect(isFerretsFileReader({})).toBe(false);
   });
 
+  it('hands the drawn file to the readers it was given, as a text that is no ferret’s', async () => {
+    const asked: unknown[] = [];
+    const reader = createFileReader(
+      clientWith(() => ({ path: 'a.md', size: 5, content: 'see it' })),
+      {
+        render: ({ ferret, children }) => {
+          asked.push(ferret);
+          return <div data-signs="">{children as never}</div>;
+        },
+      },
+    );
+    const view = await mount(reader.render({ projectId: 'p-1', path: 'a.md' }) as never);
+    await settled(view, c => (c.textContent ?? '').includes('see it'), 'the text');
+    expect(view.container.querySelector('[data-signs]')?.textContent).toContain('see it');
+    expect(asked[0]).toBeUndefined();
+    await view.unmount();
+  });
+
   it('reads through the project route with only the path, and draws the text with no edit, no version and no ferret', async () => {
     const calls: unknown[] = [];
     const view = await mount(draw(clientWith(() => ({ path: 'src/a.ts', size: 5, content: 'hello\nworld\n' }), calls)));

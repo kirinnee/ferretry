@@ -60,6 +60,8 @@ export class GitAccountsService {
    * reads the token, and its answer is ignored when the count moved since: the answer is about a credential that is gone.
    */
   readonly #epochs = new Map<GitAccountId, number>();
+  /** How many times this account's key was RENEWED: the same person with the same rights, so it is not a new sign-in (see {@link signInEpoch}). */
+  readonly #renewals = new Map<GitAccountId, number>();
   #signInChanged: (id: GitAccountId, refused: boolean) => void = () => undefined;
   /** The looks that go on while an account stays marked. */
   readonly #again: MarkedAgain;
@@ -90,7 +92,7 @@ export class GitAccountsService {
     /** Renews a key that ends (an OAuth app's 8-hour keys); without it (a unit's service) the key stored is the key used. */
     private readonly renewal?: TokenRenewal,
   ) {
-    this.renewal?.watch(id => this.#newEpoch(id));
+    this.renewal?.watch(id => this.#renewals.set(id, (this.#renewals.get(id) ?? 0) + 1));
     this.#again = new MarkedAgain({
       after: after ?? (() => () => undefined),
       look: id => this.lookAgain(id),
@@ -135,17 +137,21 @@ export class GitAccountsService {
     this.#told(id, false);
   }
 
-  /** How many times this account's token was replaced or removed: a held read is only good for the count it began under. */
+  /**
+   * How many times this account was signed in again or removed: a held read is only good for the count it began under. A RENEWAL of the key is
+   * not counted here (a read that began under the old key is as good under the renewed one).
+   */
   signInEpoch(id: GitAccountId): number {
-    return this.#epochOf(id);
-  }
-
-  #epochOf(id: GitAccountId): number {
     return this.#epochs.get(id) ?? 0;
   }
 
+  /** Where the key stands for a request that starts: it moves with a new sign-in, a removal AND a renewal (a 401 of an old key says nothing of the new one). */
+  #epochOf(id: GitAccountId): number {
+    return this.signInEpoch(id) + (this.#renewals.get(id) ?? 0);
+  }
+
   #newEpoch(id: GitAccountId): void {
-    this.#epochs.set(id, this.#epochOf(id) + 1);
+    this.#epochs.set(id, this.signInEpoch(id) + 1);
   }
 
   /**
@@ -272,17 +278,40 @@ export class GitAccountsService {
       throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
     if (call.body !== undefined && JSON.stringify(call.body).length > MAX_BODY_BYTES)
       throw new ApiError(413, 'that request body is too large', GIT_ACCOUNT_CODES.invalidRequest);
+    await this.#fresh(id).catch(() => undefined);
     const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
-    const response = await this.http.request({
-      method: call.method,
-      url: `${forge.apiBase}${path}${query}`,
-      bearer: token,
-      onApiStatus: status => this.#noteStatus(id, status, epoch),
-      ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
-      ...(call.body === undefined ? {} : { json: call.body }),
-    });
+    const ask = (bearer: string, at: number) =>
+      this.http.request({
+        method: call.method,
+        url: `${forge.apiBase}${path}${query}`,
+        bearer,
+        onApiStatus: status => this.#noteStatus(id, status, at),
+        ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
+        ...(call.body === undefined ? {} : { json: call.body }),
+      });
+    let response = await ask(token, epoch);
+    // A key GitHub ended before its time: a 401 is a request that did nothing, so it waits for the renewal and asks once more with the new key.
+    if (response.status === 401) {
+      const renewed = await this.#renewedAfter401(id, token);
+      if (renewed !== undefined) response = await ask(renewed, this.#epochOf(id));
+    }
     return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /**
+   * The key after a 401 on `refused`, when it is another one. This asks for no renewal itself: the 401 has already started the second look
+   * ({@link #noteStatus}), which asks GitHub about the key as it is and renews only when that is refused too. This waits for THAT look and reads the stored key.
+   */
+  async #renewedAfter401(id: GitAccountId, refused: string): Promise<string | undefined> {
+    if (this.renewal === undefined) return undefined;
+    try {
+      await this.#confirming.get(id);
+      const credential = await this.book.credential(id);
+      return credential !== undefined && credential.access !== refused ? credential.access : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** A job's log (see `GitAccountsApi.jobLog`): the token reaches `api.github.com` only, never the blob host. */
@@ -302,6 +331,7 @@ export class GitAccountsService {
       Math.max(Math.floor(Number.isFinite(asked) ? asked : GIT_JOB_LOG_DEFAULT_BYTES), 1024),
       GIT_JOB_LOG_MAX_BYTES,
     );
+    await this.#fresh(id).catch(() => undefined);
     const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const answer = await this.http.logText({
@@ -342,6 +372,7 @@ export class GitAccountsService {
     )
       throw new ApiError(403, 'that is not a file Git accounts reads', GIT_ACCOUNT_CODES.invalidRequest);
     const forge = forgeFor((await this.#accountOf(id)).provider);
+    await this.#fresh(id).catch(() => undefined);
     const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const answer = await this.http.fileBytes({
@@ -378,6 +409,7 @@ export class GitAccountsService {
       !MergeMethodSchema.safeParse(merge.method).success
     )
       throw new ApiError(403, 'that is not a merge Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    await this.#fresh(id).catch(() => undefined);
     const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const response = await this.http.request({
@@ -395,6 +427,7 @@ export class GitAccountsService {
     const forge = forgeFor((await this.#accountOf(id)).provider);
     if (!/^[A-Za-z0-9_=-]{4,100}$/u.test(enqueue.pullRequestId) || !/^[0-9a-f]{7,64}$/u.test(enqueue.sha))
       throw new ApiError(403, 'that is not a queue join Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    await this.#fresh(id).catch(() => undefined);
     const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const response = await this.http.request({

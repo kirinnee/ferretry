@@ -47,6 +47,8 @@ export const proofTokenOf = (
       return { kind: 'attention', key: reference.id };
     case 'topic':
       return { kind: 'topic', key: reference.id };
+    case 'loop':
+      return { kind: 'loop', key: reference.id };
     case 'skill':
       return { kind: 'skill', key: reference.name };
     case 'project':

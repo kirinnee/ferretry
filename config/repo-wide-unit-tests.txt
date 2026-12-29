@@ -4,6 +4,7 @@
 packages/app/tests/unit/css/no-has-any-but.test.ts
 packages/app/tests/unit/layout/required-parts.test.ts
 packages/app/tests/unit/shell/nix-update-lines.test.ts
+packages/app/tests/unit/shell/request-kinds-everywhere.test.ts
 packages/app/tests/unit/theme-axes.test.ts
 packages/cli/tests/unit/taught-commands.test.ts
 packages/cli/tests/unit/taught-flags.test.ts

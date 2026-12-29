@@ -1,5 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { minutes, seconds } from '@ferretry/std';
+import { type Duration, seconds } from '@ferretry/std';
 import {
   REPLY_SPEAKER_ID,
   type ReplySpeech,
@@ -22,6 +22,7 @@ import {
   wholeRoles,
 } from '../engine/installer.ts';
 import { detailOf } from '../engine/detail.ts';
+import { IDLE_UNLOAD } from '../engine/stay.ts';
 import { FAST_VOICE, slowVoice } from '../engine/voice-words.ts';
 import type { EnginePathsPort, HttpPort, LetGo, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
@@ -29,9 +30,6 @@ import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type Ru
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { KeepUp } from './keep-up.ts';
 import { REPLY_FILES, REPLY_LABEL, REPLY_NATIVE_MODEL, REPLY_SHARED_ROLES, type ReplyFile } from './catalog.ts';
-
-/** The voice leaves memory this long after the last use. */
-export const REPLY_IDLE_UNLOAD = minutes(10);
 
 /** How long the native engine is given to let go of its models before its thread is ended regardless. */
 const RELEASE_WAIT = seconds(8);
@@ -43,6 +41,8 @@ export interface ReplyEngineParts {
   readonly http: HttpPort;
   readonly files: EnginePathsPort;
   readonly clock: Pick<Clock, 'after'>;
+  /** How long it stays in memory after a use, asked at each one (`stay.ts`). Absent: {@link IDLE_UNLOAD}. */
+  readonly idle?: () => Duration;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
   readonly machine: () => string;
   /** How fast the voice speaks (`replyVoice.speed` of `voice.yaml`), read at each line so a change is heard from the next sentence. Absent: 1.0. */
@@ -94,7 +94,7 @@ interface Loaded {
  * The reply voice (owner decision O2, and what it was measured to need): Kokoro through sherpa-onnx in a worker thread of
  * its own, NATIVE where the machine can run sherpa-onnx's compiled library and WebAssembly where it cannot. It owns what is
  * installed (read from disk, so a restart forgets nothing), the background install, and the thread, started on first use
- * and ended after {@link REPLY_IDLE_UNLOAD} without a call so its memory is freed.
+ * and ended after {@link IDLE_UNLOAD} without a call so its memory is freed.
  *
  * WHICH ENGINE is decided by the files on disk and one thing it learned this run: the native files are complete and have
  * not failed here (native), else the WebAssembly files are complete (WebAssembly). Install tries native first and falls
@@ -567,7 +567,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         audioSeconds: Math.round((spoken.samples.length / 16_000) * 100) / 100,
         speed,
       });
-      return spoken;
+      return { ...spoken, engine: loaded.kind, pace: speed };
     } finally {
       this.touch();
     }
@@ -663,7 +663,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   /**
    * Keeps the voice loaded while a voice stream is open, so the first line after a quiet spell does not pay the 1.4–2.8 s load.
-   * The returned function lets go (once); the 10 minutes of idle start from then.
+   * The returned function lets go (once); its idle time (`stay.ts`) starts from then.
    */
   hold(): () => void {
     this.holds += 1;
@@ -678,11 +678,16 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     };
   }
 
-  private touch(): void {
+  /** Nothing used it just now: it leaves after `after` from here (`stay.ts`). */
+  rest(after: Duration): void {
+    if (this.loaded !== undefined) this.touch(after);
+  }
+
+  private touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
     if (this.holds > 0) return;
-    this.cancelIdle = this.parts.clock.after(REPLY_IDLE_UNLOAD, () => {
+    this.cancelIdle = this.parts.clock.after(after, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.reply.idle_unload');
       void this.unload('idle');

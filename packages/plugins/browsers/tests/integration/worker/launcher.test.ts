@@ -181,28 +181,41 @@ function alive(pid: number): boolean {
 describe('NodeSessionBrowserLauncher', () => {
   it('should never attach two parallel launches to the same Chrome when their selected ports collide and ownership is unknown', async () => {
     const chrome = await fakeChrome();
-    const root = await mkdtemp(join(tmpdir(), 'ferretry-collision-'));
-    roots.push(root);
-    const port = await freeRangePort();
-    const endpoints: string[] = [];
-    const launcher = new NodeSessionBrowserLauncher(
-      new BrowserProfileStore(root),
-      INJECTED_WORKER,
-      PORTS,
-      environment(chrome),
-      async options => {
-        endpoints.push(options.endpoint);
-        return { unexpectedExit: new Promise<number>(() => undefined), close: async () => undefined } as never;
-      },
-      { ...PORT, cdpPort: async () => port },
-    );
-    const results = await Promise.allSettled([
-      launcher.launch({ width: 800, height: 600 }, 'one'),
-      launcher.launch({ width: 800, height: 600 }, 'two'),
-    ]);
-    for (const result of results) if (result.status === 'fulfilled') opened.push(result.value);
-    should(results.filter(result => result.status === 'fulfilled')).have.length(1);
-    should(endpoints).have.length(1);
+    /** Two launches at once on one port: the endpoints a worker was attached to, and how each launch ended. */
+    const collide = async (port: number) => {
+      const root = await mkdtemp(join(tmpdir(), 'ferretry-collision-'));
+      roots.push(root);
+      const endpoints: string[] = [];
+      const launcher = new NodeSessionBrowserLauncher(
+        new BrowserProfileStore(root),
+        INJECTED_WORKER,
+        PORTS,
+        environment(chrome),
+        async options => {
+          endpoints.push(options.endpoint);
+          return { unexpectedExit: new Promise<number>(() => undefined), close: async () => undefined } as never;
+        },
+        { ...PORT, cdpPort: async () => port },
+      );
+      const results = await Promise.allSettled([
+        launcher.launch({ width: 800, height: 600 }, 'one'),
+        launcher.launch({ width: 800, height: 600 }, 'two'),
+      ]);
+      for (const result of results) if (result.status === 'fulfilled') opened.push(result.value);
+      return { endpoints, results };
+    };
+    // The port is free when it is picked, but not held: another program on this computer may take it before either Chrome does, and then
+    // rightly NOBODY launches. That round says nothing about the two, so it is played again on another port. Two launched is wrong in any round.
+    const reasons: string[] = [];
+    for (let round = 1; round <= 3; round += 1) {
+      const { endpoints, results } = await collide(await freeRangePort());
+      const launched = results.filter(result => result.status === 'fulfilled').length;
+      should(launched).be.belowOrEqual(1);
+      should(endpoints).have.length(launched);
+      if (launched === 1) return;
+      for (const result of results) if (result.status === 'rejected') reasons.push(String(result.reason));
+    }
+    throw new Error(`nobody launched in three rounds: ${reasons.join(' | ')}`);
   });
   it('should lease a profile, hand the worker the DevTools port, and release both worker and Chrome', async () => {
     const chrome = await fakeChrome();

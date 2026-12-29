@@ -45,7 +45,7 @@ const repeatingLoopRaise = (
 ): readonly string[] => {
   const now = after?.run.minutes;
   return before?.run.minutes === undefined && now !== undefined && now > DEFAULT_RUN_MINUTES
-    ? [`run.minutes: a repeating loop may then run ${String(now)} minutes, not ${String(DEFAULT_RUN_MINUTES)}`]
+    ? [`a repeating loop may then run ${String(now)} minutes, not ${String(DEFAULT_RUN_MINUTES)}`]
     : [];
 };
 

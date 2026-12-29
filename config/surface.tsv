@@ -2203,6 +2203,7 @@ route	GET /v1/ferrets/:ferretId/messages
 route	GET /v1/ferrets/:ferretId/pack
 route	GET /v1/ferrets/:ferretId/pack/events
 route	GET /v1/ferrets/:ferretId/pack/messages
+route	GET /v1/ferrets/:ferretId/pack/switch
 route	GET /v1/ferrets/:ferretId/phone-approvals/:approvalId
 route	GET /v1/ferrets/:ferretId/pins
 route	GET /v1/ferrets/:ferretId/processes
@@ -2884,6 +2885,7 @@ route	POST /v1/usage/pricing/sync/preview
 route	POST /v1/usage/time-zone
 route	POST /v1/voice/engine/cancel
 route	POST /v1/voice/engine/install
+route	POST /v1/voice/engine/stop-words
 route	POST /v1/voice/kept/:turn/drop
 route	POST /v1/voice/kept/:turn/send
 route	POST /v1/voice/reply-voice/cancel

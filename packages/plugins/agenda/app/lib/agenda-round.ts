@@ -13,7 +13,7 @@ import { AGENDA_ONE } from './agenda-wire.ts';
 /** What the page draws of one agenda: the words and the current round's action. */
 export type AgendaRound = Pick<
   AgendaRead,
-  'id' | 'etag' | 'state' | 'action' | 'request' | 'closedAs' | 'hung' | 'requests' | 'on' | 'rests'
+  'id' | 'etag' | 'state' | 'action' | 'request' | 'closedAs' | 'hung' | 'requests' | 'on' | 'rests' | 'wordsWith'
 > & {
   readonly answering?: true | undefined;
   readonly agenda: Pick<AgendaRead['agenda'], 'premise' | 'context' | 'whereWeAre' | 'links' | 'rounds'>;
@@ -63,6 +63,10 @@ export const takesWords = (
   raisedBy: string | undefined,
   round: Pick<AgendaRound, 'state' | 'answering' | 'request'>,
 ): boolean => raisedBy === 'agent' && round.request === undefined && round.state === 'open' && round.answering !== true;
+
+/** Whether typed words go along with this very answer: the part of the program that asks says so of each (`wordsWith`); an older computer says it of none. */
+export const goesWithWords = (round: Pick<AgendaRound, 'wordsWith' | 'request'>, reply: AgendaRoundReply): boolean =>
+  round.request === undefined && reply.type === 'choice' && round.wordsWith?.includes(reply.choice) === true;
 
 /** A RISKY YES: the option of the current choice that counts only with its word typed in full, or nothing. The machine refuses it without. */
 export const roundMatch = (

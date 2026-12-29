@@ -9,6 +9,7 @@ import {
   itemPageOf,
   partShown,
   taskOfItem,
+  tasksOfItem,
   tickItem,
   tickRefusal,
   todoReply,
@@ -60,14 +61,14 @@ describe('itemPageOf', () => {
     const page = itemPageOf(
       stored({ ...todo, leftOut: [], basis: 'Dry soil.', around: 'Rain on Monday.', idea: true }),
     );
-    expect(page?.overview).toEqual([{ label: 'My idea', text: 'Water the ferns' }]);
+    const where = { label: 'Where we are', text: 'The soil is dry.' };
+    expect(page?.overview).toEqual([{ label: 'My idea', text: 'Water the ferns' }, where]);
     const now = page?.now ?? '';
     expect(now.indexOf('Rain on Monday.')).toBeGreaterThanOrEqual(0);
-    expect(now.indexOf('Rain on Monday.')).toBeLessThan(now.indexOf('The soil is dry.'));
-    expect(now.indexOf('The soil is dry.')).toBeLessThan(now.indexOf('Based on: Dry soil.'));
+    expect(now.indexOf('Rain on Monday.')).toBeLessThan(now.indexOf('Based on: Dry soil.'));
     // An item of before with none of them says none of them.
     const older = itemPageOf(stored({ ...todo, leftOut: [] }));
-    expect(older?.overview).toEqual([{ label: 'You wanted', text: 'Water the ferns' }]);
+    expect(older?.overview).toEqual([{ label: 'Context', text: 'Water the ferns' }, where]);
     expect(older?.now).not.toContain('Based on');
   });
 
@@ -210,6 +211,15 @@ describe('the one task an item is about', () => {
     // An old item without a page says it in its context; with one, that holds the text of its tabs.
     expect(of({ context: 'About &F27.' })).toBe('F27');
     expect(of({ context: 'About &F27.' }, { need: 'Read it.' })).toBeUndefined();
+  });
+
+  it('several are all of them, each once, by the same order of who says it: the yes, the links, the words', () => {
+    const all = (agenda: object, asked?: string) => tasksOfItem(item(agenda), asked);
+    expect(all({ links: { tasks: ['F1', 'F2', 'F1'] }, title: 'The pump of &F27' })).toEqual(['F1', 'F2']);
+    expect(all({ links: { tasks: ['F1', 'F2'] } }, 'F9')).toEqual(['F9']);
+    expect(all({ title: '&F27 and &F28', premise: 'First &F28.' })).toEqual(['F27', 'F28']);
+    expect(all({})).toEqual([]);
+    expect(tasksOfItem(null, undefined)).toEqual([]);
   });
 
   it('is none when it names two, and code, links and other signs name nothing', () => {

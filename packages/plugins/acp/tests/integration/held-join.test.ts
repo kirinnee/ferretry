@@ -27,13 +27,14 @@ afterEach(async () => {
 const TWO = ferretId('f-acp-two');
 const text = (message: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: message } });
 
-async function open(journals: MemoryRunJournals = new MemoryRunJournals(), signWaitMs?: number) {
+async function open(
+  journals: MemoryRunJournals = new MemoryRunJournals(),
+  signWaitMs?: number,
+  ends?: NonNullable<Parameters<typeof world>[7]>,
+) {
   const pipes = new FakeHeldPipes();
-  const w = await world(undefined, [], undefined, false, undefined, {
-    pipes: () => pipes,
-    journals,
-    ...(signWaitMs === undefined ? {} : { signWaitMs }),
-  });
+  const held = { pipes: () => pipes, journals, ...(signWaitMs === undefined ? {} : { signWaitMs }) };
+  const w = await world(undefined, [], undefined, false, undefined, held, undefined, ends);
   worlds.push(w);
   pipesOf.set(w, pipes);
   return { w, pipes, journals };
@@ -120,6 +121,25 @@ describe('a restart in the middle of an answer', () => {
       text: 'part one part two',
     });
     expect(pipes.launched).toBe(1);
+  });
+
+  test('the answer ended while the daemon was away and the join takes its time: the end is heard, never dropped', async () => {
+    const { w, pipes, journals } = await open(undefined, undefined, {
+      // Every line the agent wrote is there to be read long before this one step of the join is over.
+      began: async () => await Bun.sleep(150),
+      end: async (_ferret, endAgent) => await endAgent(),
+    });
+    const handle = await started(w, script);
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(() => pipes.wrote(FERRET).includes('part one '));
+    await w.runner.shutdown();
+    await until(() => pipes.wrote(FERRET).includes('end_turn'));
+    const next = w.restarted();
+    next.boot();
+    await until(async () => (await next.look(handle))?.atPrompt === true);
+    expect(kinds(journals)).toEqual(['user', 'turn', 'assistant', 'usage', 'turn']);
+    expect(said(journals)).toEqual(['part one part two']);
+    expect(runOf(journals).prompt).toBeUndefined();
   });
 
   test('a message in the first moment after boot starts no second agent', async () => {

@@ -4,7 +4,7 @@ import {
   PairedDevicesViewSchema,
 } from '@ferretry/plugin-access/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
+import { ConfirmToLookAgain, ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinMachines, MACHINE_ROUTES, type Machine, RemotesAnswerSchema } from '../contract/index.ts';
 import { MachinesCard } from './machines-card.tsx';
@@ -56,7 +56,7 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
   const [readFailure, setReadFailure] = useState<string | null>(null);
   const [actFailure, setActFailure] = useState<string | null>(null);
   const failure = actFailure ?? readFailure;
-  /** The list waits for the passkey: that is not a failure. A list that stands already stays, and the shell's own line asks. */
+  /** The list waits for the passkey: that is not a failure. A list that stands already stays, and says that it may be old. */
   const [toConfirm, setToConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<Machine | null>(null);
@@ -113,12 +113,10 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
     }
   }, []);
 
+  const confirm = () => void refresh({ quiet: false });
   if (machines === null && toConfirm)
     return (
-      <ConfirmToSee
-        line="This machine wants your passkey before it shows its remote machines."
-        onConfirm={() => void refresh({ quiet: false })}
-      />
+      <ConfirmToSee line="This machine wants your passkey before it shows its remote machines." onConfirm={confirm} />
     );
   if (machines === null)
     return failure === null ? (
@@ -129,30 +127,33 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
       </p>
     );
   return (
-    <MachinesCard
-      machines={machines}
-      nowMs={nowMs}
-      busy={busy}
-      failure={failure}
-      asking={asking}
-      invite={invite}
-      onAdd={() => void act(async () => setInvite(await mintWorkerCode(client)))}
-      onAskRevoke={setAsking}
-      onCancelRevoke={() => setAsking(null)}
-      onRevoke={machine =>
-        void act(async () => {
-          await revokeMachine(client, machine.id);
-          setAsking(null);
-          await refresh();
-        })
-      }
-      onDoneInvite={() => {
-        const unused = invite;
-        setInvite(null);
-        // A code nobody used is turned off at once. A failure is said and stays said; the list refresh does not clear it.
-        if (unused !== null) void revokeCode(client, unused.pairingId).catch(() => setActFailure(UNUSED_CODE_STAYS));
-        void refresh();
-      }}
-    />
+    <>
+      {toConfirm ? <ConfirmToLookAgain onConfirm={confirm} /> : null}
+      <MachinesCard
+        machines={machines}
+        nowMs={nowMs}
+        busy={busy}
+        failure={failure}
+        asking={asking}
+        invite={invite}
+        onAdd={() => void act(async () => setInvite(await mintWorkerCode(client)))}
+        onAskRevoke={setAsking}
+        onCancelRevoke={() => setAsking(null)}
+        onRevoke={machine =>
+          void act(async () => {
+            await revokeMachine(client, machine.id);
+            setAsking(null);
+            await refresh();
+          })
+        }
+        onDoneInvite={() => {
+          const unused = invite;
+          setInvite(null);
+          // A code nobody used is turned off at once. A failure is said and stays said; the list refresh does not clear it.
+          if (unused !== null) void revokeCode(client, unused.pairingId).catch(() => setActFailure(UNUSED_CODE_STAYS));
+          void refresh();
+        }}
+      />
+    </>
   );
 }

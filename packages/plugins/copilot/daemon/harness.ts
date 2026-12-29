@@ -132,7 +132,8 @@ export function copilotHarness(
       cwd: spec.folder,
       env,
       harness: 'copilot',
-      acp: { mcpServers: [], resume: 'session/load', permissions: skip ? 'allow-once' : 'ask' },
+      // Tried with the pinned program (Runtimes' agents-go-on.realworld.test.ts): it goes on while Ferretry restarts.
+      acp: { mcpServers: [], resume: 'session/load', permissions: skip ? 'allow-once' : 'ask', runsOn: true },
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     if (!running.ok) return running;

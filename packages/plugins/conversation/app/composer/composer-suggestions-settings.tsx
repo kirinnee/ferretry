@@ -27,7 +27,7 @@ export const COMPOSER_SUGGESTIONS_EXPLANATION =
   'This changes what the composer offers, not what it understands. A key that opens no menu is ordinary text while you type; a reference you write or paste yourself still resolves and still links, and Add to chat is unaffected.';
 
 export const COMPOSER_SUGGESTIONS_UNGOVERNED_NOTE =
-  'The / commands and skills menu and the % terminals and browser menu open in every mode.';
+  'The / commands and skills menu and the % menu of what is open here open in every mode, and so do # topics, + projects and ~ loops.';
 
 /** The one-line intro; the longer words are behind the (i). */
 export const COMPOSER_SUGGESTIONS_INTRO = 'Which keys open the reference menu.';
@@ -44,19 +44,21 @@ interface KeysCopy {
 const KEYS_COPY = {
   ladder: {
     label: '@ ladder',
-    keys: '@ @@ @@@ @@@@ % +',
+    keys: '@ @@ @@@ @@@@ @@@@@ @@@@@@ @@@@@@@ % + # ~',
     detail:
-      '@ files · @@ agents · @@@ asks · @@@@ tasks · % terminals · + projects (in every mode). Typing : ! or & in normal text never pops a menu.',
+      '@ files · @@ agents · @@@ asks · @@@@ tasks · @@@@@ topics · @@@@@@ projects · @@@@@@@ open here · % + # ~ also open on their own (in every mode). Typing : ! or & in normal text never pops a menu.',
   },
   symbols: {
     label: 'Symbols',
-    keys: '@ : ! & % +',
-    detail: '@ files · : agents · ! asks · & tasks · % terminals · + projects. Faster once you know them.',
+    keys: '@ : ! & % + # ~',
+    detail:
+      '@ files · : agents · ! asks · & tasks · # topics · + projects · % open here · ~ loops. Faster once you know them.',
   },
   both: {
     label: 'Both',
-    keys: '@ @@ @@@ @@@@ : ! & % +',
-    detail: '@ files · @@ or : agents · @@@ or ! asks · @@@@ or & tasks · % terminals · + projects. Either way works.',
+    keys: '@ @@ @@@ @@@@ @@@@@ @@@@@@ @@@@@@@ : ! & % + # ~',
+    detail:
+      '@ files · @@ or : agents · @@@ or ! asks · @@@@ or & tasks · @@@@@ or # topics · @@@@@@ or + projects · @@@@@@@ or % open here · ~ loops. Either way works.',
   },
 } as const satisfies Record<SuggestionKeys, KeysCopy>;
 

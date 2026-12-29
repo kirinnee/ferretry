@@ -26,6 +26,7 @@ const words = async (
   ferret: string | undefined,
   kept: boolean,
   topic: AskRef | null = { ferret: 'lead', id: 'A7' as never },
+  on = task,
 ) => {
   const view = withAgendas(new StubAsksV2Store().view('board'));
   const raised: AgendaCreate['agenda'][] = [];
@@ -41,7 +42,7 @@ const words = async (
     close: (ref, input, meta) => view.close(ref, input, meta),
   });
   await asks.ask(
-    task,
+    on,
     { task: task.id, version: 1, verb, line: 'You approved it.', sendId: 'board-line-1' },
     topic,
     stop,
@@ -64,7 +65,19 @@ describe('the item about a stopped ferret', () => {
             should(said.title.length).be.belowOrEqual(50);
             should(JSON.stringify(said)).not.match(/[&^][A-Z][1-9]|\bF12\b|\bfy [a-z]|\w\/\w/u);
             should(said.context).equal(`Why: ${stop.why}.`);
+            // The first line is one plain paragraph: no name is cut with an ellipsis, and it fits the card.
+            should(said.premise).not.containEql('…');
+            should(said.premise.length).be.belowOrEqual(240);
           }
+  });
+
+  it('should leave a name that is too long out of the first line, and say “this task” where it waits', async () => {
+    const [stop] = WHY;
+    if (stop === undefined) throw new Error('no case');
+    const long = boardTask({ id: 'F12' as never, title: 'a long name '.repeat(30), owner: 'f-nova' as never });
+    const said = await words(stop, 'approve', 'Nova', true, { ferret: 'lead', id: 'A7' as never }, long);
+    should(said.premise).equal('You approved the plan of its task, but Nova does not run.');
+    should(said.whereWeAre).startWith('This task waits: ');
   });
 
   it('should be asked with the topic left out when the task lies on none', async () => {

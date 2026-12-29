@@ -4,8 +4,16 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { holdRequestOnScreen, isRequestOnScreen, requestOpens } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
+import { holdRequestOnScreen, isRequestOnScreen, requestOpens, settleRequestComing, viewerMoment } from '@ferretry/app';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  ShellContext,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import {
@@ -19,7 +27,6 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ReferenceSurfaceProvider } from '../../../../app/shell.ts';
 import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
-import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
@@ -83,7 +90,9 @@ const fromMenu = async (root: ParentNode, text: string): Promise<void> => {
 };
 
 const labels = (root: ParentNode): string[] =>
-  [...root.querySelectorAll('.fy-ask-page__answers button')].map(b => b.textContent ?? '');
+  [...root.querySelectorAll('.fy-ask-page__answers button, .fy-dock-answers button')].map(b => b.textContent ?? '');
+/** The name of a recommended answer at the bottom, with its mark. */
+const PICK = 'My pick, my pick';
 
 describe('which asks plugins may change the description of', () => {
   const TYPES = [
@@ -176,7 +185,81 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { from: undefined, waiting: 'snoozed', snoozedUntil: until });
     const root = await open(tableOf(world));
-    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${pacificMoment(until)}`);
+    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${viewerMoment(until)}`);
+  });
+
+  describe('one that sleeps can be brought back on its page, as from the menu of its row', () => {
+    const sleeping = (over: Record<string, unknown> = {}) => {
+      const world = askWorld();
+      world.daemon.asks.A1 = full(1, {
+        from: undefined,
+        waiting: 'snoozed',
+        snoozedUntil: '2026-12-09T23:42:00.000Z',
+        ...over,
+      } as never);
+      return tableOf(world);
+    };
+    const reads = (table: ReturnType<typeof tableOf>) =>
+      table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').length;
+
+    it('sends it once and reads the item again', async () => {
+      const table = sleeping();
+      const root = await open(table);
+      const before = reads(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => each.body)).toEqual([{ action: 'unsnooze', id: 'A1' }]);
+      expect(reads(table)).toBeGreaterThan(before);
+    });
+
+    it('sends an item of the agenda by the machine’s own road', async () => {
+      const table = sleeping({ type: 'agenda', from: 'ferret-1' });
+      const root = await open(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => each.route)).toEqual(['POST /v1/machine/agenda']);
+    });
+
+    it('takes a Request back by its own door', async () => {
+      const table = sleeping({ type: 'permission', raiser: 'accounts', request: 'own' });
+      table.world.daemon.routes = { 'POST /v1/requests/:id/later': () => ({}) };
+      const root = await open(table);
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(posts(table).map(each => [each.route, each.body])).toEqual([
+        ['POST /v1/requests/:id/later', { until: null }],
+      ]);
+    });
+
+    it('says why when the machine refuses, and when nobody knows whether it arrived', async () => {
+      const table = sleeping();
+      const root = await open(table);
+      table.world.daemon.answer = { status: 403, code: 'forbidden', message: 'This device may not answer.' };
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('This device may not answer.');
+      table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
+      await click(root, '[data-ask-bring-back]');
+      await spin();
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('Not sure this arrived.');
+    });
+
+    it('has no such button on a device that may not answer', async () => {
+      const place = { authorityOf: () => ({ kind: 'refused', refusal: 'device-not-granted' }) };
+      mounted = await mountShell(
+        <WithViewPlace place={place as never}>
+          <AskPage ask="A1" onBack={() => {}} runtime={sleeping().runtime} />
+        </WithViewPlace>,
+      );
+      expect(mounted.container.querySelector('[data-ask-sleeps]')?.textContent).toContain('snoozed until');
+      expect(mounted.container.querySelector('[data-ask-bring-back]')).toBeNull();
+    });
+
+    it('has no such button where the row has none: a card its own plugin answers', async () => {
+      const root = await open(sleeping({ type: 'permission', raiser: 'accounts' }));
+      expect(root.querySelector('[data-ask-sleeps]')?.textContent).toContain('snoozed until');
+      expect(root.querySelector('[data-ask-bring-back]')).toBeNull();
+    });
   });
 
   it('draws a closed ask with its state and nothing to answer', async () => {
@@ -685,6 +768,18 @@ describe('Loops’ cards on the page', () => {
     expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
   });
 
+  it('can be put off on its page, and has no second Not needed beside the card’s own', async () => {
+    const { root } = await drawLoops(loopsAsk({ type: 'reply', raiseKey: `loops.watch:F12:${'a'.repeat(64)}` }));
+    await click(root, '[aria-label="More"]');
+    await spin();
+    expect(document.body.textContent).toContain('Copy link');
+    expect(document.body.textContent).not.toContain('Not needed');
+    await click(root, '[aria-label="More"]');
+    await click(root, '[data-ask-later]');
+    await spin();
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
+  });
+
   it('says what a watch is for BEFORE what is asked, whole; a stopped loop keeps its context to its card, and a closed item its place', async () => {
     const words = 'It is for the task “The oak stands”. What for, in the ferret’s words: “It fell twice.”';
     const watch = {
@@ -1054,13 +1149,13 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(none.querySelector('[data-item-below-fold="links"]')).toBeNull();
   });
 
-  it('says "Where we are" only when its words differ from what this is about', async () => {
+  it('says "Where we are" only when its words differ from the context', async () => {
     const same = {
       ...SPEC_ROUND,
       agenda: { ...SPEC_ROUND.agenda, whereWeAre: ' ' + SPEC_ROUND.agenda.premise.toUpperCase() + ' ' },
     };
     const root = await open(setup(same), 'A9');
-    expect(root.textContent).toContain('What this is about');
+    expect(root.textContent).toContain('Context');
     expect(root.textContent).not.toContain('Where we are');
     const other = await open(setup(), 'A9');
     expect(other.textContent).toContain('Where we are');
@@ -1080,9 +1175,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-after]')).toBeNull();
     expect(labels(root)).toEqual(['Decide']);
     const board = await open(setup(), 'A9');
-    expect(board.querySelector('[data-ask-part="after"] .fy-ask-part__label')?.textContent).toBe(
-      'What happens after your answer',
-    );
+    expect(board.querySelector('[data-now-part="after"] h2')?.textContent).toBe('After your answer');
     expect(board.querySelector('[data-agenda-after]')?.textContent?.length).toBeGreaterThan(0);
   });
 
@@ -1193,18 +1286,47 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       { id: 'no', label: 'Keep it' },
     ];
 
-    it('is one line above the buttons where a yes deletes: it says what happens after, so that stands nowhere else', async () => {
+    it('is marked in what follows the answer where a yes deletes, over the buttons, and stands nowhere else', async () => {
       const root = await open(
         setup(asking(DELETE, 'I delete the old branch for good. Keep it leaves it as it is.')),
         'A9',
       );
       const yes = root.querySelector('[data-ask-yes]') as HTMLElement;
-      expect(yes.textContent).toBe('On a yes: I delete the old branch for good. Keep it leaves it as it is.');
+      expect(yes.textContent).toBe('I delete the old branch for good. Keep it leaves it as it is.');
       expect(
-        yes.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
+        yes.compareDocumentPosition(root.querySelector('[data-answer]') as HTMLElement) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(root.textContent?.split('I delete the old branch for good.')).toHaveLength(2);
+    });
+
+    it('stands before what is pressed where the answers stand in the item: four of them to pick from, and one that ALLOWS, whatever it says', async () => {
+      const four = [...DELETE, { id: 'half', label: 'Delete half' }, { id: 'ask', label: 'Ask me later' }];
+      const allows = {
+        ...asking(DELETE, 'The tidy-up goes on.'),
+        agenda: {
+          ...asking(DELETE, 'The tidy-up goes on.').agenda,
+          whereWeAre: '> tidy it up\nThe branch is three weeks old.',
+        },
+        request: { yes: ['yes'], match: { yes: 'yes', text: 'garden-plan' } },
+      };
+      for (const round of [asking(four, 'I delete the old branch for good.'), allows]) {
+        const root = await open(setup(round as never), 'A9');
+        const button = root.querySelector(
+          round === allows ? '[data-answer]' : '[data-form-field] input',
+        ) as HTMLElement;
+        if (round === allows) expect(button.closest('[data-ask-answers]')).not.toBeNull();
+        expect(button.compareDocumentPosition(root.querySelector('[data-agenda-after]') as HTMLElement)).toBe(
+          Node.DOCUMENT_POSITION_PRECEDING,
+        );
+        if (round === allows) {
+          // And nothing it rests on waits behind "More": the person's words on the card stand open.
+          expect(root.querySelector('[data-item-card="Where we are"]')?.textContent).toContain('tidy it up');
+          expect(root.querySelector('[data-item-card-more]')).toBeNull();
+        }
+        await mounted?.unmount();
+        mounted = null;
+      }
     });
 
     it('is not added by a heavy word in an answer’s own small print: that stands on its button, and what happens after is no heavier', async () => {
@@ -1224,10 +1346,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       expect(root.textContent).toContain('It costs 40 dollars.');
     });
 
-    it('is not drawn for an item that deletes, costs and publishes nothing: with no page of its own its after-line stands over the answers', async () => {
+    it('is not drawn for an item that deletes, costs and publishes nothing: with no page of its own what follows stands over the answers', async () => {
       const root = await open(setup(), 'A9');
       expect(root.querySelector('[data-ask-yes]')).toBeNull();
-      const answered = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+      const answered = root.querySelector('[data-answer]') as HTMLElement;
       expect(answered.compareDocumentPosition(root.querySelector('[data-agenda-after]') as HTMLElement)).toBe(
         Node.DOCUMENT_POSITION_PRECEDING,
       );
@@ -1237,13 +1359,11 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
     const root = await open(setup(), 'A9');
 
-    expect(labels(root)).toEqual([
-      'ApproveMy pickThe spec is right: start the work.Because approve starts the work when you say yes.',
-      'ChangeIt needs changes.',
-      'Not now',
-    ]);
-    expect(root.querySelector('.fy-ask-page__answers button[data-recommended]')?.getAttribute('data-answer')).toBe(
-      'approve',
+    // At the bottom only the names; what each of them does is said in "Now".
+    expect(labels(root)).toEqual([`Approve${PICK}`, 'Change', 'Not now']);
+    expect(root.querySelector('button[data-recommended]')?.getAttribute('data-answer')).toBe('approve');
+    expect(root.querySelector('[data-now-part="answers"]')?.textContent?.replace(/\s+/gu, ' ')).toBe(
+      'What each answer doesApprove: The spec is right: start the work. My pickBecause approve starts the work when you say yes.Change: It needs changes. ',
     );
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
       'Because approve starts the work when you say yes.',
@@ -1252,14 +1372,14 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(then.textContent).toContain('Not now parks it');
     // The item lies flat on its sheet: no card in it (only Sort quickly has one).
     expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
-    expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
+    expect(root.querySelector('[data-item-card="Where we are"]')?.textContent).toContain(
+      'nothing starts until you say yes',
+    );
     expect(root.querySelector('[data-item-below-fold="tasks"]')?.textContent).toBe('Tasks1');
-    // The background is there to look up, under the choices (the owner, 2026-12-26: one column, the need first).
-    const round = root.querySelector('[data-agenda-round]') as HTMLElement;
-    const context = round.querySelector('[data-agenda-context]') as HTMLElement;
+    const context = root.querySelector('[data-now-part="update"]') as HTMLElement;
     expect(context.textContent).toContain('Intent: a clearer badge.');
     expect(
-      context.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
+      context.compareDocumentPosition(root.querySelector('[data-answer]') as HTMLElement) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     // The generic Done row does not stand in for the round.
@@ -1500,10 +1620,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     table.world.daemon.answer = { status: 409, code: 'closed', message: 'That round was already answered.' };
     const root = await open(table, 'A9');
 
-    expect(labels(root)).toEqual([
-      'Keep going on its own',
-      'Ask me every timeMy pickBecause asking costs a tap; running on cannot be called back.',
-    ]);
+    expect(labels(root)).toEqual(['Keep going on its own', `Ask me every time${PICK}`]);
+    expect(root.querySelector('[data-now-part="answers"]')?.textContent).toContain(
+      'because asking costs a tap; running on cannot be called back',
+    );
     expect(root.querySelector('[data-item-below-fold="tasks"]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
@@ -1750,5 +1870,70 @@ describe('an ask closed with the owner’s yes while its page is open', () => {
     await interact(() => world.changed());
     await spin();
     expect(left).toBe(0);
+  });
+});
+
+describe('a program\u2019s question on its own page and the Requests window', () => {
+  const Real = globalThis.IntersectionObserver;
+  afterEach(() => {
+    globalThis.IntersectionObserver = Real;
+  });
+  /** The page lies in front of the person, or out of their sight. */
+  const sight = (inFront: boolean): void => {
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly hear: (seen: readonly object[]) => void) {}
+      observe(): void {
+        const box = { height: inFront ? 600 : 0 };
+        queueMicrotask(() =>
+          this.hear([
+            {
+              isIntersecting: inFront,
+              intersectionRatio: inFront ? 1 : 0,
+              intersectionRect: box,
+              rootBounds: { height: 800 },
+            },
+          ]),
+        );
+      }
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+  };
+  const COMMAND = {
+    type: 'choice',
+    raiser: 'git-accounts',
+    raiseKey: 'gh-ask:ab12:1',
+    request: 'own',
+    options: [{ label: 'Allow once' }, { label: 'No' }],
+  };
+  /** Opened, and the first moments in which the page only says "it is coming" are over. */
+  const onScreen = async (over: object): Promise<{ readonly atFirst: boolean; readonly held: () => boolean }> => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, over as never);
+    const table = tableOf(world);
+    const { daemonId } = table.runtime.connection;
+    await open(table);
+    await spin();
+    const atFirst = isRequestOnScreen(daemonId, 'A1');
+    await interact(() => settleRequestComing(daemonId, 'A1'));
+    return { atFirst, held: () => isRequestOnScreen(daemonId, 'A1') };
+  };
+
+  it('in front of the person it keeps the window away, from its first moment until it goes', async () => {
+    sight(true);
+    const { atFirst, held } = await onScreen(COMMAND);
+    expect(mounted?.container.textContent).toContain('Allow this command');
+    expect([atFirst, held()]).toEqual([true, true]);
+    await mounted?.unmount();
+    mounted = null;
+    expect(held()).toBe(false);
+  });
+
+  it('out of sight it does not, and an ordinary question never does', async () => {
+    sight(false);
+    expect((await onScreen(COMMAND)).held()).toBe(false);
+    await mounted?.unmount();
+    sight(true);
+    const plain = await onScreen({ type: 'yesno' });
+    expect([plain.atFirst, plain.held()]).toEqual([false, false]);
   });
 });

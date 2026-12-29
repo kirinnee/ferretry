@@ -8,7 +8,7 @@
  *   ferret and decides. No workspace takes the announcement, so no plugin writes its own focus grab.
  *
  * What a workspace does with an announcement:
- * - The ferret whose page is on screen: its panel is shown, and handed a `show-page` intent for the page (`show-topic` for a topic, `show-task` for a task). Every panel
+ * - The ferret whose page is on screen: its panel is shown, and handed a `show-page` intent for the page (`show-topic` for a topic, `show-task` for a task, `show-phone` for a phone). Every panel
  *   of the column hears the one request, so each kind of thing has an action of its own: a page's id is never taken for a topic, nor the other way.
  * - Any other ferret, or no workspace at all: nothing moves; that ferret is marked (`usePanelRevealMark`, the dot on its row).
  * - A PHONE with a sign-in card modal open: nothing moves either, the ferret is marked. A card the owner is typing a code into
@@ -93,17 +93,17 @@ export interface PanelRevealEvent {
   /** What it is about, when it is about one thing (the page id). */
   readonly page?: string;
   /** What the panel is asked to do with it; `show-page` when not said. */
-  readonly action?: 'show-page' | 'show-topic';
+  readonly action?: 'show-page' | 'show-topic' | 'show-phone';
 }
 
-/** What a workspace is asked: an announcement, or a task, a pull request, a CI run or an issue pressed anywhere beside it (whichever ferret's chat is on screen takes that one). */
+/** What a workspace is asked: an announcement, or a task, a loop, a pull request, a CI run or an issue pressed anywhere beside it (whichever ferret's chat is on screen takes that one). */
 type PanelAsk = PanelRevealEvent | PressedAsk;
 type PressedAsk = Omit<PanelRevealEvent, 'ferret' | 'action'> & { readonly action: (typeof PRESSED)[number] };
 /** What a `show-topic` and a `show-task` ask for: the thing, and the page of it when one is named (`A12/plan`, `F12/spec`; an id holds no slash). */
 const onPage = (id: string, page: string | undefined): string => (page === undefined ? id : `${id}/${page}`);
 
 /** The things a person presses anywhere beside a chat, each a tab of its own there and a page of its own where no chat is on screen. */
-const PRESSED = ['show-task', 'show-pull'] as const;
+const PRESSED = ['show-task', 'show-pull', 'show-loop'] as const;
 const isPressed = (event: PanelAsk): event is PressedAsk => PRESSED.some(action => action === event.action);
 
 /** The workspaces on screen. A sink answers whether it took the announcement. */
@@ -163,6 +163,13 @@ const PROJECT_PANEL = { plugin: 'pulls', id: 'project-side' } as const;
 /** The person pressed a pull request, a CI run or an issue: the same as {@link showTaskHere}. `target` is the panel's own name for it. */
 export const showPullHere = (at: { readonly daemon: string; readonly target: string }): boolean =>
   offered({ daemon: at.daemon, panel: panelKey(PROJECT_PANEL), page: at.target, action: 'show-pull' });
+
+/** The panel a loop opens in, as a tab of its own: the loops of the machine (Loops'). */
+const LOOPS_PANEL = { plugin: 'rounds', id: 'loops' } as const;
+
+/** The person pressed a loop: the same as {@link showTaskHere}. */
+export const showLoopHere = (at: { readonly daemon: string; readonly loop: string }): boolean =>
+  offered({ daemon: at.daemon, panel: panelKey(LOOPS_PANEL), page: at.loop, action: 'show-loop' });
 
 /** A task's page of its own. */
 export const taskPageAddress = (daemon: string, task: string, tab?: string): string =>

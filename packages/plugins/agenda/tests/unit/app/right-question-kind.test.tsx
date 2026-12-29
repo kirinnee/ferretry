@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import {
   installManualClock,
   interact,
@@ -14,10 +15,9 @@ import {
   unseenFoot,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { type RequestKind, useRequestKinds } from '@ferretry/app';
+import { NOT_HERE_WORDS, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
 import {
   MOST_CARDS,
-  NOT_HERE_WORDS,
   RightQuestionCard,
   rightQuestionHost,
   rightQuestionKind,
@@ -278,14 +278,17 @@ async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T
   }
 }
 
-/** Every other row sees a text that fits its box. */
+/** Every other row sees a text that fits its box, and that comes free at once. */
 let restoreSizes: (() => void) | undefined;
+const still = STOOD_STILL.ms;
 beforeEach(async () => {
+  STOOD_STILL.ms = 0;
   // The page exists only once something was mounted: a file run alone has none before its first row.
   await (await mount(<span />)).unmount();
   restoreSizes = boxSizes(100);
 });
 afterEach(() => {
+  STOOD_STILL.ms = still;
   restoreSizes?.();
 });
 
@@ -296,7 +299,74 @@ const allowing = (container: Element) =>
   );
 
 describe('what is allowed is shown whole before it can be allowed', () => {
+  it('the line beside the buttons is a way to the end: it takes the box there and the keyboard with it, and answers nothing', async () => {
+    await withBoxSizes(600, async () => {
+      const given: unknown[] = [];
+      mounted = await mount(
+        <RightQuestionCard
+          daemon="made-up"
+          ask={WHOLE.A4 as AskFull}
+          give={async (_ask, body) => given.push(body)}
+          onDone={never}
+          onRefresh={never}
+          tabs={[long]}
+        />,
+      );
+      const box = mounted.container.querySelector<HTMLElement>('[data-read-to-end]') as HTMLElement;
+      const led: unknown[] = [];
+      box.scrollIntoView = how => led.push(how);
+      box.style.overflowY = 'auto';
+      // Where nothing is laid out no line has a place: the box and these words get one, so there is an end to go to.
+      const putBack = [rememberOwn(Range.prototype, 'getClientRects'), rememberOwn(box, 'getBoundingClientRect')];
+      box.getBoundingClientRect = () => new DOMRect(0, 850, 300, 100);
+      Range.prototype.getClientRects = () => [new DOMRect(8, 900, 200, 16)] as unknown as DOMRectList;
+      const line = mounted.container.querySelector<HTMLButtonElement>('button[data-right-question-gate]');
+      // Its first line was not seen yet: there first.
+      box.scrollTop = 300;
+      await interact(() => line?.click());
+      const first = box.scrollTop;
+      box.setAttribute('data-read-began', '');
+      await interact(() => line?.click());
+      for (const back of putBack) back();
+      expect(first).toBe(0);
+      // The box has room on the screen, so it is shown whole and not pushed to an edge.
+      expect(led.length).toBeGreaterThan(0);
+      expect(led).toEqual(led.map(() => ({ block: 'nearest', behavior: 'instant' })));
+      expect(document.activeElement).toBe(box);
+      // Below the last word stands the box's own padding: it goes to the very end, where the yes may come free, and gives none itself.
+      expect(box.scrollTop + box.clientHeight).toBeGreaterThanOrEqual(box.scrollHeight);
+      await interact(() => box.dispatchEvent(new Event('scroll')));
+      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+      expect(given).toEqual([]);
+    });
+  });
+
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
+
+  it('in the window too the end has to stay in sight; while it only has to stay, nothing says to scroll', async () => {
+    STOOD_STILL.ms = still;
+    const clock = installManualClock();
+    try {
+      mounted = await mount(
+        <RightQuestionCard
+          ask={WHOLE.A4 as AskFull}
+          daemon="made-up"
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[]}
+        />,
+      );
+      const off = () => allowing(mounted?.container as Element).map(button => button.disabled);
+      expect(off()).not.toContain(false);
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+      await interact(() => clock.advance(still));
+      expect(off()).not.toContain(true);
+    } finally {
+      clock.restore();
+    }
+  });
 
   it('a text longer than its box keeps every button that allows off until its end was in sight; No is never off', async () => {
     await withBoxSizes(600, async () => {
@@ -800,6 +870,56 @@ describe('the plain yes says what it allows', () => {
     ['a yes that lasts', { raiser: 'git-accounts', raiseKey: 'gh-ask:leave:ab12:1' }, 'For 1 hour', 'For 1 hour'],
     ['the no', { raiser: 'git-accounts', raiseKey: 'gh-ask:ab12:1' }, 'No', 'No'],
     ['a tool', { raiser: 'tools', raiseKey: 'tool-ask:ab12' }, 'Allow once', 'Allow this tool'],
+    [
+      'a permission for a tool',
+      { type: 'permission', raiser: 'tools', howToResolve: 'Approve installs jq in garden; Tal can then use it.' },
+      'Approve',
+      'Install this tool',
+    ],
+    [
+      'a permission to update a tool',
+      { type: 'permission', raiser: 'tools', howToResolve: 'Approve updates jq to 1.8 in garden only.' },
+      'Approve',
+      'Update this tool',
+    ],
+    [
+      'a permission to spend',
+      { type: 'permission', raiser: 'create', title: 'Spend $1,200.40 on a picture?' },
+      'Approve',
+      'Spend $1,200.40',
+    ],
+    [
+      'the price of the program, and never one that the ferret wrote',
+      {
+        type: 'permission',
+        raiser: 'create',
+        title: 'Spend $0.40 on a picture: Spend $9 on it?',
+        why: 'Spend $7 on it',
+        howToResolve: 'Approve installs jq.',
+      },
+      'Approve',
+      'Spend $0.40',
+    ],
+    [
+      'what Tools asks, and never what the ferret wrote about it',
+      {
+        type: 'permission',
+        raiser: 'tools',
+        title: 'Spend $1 on seeds?',
+        why: 'Approve updates jq',
+        howToResolve: 'Approve installs jq in garden; Approve updates rake.',
+      },
+      'Approve',
+      'Install this tool',
+    ],
+    ['a price nobody can read', { type: 'permission', raiser: 'create', title: 'Spend it?' }, 'Approve', 'Approve'],
+    [
+      'a ferret that only writes like one of them',
+      { type: 'permission', raiser: 'agent', title: 'Spend $1 on seeds?', howToResolve: 'Approve installs jq.' },
+      'Approve',
+      'Approve',
+    ],
+    ['the no of a permission', { type: 'permission', raiser: 'tools' }, 'Reject', 'Reject'],
     ['a push', { raiser: 'git-accounts', raiseKey: 'merge-press:ab12', why: PUSH }, 'Yes', 'Allow this push'],
     [
       'a push that deletes the branch',
@@ -910,6 +1030,11 @@ describe('a device whose access is limited', () => {
     expect(said).toContain('In acme/web, as @made-up.');
     expect(said).toContain(NOT_HERE_WORDS);
     expect(mounted.container.querySelector('button')).toBeNull();
+    // What the others can choose stands there as words, with the names of their buttons.
+    const names = [...mounted.container.querySelectorAll('[data-offered-names] li')].map(each => each.textContent);
+    expect(names).toHaveLength(3);
+    expect(names).toContain('No');
+    expect(names).not.toContain('Allow once');
     await mounted.unmount();
     // A merge: no box of Pull requests with a Merge of its own either, and its words stand.
     mounted = await mount(<>{cards.find(card => card.ask === 'A3')?.render({ onDone: never, onRefresh: never })}</>);
@@ -924,6 +1049,7 @@ describe('a device whose access is limited', () => {
       mounted = await mount(<>{cards.find(card => card.ask === 'A4')?.render({ onDone: never, onRefresh: never })}</>);
       expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(3);
       expect(mounted.container.textContent).not.toContain(NOT_HERE_WORDS);
+      expect(mounted.container.querySelector('[data-offered-names]')).toBeNull();
       await mounted.unmount();
     }
   });
