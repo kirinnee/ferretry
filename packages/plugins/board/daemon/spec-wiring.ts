@@ -42,6 +42,7 @@ import { finishCommand, finishedByHand } from './lib/work/finish-line.ts';
 import { roundsByHand, startsItsRounds } from './lib/work/rounds-by-hand.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 import type { TellLead } from './tell-lead.ts';
+import type { YesStarts } from './yes-starts.ts';
 
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
 export type SpecApplied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
@@ -57,6 +58,8 @@ export interface SpecWiringPorts {
   readonly tell: TellLead | undefined;
   /** Whether a line may be sent now: one to a stopped ferret may have to wait. */
   readonly lines: Pick<LeadLines, 'judge'>;
+  /** Starts a ferret on an approved task nobody leads. */
+  readonly yesStarts?: YesStarts;
   /** Whether the board itself starts approved work (`work.dispatch` is on): the lead is then not asked to do what a helper is started for. */
   readonly dispatching?: () => boolean;
   /** Whether rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. */
@@ -162,6 +165,9 @@ export function specWiring(wiring: SpecWiringPorts) {
     const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true, noLoop);
     const lead = event.task.owner;
     const { tell } = wiring;
+    // A task that still waits on another one is not started by the yes: its page says on what.
+    if (event.verb === 'approve' && !boardStarts && event.waitsFor === undefined)
+      if ((await wiring.yesStarts?.(event.task, line, sendIdOf(event))) === true) return;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {
       await wiring.note?.(
         event.task.id,

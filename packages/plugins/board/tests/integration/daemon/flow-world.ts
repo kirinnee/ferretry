@@ -54,11 +54,20 @@ export const refused = (answer: Answered): string => {
   return (JSON.parse(answer.body) as { error?: string }).error ?? answer.body;
 };
 
-const through = (view: AsksApiV2): AsksApiV2 =>
+/** What the board said to a ferret in the owner's voice (Asks' `tell`), once per send id. */
+export type Told = Map<string, { readonly ferret: string; readonly line: string }>;
+
+const through = (view: AsksApiV2, told: Told | undefined): AsksApiV2 =>
   withAgendas(
     new Proxy(view, {
       get: (target, property) => {
         if (property === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+        if (property === 'tell' && told !== undefined)
+          return async (ferret: string, line: string, sendId: string) => {
+            if (told.has(sendId)) return 'known';
+            told.set(sendId, { ferret, line });
+            return 'queued';
+          };
         const member = Reflect.get(target, property) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },
@@ -66,12 +75,12 @@ const through = (view: AsksApiV2): AsksApiV2 =>
   );
 
 /** A lead `f1` with its helper `h1`, and another lead `f2`, on a board that is on. */
-export const world = async () => {
+export const world = async (told?: Told) => {
   const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
   const talk = fakeConversation({ now: () => time.now() });
   const base = await boot({
     store: new StubAsksV2Store(),
-    through,
+    through: view => through(view, told),
     uses: {
       conversation: talk,
       projects: {
