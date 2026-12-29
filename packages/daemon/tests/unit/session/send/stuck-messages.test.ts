@@ -29,6 +29,19 @@ describe('an answer that says "sign in"', () => {
     should(promptIsReady('• You have to sign in again.\n\n› \n\n  gpt-6.1 · 65% left\n', 2, 2)).be.true();
   });
 
+  it('leaves it ready when the session’s name, the draft or the status line under the box say it', () => {
+    const say = (row: number, text: string): string => {
+      const rows = pane.visible.split('\n');
+      rows[row] = text;
+      return rows.join('\n');
+    };
+    const named = say(7, `${'─'.repeat(50)} [Garden] GitHub Sign In ─`);
+    should([named, promptIsReady(named, pane.cursorY, pane.cursorX)]).deepEqual([named, true]);
+    const under = say(10, '  👤 someone │ 📂 garden log in page │ 🌿 sign in');
+    should([under, promptIsReady(under, pane.cursorY, pane.cursorX)]).deepEqual([under, true]);
+    should(idlePromptShown(say(8, '❯ then sign in to the forum'))).be.true();
+  });
+
   it('is not a sign-in screen; a real one is never ready, whatever prompt-shaped row it draws', () => {
     for (const screen of [
       ' Sign in to continue\n\n ❯ 1. Account with a subscription\n   2. API key\n',

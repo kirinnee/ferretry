@@ -130,33 +130,42 @@ const DRAFT_ROW = /^\s{2,}\S/u;
 const COMPOSER_WINDOW_LINES = 30;
 
 /**
- * What the harness itself draws at the live bottom of the frame: its composer with all that touches it, and what stands under it. The
- * WHOLE frame when no composer is proven there, so a modal or a sign-in screen, which has none, is read as it always was.
+ * The rows a start-up screen's words are read from. The WHOLE frame when no composer is proven at its live bottom, so a modal or a
+ * sign-in screen, which has none, is read as it always was.
  *
  * Above a composer the same words are the conversation: an agent that wrote "sign in" in its last answer held its own idle pane "not
  * ready", and every message to it waited for hours. Proven is only what the harness alone draws: Claude's `❯` row flush left
  * between two rules, or Codex's `›` row flush left. A dialog's `❯ Yes` has no rule around it and proves nothing.
+ *
+ * Beside a proven Claude composer only the rows TOUCHING it from above count. The rule itself carries the session's name, the box what
+ * was typed, and the status line under it a folder or a title: all of them somebody's own words. Codex's `›` alone proves less, so
+ * its own row and all under it count too.
  */
-function liveBottom(pane: string): string {
+function startupRows(pane: string): string {
   const lines = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
-  let top = composerTop(lines);
+  const composer = provenComposer(lines);
+  if (composer === undefined) return lines.join('\n');
+  let top = composer.top;
   // A modal's question sits right on its choices; the conversation is set off from the composer by a blank row.
   while (top > 0 && (lines[top - 1] as string).trim() !== '') top -= 1;
-  return lines.slice(top).join('\n');
+  return lines.slice(top, composer.harness === 'claude' ? composer.top : undefined).join('\n');
 }
 
-/** The row a proven composer opens with (the rule above Claude's, Codex's own prompt row), or `0`. */
-function composerTop(lines: readonly string[]): number {
+/** The composer at the live bottom and the row it opens with: the rule above Claude's, Codex's own prompt row. */
+function provenComposer(
+  lines: readonly string[],
+): { readonly harness: 'claude' | 'codex'; readonly top: number } | undefined {
   let rule = -1;
   for (let row = lines.length - 1; row >= Math.max(1, lines.length - COMPOSER_WINDOW_LINES); row -= 1) {
     const line = lines[row] as string;
-    if (SELECTOR_ROW.test(line)) return 0;
-    if (CODEX_PROMPT_ROW.test(line)) return row;
-    if (CLAUDE_PROMPT_ROW.test(line)) return rule > row && TITLED_RULE.test(lines[row - 1] as string) ? row - 1 : 0;
+    if (SELECTOR_ROW.test(line)) return undefined;
+    if (CODEX_PROMPT_ROW.test(line)) return { harness: 'codex', top: row };
+    if (CLAUDE_PROMPT_ROW.test(line))
+      return rule > row && TITLED_RULE.test(lines[row - 1] as string) ? { harness: 'claude', top: row - 1 } : undefined;
     if (RULE.test(line)) rule = row;
-    else if (rule > row && line.trim() !== '' && !DRAFT_ROW.test(line)) return 0;
+    else if (rule > row && line.trim() !== '' && !DRAFT_ROW.test(line)) return undefined;
   }
-  return 0;
+  return undefined;
 }
 
 export function parsePaneMetadata(value: string): PaneMetadata {
@@ -327,8 +336,8 @@ export function paneShowsStartupWait(pane: string): boolean {
 
 /** Whether the pane is working, parked, or on a modal: it shows no idle composer however it is drawn. */
 function paneIsBusyOrBlocked(pane: string): boolean {
-  const live = liveBottom(pane).toLowerCase();
-  if (STARTUP_BLOCKERS.some(marker => live.includes(marker)) || paneShowsActiveWork(pane)) return true;
+  const startup = startupRows(pane).toLowerCase();
+  if (STARTUP_BLOCKERS.some(marker => startup.includes(marker)) || paneShowsActiveWork(pane)) return true;
   // A parked submission is drawn in the composer, and the composer is not idle until Codex sends it.
   if (paneShowsStartupWait(pane)) return true;
   // A permission prompt's cursor row reads as a prompt line, and a message typed into it picks a row.

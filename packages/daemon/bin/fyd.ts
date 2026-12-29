@@ -9301,8 +9301,9 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
           clock,
           pause: async ms => await new Promise<void>(resolve => setTimeout(resolve, ms)),
           tracking: sendTracker,
-          // &B153: proof from the transcript that a delivered pointer back in the box was taken back, not recalled.
+          // Whether the running turn was answered: Claude undoes one that is stopped before that.
           turnAnswer: new TranscriptTurnAnswer(new FileTranscriptTail(async id => await sendTranscriptFiles.file(id))),
+          // &B153: proof from the transcript that a delivered pointer back in the box was taken back, not recalled.
           retraction: new TranscriptRetractionProof(
             new FileTranscriptTail(async id => await sendTranscriptFiles.file(id)),
           ),
