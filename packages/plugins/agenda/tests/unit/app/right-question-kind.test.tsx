@@ -14,7 +14,7 @@ import {
   unseenFoot,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { type RequestKind, useRequestKinds } from '@ferretry/app';
+import { type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
 import {
   MOST_CARDS,
   NOT_HERE_WORDS,
@@ -278,14 +278,17 @@ async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T
   }
 }
 
-/** Every other row sees a text that fits its box. */
+/** Every other row sees a text that fits its box, and that comes free at once. */
 let restoreSizes: (() => void) | undefined;
+const still = STOOD_STILL.ms;
 beforeEach(async () => {
+  STOOD_STILL.ms = 0;
   // The page exists only once something was mounted: a file run alone has none before its first row.
   await (await mount(<span />)).unmount();
   restoreSizes = boxSizes(100);
 });
 afterEach(() => {
+  STOOD_STILL.ms = still;
   restoreSizes?.();
 });
 
@@ -297,6 +300,30 @@ const allowing = (container: Element) =>
 
 describe('what is allowed is shown whole before it can be allowed', () => {
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
+
+  it('in the window too the end has to stay in sight; while it only has to stay, nothing says to scroll', async () => {
+    STOOD_STILL.ms = still;
+    const clock = installManualClock();
+    try {
+      mounted = await mount(
+        <RightQuestionCard
+          ask={WHOLE.A4 as AskFull}
+          daemon="made-up"
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[]}
+        />,
+      );
+      const off = () => allowing(mounted?.container as Element).map(button => button.disabled);
+      expect(off()).not.toContain(false);
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+      await interact(() => clock.advance(still));
+      expect(off()).not.toContain(true);
+    } finally {
+      clock.restore();
+    }
+  });
 
   it('a text longer than its box keeps every button that allows off until its end was in sight; No is never off', async () => {
     await withBoxSizes(600, async () => {
