@@ -41,6 +41,27 @@ describe('a text that is allowed only after its end was in sight', () => {
     await view.unmount();
   });
 
+  it('a text that lacks only a little in its box gets that room, and is still not read before its end was in sight; one that lacks more, or stands on a page, stays as it is', async () => {
+    for (const [lacks, page, isRoomier] of [
+      [4, false, true],
+      [48, false, true],
+      [49, false, false],
+      [700, false, false],
+      [30, true, false],
+    ] as const) {
+      const heard: boolean[] = [];
+      const view = await mount(<ReadToEnd page={page} text="a command" onRead={isRead => heard.push(isRead)} />);
+      const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+      const before = box.className;
+      measure(box, { client: 256, scroll: 256 + lacks, top: 0 });
+      await interact(() => box.dispatchEvent(new Event('scroll')));
+      expect([lacks, page, box.className !== before]).toEqual([lacks, page, isRoomier]);
+      // The room alone reads nothing: the box is measured again. (Up to four pixels count as the end, as ever.)
+      expect(heard.at(-1)).toBe(lacks <= 4);
+      await view.unmount();
+    }
+  });
+
   it('is read at once when everything fits', async () => {
     const heard: boolean[] = [];
     const view = await mount(<ReadToEnd text="short" onRead={isRead => heard.push(isRead)} />);
@@ -304,11 +325,14 @@ describe('a text that is allowed only after its end was in sight', () => {
       await stands(60);
       await waits(STAYS * 4);
       expect([heard.includes(true), waiting.at(-1)]).toEqual([false, false]);
+      expect(box.hasAttribute('data-read-began')).toBe(false);
       // The first line in sight, the last one not: a head over the text can take the room for both at once.
       line.top = window.innerHeight - 40;
       await stands(window.innerHeight + 40);
       await waits(STAYS);
       expect(heard).not.toContain(true);
+      // The way to the end asks for this: the first line was seen.
+      expect(box.hasAttribute('data-read-began')).toBe(true);
       line.top = -30;
       await stands(60);
       await waits(STAYS * 2);
