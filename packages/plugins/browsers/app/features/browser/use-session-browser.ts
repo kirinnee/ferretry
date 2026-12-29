@@ -35,8 +35,6 @@ export interface SessionBrowserDependencies {
 export interface SessionBrowser {
   /** The session's browser status, or null until one has been read. */
   readonly status: BrowserStatus | null;
-  /** Points the person's view at this page — what opening its tab means. */
-  readonly activatePage: (pageId: string) => void;
   /**
    * One person's toolbar action on the session's browser — a new page, a closed one. Answers the status
    * the daemon reports after it, or null when it was refused; a refusal is followed by a fresh read.
@@ -187,18 +185,9 @@ export function useSessionBrowser(
     },
     [daemon, scope, read, observe],
   );
-  const activatePage = useCallback(
-    (pageId: string): void => {
-      void act({ action: 'activate-page', pageId });
-    },
-    [act],
-  );
 
   const identity = sessionBrowserIdentity(status);
   // biome-ignore lint/correctness/useExhaustiveDependencies: identity is the stable key for status
   const stable = useMemo(() => status, [identity]);
-  return useMemo(
-    () => ({ status: stable, activatePage, act, ended, clearEnded }),
-    [stable, activatePage, act, ended, clearEnded],
-  );
+  return useMemo(() => ({ status: stable, act, ended, clearEnded }), [stable, act, ended, clearEnded]);
 }
