@@ -11,7 +11,7 @@ import {
   reasonForWaiting,
 } from '../../../contract/index.ts';
 import type { QueueEvent } from '../../../contract/index.ts';
-import { deliveryOrder, planDelivery, promotedToUrgent } from '../../../contract/index.ts';
+import { deliveryOrder, planDelivery, promotedToUrgent, TERMINAL_SEND_STATUSES } from '../../../contract/index.ts';
 import type { SessionQueueStore } from '../../../contract/index.ts';
 import { defaultQueueCoalesceSettings, type QueueCoalesceSettings } from '../../../contract/index.ts';
 
@@ -294,6 +294,7 @@ export class QueueDeliverer {
   /** Brings every message already handed over up to what the send ledger proves. */
   private async settle(id: SessionId): Promise<void> {
     let stalled = false;
+    let stopped: boolean | undefined;
     const now = Date.parse(this.ports.clock.now());
     for (const message of await this.messages(id)) {
       if (message.state !== 'typing' && message.state !== 'delivered' && message.state !== 'unconfirmed') continue;
@@ -301,15 +302,23 @@ export class QueueDeliverer {
       const fate = await this.ports.transport.fate(id, message.deliveredAs ?? message.id);
       for (const move of movesFrom(message, fate))
         await this.move(id, message.id, move.state, forPerson(message, fate, move.failure));
-      if (
-        message.state === 'typing' &&
-        fate === 'accepted' &&
-        now - Date.parse(message.stateAt) >= this.settings.recheckMs
-      )
-        stalled = true;
+      if (message.state !== 'typing' || fate !== 'accepted') continue;
+      stopped ??= await this.hasStopped(id);
+      // The terminal it was typed into is gone, so it holds nobody any more: it may have arrived, and its proof can still come.
+      // The ledger's row is left as it is: whether it is typed again stays the tracker's alone.
+      if (stopped) await this.move(id, message.id, 'unconfirmed');
+      else if (now - Date.parse(message.stateAt) >= this.settings.recheckMs) stalled = true;
     }
     if (stalled) this.recheck(id, now);
     else this.rechecked.delete(id);
+  }
+
+  /** Whether the session has really ended (a stop nobody could confirm has not). One that cannot be read has not either. */
+  private async hasStopped(id: SessionId): Promise<boolean> {
+    return await this.ports.view(id).then(
+      view => TERMINAL_SEND_STATUSES.has(view.target.status),
+      () => false,
+    );
   }
 
   /**
