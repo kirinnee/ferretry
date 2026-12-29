@@ -4,8 +4,10 @@
  * in the daemon's words and the list read again, never a yes in focus).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { RequestCard } from '@ferretry/app';
 import { interact, mount, type Mounted } from '@ferretry/app/testing';
 import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
+import { DaemonResponseError } from '../../../app/lib/agenda-call.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import type { AskFull } from '../../../contract/index.ts';
 
@@ -337,6 +339,137 @@ describe('what is allowed is shown whole before it can be allowed', () => {
     };
     const cards = await rightQuestionKind('made-up', failing as never, fleetIn({})).list();
     expect(cards.map(card => card.version)).toEqual(['2-unread']);
+  });
+});
+
+describe('a question that cannot be read whole', () => {
+  type Init = { params?: Record<string, string> };
+  /** A machine where each question's whole read is scripted: a value is the ask, a function throws or returns something strange. */
+  const world = (rows: readonly unknown[], wholes: Record<string, () => unknown>) => {
+    const seen = { whole: [] as string[], tabs: [] as string[], most: 0, now: 0 };
+    const client = {
+      call: async (route: string, init?: Init) => {
+        const ask = init?.params?.ask ?? '';
+        if (route === 'GET /v1/agenda/asks') return page(rows);
+        if (route === 'GET /v1/agenda/asks/:ask') {
+          seen.whole.push(ask);
+          seen.now += 1;
+          seen.most = Math.max(seen.most, seen.now);
+          await new Promise(done => setTimeout(done, 1));
+          seen.now -= 1;
+          return (wholes[ask] ?? (() => WHOLE[ask]))();
+        }
+        if (route === 'GET /v1/agenda/asks/:ask/:child') {
+          seen.tabs.push(ask);
+          return { ...page([]), rows: [] };
+        }
+        throw new Error(`unscripted ${route}`);
+      },
+    };
+    return { client, seen };
+  };
+  const toolRow = (n: number) =>
+    row(n, { raiser: 'tools', request: 'own', type: 'permission', title: `build-bot wants tool ${n}` });
+  const toolWhole = (n: number, version = 1) => ({
+    ...toolRow(n),
+    why: `Install tool ${n}.`,
+    version,
+    raiseKey: `tools.need:p:tool${n}:1`,
+  });
+  const NINE = toolRow(9);
+  const nine = () => toolWhole(9);
+  const broken = () => {
+    throw new Error('the machine did not answer');
+  };
+
+  it('one of three never reads: three cards, two whole and one small from its row; a fourth that comes is the fourth card', async () => {
+    const rows = [MERGE, GH, TOOL];
+    const wholes = { A4: broken };
+    const first = await rightQuestionKind('made-up', world(rows, wholes).client as never, fleetIn({})).list();
+    expect(first.map(card => card.key).sort()).toEqual(['A3', 'A4', 'A8']);
+    const small = first.find(card => card.key === 'A4') as RequestCard;
+    expect(small.title).toBe('build-bot wants to run gh pr close');
+    // No `anywhere`: outside the window it is the way to its page; nothing that allows stands on it.
+    expect(small.anywhere).toBeUndefined();
+    expect(
+      first
+        .filter(card => card.anywhere === true)
+        .map(card => card.key)
+        .sort(),
+    ).toEqual(['A3', 'A8']);
+    const four = await rightQuestionKind(
+      'made-up',
+      world([...rows, NINE], { ...wholes, A9: nine }).client as never,
+      fleetIn({}),
+    ).list();
+    expect(four.map(card => card.key).sort()).toEqual(['A3', 'A4', 'A8', 'A9']);
+  });
+
+  it('the only question there is cannot be read: it stands as the small card, never as nothing', async () => {
+    const cards = await rightQuestionKind('made-up', world([TOOL], { A8: broken }).client as never, fleetIn({})).list();
+    expect(cards.map(card => card.key)).toEqual(['A8']);
+  });
+
+  it('a question of a shape this app does not know is the small card too; only "there is no such question" leaves one out', async () => {
+    const strange = () => ({ ...(WHOLE.A4 as object), type: 'a-kind-from-the-future' });
+    const gone = () => {
+      throw new DaemonResponseError(404, 'No such question.');
+    };
+    const cards = await rightQuestionKind(
+      'made-up',
+      world([MERGE, GH, TOOL], { A4: strange, A8: gone }).client as never,
+      fleetIn({}),
+    ).list();
+    expect(cards.map(card => card.key).sort()).toEqual(['A3', 'A4']);
+    expect(cards.find(card => card.key === 'A4')?.anywhere).toBeUndefined();
+  });
+
+  it('the small card says it could not be read, offers nothing that allows, and Try again reads the list again', async () => {
+    let refreshed = 0;
+    const [card] = await rightQuestionKind(
+      'made-up',
+      world([TOOL], { A8: broken }).client as never,
+      fleetIn({}),
+    ).list();
+    mounted = await mount(<>{card?.render({ onDone: never, onRefresh: () => (refreshed += 1) })}</>);
+    expect(mounted.container.textContent).toContain("Couldn't read this request. Try again.");
+    expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
+    await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-retry]')?.click());
+    expect(refreshed).toBe(1);
+  });
+
+  it('only the list itself failing throws, so the host keeps what it showed', async () => {
+    const down = {
+      call: async () => {
+        throw new Error('no connection');
+      },
+    };
+    await expect(rightQuestionKind('made-up', down as never, fleetIn({})).list()).rejects.toThrow();
+  });
+
+  it('25 questions are 25 cards, a list of more than 100 is cut at 100, and they are read four at a time', async () => {
+    const many = (count: number) => {
+      const rows = Array.from({ length: count }, (_, n) => toolRow(100 + n));
+      const wholes = Object.fromEntries(rows.map((_, n) => [`A${100 + n}`, () => toolWhole(100 + n)]));
+      return world(rows, wholes);
+    };
+    const small = many(25);
+    expect(await rightQuestionKind('made-up', small.client as never, fleetIn({})).list()).toHaveLength(25);
+    const long = many(105);
+    expect(await rightQuestionKind('made-up', long.client as never, fleetIn({})).list()).toHaveLength(100);
+    expect(long.seen.most).toBeLessThanOrEqual(4);
+  });
+
+  it('a question that did not change is not read for its tabs again; one that changed is read once more', async () => {
+    let version = 1;
+    const { client, seen } = world([TOOL], { A8: () => ({ ...toolWhole(8), id: 'A8', version }) });
+    const kind = rightQuestionKind('made-up', client as never, fleetIn({}));
+    await kind.list();
+    await kind.list();
+    expect(seen.tabs).toEqual(['A8']);
+    version = 2;
+    await kind.list();
+    expect(seen.tabs).toEqual(['A8', 'A8']);
   });
 });
 
